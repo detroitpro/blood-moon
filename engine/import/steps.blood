@@ -10,6 +10,8 @@ priv struct Reading {
     divided: cards.AmountId = cards.NO_AMOUNT
     /// The next step has the condition of this one.
     repeats: bool = false
+    /// A counted repetition is its own instruction.
+    in_repeat: bool = false
     targets: Vec<cards.Slot> = []
     effects: Vec<cards.Do> = []
     /// Phase gives a chosen player a number, and later effects use that.
@@ -34,6 +36,8 @@ priv struct Reading {
     delayed: bool = false
     keeps_itself: bool = false
     dies: bool = false
+    /// A condition being checked against the battlefield just before an object leaves.
+    departing: bool = false
     /// The player who is a target because "target opponent" is said inside something else.
     their: Option<u32> = .None
     /// A filter speaks of a target by its number.
@@ -111,7 +115,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     let first = r.on_permanent && r.effects.len() == 0
     // `activated` reads these fields of the first step.
     let more = if first && activated { "cost|cost_reduction|activation_restrictions|ability_tag|consumes_source|activation_zone|" } else { "" }
-    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|optional|condition|player_scope|multi_target|unless_pay|target_choice_timing|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|$more")?
+    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|optional|condition|player_scope|multi_target|unless_pay|target_choice_timing|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|repeat_for|repeat_timing|$more")?
     let kind = text(at(a, "kind")?)
     if !(kind == "Activated" && first && (r.delayed || r.in_modes)) && kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
     let link = text_in(a, "sub_link")
@@ -158,7 +162,10 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     }
     // What a delayed trigger will do can't have been done or not done now.
     if (r.only is .Done || r.only is .NotDone) && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Later { .. } && a.get("condition") is .Some(x) && !x.is_null() { fail Unsupported { what: "if you did it, later" } }
+    let repeat = repetition(a, r, mut b)?
+    r.in_repeat = repeat != cards.NO_AMOUNT
     if a.get("else_ability") is .Some(x) { if !x.is_null() { otherwise(a, x, mut r, mut b)? } }
+    let start = r.effects.len()
     let before = r.targets.len()
     let e = at(a, "effect")?
     let next = a.get("sub_ability")
@@ -199,10 +206,44 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if (how == "AdditionalCostPaidInstead" || how == "ConditionInstead") && r.targets.len() > before { fail Unsupported { what: "another target instead" } }
     if a.get("unless_pay") is .Some(x) { if !x.is_null() { unless(x, mut r, mut b)? } }
     if r.several is .Some(_) { fail Unsupported { what: "several of something that isn't a target" } }
+    if r.in_repeat {
+        if r.effects.len() == start || r.targets.len() != before { fail Unsupported { what: "repeat_for with an empty instruction or new targets" } }
+        if next is .Some(x) && !x.is_null() {
+            if text_in(x, "sub_link") != "SequentialSibling" { fail Unsupported { what: "repeat_for with a dependent instruction" } }
+            for word in ["TrackedSet", "ParentTarget", "EventContextAmount", "PreviousEffectAmount", "LastCreated", "Anaphoric", "Demonstrative", "EffectOutcome", "ZoneChangedThisWay"] {
+                if mentions(x, word) { fail Unsupported { what: "repeat_for followed by $word" } }
+            }
+        }
+        let steps = b.effects(r.effects.slice(start, r.effects.len()))
+        r.effects.truncate(start)
+        r.in_repeat = false
+        r.only = .Always
+        r.may = false
+        add_step(mut r, .Repeat { count: repeat, steps })
+    }
     if next is .Some(x) { if !x.is_null() {
         r.repeats = text_in(x, "sub_link") == "" && (r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
         chain(x, activated, mut r, mut b)?
     } }
+}
+/// A sequential repetition takes its count once and runs the same instruction each time (CR 608.2c, 608.2h).
+priv fn repetition(a: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
+    let timing = text_in(a, "repeat_timing")
+    let count = a.get("repeat_for") ?? a
+    if a.get("repeat_for").is_none() || count.is_null() {
+        if timing != "" { fail Unsupported { what: "repeat_timing without repeat_for" } }
+        return cards.NO_AMOUNT
+    }
+    if timing != "" && timing != "Sequential" { fail Unsupported { what: "repeat_for with $timing timing" } }
+    if r.may || r.only != cards.If.Always || r.several.is_some() || yes(a, "forward_result") || (a.get("distribute") is .Some(x) && !x.is_null()) {
+        fail Unsupported { what: "repeat_for with a conditional instruction, variable targets, or shared results" }
+    }
+    if r.scope.is_some() && mentions(count, "ScopedPlayer") { fail Unsupported { what: "repeat_for with a separate count for each player" } }
+    let e = at(a, "effect")?
+    if mentions(e, "PreviousEffectAmount") || mentions(e, "EventContextAmount") || mentions(e, "TrackedSet") {
+        fail Unsupported { what: "repeat_for with a previous result inside" }
+    }
+    amount(count, r, mut b)?
 }
 /// So many targets a text can have.
 priv const MOST_TARGETS: i16 = 20
@@ -273,7 +314,7 @@ priv fn each(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
 }
 priv fn add_step(mut r: Reading, what: cards.Effect) {
     // "Destroy target artifact and target creature": at the same time.
-    if what is .Destroy { what: .Target(n), no_shield } && r.effects.len() > 0 && !r.may {
+    if what is .Destroy { what: .Target(n), no_shield } && r.effects.len() > 0 && !r.may && !r.in_repeat {
         let i = r.effects.len() - 1
         let x = r.effects[i]
         if !x.may && x.only == r.only && r.only == cards.If.Always {
