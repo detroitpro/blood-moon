@@ -1,0 +1,101 @@
+/// One WebSocket connection. It never waits: what the network doesn't take now stays in `tx`.
+namespace rooms.server
+
+/// Pings make a browser answer by itself, so the server hears from a page that has nothing to say.
+priv const SILENT_MS: u64 = 25_000
+/// A page that takes nothing for this long is gone.
+priv const STALLED_MS: u64 = 10_000
+/// Buffers larger than this are given back when they are empty.
+priv const SMALL: u64 = 4_096
+
+@derive(Copy) priv enum Lost { Broken, Said(rooms.Goodbye) }
+
+priv linear struct Line {
+    fd: std.os.Fd
+    rx: std.bytes.Bytes
+    tx: std.bytes.Bytes
+    /// The first parts of a message that comes in several frames.
+    parts: std.bytes.Bytes
+    in_parts: bool
+    heard_at: u64
+    stalled_at: Option<u64>
+}
+
+priv fn open_line(move conn: http.DetachedConn, now: u64) -> Line {
+    let (fd, rx) = http.DetachedConn.into_fd(move conn)
+    Line { fd, rx, tx: std.bytes.Bytes.new(), parts: std.bytes.Bytes.new(), in_parts: false, heard_at: now, stalled_at: .None }
+}
+
+priv fn can_wait(e: std.sys.IoError) -> bool { e.kind is .WouldBlock || e.is_interrupted() }
+
+/// The next message, or `.None` when the page has sent no more.
+fn next_message(mut l: Line, now: u64, longest: u64) -> Option<Vec<u8>> needs { std.sys.Net } fails { Lost } {
+    while true {
+        match http.ws_decode_frame(l.rx, longest) {
+            .Malformed | .TooLarge { .. } => fail .Said(.BadMessage),
+            .Incomplete => {
+                let got = match (try std.sys.Net.recv_upto(l.fd, mut l.rx, 65_536)) {
+                    .Ok(n) => n
+                    .Err(e) => { if can_wait(e) { if l.rx.is_empty() && l.rx.cap() > SMALL { l.rx = std.bytes.Bytes.new() }; return .None }; fail .Broken }
+                }
+                if got == 0 { fail .Broken }
+            }
+            .Frame { frame, consumed } => {
+                l.rx.consume(consumed)
+                l.heard_at = now
+                if !frame.masked { fail .Said(.BadMessage) }
+                match frame.opcode {
+                    http.WS_OPCODE_CLOSE => fail .Broken,
+                    http.WS_OPCODE_PING => http.ws_encode_frame_into(mut l.tx, true, http.WS_OPCODE_PONG, frame.payload, .None),
+                    http.WS_OPCODE_PONG => {}
+                    http.WS_OPCODE_BINARY if !l.in_parts && frame.fin => return .Some(frame.payload.clone()),
+                    http.WS_OPCODE_BINARY if !l.in_parts => { l.in_parts = true; l.parts.push_bytes(frame.payload) }
+                    http.WS_OPCODE_CONTINUATION if l.in_parts => {
+                        if l.parts.len() + frame.payload.len() > longest { fail .Said(.BadMessage) }
+                        l.parts.push_bytes(frame.payload)
+                        if frame.fin { l.in_parts = false; return .Some(std.bytes.Bytes.into_vec(std.mem.replace(mut l.parts, std.bytes.Bytes.new()))) }
+                    }
+                    _ => fail .Said(.BadMessage),
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn push_message(mut l: Line, bytes: [u8]) { http.ws_encode_frame_into(mut l.tx, true, http.WS_OPCODE_BINARY, bytes, .None) }
+
+/// Sends as much as the network takes.
+fn flush(mut l: Line, now: u64) needs { std.sys.Net } fails { Lost } {
+    while !l.tx.is_empty() {
+        match (try std.sys.Net.send_vectored2(l.fd, l.tx, "")) {
+            .Ok(n) => { if n == 0 { fail .Broken }; l.tx.consume(n); l.stalled_at = .None }
+            .Err(e) => {
+                if !can_wait(e) { fail .Broken }
+                if l.stalled_at is .None { l.stalled_at = .Some(now + STALLED_MS) }
+                return
+            }
+        }
+    }
+    if l.tx.cap() > SMALL { l.tx = std.bytes.Bytes.new() }
+}
+
+/// Every few seconds. Fails when the page is gone.
+fn check(l: Line, now: u64) fails { Lost } {
+    if now > l.heard_at + SILENT_MS { fail .Said(.Silent) }
+    if l.stalled_at is .Some(until) && now >= until { fail .Broken }
+}
+
+/// The last words. The page gets the code only if the connection is closed gently: see `Hall.part`.
+fn say_goodbye(mut l: Line, why: rooms.Goodbye) needs { std.sys.Net } {
+    let code = std.bytes.Bytes.new()
+    code.push_u16_be(why.code().to_u16())
+    http.ws_encode_frame_into(mut l.tx, true, http.WS_OPCODE_CLOSE, code, .None)
+    let _ = std.sys.Net.send_vectored2(l.fd, l.tx, "") ?? 0
+    std.sys.Net.shutdown_write(l.fd) ?? ()
+}
+
+fn hang_up(move l: Line) needs { std.sys.Net } {
+    let Line { fd, .. } = move l
+    std.sys.Net.close_quiet(move fd)
+}

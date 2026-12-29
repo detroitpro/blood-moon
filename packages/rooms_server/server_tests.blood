@@ -1,0 +1,285 @@
+/// The whole server on real sockets, with real worker processes, played by the real client.
+namespace rooms.server
+
+/// Two players guess in turn. Each has a secret that the other one never sees. An act is a number; 13 breaks the
+/// game, 14 never ends, 15 eats all memory, and 16 makes the news very long.
+struct Guess { secrets: [u8; 2], said: Vec<u8>, turn: u32 }
+
+impl rooms.Game for Guess {
+    fn start(setup: [u8]) -> Guess fails { rooms.Unplayable } { Guess { secrets: [setup[0], setup[1]], said: [], turn: 0 } }
+    fn load(setup: [u8], save: [u8]) -> Guess fails { rooms.Unplayable } {
+        let said: Vec<u8> = []
+        said.push_bytes(save[1..save.len()])
+        Guess { secrets: [setup[0], setup[1]], said, turn: save[0].to_u32() }
+    }
+    fn save(g: Guess) -> Vec<u8> { let out: Vec<u8> = [g.turn.to_u8()]; out.push_bytes(g.said); out }
+    fn act(mut g: Guess, seat: u32, act: [u8]) -> rooms.Verdict {
+        if act.len() != 1 || seat != g.turn { return .Refused }
+        if act[0] == 13 { assert g.secrets[0] == 0 }
+        if act[0] == 14 { let n: u64 = 1; while n != 0 { n = (n * 7 + 1) % 1_000_003 + 1 } }
+        if act[0] == 15 { let all: Vec<Vec<u8>> = []; while true { all.push(Vec.filled<u8>(1 << 24, 1)) } }
+        g.said.push(act[0])
+        g.turn = 1 - g.turn
+        if act[0] == g.secrets[1 - seat.to_u64()] { .Over("found it") } else { .Taken }
+    }
+    fn view(g: Guess, seat: u32) -> Vec<u8> {
+        let out: Vec<u8> = [g.secrets[seat.to_u64()], g.turn.to_u8()]
+        out.push_bytes(g.said)
+        if g.said.len() > 0 && g.said[g.said.len() - 1] == 16 { out.push_bytes(Vec.filled<u8>(300_000, 7)) }
+        out
+    }
+}
+
+/// What a player's page would be.
+struct Page { client: rooms.client.Client, view_: Vec<u8>, stage: rooms.Stage, why: str, refused: Vec<rooms.Refusal>, ended: Option<rooms.Goodbye> }
+fn Page.new(t: Ticket) -> Page {
+    let client = rooms.client.Client.new(rooms.client.Place { room: t.room, seat: t.seat, key: t.key.clone() })
+    Page { client, view_: [], stage: .Waiting, why: "", refused: [], ended: .None }
+}
+fn Page.read(mut p: Page) {
+    while p.client.next() is .Some(e) {
+        match e {
+            .Whole { view: v } | .News(v) => p.view_ = v.clone(),
+            .Stage { stage, why } => { p.stage = stage; p.why = why.clone() }
+            .Refused(why) => p.refused.push(why),
+            .Ended(why) => p.ended = .Some(why),
+            _ => {}
+        }
+    }
+}
+
+struct Two { mail: u64, a: Page, b: Page }
+/// Lets both pages live until something is true. False after five seconds.
+fn Two.until(mut t: Two, mut host: browser.native.Host, done: |Two| -> bool) -> bool needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 5_000_000_000 {
+        if done(t) { return true }
+        host.turn(t.mail, 20)?
+        provide { browser.WebSocket.Live(t.mail) } { while browser.WebSocket.next() is .Some(e) { if !t.a.client.hear(e) { let _ = t.b.client.hear(e) } } }
+        t.a.read()
+        t.b.read()
+    }
+    false
+}
+fn Two.play(mut t: Two, seat: u32, n: u8) -> bool { provide { browser.WebSocket.Live(t.mail) } { if seat == 0 { t.a.client.act([n]) } else { t.b.client.act([n]) } } }
+
+layer Nothing: http.Exchange {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome { .Reply(http.Response.status(404)) }
+}
+/// Two seats in a new room, whose game can start.
+fn new_game(mail: u64) -> Two needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let made = open_room(2, .Some("ada"))?
+    let .Ok(second) = take_seat(made.ticket.room, made.invite, .Some("bob"))? else { fail .NotFound }
+    assert ready(made.ticket.room, [77, 88])?
+    let t = Two { mail, a: Page.new(made.ticket), b: Page.new(second) }
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start(); t.b.client.start() }
+    t
+}
+
+bundle Machine = { std.sys.Host, std.tasks.PoolTasks, std.Log.Null }
+bundle Game_ = { sql.Db, Store, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random }
+
+@derive(Copy) enum Script { Crashes, TakenSeat, Limited, Restarted }
+
+/// Runs a server with this database and plays a script on it. In these tests a worker is this same test,
+/// started again.
+fn with_server(script: Script, count: u64, limits: Limits) -> bool
+    needs { sql.Db, Store, std.Log, std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+    let rooms_ = open(2, Workers { count, memory_mb: 400, within_ms: 500, args: std.os.args() }, limits)?
+    defer rooms_.close()
+    let (server, web) = http.BoundServer.bind(http.ServerConfig { port: 0 })?
+    defer web.release()
+    let port = web.port()
+    scope {
+        let loop_ = fork { rooms_.run<Guess>()? }
+        let players = fork {
+            let went = try { play_script(script, port, rooms_)?; true } catch { std.sys.IoError { .. } | std.os.Errno { .. } => false, e => { dbg("$e"); false } }
+            rooms_.stop()
+            web.shutdown()
+            went
+        }
+        provide { Nothing, Live(rooms_), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { server.run() ?? () }
+        let ended = loop_.join() is .Ok(_)
+        players.join_ok() && ended
+    }
+}
+
+fn play_script(script: Script, port: u16, s: Server) needs { Game_ } fails { std.sys.IoError, std.os.Errno, sql.Error } {
+    let mail = browser.Mailbox.open()
+    defer browser.Mailbox.close(mail)
+    let host = browser.native.open(port)?
+    defer host.close()
+    match script {
+        .Crashes => crashes(mail, mut host)?
+        .TakenSeat => taken_seat(mail, mut host, s)?
+        .Limited => limited(mail, mut host)?
+        .Restarted => restarted(mail, mut host)?
+    }
+}
+
+fn crashes(mail: u64, mut host: browser.native.Host) needs { Game_ } fails { std.sys.IoError, std.os.Errno, sql.Error } {
+    let t = new_game(mail)?
+    assert t.until(mut host, { x => x.a.view_ == [77, 0] && x.b.view_ == [88, 0] })?
+    assert t.play(0, 1)
+    assert t.until(mut host, { x => x.a.view_ == [77, 1, 1] && x.b.view_ == [88, 1, 1] })?
+    // An endless loop, and then all the memory there is. A third one would close the game.
+    assert t.play(1, 14)
+    assert t.until(mut host, { x => x.b.refused == [rooms.Refusal.Crashed] })?
+    assert t.play(1, 15)
+    assert t.until(mut host, { x => x.b.refused == [rooms.Refusal.Crashed, .Crashed] })?
+    // Not this player's turn.
+    assert t.play(0, 3)
+    assert t.until(mut host, { x => x.a.refused == [rooms.Refusal.NotAllowed] })?
+    // A view of 300 kB.
+    assert t.play(1, 16)
+    assert t.until(mut host, { x => x.a.view_.len() == 300_004 && x.b.view_.len() == 300_004 })?
+    assert t.play(0, 88)
+    assert t.until(mut host, { x => x.a.stage == .Over && x.b.stage == .Over && x.b.why == "found it" })?
+    assert t.b.view_ == [88, 1, 1, 16, 88]
+}
+
+test "two players finish a game while workers hang and run out of memory" {
+    provide { Machine } {
+        if is_worker() { work<Guess>(2)?; return }
+        provide { sql.sqlite.Memory, Store.Sql } {
+            sql.exec_script(TABLES)?
+            assert with_server(.Crashes, 2, Limits {})?
+            assert sql"SELECT count(*) FROM crashes".scalar<i64>()? == 2
+            assert open_games("ada")? == 0
+        }
+    }
+}
+
+fn taken_seat(mail: u64, mut host: browser.native.Host, s: Server) needs { Game_ } fails { std.sys.IoError, std.os.Errno, sql.Error } {
+    let made = open_room(2, .Some("ada"))?
+    let room = made.ticket.room
+    // The first player waits in the room before the second one comes.
+    let t = Two { mail, a: Page.new(made.ticket), b: Page.new(made.ticket) }
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start() }
+    assert t.until(mut host, { x => x.a.client.is_online() && x.a.stage == .Waiting })?
+    // The same seat from another tab: the newest one has it.
+    provide { browser.WebSocket.Live(mail) } { t.b.client.start() }
+    assert t.until(mut host, { x => x.a.ended == .Some(.Taken) && x.b.client.is_online() })?
+    // Somebody without the invitation, and somebody with it.
+    assert take_seat(room, [1, 2, 3], .None)? is .Err(.NotInvited)
+    let .Ok(second) = take_seat(room, made.invite, .Some("bob"))? else { assert false; return }
+    assert take_seat(room, made.invite, .Some("eve"))? is .Err(.Full)
+    assert ready(room, [77, 88])? && !ready(room, [1, 1])?
+    s.ring(room)
+    t.a = Page.new(second)
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start() }
+    assert t.until(mut host, { x => x.a.view_ == [88, 0] && x.b.view_ == [77, 0] })?
+    // A new key for the first seat. The old one opens nothing any more.
+    let .Some(again) = new_key(room, "ada")? else { assert false; return }
+    s.ring(room)
+    let old = Page.new(Ticket { room, seat: 0, key: made.ticket.key })
+    t.a = old
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start() }
+    assert t.until(mut host, { x => x.a.ended == .Some(.NoSeat) })?
+    t.a = Page.new(again)
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start() }
+    assert t.until(mut host, { x => x.a.view_ == [77, 0] && x.b.ended == .Some(.Taken) })?
+    assert new_key(room, "eve")? is .None
+}
+
+test "a seat has one page, the newest, and only the right key and invitation open it" {
+    provide { Machine } {
+        if is_worker() { work<Guess>(2)?; return }
+        provide { sql.sqlite.Memory, Store.Sql } {
+            sql.exec_script(TABLES)?
+            assert with_server(.TakenSeat, 1, Limits {})?
+        }
+    }
+}
+
+/// Connects, sends these bytes, and says with which code the server ended it. 0 when it didn't in seven seconds.
+fn code_for(mail: u64, mut host: browser.native.Host, first: Option<Vec<u8>>) -> u32 needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let start = std.sys.Clock.now()
+    provide { browser.WebSocket.Live(mail) } {
+        let socket = browser.WebSocket.open("/live", 0)
+        while std.sys.Clock.now() - start < 7_000_000_000 {
+            host.turn(mail, 20)?
+            while browser.WebSocket.next() is .Some(e) {
+                if e is .Opened { socket: s } && s == socket { if first is .Some(bytes) { let _ = browser.WebSocket.send(socket, bytes) } }
+                if e is .Closed { socket: s, code, .. } && s == socket { return code }
+            }
+        }
+    }
+    0
+}
+
+fn limited(mail: u64, mut host: browser.native.Host) needs { Game_ } fails { std.sys.IoError, std.os.Errno, sql.Error } {
+    let join = rooms.ToServer.Join { version: rooms.VERSION, room: 1, seat: 0, key: Vec.filled<u8>(32, 0), at: .None }
+    let old = rooms.ToServer.Join { version: 0, room: 1, seat: 0, key: [], at: .None }
+    assert code_for(mail, mut host, .Some(Vec.filled<u8>(1_001, 0)))? == rooms.Goodbye.BadMessage.code()
+    assert code_for(mail, mut host, .Some([99]))? == rooms.Goodbye.BadMessage.code()
+    assert code_for(mail, mut host, .Some(rooms.ToServer.Act { n: 1, act: [1] }.save()))? == rooms.Goodbye.BadMessage.code()
+    assert code_for(mail, mut host, .Some(join.save()))? == rooms.Goodbye.NoSeat.code()
+    assert code_for(mail, mut host, .Some(old.save()))? == rooms.Goodbye.OldPage.code()
+    assert code_for(mail, mut host, .None)? == rooms.Goodbye.Silent.code()
+
+    // 30 messages a second and 10 at once: 40 take at least a second, and every one gets its answer.
+    let t = new_game(mail)?
+    assert t.until(mut host, { x => x.a.view_.len() == 2 && x.b.view_.len() == 2 })?
+    let start = std.sys.Clock.now()
+    for n in 1..=40u64 {
+        assert t.play(1, 5)
+        assert t.until(mut host, { x => x.b.refused.len() == n })?
+    }
+    let ms = (std.sys.Clock.now() - start) / 1_000_000
+    assert ms > 800 && ms < 4_000
+
+    // There is room for four connections, and two are here.
+    provide { browser.WebSocket.Live(mail) } { for _ in 0..2 { let _ = browser.WebSocket.open("/live", 0) } }
+    for _ in 0..10 { host.turn(mail, 20)? }
+    assert code_for(mail, mut host, .None)? == rooms.Goodbye.Crowded.code()
+}
+
+test "what a page may not do ends its connection with a code that says why, and a fast one is slowed down" {
+    provide { Machine } {
+        if is_worker() { work<Guess>(2)?; return }
+        provide { sql.sqlite.Memory, Store.Sql } {
+            sql.exec_script(TABLES)?
+            assert with_server(.Limited, 1, Limits { message: 1_000, messages_a_second: 30, burst: 10, connections: 4 })?
+        }
+    }
+}
+
+/// The first server plays two acts and stops. The second one finds the game in the database.
+fn restarted(mail: u64, mut host: browser.native.Host) needs { Game_ } fails { std.sys.IoError, std.os.Errno, sql.Error } {
+    if open_games("ada")? == 0 {
+        let t = new_game(mail)?
+        assert t.until(mut host, { x => x.a.view_.len() == 2 && x.b.view_.len() == 2 })?
+        assert t.play(0, 1)
+        assert t.until(mut host, { x => x.b.view_ == [88, 1, 1] })?
+        assert t.play(1, 2)
+        assert t.until(mut host, { x => x.a.view_ == [77, 0, 1, 2] && x.b.view_ == [88, 0, 1, 2] })?
+        return
+    }
+    let room = sql"SELECT id FROM games".scalar<i64>()?.to_u64()
+    let (.Some(a), .Some(b)) = (new_key(room, "ada")?, new_key(room, "bob")?) else { assert false; return }
+    let t = Two { mail, a: Page.new(a), b: Page.new(b) }
+    provide { browser.WebSocket.Live(mail) } { t.a.client.start(); t.b.client.start() }
+    assert t.until(mut host, { x => x.a.view_ == [77, 0, 1, 2] && x.b.view_ == [88, 0, 1, 2] })?
+    // The numbers go on where they were: these are acts 2, and 2.
+    assert t.play(0, 3)
+    assert t.until(mut host, { x => x.b.view_ == [88, 1, 1, 2, 3] })?
+    assert t.play(1, 77)
+    assert t.until(mut host, { x => x.a.stage == .Over && x.b.stage == .Over })?
+}
+
+test "a game goes on after the server stopped and started again, also when it is played inside the server" {
+    provide { Machine } {
+        if is_worker() { work<Guess>(2)?; return }
+        for count in [2u64, 0] {
+            provide { sql.sqlite.Memory, Store.Sql } {
+                sql.exec_script(TABLES)?
+                assert with_server(.Restarted, count, Limits {})?
+                assert open_games("bob")? == 1
+                assert with_server(.Restarted, count, Limits {})?
+                assert open_games("bob")? == 0
+            }
+        }
+    }
+}

@@ -1,0 +1,107 @@
+/// `server DATA CARDS PAGES [name=value ...]`: runs the game server on this machine.
+///
+/// DATA is the database file, CARDS is phase's card file, and PAGES is a folder with the pages to serve.
+namespace server
+
+priv const HELP: str = """
+usage: server DATA CARDS PAGES [name=value ...]
+
+  port=8790       where to listen, on this machine only
+  also=ORIGIN     another address of the pages, such as http://localhost:3000
+  workers=4       processes that play the games
+  memory=1024     MB of address space for each of them
+  games=20        games that one account may have at the same time
+  moves=30        messages a second from one page
+  rest=60         seconds after which a quiet game is only a save
+  letters=keep    development: links of letters can be fetched, so anyone can sign in as anyone
+  proxy=HEADER    the header in which your proxy writes the visitor's address
+"""
+
+struct Options { data: str, cards: str, pages: str, port: u16 = 8790, also: Vec<str> = [], workers: u64 = 4, memory: u64 = 1_024, games: u64 = 20, moves: u64 = 30, rest: u64 = 60, keep_letters: bool = false, proxy: Option<str> = .None }
+
+fn read_options(args: Vec<str>) -> Option<Options> {
+    if args.len() < 3 { return .None }
+    let o = Options { data: args[0].clone(), cards: args[1].clone(), pages: args[2].clone() }
+    for i in 3..args.len() {
+        let at = args[i].find("=") ?? return .None
+        let value = args[i][at + 1..args[i].len()].clone()
+        let n = std.num.parse_u64(value) ?? 0
+        match args[i][0..at] {
+            "port" if n > 0 && n < 65_536 => { o.port = n.to_u16() }
+            "also" => o.also.push(value),
+            "workers" if n > 0 && n <= 64 => { o.workers = n }
+            "memory" => { o.memory = n }
+            "games" => { o.games = n }
+            "moves" if n > 0 => { o.moves = n }
+            "rest" if n > 0 => { o.rest = n }
+            "letters" if value == "keep" => { o.keep_letters = true }
+            "proxy" => { o.proxy = .Some(value) }
+            _ => return .None,
+        }
+    }
+    .Some(o)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // This same program is also the worker that plays the games.
+        if rooms.server.is_worker() { return try { rooms.server.work<duel.Duel>(2)?; 0 } catch { std.sys.IoError { .. } => 1 } }
+        let .Some(o) = read_options(std.os.args()) else { std.sys.Stdio.eprintln(HELP); return 2 }
+        provide { std.Log.Null, log.Stderr(log.Stderr.Config {}) } {
+            try { run(o)?; 0 } catch {
+                std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("server: $kind $path"); 1 }
+                NoDatabase { why } => { std.sys.Stdio.eprintln("server: ${o.data} can't be used: $why"); 1 }
+                std.json.Bad { .. } => { std.sys.Stdio.eprintln("server: ${o.cards} is not a card file"); 1 }
+                _ => { std.sys.Stdio.eprintln("server: could not start"); 1 }
+            }
+        }
+    }
+}
+
+bundle Machine = { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks, std.Log }
+
+struct NoDatabase { why: str }
+
+priv fn run(o: Options) needs { Machine } fails { std.sys.IoError, std.json.Bad, std.os.Errno, NoDatabase, sql.Error, oath.Error, oath.ConfigError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let library = Library.read(std.sys.Fs.read(o.cards)?)?
+    let (playable, all) = library.count()
+    std.Log.info("server: $playable of $all cards can be played", [])
+    let files = read_pages(o.pages)?
+    let visitors = std.crypto.SipKey.random()?
+    let server = rooms.server.open(2, rooms.server.Workers { count: o.workers, memory_mb: o.memory }, rooms.server.Limits { messages_a_second: o.moves, burst: o.moves * 2, rest_after_ms: o.rest * 1_000, forget_after_ms: o.rest * 10_000 })?
+    defer server.close()
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let config = oath.Config { origin: "http://localhost:${o.port}", also: o.also.clone() }
+    provide { sql.sqlite.Open(o.data, sql.sqlite.OpenOptions {}) } {
+        let _ = oath.migrate() catch { e => fail NoDatabase { why: "$e" } }
+        let _ = sql.migrate(tables()) catch { e => fail NoDatabase { why: "$e" } }
+        provide {
+            rooms.server.Store.Sql, Letters.Terminal(o.keep_letters), oath.Github.None, oath.Hooks.None, oath.SecondStep.None, oath.Auth.With(config), oath.http.Routes.None
+            Api.Live(library, server, o.games), Api.Http.App, http.Exchange.FromApp, Site(server, files, visitors, o.proxy.clone())
+            Watch(server, signals), http.WorkerHandler.None, http.SseHub.None, http.PipeLane.None
+        } {
+            scope {
+                let games = fork { let ended = try server.run<duel.Duel>(); if ended is .Err(e) { std.Log.error("server: the rooms stopped: ${e.kind} ${e.path}", []) }; server.stop() }
+                std.sys.Stdio.eprintln("http://localhost:${o.port}")
+                // However this ends, the rooms end too. Otherwise the scope would wait for them for ever.
+                defer { server.stop(); games.join_ok() }
+                oath.http.serve_with(o.port, oath.http.Options { client_header: o.proxy.clone(), http: http.ServeOptions { max_conns: 8_192, tick_ms: .Some(200) } })?
+            }
+        }
+    }
+}
+
+/// Stops everything on Ctrl-C, and cleans up now and then.
+layer Watch(server: view rooms.server.Server, signals: view std.sys.SignalWatcher): http.Ticker needs { std.sys.Signals, sql.Db, std.sys.Clock, std.Log } {
+    let swept: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        if (try std.sys.Signals.try_recv(signals)) is .Ok(.Some(_)) || server.is_stopping() { server.stop(); return .Stop }
+        if now_ms - swept.get() > 3_600_000 {
+            swept.set(now_ms)
+            let gone = rooms.server.sweep(7, 30) catch { e => { std.Log.error("server: can't clean up: $e", []); 0 } }
+            if gone > 0 { std.Log.info("server: deleted $gone old games", []) }
+        }
+        .Continue
+    }
+}

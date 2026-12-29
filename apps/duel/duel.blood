@@ -1,0 +1,140 @@
+/// One game of Magic in a room.
+///
+/// Only a `seat.View` leaves the engine, and only for its own seat. With it goes the record of each card whose number is
+/// in that view for the first time.
+namespace duel
+
+/// A game with more things than this is a draw. A combo that makes tokens for ever must not take the server with it, and
+/// no page could show them.
+pub const MOST_THINGS: u64 = 1_000
+
+priv struct Eyes {
+    view_: seat.View
+    /// By card number: whether this seat was told what it is.
+    seen: Vec<bool>
+    /// The ones that are new in this view.
+    fresh: Vec<u16>
+}
+
+pub struct Duel {
+    priv g: game.Game
+    /// Records of the cards and tokens, by number. Empty for blanks.
+    priv records: Vec<str>
+    priv eyes: Vec<Eyes>
+    /// Why the game ended early, or empty.
+    priv ended: str
+}
+
+@derive(bind.Pack) priv struct Saved { game: Vec<u8>, seen: Vec<Vec<bool>>, ended: str }
+
+/// The book of this setup, with each card's record by its number, and the number of each slot.
+priv fn build(s: Setup) -> (cards.Book, Vec<str>, Vec<u16>) fails { rooms.Unplayable } {
+    let b = cards.Book.new()
+    let records: Vec<str> = []
+    let numbers: Vec<u16> = []
+    let nothing = b.add_name("")
+    for slot in s.slots {
+        match slot {
+            .Card(json) => {
+                let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => fail rooms.Unplayable { why: "A card's record is damaged." } }
+                let n = import.card(doc.root(), mut b) catch { import.Unsupported { what } => fail rooms.Unplayable { why: "A card can't be played: $what" } }
+                // The numbers before its own are the tokens it makes.
+                while records.len() < b.len() { let k = records.len().to_u16(); records.push(if k == n { json.clone() } else { token_json(b, k, doc.root()) }) }
+                numbers.push(n)
+            }
+            .Blank { abilities, triggers } => {
+                let _ = b.abilities([cards.Ability { does: cards.SpellId { at: 0 } } for _ in 0..abilities])
+                let _ = b.triggers([cards.Trigger { on: .Enters, whose: .Itself, does: cards.SpellId { at: 0 } } for _ in 0..triggers])
+                numbers.push(b.add(cards.Printed { name: nothing, kinds: cards.Kinds.of([]), keywords: cards.Keywords.of([]), cost: .None }))
+                records.push("")
+            }
+        }
+    }
+    (b, records, numbers)
+}
+
+priv fn Duel.open(move g: game.Game, move records: Vec<str>, move seen: Vec<Vec<bool>>, ended: str) -> Duel {
+    let eyes: Vec<Eyes> = []
+    for i in 0..seen.len() { eyes.push(Eyes { view_: seat.View.new(state.Seat { n: i.to_u8() }), seen: seen[i].clone(), fresh: [] }) }
+    let d = Duel { g, records, eyes, ended: ended.clone() }
+    d.look()
+    d
+}
+
+/// Every seat looks at the game as it is now, and learns the cards it sees.
+priv fn Duel.look(mut d: Duel) {
+    for e in mut d.eyes {
+        seat.look(d.g, mut e.view_)
+        e.fresh.clear()
+        for c in e.view_.cards() { let n = c.card.to_u64(); if !e.seen[n] { e.seen[n] = true; e.fresh.push(c.card) } }
+    }
+}
+
+fn Duel.record(d: Duel, n: u16) -> Record {
+    let t = d.g.cards()
+    let p = t.card(n)
+    Record { card: n, token: p.token, abilities: p.abilities.first, triggers: p.triggers.first, json: d.records[n.to_u64()].clone() }
+}
+
+/// Cards, tokens and abilities on the stack, of everyone together.
+priv fn things(s: state.State) -> u64 {
+    let n = s.battlefield().len() + s.stack().len() + s.exile().len()
+    for i in 0..s.seats() { let who = state.Seat { n: i }; n += s.own(who, .Library).len() + s.own(who, .Hand).len() + s.own(who, .Graveyard).len() }
+    n
+}
+
+/// A rule that never finishes traps at a certain step, and always at the same one. The worker ends, the room goes back
+/// one answer, and the crash report shows the step. An ordinary answer takes a few thousand.
+@budget(max_steps: 400000000)
+priv fn answer(mut g: game.Game, who: state.Seat, move a: rules.Answer) fails { game.Refused } { g.answer(who, a)? }
+
+impl rooms.Game for Duel {
+    fn start(setup: [u8]) -> Duel fails { rooms.Unplayable } {
+        let s = Setup.load(setup)?
+        let (book, records, numbers) = build(s)?
+        let decks: Vec<Vec<u16>> = []
+        for d in s.decks { decks.push([numbers[c.to_u64()] for c in d]) }
+        let seen: Vec<Vec<bool>> = Vec.filled<Vec<bool>>(decks.len(), Vec.filled<bool>(records.len(), false))
+        let g = game.Game.new(game.Setup { book, decks, first: state.Seat { n: s.first }, seed: s.seed })
+        Duel.open(g, records, seen, "")
+    }
+
+    fn load(setup: [u8], save: [u8]) -> Duel fails { rooms.Unplayable } {
+        let (book, records, _) = build(Setup.load(setup)?)?
+        let s: Saved = try { let r = bind.reader(save)?; let x: Saved = bind.Pack.unpack(save, mut r)?; bind.finished(save, r)?; x } catch { _ => fail rooms.Unplayable { why: OLD_SAVE } }
+        if s.seen.any({ x => x.len() != records.len() }) { fail rooms.Unplayable { why: OLD_SAVE } }
+        let g = game.Game.load(s.game, book) catch { game.BadSave {} => fail rooms.Unplayable { why: OLD_SAVE } }
+        Duel.open(g, records, s.seen, s.ended)
+    }
+
+    fn save(d: Duel) -> Vec<u8> {
+        let out: buf<u8> = std.buf.new<u8>()
+        bind.Pack.pack(Saved { game: d.g.save(), seen: [e.seen.clone() for e in d.eyes], ended: d.ended.clone() }, mut out)
+        Vec { items: out }
+    }
+
+    /// `act` is a `rules.Answer` as bytes. Nothing at all takes back the spell or ability this player is announcing.
+    fn act(mut d: Duel, seat: u32, act: [u8]) -> rooms.Verdict {
+        if !d.ended.is_empty() { return .Refused }
+        let who = state.Seat { n: seat.to_u8() }
+        let done = try {
+            if act.is_empty() { d.g.take_back(who)? } else { answer(mut d.g, who, rules.Answer.load(act)?)? }
+            true
+        } catch { game.Refused.NotYourTurn | game.Refused.NotAllowed | game.Refused.GameOver | rules.BadAnswer {} => false }
+        if !done { return .Refused }
+        d.look()
+        if things(d.g.state()) > MOST_THINGS { d.ended = "There are more than $MOST_THINGS things in this game, so it is a draw."; return .Over { why: d.ended.clone() } }
+        if d.g.asking() is .None { .Over { why: "" } } else { .Taken }
+    }
+
+    fn view(d: Duel, seat: u32) -> Vec<u8> {
+        let e = d.eyes[seat.to_u64()]
+        let all: Vec<u16> = [n.to_u16() for n in 0..e.seen.len() if e.seen[n]]
+        News { whole: true, records: [d.record(n) for n in all], view: e.view_.save() }.save()
+    }
+    fn news(d: Duel, seat: u32) -> Vec<u8> {
+        let e = d.eyes[seat.to_u64()]
+        News { whole: false, records: [d.record(n) for n in e.fresh], view: e.view_.save() }.save()
+    }
+}
+priv const OLD_SAVE: str = "This game was saved by another version."

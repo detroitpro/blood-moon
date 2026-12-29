@@ -1,0 +1,168 @@
+/// The other end of a mailbox, as `websocket.js` is in a page.
+///
+/// Give your program the layer `browser.WebSocket.Live(mail)`, and call `Host.turn` in a loop:
+///
+///     let mail = browser.Mailbox.open()
+///     let host = browser.native.open(8790)?
+///     while playing { host.turn(mail, 1000)?; my_client.listen() }
+///
+/// Every socket connects to one port on this machine, whatever its path. There are no databases or workers.
+namespace browser.native
+
+// The numbers of `packages/browser/websocket.blood`.
+priv const CALL_OPEN: u8 = 0x11
+priv const CALL_TEXT: u8 = 0x12
+priv const CALL_BINARY: u8 = 0x13
+priv const CALL_CLOSE: u8 = 0x14
+priv const TOLD_OPENED: u8 = 0x11
+priv const TOLD_TEXT: u8 = 0x12
+priv const TOLD_BINARY: u8 = 0x13
+priv const TOLD_CLOSED: u8 = 0x14
+priv const HEAD: u64 = 13
+
+priv linear struct Wire { id: u32, fd: std.os.Fd, ws: http.WsClient, writing: bool }
+priv struct Later { at: u64, id: u32, path: str }
+
+pub linear struct Host {
+    priv port: u16
+    priv poller: std.sys.Poller
+    priv wires: Vec<Wire>
+    /// Socket id to its place in `wires`.
+    priv at: Map<u32, u64>
+    /// Sockets whose delay isn't over.
+    priv later: Vec<Later>
+    priv events: Vec<std.sys.PollEvent>
+    /// On its way to the program.
+    priv news: std.bytes.Bytes
+    /// Masks only have to be hard to guess for a program that chooses what is sent, and that is us.
+    priv luck: std.rand.Rng
+}
+
+pub fn open(port: u16) -> Host needs { std.sys.Poll, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let luck = std.rand.seeded(std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0))
+    Host { port, poller: std.sys.Poll.open()?, wires: Vec.new_linear<Wire>(), at: Map.new(), later: [], events: [], news: std.bytes.Bytes.new(), luck }
+}
+pub fn Host.close(move h: Host) needs { std.sys.Net, std.sys.Poll } {
+    let Host { poller, wires, .. } = move h
+    for w in move wires { let Wire { fd, .. } = move w; std.sys.Net.close_quiet(move fd) }
+    std.sys.Poll.close(mut poller) ?? ()
+}
+/// How many sockets are connected.
+pub fn Host.len(h: Host) -> u64 { h.wires.len_linear() }
+/// Later sockets connect to this port: the server came back somewhere else.
+pub fn Host.use_port(mut h: Host, port: u16) { h.port = port }
+
+/// Does what the program asked for since the last turn, waits up to `wait_ms` for something to happen, and
+/// puts it into the mailbox.
+pub fn Host.turn(mut h: Host, mail: u64, wait_ms: u64) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let calls = browser.Mailbox.take(mail)
+    let at: u64 = 0
+    while at + HEAD <= calls.len() {
+        let end = at + HEAD + std.bytes.load_u32_le(calls, at).to_u64()
+        h.call(calls[at + 4], std.bytes.load_u32_le(calls, at + 5), std.bytes.load_u32_le(calls, at + 9), calls.view_of()[at + HEAD..end])
+        at = end
+    }
+    let now = std.sys.Clock.now() / 1_000_000
+    let wait = if h.news.is_empty() { wait_ms } else { 0 }
+    for l in h.later { wait = std.num.min(wait, l.at.saturating_sub(now)) }
+    let events = std.mem.take(mut h.events)
+    let _ = std.sys.Poll.wait(mut h.poller, mut events, .Some(wait * 1_000_000))?
+    for e in events { h.look(e.token.raw.to_u32()) }
+    h.events = events
+    h.open_due(std.sys.Clock.now() / 1_000_000)
+    if !h.news.is_empty() { browser.Mailbox.receive(mail, h.news); h.news.clear() }
+}
+
+/// The network breaks. Neither side says goodbye, and the program hears it as a browser would tell it.
+pub fn Host.break_socket(mut h: Host, socket: browser.Socket) needs { std.sys.Net, std.sys.Poll } { h.drop_wire(socket.id, 1006) }
+
+priv fn Host.tell(mut h: Host, op: u8, id: u32, arg: u32, body: [u8]) {
+    h.news.push_u32_le(body.len().to_u32())
+    h.news.push_byte(op)
+    h.news.push_u32_le(id)
+    h.news.push_u32_le(arg)
+    h.news.push_bytes(body)
+}
+priv fn Host.mask(mut h: Host) -> [u8; 4] { let n = h.luck.next(); [n.to_u8(), (n >> 8).to_u8(), (n >> 16).to_u8(), (n >> 24).to_u8()] }
+
+priv fn Host.call(mut h: Host, op: u8, id: u32, arg: u32, body: [u8]) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    if op == CALL_OPEN { h.later.push(Later { at: std.sys.Clock.now() / 1_000_000 + arg.to_u64(), id, path: std.text.from_utf8_lossy(body) }); return }
+    if op == CALL_CLOSE {
+        if h.later.any({ l => l.id == id }) { h.later.retain { l => l.id != id }; h.tell(TOLD_CLOSED, id, 1000, []) } else { h.drop_wire(id, 1000) }
+        return
+    }
+    let i = h.at.lookup(id) ?? return
+    let mask = h.mask()
+    if op == CALL_BINARY { h.wires[i].ws.send_binary(body, mask) ?? () }
+    if op == CALL_TEXT { h.wires[i].ws.send_text(std.text.from_utf8_lossy(body), mask) ?? () }
+    h.flush(id)
+}
+
+priv fn Host.open_due(mut h: Host, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i: u64 = 0
+    while i < h.later.len() {
+        if h.later[i].at > now { i += 1; continue }
+        let l = h.later.swap_remove(i) catch { NotFound {} => return }
+        if (try h.connect(l.id, l.path)) is .Err(_) { h.tell(TOLD_CLOSED, l.id, 1006, []) }
+    }
+}
+priv fn Host.connect(mut h: Host, id: u32, path: str) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let nonce: [u8; 16] = [0u8; 16]
+    for i in 0..16 { nonce[i] = h.luck.next().to_u8() }
+    let ws = http.WsClient.connect("localhost:${h.port}", path, nonce, [], .None, http.WsClientConfig { max_frame_bytes: 1 << 26, max_message_bytes: 1 << 26 }) catch { _ => fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port), .None)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    std.sys.Poll.register_fd(mut h.poller, fd.borrow(), std.sys.Token { raw: id.to_u64() }, std.sys.Interest.of(.Readable))?
+    h.at.insert(id, h.wires.len_linear())
+    h.wires.push_linear(Wire { id, fd, ws, writing: false })
+    h.flush(id)
+}
+
+/// Something happened to this socket.
+priv fn Host.look(mut h: Host, id: u32) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    let bytes = std.bytes.Bytes.new()
+    let ended = match (try std.sys.Net.recv_upto(h.wires[i].fd, mut bytes, 262_144)) {
+        .Ok(n) => n == 0
+        .Err(e) => !(e.kind is .WouldBlock || e.is_interrupted())
+    }
+    let events: Vec<http.WsEvent> = []
+    let wrong = (try h.wires[i].ws.receive(bytes, mut events)) is .Err(_)
+    let code: Option<u32> = if ended || wrong { .Some(1006) } else { .None }
+    for e in events {
+        match e {
+            .Opened { .. } => h.tell(TOLD_OPENED, id, 0, []),
+            .Message(m) => match m { .Text(s) => h.tell(TOLD_TEXT, id, 0, std.bytes.of_str(s)), .Binary(b) => h.tell(TOLD_BINARY, id, 0, b) },
+            .Closed(how) => { code = .Some(match how { .Clean(c) => match c { .Status { code: n, .. } => n.to_u32(), .NoStatus => 1005 }, .Abnormal => 1006 }) }
+            _ => {}
+        }
+    }
+    while h.wires[i].ws.has_pending_reply() { let mask = h.mask(); let _ = h.wires[i].ws.encode_next_reply(mask) }
+    h.flush(id)
+    if code is .Some(n) { h.drop_wire(id, n) }
+}
+
+priv fn Host.flush(mut h: Host, id: u32) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    while h.wires[i].ws.has_tx() {
+        match (try std.sys.Net.send_vectored2(h.wires[i].fd, h.wires[i].ws.tx_view(), "")) { .Ok(n) => h.wires[i].ws.consume_tx(n), .Err(_) => break }
+    }
+    let writing = h.wires[i].ws.has_tx()
+    if writing == h.wires[i].writing { return }
+    h.wires[i].writing = writing
+    let want = std.sys.Interest.of(.Readable)
+    if writing { want = want.with(.Writable) }
+    std.sys.Poll.modify_fd(mut h.poller, h.wires[i].fd.borrow(), std.sys.Token { raw: id.to_u64() }, want) ?? ()
+}
+
+priv fn Host.drop_wire(mut h: Host, id: u32, code: u32) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    let _ = h.at.remove(id)
+    let w = h.wires.swap_remove(i) catch { NotFound {} => return }
+    if i < h.wires.len_linear() { h.at.insert(h.wires[i].id, i) }
+    let Wire { fd, .. } = move w
+    std.sys.Poll.deregister_fd(mut h.poller, fd.borrow()) ?? ()
+    std.sys.Net.close_quiet(move fd)
+    h.tell(TOLD_CLOSED, id, code, [])
+}

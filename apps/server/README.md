@@ -1,0 +1,109 @@
+# server
+
+Two people play our rules engine from two browsers. It has accounts, saved decks, private rooms by link, and the rooms themselves.
+
+> **For development only.** Blood is pre-alpha, and its cryptography is unaudited. So is [blood-oath](https://github.com/baronunread/blood-oath), which does the accounts, and its authors say that it isn't for real users. No real user data, and no public address.
+
+## Run it
+
+You need phase's card file, which isn't in this repository, and a folder with the pages.
+
+```sh
+blood build server.main -o server --release
+prlimit --core=0:0 ./server data.db card-data.json pages letters=keep
+```
+
+It listens on `http://localhost:8790`, on this machine only. It starts in under a second: it reads all 36,354 cards and keeps the 5,421 that the engine can play. Run it without arguments to see every option.
+
+`letters=keep` is for development. There is no mail here, so the link that confirms an account can be fetched from `/api/dev/letter`. **Whoever can reach the server can then sign in as anyone.** Without it, letters go to the terminal.
+
+A plain page that plays a seat by itself is in [`apps/duel_page`](../duel_page):
+
+```sh
+mkdir pages && cp apps/duel_page/web/index.html packages/browser/host/{browser,websocket}.js vendor/blood-web/js/blood-dom.js pages/
+blood build duel_page.root -o pages/duel_page.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
+```
+
+Open `http://localhost:8790/#TICKET` with a ticket from the API.
+
+## The API
+
+JSON, typed with `@derive(http.Api)` in [`api.blood`](api.blood). Everything that changes something needs our own `Origin` and `Content-Type: application/json`.
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/auth/sign-up/email`, `/sign-up/confirm`, `/sign-in/email`, `/sign-out` | blood-oath's own |
+| `GET /api/me` | Who is signed in |
+| `GET /api/decks`, `POST /api/decks` | `{"name", "cards"}`, and `cards` is a list such as `4 Lightning Bolt`. Answers 422 with the name of every card that can't be played, and why |
+| `POST /api/decks/{id}/delete` | |
+| `POST /api/rooms` | `{"deck"}`. Gives a `ticket` for seat 0 and an `invite`. Put that in a link behind `#` |
+| `POST /api/rooms/join` | `{"invite", "deck"}`. Gives a `ticket` for seat 1, and the game starts |
+| `GET /api/rooms` | This account's games that are not over |
+| `POST /api/rooms/{id}/seat` | A new ticket for a seat of this account, on another device |
+| `GET /live` | The WebSocket |
+
+A deck has 40 to 250 cards. The rule of four copies isn't checked.
+
+## For a page: `duel.client`
+
+[`apps/duel_client`](../duel_client/table.blood) turns a ticket into a table: it gives `seat.View` and takes `rules.Answer`. The top of the file shows the few calls it needs. Besides the view there is one more thing, `Table.record(card)`: what a card number in the view means, as the JSON that `import.card` reads.
+
+- `.Changed` comes once for each change of the game, in order, so a page can show them one by one.
+- `answer` checks against the question first. It returns false while the last answer is on its way.
+- `take_back` takes back a spell while it asks for a target or a payment.
+
+## What a player can find out
+
+Only `seat.View` leaves the engine, and only to its own seat. Numbers can tell something too, so:
+
+- Each deck is shuffled with the system's randomness before the engine gets it. Object numbers follow the deck list.
+- Both decks share one book of cards. It always has 256 places (more only for decks that need it), the cards are in random ones, and the rest are blanks. The same goes for the numbers of abilities.
+- A card's record is sent when its number is in the seat's own view for the first time.
+- The seed is random and stays in the database.
+
+[`hidden_tests.blood`](../duel/hidden_tests.blood) keeps every byte that both seats get in whole random games and compares it with the real game. Eight kinds of leak are planted in other games, and each is noticed.
+
+**What a player still can tell:** an object keeps its number. When you have seen a card and it goes back to the hand or the library, you recognise it when it is played again. That is in the engine.
+
+## Limits
+
+| | |
+| --- | --- |
+| Games of one account at a time | 20 |
+| Memory of a worker | 1 GB of address space |
+| Things in one game: cards, tokens, abilities on the stack | 1,000. Then it is a draw |
+| One answer | 3 seconds, or a number of steps that no real answer comes near |
+| Connections from one address | 64, when `proxy=` names the header that has it |
+
+The others are in [`packages/rooms`](../../packages/rooms/README.md#the-server).
+
+## Numbers
+
+Release build, workstation, one machine for everything, 4 workers, random players with random decks of real cards.
+
+| | |
+| --- | ---: |
+| Round trip in a browser, through a proxy, median and 99th percentile | 0.5 and 1.5 ms |
+| 400 games at once at full speed, 40 connections broken every second | 26,000 answers and 43 whole games a second. 17,000 and 28 when the machine was busy |
+| Server memory during that | 108 MB, and 13 MB for each worker |
+| 2,000 quiet connections | 1% of one core |
+| Memory of a game that is loaded | 121 kB in a worker, about 20 kB in the server with both players connected |
+| Memory of a game at rest | its save: 2.5 kB at the start. The worker uses the 121 kB for other games |
+| Server killed and running again | 0.5 s |
+
+The scripts are in `~/projects/reference/blood-moon-spikes/server/`, outside the repository because they are JavaScript.
+
+| Script | What it shows |
+| --- | --- |
+| `bun browsers.mjs 20 5` | Chrome against Firefox. Connections are killed, the network goes off, pages are loaded again, the server is killed, and workers are frozen and killed |
+| `bun kill.mjs 60 15` | SIGKILL at 15 random moments. No answer that a player was told about is lost |
+| `bun load.mjs 400 drops=40` | Load |
+| `bun idle.mjs 1000` | Memory and quiet connections |
+| `bun api.mjs` | The API from outside |
+| `bun readme.mjs REPO` | The example in the README of `rooms`, built from its text |
+
+## Missing
+
+- Conceding, clocks, rematches and spectators.
+- Mail. A real app gives blood-oath a mailer.
+- One server process, for all rooms.

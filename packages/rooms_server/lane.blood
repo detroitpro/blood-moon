@@ -1,0 +1,135 @@
+/// Where games are played: each lane is one bench, and one task that waits for it.
+///
+/// A bench does one thing at a time, so the order without a report is the one that broke it.
+namespace rooms.server
+
+/// How games are run.
+pub struct Workers {
+    /// Worker processes. A game that breaks costs one of them, and it is replaced at once. With 0 the
+    /// games are played inside the server, and one that breaks ends it: for games you trust, and tests.
+    pub count: u64 = 4
+    /// The most address space a worker may use. 0 is no limit. It needs Linux and the program `prlimit`.
+    pub memory_mb: u64 = 1_024
+    /// A worker that says nothing for this long is killed.
+    pub within_ms: u64 = 3_000
+    /// What this program is started with to become a worker. `main` must then call `work`: see `is_worker`.
+    pub args: Vec<str> = []
+}
+
+/// In the environment of a worker. There is nothing else in it.
+priv const MARK: str = "ROOMS_WORKER"
+/// Whether this process is a worker. Ask first thing in `main`, and then only call `work`.
+pub fn is_worker() -> bool needs { std.sys.Env } { std.sys.Env.var(MARK) is .Some(_) }
+
+/// The whole life of a worker process. It ends when the server closes the pipe, so no worker stays behind
+/// when the server is killed.
+pub fn work<G: rooms.Game + std.Storable>(seats: u32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bench: rooms.Workbench<G> = rooms.Workbench.new<G>(seats)
+    let inbox = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    while true {
+        let .Some(length) = whole_message(inbox) else {
+            if std.sys.Stdio.read_in(mut inbox)? == 0 { return }
+            continue
+        }
+        // Only our own server writes to this pipe.
+        let order = rooms.Order.load(inbox.view_range(4, 4 + length)) catch { rooms.BadMessage {} => return }
+        inbox.consume(4 + length)
+        out.clear()
+        push_framed(mut out, bench.work(order).save())
+        std.sys.Stdio.write_out(out)?
+        // One large game shouldn't cost memory for ever.
+        if out.cap() > LARGE { out = std.bytes.Bytes.new() }
+        if inbox.is_empty() && inbox.cap() > LARGE { inbox = std.bytes.Bytes.new() }
+    }
+}
+priv const LARGE: u64 = 1 << 20
+
+priv fn push_framed(mut out: std.bytes.Bytes, body: [u8]) { out.push_u32_le(body.len().to_u32()); out.push_bytes(body) }
+/// The length of the first message in `inbox`, when all of it is there.
+priv fn whole_message(inbox: [u8]) -> Option<u64> {
+    if inbox.len() < 4 { return .None }
+    let length = std.bytes.load_u32_le(inbox, 0).to_u64()
+    if inbox.len() - 4 < length { .None } else { .Some(length) }
+}
+
+priv struct Job { order: rooms.Order }
+priv struct Done { room: u64, report: rooms.Report }
+
+/// Plays games inside the server.
+priv fn tend_inside<G: rooms.Game + std.Storable>(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: std.sys.Waker, seats: u32) {
+    let bench: rooms.Workbench<G> = rooms.Workbench.new<G>(seats)
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let _ = done.send(Done { room: job.order.room(), report: bench.work(job.order) })
+        waker.wake()
+    }
+}
+
+/// Hands each job to a worker process and waits for its report. When the worker dies or is too slow, there is
+/// a new one, still without games.
+priv fn tend_worker(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Done>, waker: std.sys.Waker, w: Workers) needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = start_worker(w)?
+    defer std.sys.IoChild.abort(move child)
+    let out = std.bytes.Bytes.new()
+    let inbox = std.bytes.Bytes.new()
+    while true {
+        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        // Something else may have killed it since. That isn't this game's fault.
+        if (try child.try_wait()) is .Ok(.None) {} else { let _ = replace(mut child, w, false)? }
+        out.clear()
+        push_framed(mut out, job.order.save())
+        inbox.clear()
+        let report: rooms.Report = match ask(mut child, out, mut inbox, w.within_ms * 1_000_000) {
+            .Heard(length) => rooms.Report.load(inbox.view_range(4, 4 + length)) catch { rooms.BadMessage {} => rooms.Report.Broke(replace(mut child, w, true)?) }
+            .Died => rooms.Report.Broke(replace(mut child, w, false)?)
+            .TooSlow => rooms.Report.Broke(replace(mut child, w, true)?)
+        }
+        let _ = done.send(Done { room: job.order.room(), report })
+        waker.wake()
+        if out.cap() > LARGE { out = std.bytes.Bytes.new() }
+        if inbox.cap() > LARGE { inbox = std.bytes.Bytes.new() }
+    }
+}
+
+@derive(Copy) priv enum Answer { Heard(u64), Died, TooSlow }
+priv fn ask(mut child: std.sys.IoChild, order: [u8], mut inbox: std.bytes.Bytes, within_ns: u64) -> Answer {
+    let until = std.perf.now_ns() + within_ns
+    if (try child.write_all(order)) is .Err(_) { return .Died }
+    while true {
+        if whole_message(inbox) is .Some(length) { return .Heard(length) }
+        match (try child.read_stdout_within(mut inbox, until.saturating_sub(std.perf.now_ns()))) {
+            .Ok(0) => return .Died,
+            .Ok(_) => {}
+            .Err(e) => return if e.kind is .TimedOut { .TooSlow } else { .Died },
+        }
+    }
+    .Died
+}
+
+/// This same program again, with nothing in its environment, and less memory than the server.
+priv fn start_worker(w: Workers) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    // On Linux this stays this very program, also after an upgrade has put another file in its place.
+    let me = if std.os.target() is .Linux { "/proc/${std.sys.Process.pid()}/exe" } else { std.sys.Process.self_path()? }
+    if w.memory_mb == 0 { return spawn(me, w.args)? }
+    // Without a core dump: writing one takes longer than anything else here.
+    let args: Vec<str> = ["--as=${w.memory_mb * 1_048_576}", "--core=0:0", "--", me.clone()]
+    for a in w.args { args.push(a.clone()) }
+    try { spawn("prlimit", args)? } catch { std.sys.IoError { kind, .. } if kind is .NotFound => spawn(me, w.args)?, _ => ? }
+}
+priv fn spawn(program: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.env = .Some(["$MARK=1", "PATH=/usr/bin:/bin"])
+    std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+}
+
+/// Puts a new worker in the place of the old one, and says how that ended.
+priv fn replace(mut child: std.sys.IoChild, w: Workers, late: bool) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let old = std.mem.replace(mut child, start_worker(w)?)
+    if late { std.sys.Process.kill(std.sys.IoChild.pid(old).to_u64(), std.sys.SIGKILL) ?? () }
+    let end = std.sys.IoChild.close(move old)?
+    let said = end.stderr.trim()
+    if said.is_empty() { return if late { "no answer in time" } else { "ended with ${end.status} and said nothing" } }
+    said[0..said.floor_char_boundary(std.num.min(said.len(), 2_000))].clone()
+}

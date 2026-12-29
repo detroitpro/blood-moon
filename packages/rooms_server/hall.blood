@@ -1,0 +1,126 @@
+/// All rooms and all connections, in one loop.
+///
+/// One task owns everything here, so there are no locks. It sleeps until a socket is ready, a bench is done or
+/// something is due, and looks at nothing else: 2,000 quiet connections cost it nothing but their heartbeats.
+///
+/// Every change that came in during one turn is written down in one transaction. Only then is anyone told.
+namespace rooms.server
+
+pub struct Limits {
+    /// The longest message a page may send, in bytes.
+    pub message: u64 = 16_384
+    /// Messages of one connection. Faster ones are not lost: the server stops reading for a moment.
+    pub messages_a_second: u64 = 30
+    pub burst: u64 = 60
+    pub connections: u64 = 4_096
+    pub connections_from_one_address: u64 = 64
+    /// What one seat's feed keeps for a page that was away.
+    pub history: rooms.History = rooms.History {}
+    /// A game that nobody plays for this long is only a save.
+    pub rest_after_ms: u64 = 60_000
+    /// A room that nobody is in for this long is only in the database.
+    pub forget_after_ms: u64 = 600_000
+}
+
+/// How often a page hears something when nothing happens. A page gives up after five seconds of silence.
+priv const BEAT_MS: u64 = 2_000
+/// Every fifth beat is also a ping, which the browser answers.
+priv const PING_EVERY: u32 = 5
+/// How long a connection may take to say which seat it wants.
+priv const JOIN_MS: u64 = 5_000
+/// Stop taking from a seat's feed when this much waits for the network. The feed keeps the rest.
+priv const BACKLOG: u64 = 65_536
+
+priv linear struct Peer {
+    id: u64
+    line: Line
+    from: u64
+    /// 0 until it has joined.
+    room: u64
+    seat: u32
+    since: u64
+    beats: u32
+    /// Something was sent since the last beat.
+    spoke: bool
+    writing: bool
+    /// The kernel tells us about it.
+    watched: bool
+    /// It sent too much, and nothing is read from it for a moment.
+    paused: bool
+    /// We said goodbye. Only the page's own goodbye is awaited.
+    leaving: bool
+    pace: ratelimit.Limiter
+}
+
+priv struct Place {
+    room: rooms.Room
+    lane: u64
+    used_at: u64
+    /// It is in `Hall.touched`.
+    touched: bool
+    /// What the bench is doing for it, for the report if that breaks it.
+    step: str
+    act: Vec<u8>
+}
+
+/// Something to look at when its time comes. All of one kind take equally long, so each queue is in order.
+@derive(Copy) priv struct Due { at: u64, id: u64 }
+
+linear struct Hall {
+    priv poller: std.sys.Poller
+    priv limits: Limits
+    priv workers: Workers
+    priv seats: u32
+    priv peers: Vec<Peer>
+    /// Connection id to its place in `peers`.
+    priv at: Map<u64, u64>
+    priv last_id: u64
+    priv from: Map<u64, u64>
+    priv rooms: Map<u64, Place>
+    priv touched: Vec<u64>
+    priv beats: std.VecDeque<Due>
+    priv pauses: std.VecDeque<Due>
+    priv rests: std.VecDeque<Due>
+    priv next_lane: u64
+    priv lanes: Vec<std.sync.Channel<Job>>
+    priv done: std.sync.Channel<Done>
+    priv waker: std.sys.Waker
+}
+
+fn new_hall(seats: u32, move workers: Workers, move limits: Limits) -> Hall needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let waker = poller.waker(std.sys.WAKE_TOKEN)?
+    let lanes = Vec.new_linear<std.sync.Channel<Job>>()
+    for _ in 0..std.num.max(workers.count, 1) { lanes.push_linear(std.sync.Channel.unbounded<Job>()) }
+    Hall {
+        poller, limits, workers, seats, peers: Vec.new_linear<Peer>(), at: Map.new(), last_id: 0, from: Map.new(), rooms: Map.new(), touched: [],
+        beats: std.VecDeque.new(), pauses: std.VecDeque.new(), rests: std.VecDeque.new(), next_lane: 0, lanes, done: std.sync.Channel.unbounded<Done>(), waker,
+    }
+}
+
+fn Hall.run<G: rooms.Game + std.Storable>(mut h: Hall, server: Server)
+    needs { Store, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let failed = std.sync.Atomic.new(false)
+    let count = h.lanes.len_linear()
+    let inside = h.workers.count == 0
+    let seats = h.seats
+    let workers = h.workers.clone()
+    let lanes = std.mem.replace(mut h.lanes, Vec.new_linear<std.sync.Channel<Job>>())
+    let done = std.mem.replace(mut h.done, std.sync.Channel.unbounded<Done>())
+    let waker = h.waker.share()
+    let ended: Result<(), std.sys.IoError> = scope {
+        let crew = fork {
+            std.tasks.for_n_unordered(count, count) { i =>
+                if inside { tend_inside<G>(lanes[i], done, waker, seats) } else if (try tend_worker(lanes[i], done, waker, workers)) is .Err(_) { failed.store(true, .Release); waker.wake() }
+            }
+        }
+        let r = try h.loop_(server, lanes, done, failed)
+        for l in lanes { l.close() }
+        crew.join_ok()
+        r
+    }
+    waker.release()
+    for l in move lanes { l.release() }
+    done.release()
+    ended?
+}

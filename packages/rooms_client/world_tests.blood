@@ -1,0 +1,277 @@
+/// The real client and the real room, with everything between them going wrong at random.
+namespace rooms.client
+
+/// Players put chips in a pot and don't see how many the other one put. Nothing about an act tells the
+/// game that it had it before, so one that counts twice shows.
+struct Chips { put: Vec<(u32, u32)>, last: u32 }
+
+impl rooms.Game for Chips {
+    fn start(_setup: [u8]) -> Chips fails { rooms.Unplayable } { Chips { put: [], last: 0 } }
+    fn load(_setup: [u8], save: [u8]) -> Chips fails { rooms.Unplayable } {
+        let put: Vec<(u32, u32)> = []
+        for i in 0..save.len() / 5 { put.push((save[5 * i].to_u32(), std.bytes.load_u32_le(save, 5 * i + 1))) }
+        Chips { put, last: 0 }
+    }
+    fn save(g: Chips) -> Vec<u8> { let out = std.bytes.Bytes.new(); for (seat, n) in g.put { out.push_byte(seat.to_u8()); out.push_u32_le(n) }; std.bytes.Bytes.into_vec(out) }
+    /// 0 is not allowed. With a second number the act is an answer to what the page saw then: how many chips there
+    /// were. An answer to an old view is not allowed either.
+    fn act(mut g: Chips, seat: u32, act: [u8]) -> rooms.Verdict {
+        if (act.len() != 4 && act.len() != 8) || std.bytes.load_u32_le(act, 0) == 0 { return .Refused }
+        if act.len() == 8 && std.bytes.load_u32_le(act, 4).to_u64() != g.put.len() { return .Refused }
+        g.put.push((seat, std.bytes.load_u32_le(act, 0)))
+        g.last = seat
+        .Taken
+    }
+    /// How often the other one put some, and the seat's own chips.
+    fn view(g: Chips, seat: u32) -> Vec<u8> {
+        let mine = [p.1 for p in g.put if p.0 == seat]
+        let out = std.bytes.Bytes.new()
+        out.push_u32_le((g.put.len() - mine.len()).to_u32())
+        for n in mine { out.push_u32_le(n) }
+        std.bytes.Bytes.into_vec(out)
+    }
+    fn news(g: Chips, seat: u32) -> Vec<u8> { if seat == g.last { four(g.put[g.put.len() - 1].1) } else { [] } }
+}
+fn four(n: u32) -> Vec<u8> { let out = std.bytes.Bytes.new(); out.push_u32_le(n); std.bytes.Bytes.into_vec(out) }
+
+/// A page, and the wire between it and the server.
+struct Page {
+    seat: u32
+    client: Client
+    /// What the page shows, in the form of `Chips.view`.
+    shown: Vec<u8>
+    /// The server's end of the page's connection, or 0. The server may think it is there when it isn't.
+    line: u64
+    /// The socket that `line` belongs to.
+    on: browser.Socket
+    /// Messages of the page on this socket that arrived.
+    heard: u64
+    /// On their way to the page.
+    coming: std.VecDeque<Vec<u8>>
+    /// Everything the player did that wasn't refused, in order. Each is another number.
+    did: Vec<Did>
+    acts: u32
+    ended: bool
+}
+
+/// `sure` is false when the page was loaded again before it had an answer: then the act may count or not.
+@derive(Copy) struct Did { chips: u32, sure: bool }
+
+struct World {
+    room: rooms.Room, bench: rooms.Workbench<Chips>, kept: rooms.Kept, pages: Vec<Page>, lines: u64, luck: std.rand.Rng, faults: Faults
+    /// Connections that the page has lost and the server hasn't noticed.
+    ghosts: Vec<(u32, u64)>
+    /// The players take turns, as in most games. Then nothing they do may ever be refused.
+    turns: bool
+    stale: u32
+}
+@derive(Copy) struct Faults { drops: u32 = 0, restarts: u32 = 0, reloads: u32 = 0, crashes: u32 = 0, unsaved: u32 = 0, refused: u32 = 0 }
+
+const KEY: u8 = 9
+fn place(seat: u32) -> Place { Place { room: 5, seat, key: Vec.filled<u8>(rooms.KEY_BYTES, KEY + seat.to_u8()) } }
+
+fn World.new(seed: u64, turns: bool) -> World needs { browser.WebSocket } {
+    let keys: Vec<Vec<u8>> = []
+    let pages: Vec<Page> = []
+    for seat in 0..2u32 {
+        let hash: Vec<u8> = []
+        hash.push_bytes(std.crypto.sha256(place(seat).key))
+        keys.push(hash)
+        let client = Client.new(place(seat))
+        client.start()
+        pages.push(Page { seat, client, shown: [], line: 0, on: browser.Socket { id: 0 }, heard: 0, coming: std.VecDeque.new(), did: [], acts: 0, ended: false })
+    }
+    let kept = rooms.Kept { id: 5, progress: rooms.Progress { stage: .Ready, seats: [rooms.Count {}, rooms.Count {}] }, keys }
+    World { room: rooms.Room.open(kept.clone(), rooms.History { changes: 6 }), bench: rooms.Workbench.new<Chips>(2), kept, pages, lines: 0, luck: std.rand.seeded(seed), faults: Faults {}, ghosts: [], turns, stale: 0 }
+}
+
+/// The server does what the room wants, up to a point.
+fn World.serve(mut w: World, calm: bool) {
+    let step = w.room.step() ?? return
+    let bad = !calm && w.luck.below(40) == 0
+    let report: rooms.Report = if bad && w.kept.progress.crashes < 2 {
+        w.faults.crashes += 1
+        w.bench = rooms.Workbench.new<Chips>(2)
+        .Broke { said: "" }
+    } else {
+        if !calm && w.luck.below(30) == 0 { w.bench = rooms.Workbench.new<Chips>(2) }
+        w.bench.work(match step {
+            .Start => .Start { room: 5, setup: [] }
+            .Load => .Load { room: 5, setup: [], save: w.kept.progress.save.clone() }
+            .Act { seat, act } => .Act { room: 5, seat, act: act.clone() }
+            .Look => .Look(5)
+        })
+    }
+    if w.room.hear(report) is .Some(p) {
+        // The server can be killed before or after the change is written down.
+        let when = if calm { 9 } else { w.luck.below(60) }
+        if when == 0 { w.restart(); return }
+        if when == 1 { w.faults.unsaved += 1; w.room.settle(false); return }
+        w.kept.progress = p
+        if when == 2 { w.restart(); return }
+        w.room.settle(true)
+    }
+}
+/// The server is killed and starts again. Pages notice later.
+fn World.restart(mut w: World) {
+    w.faults.restarts += 1
+    w.room = rooms.Room.open(w.kept.clone(), rooms.History { changes: 6 })
+    w.bench = rooms.Workbench.new<Chips>(2)
+    w.ghosts.clear()
+    for p in mut w.pages { p.line = 0; p.coming.clear() }
+}
+
+/// Something happens to one page.
+fn World.live(mut w: World, i: u64, calm: bool) needs { browser.WebSocket, browser.WebSocket.TestControl } {
+    let seat = i.to_u32()
+    let socket = w.pages[i].client.socket
+    if w.pages[i].on != socket {
+        // The page gave up on its connection. The server doesn't know.
+        if w.pages[i].line != 0 { w.ghosts.push((seat, w.pages[i].line)) }
+        w.pages[i].line = 0
+        w.pages[i].coming.clear()
+        w.pages[i].on = socket
+    }
+    match if calm { w.luck.below(6) } else { w.luck.below(9) } {
+        0 => {
+            // The connection opens.
+            if w.pages[i].line == 0 && w.pages[i].client.link is .Opening {
+                w.lines += 1
+                w.pages[i].line = w.lines
+                w.pages[i].heard = 0
+                browser.WebSocket.TestControl.accept(socket)
+            } else if w.pages[i].line == 0 { browser.WebSocket.TestControl.drop_connection(socket, 1006) }
+        }
+        1 | 2 => {
+            // One message of the page arrives.
+            let sent = browser.WebSocket.TestControl.sent(socket)
+            if w.pages[i].line == 0 || w.pages[i].heard >= sent.len() { return }
+            let m = rooms.ToServer.load(sent[w.pages[i].heard]) ?? return
+            w.pages[i].heard += 1
+            match m {
+                .Join { key, at, .. } => { assert w.room.opens(seat, key); let _ = w.room.sit(seat, w.pages[i].line, at) }
+                .Act { n, act } => { if w.room.holder(seat) == w.pages[i].line { assert w.room.act(seat, n, act) } }
+            }
+        }
+        3 | 4 => {
+            // The server sends, and something arrives.
+            if w.pages[i].line == 0 { return }
+            if w.room.holder(seat) == w.pages[i].line { for _ in 0..w.luck.below(4) { if w.room.next_for(seat) is .Some(m) { w.pages[i].coming.push_back(m) } } }
+            if w.pages[i].coming.pop_front() is .Some(m) { browser.WebSocket.TestControl.deliver(socket, m) }
+        }
+        5 => {
+            // The player does something, sometimes what isn't allowed.
+            if calm { return }
+            w.pages[i].acts += 1
+            let chips = if !w.turns && w.luck.below(6) == 0 { 0u32 } else { w.pages[i].acts }
+            let act = four(chips)
+            if w.turns {
+                if w.pages[i].shown.len() < 4 { return }
+                let there = std.bytes.load_u32_le(w.pages[i].shown, 0) + (w.pages[i].shown.len() / 4 - 1).to_u32()
+                if there % 2 != seat { return }
+                act.push_bytes(four(there))
+            }
+            if w.pages[i].client.act(act) { w.pages[i].did.push(Did { chips, sure: true }) }
+        }
+        6 => {
+            // The network breaks. What was on its way is lost.
+            if w.luck.below(4) != 0 || w.pages[i].line == 0 { return }
+            w.faults.drops += 1
+            w.ghosts.push((seat, w.pages[i].line))
+            w.pages[i].line = 0
+            w.pages[i].coming.clear()
+            // Sometimes nobody notices, and only the silence tells the page.
+            if w.luck.below(2) == 0 { browser.WebSocket.TestControl.drop_connection(socket, 1006) }
+        }
+        7 => {
+            // The server notices one that is long gone.
+            let ghost = w.ghosts.pop() ?? return
+            w.room.leave(ghost.0, ghost.1)
+        }
+        _ => {
+            if w.luck.below(12) != 0 { return }
+            w.faults.reloads += 1
+            if w.pages[i].client.is_waiting() { let last = w.pages[i].did.len() - 1; w.pages[i].did[last].sure = false }
+            w.pages[i].client.stop()
+            w.pages[i].client = Client.new(place(seat))
+            w.pages[i].client.start()
+            w.pages[i].shown = []
+        }
+    }
+}
+
+/// The pages take in what the browser has for them.
+fn World.look(mut w: World) needs { browser.WebSocket } {
+    while browser.WebSocket.next() is .Some(e) { for p in mut w.pages { if p.client.hear(e) { break } } }
+    for p in mut w.pages {
+        while p.client.next() is .Some(e) {
+            match e {
+                .Whole { view: seen } => p.shown = seen.clone(),
+                .News(news) => {
+                    if news.is_empty() { let more = four(std.bytes.load_u32_le(p.shown, 0) + 1); for k in 0..4 { p.shown[k] = more[k] } } else { p.shown.push_bytes(news) }
+                }
+                .Refused(why) => {
+                    if w.turns && why is .NotAllowed { w.stale += 1 }
+                    w.faults.refused += 1; let _ = p.did.pop() ?? Did { chips: 0, sure: true } }
+                .Ended(_) => p.ended = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+fn play_world(seed: u64, turns: bool) -> (Faults, u64) needs { browser.WebSocket, browser.WebSocket.TestControl } {
+    let w = World.new(seed, turns)
+    for i in 0..3_000u64 {
+        let calm = i >= 2_600
+        w.live(w.luck.below(2), calm)
+        w.serve(calm)
+        w.look()
+        if i % 25 == 0 {
+            for p in mut w.pages {
+                if p.line != 0 && w.room.holder(p.seat) == p.line { p.coming.push_back(rooms.ToPage.Beat.save()) }
+                p.client.tick()
+            }
+        }
+        if !calm && w.luck.below(200) == 0 { let _ = w.room.rest() }
+        if !calm && w.luck.below(400) == 0 { w.restart() }
+    }
+    let game: Chips = rooms.Game.load([], w.kept.progress.save) catch { rooms.Unplayable { .. } => Chips { put: [], last: 0 } }
+    if w.stale > 0 { dbg("world $seed: ${w.stale} answers to an old view") }
+    assert w.stale == 0
+    for p in w.pages {
+        // It shows exactly the game, and knows that it does.
+        assert p.client.is_caught_up() && !p.client.is_waiting() && !p.ended && p.client.behind == 0
+        assert p.shown == rooms.Game.view(game, p.seat)
+        // Everything the player did counts once and in order, unless they were told that it doesn't.
+        let k: u64 = 0
+        let mine = [x.1 for x in game.put if x.0 == p.seat]
+        for d in p.did { if k < mine.len() && mine[k] == d.chips { k += 1 } else { assert !d.sure } }
+        assert k == mine.len()
+    }
+    (w.faults, game.put.len())
+}
+
+/// How many of everything there was in these worlds.
+fn play_worlds(from: u64, to: u64, turns: bool) -> (Faults, u64) {
+    let all = Faults {}
+    let acts: u64 = 0
+    for seed in from..to {
+        provide { browser.WebSocket.Memory } {
+            let (f, n) = play_world(seed, turns)
+            acts += n
+            all = Faults { drops: all.drops + f.drops, restarts: all.restarts + f.restarts, reloads: all.reloads + f.reloads, crashes: all.crashes + f.crashes, unsaved: all.unsaved + f.unsaved, refused: all.refused + f.refused }
+        }
+    }
+    (all, acts)
+}
+
+test "whatever goes wrong, every act counts once and both pages end up with the right view" {
+    let (all, acts) = play_worlds(0, 150, false)
+    assert acts > 4_000 && all.drops > 1_000 && all.restarts > 500 && all.reloads > 300 && all.crashes > 60 && all.unsaved > 60 && all.refused > 500
+}
+
+test "when players take turns, nobody ever answers an old view" {
+    let (all, acts) = play_worlds(0, 150, true)
+    assert acts > 2_000 && all.drops > 1_000 && all.restarts > 500 && all.reloads > 300 && all.crashes > 30
+}

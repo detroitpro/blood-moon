@@ -1,0 +1,333 @@
+/// One room: its seats, who sits there, and the game's last save.
+///
+/// A room does nothing by itself. Whoever has it asks for the `step` to do next, does it, and tells the
+/// room what came of it (`hear`). When that changed the game, `hear` gives a `Progress` to write down
+/// first, and nobody is told anything before `settle` says that it is. Then `next_for` gives each
+/// seat its messages.
+///
+/// So all of this can be tested without sockets, processes or a database.
+namespace rooms
+
+/// After this many crashes a game is closed. One that breaks every time would never let go.
+pub const MOST_CRASHES: u32 = 3
+
+/// What is kept of a room when the server stops.
+@derive(Eq, Show)
+pub struct Kept {
+    pub id: u64
+    pub progress: Progress
+    /// SHA-256 of each seat's key. Empty while the seat is free.
+    pub keys: Vec<Vec<u8>>
+}
+
+/// Everything that changes while a game goes on. It is written down as one thing.
+@derive(Eq, Show, bind.Pack)
+pub struct Progress {
+    pub stage: Stage
+    pub why: str = ""
+    pub crashes: u32 = 0
+    /// Empty until the game starts.
+    pub save: Vec<u8> = []
+    pub seats: Vec<Count>
+}
+/// How many acts of a seat have an answer, whether the last one was no, and how many changes its view had. A refusal is not written
+/// down by itself, so after a restart `answered` can be lower than what a page has seen. The page
+/// goes on from the number that it is told when it joins.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Count { pub answered: u32 = 0, pub refused: Option<Refusal> = .None, pub at: u64 = 0 }
+
+/// What a room needs done next. `Start` and `Load` also need the game's setup, which a room doesn't have.
+@derive(Eq, Show) pub enum Step { Start, Load, Act { seat: u32, act: Vec<u8> }, Look }
+
+@derive(Copy) priv enum Doing { Nothing, Starting, Loading, Acting { seat: u32 }, Looking }
+
+/// A change that is not written down yet.
+priv struct Pending { progress: Progress, news: Vec<Vec<u8>>, views: Vec<Vec<u8>>, broke: bool }
+
+priv struct Seat {
+    key: Vec<u8>
+    answered: u32
+    /// The last answer, if it was no.
+    refused: Option<Refusal>
+    feed: Feed
+    /// The connection that has the seat, or 0.
+    holder: u64
+    /// The act with the number `answered + 1`, until it has an answer.
+    waiting: Option<Vec<u8>>
+    /// The position the page has after everything it was sent. `.None` when it needs the whole view.
+    sent: Option<u64>
+    /// Everything that isn't a view.
+    notes: std.VecDeque<Note>
+    /// A view that is ready to go, and the position it was made at. More can have happened since.
+    whole: Option<Whole>
+}
+/// `after` is the position the page must have reached first: it should see how the game ended before it hears that it did.
+priv struct Note { after: u64, message: ToPage }
+priv struct Whole { at: u64, answered: u32, bytes: Vec<u8> }
+
+pub struct Room {
+    priv id: u64
+    priv stage: Stage
+    priv why: str
+    priv crashes: u32
+    priv save: Vec<u8>
+    priv seats: Vec<Seat>
+    priv doing: Doing
+    priv pending: Option<Pending>
+    /// Whether the bench has the game, as far as we know.
+    priv loaded: bool
+    /// A change could not be written down. The room waits for someone to join before it tries again.
+    priv tired: bool
+    /// The seat whose act went last, so that no seat can keep the others waiting.
+    priv last: u64
+    priv history: History
+}
+
+pub fn Room.open(move k: Kept, history: History = History {}) -> Room {
+    let Kept { id, progress, keys } = move k
+    let seats: Vec<Seat> = []
+    for i in 0..keys.len() {
+        let c = progress.seats.get_cloned(i) ?? Count {}
+        seats.push(Seat { key: keys[i].clone(), answered: c.answered, refused: c.refused, feed: Feed.new(c.at), holder: 0, waiting: .None, sent: .None, notes: std.VecDeque.new(), whole: .None })
+    }
+    Room { id, stage: progress.stage, why: progress.why.clone(), crashes: progress.crashes, save: progress.save.clone(), seats, doing: .Nothing, pending: .None, loaded: false, tired: false, last: 0, history }
+}
+
+pub fn Room.id(r: Room) -> u64 { r.id }
+pub fn Room.stage(r: Room) -> Stage { r.stage }
+pub fn Room.seats(r: Room) -> u32 { r.seats.len().to_u32() }
+/// The connection that has the seat, or 0.
+pub fn Room.holder(r: Room, seat: u32) -> u64 { r.seats[seat.to_u64()].holder }
+pub fn Room.is_busy(r: Room) -> bool { !(r.doing is .Nothing) }
+pub fn Room.is_empty(r: Room) -> bool { !r.seats.any({ s => s.holder != 0 }) }
+pub fn Room.save(r: Room) -> [u8] from { r } { r.save }
+
+/// What was written down has changed: somebody took a seat or has a new key, or the game may start.
+pub fn Room.refresh(mut r: Room, k: Kept) {
+    for i in 0..r.seats.len() { if i < k.keys.len() { r.seats[i].key = k.keys[i].clone() } }
+    if r.stage is .Waiting && k.progress.stage is .Ready { r.stage = .Ready; r.tell_all(.Stage { stage: .Ready, why: "" }) }
+}
+
+/// Whether this is the key of that seat.
+pub fn Room.opens(r: Room, seat: u32, key: [u8]) -> bool {
+    let .Some(s) = r.seats.get_view(seat.to_u64()) else { return false }
+    key.len() == KEY_BYTES && s.key.len() == 32 && std.crypto.ct_eq(std.crypto.sha256(key), s.key)
+}
+
+/// A connection takes the seat. Returns the one that had it, or 0. `at` is the position of its page.
+pub fn Room.sit(mut r: Room, seat: u32, connection: u64, at: Option<u64>) -> u64 {
+    r.tired = false
+    let here = r.here()
+    here[seat.to_u64()] = true
+    let welcome = ToPage.Welcome { at: r.seats[seat.to_u64()].feed.at, answered: r.seats[seat.to_u64()].answered, refused: r.seats[seat.to_u64()].refused, open: r.seats[seat.to_u64()].waiting is .Some(_), stage: r.stage, why: r.why.clone(), here }
+    let s = r.seats.slice_mut(seat.to_u64(), seat.to_u64() + 1)
+    let before = s[0].holder
+    s[0].holder = connection
+    s[0].whole = .None
+    s[0].notes.clear()
+    s[0].notes.push_back(Note { after: 0, message: welcome })
+    s[0].sent = if at is .Some(p) && s[0].feed.reaches(p) { at } else { .None }
+    if before == 0 { r.tell_here(seat) }
+    before
+}
+
+/// The connection is gone. Nothing happens when another one has the seat by now.
+pub fn Room.leave(mut r: Room, seat: u32, connection: u64) {
+    if r.seats[seat.to_u64()].holder != connection { return }
+    r.seats[seat.to_u64()].holder = 0
+    r.seats[seat.to_u64()].notes.clear()
+    r.seats[seat.to_u64()].whole = .None
+    r.tell_here(seat)
+}
+
+/// A page sends an act. What comes of it follows through `next_for`. False when its number can't be next:
+/// then the page has to join again.
+pub fn Room.act(mut r: Room, seat: u32, n: u32, act: [u8]) -> bool {
+    let i = seat.to_u64()
+    let next = r.seats[i].answered + 1
+    // Sent again after a drop: the first one has its answer, or will get it.
+    if n < next || (n == next && r.seats[i].waiting is .Some(_)) { return true }
+    if n > next { return false }
+    if !(r.stage is .Playing) { r.refuse(seat, .NotPlaying); return true }
+    let copy: Vec<u8> = []
+    copy.push_bytes(act)
+    r.seats[i].waiting = .Some(copy)
+    true
+}
+
+/// What to do for this room now, if anything. Until `hear` it gives nothing more.
+pub fn Room.step(mut r: Room) -> Option<Step> {
+    if r.is_busy() || r.tired { return .None }
+    if r.stage is .Ready { r.doing = .Starting; return .Some(.Start) }
+    if !(r.stage is .Playing | .Over) { return .None }
+    let turn = r.whose_act()
+    if turn is .None && !r.seats.any({ s => s.holder != 0 && s.sent is .None && s.whole is .None }) { return .None }
+    if !r.loaded { r.doing = .Loading; return .Some(.Load) }
+    let .Some(i) = turn else { r.doing = .Looking; return .Some(.Look) }
+    let .Some(act) = r.seats[i].waiting.clone() else { return .None }
+    r.last = i
+    r.doing = .Acting(i.to_u32())
+    .Some(.Act { seat: i.to_u32(), act })
+}
+priv fn Room.whose_act(r: Room) -> Option<u64> {
+    if !(r.stage is .Playing) { return .None }
+    for k in 1..=r.seats.len() {
+        let i = (r.last + k) % r.seats.len()
+        if r.seats[i].waiting is .Some(_) { return .Some(i) }
+    }
+    .None
+}
+
+/// What came of the last `step`. When this gives a `Progress`, write it down and call `settle`.
+pub fn Room.hear(mut r: Room, move report: Report) -> Option<Progress> {
+    let doing = std.mem.replace(mut r.doing, .Nothing)
+    match move report {
+        .Views { save, views } => {
+            r.loaded = true
+            if doing is .Starting {
+                let p = r.progress()
+                p.stage = .Playing
+                p.save = save
+                for c in mut p.seats { c.at += 1 }
+                return r.hold(doing, Pending { progress: p, news: [], views, broke: false })
+            }
+            r.show(views)
+        }
+        .Taken { save, news, over } => {
+            let .Acting(seat) = doing else { return .None }
+            let p = r.progress()
+            p.save = save
+            p.seats[seat.to_u64()].answered += 1
+            p.seats[seat.to_u64()].refused = .None
+            for c in mut p.seats { c.at += 1 }
+            if over is .Some(why) { p.stage = .Over; p.why = why }
+            return r.hold(doing, Pending { progress: p, news, views: [], broke: false })
+        }
+        .Refused => { if doing is .Acting(seat) { r.refuse(seat, .NotAllowed) } }
+        .Dropped | .NotHere => { r.loaded = false }
+        // The game is over, so nothing is lost: only its last view can't be shown.
+        .Unplayable(_) | .Broke { .. } if r.stage is .Over => { r.loaded = false; r.tired = true }
+        .Unplayable(why) => {
+            r.loaded = false
+            let p = r.progress()
+            p.stage = .Broken
+            p.why = why
+            return r.hold(doing, Pending { progress: p, news: [], views: [], broke: true })
+        }
+        .Broke { .. } => {
+            r.loaded = false
+            let p = r.progress()
+            if doing is .Acting(seat) { p.seats[seat.to_u64()].answered += 1; p.seats[seat.to_u64()].refused = .Some(.Crashed) }
+            p.crashes += 1
+            if p.crashes >= MOST_CRASHES { p.stage = .Broken; p.why = "The game broke too often." }
+            return r.hold(doing, Pending { progress: p, news: [], views: [], broke: true })
+        }
+    }
+    .None
+}
+priv fn Room.hold(mut r: Room, doing: Doing, move p: Pending) -> Option<Progress> {
+    // Nothing else happens in this room until `settle`.
+    r.doing = doing
+    let progress = p.progress.clone()
+    r.pending = .Some(p)
+    .Some(progress)
+}
+
+/// The change from `hear` is written down, or could not be. Then it never happened.
+pub fn Room.settle(mut r: Room, written: bool) {
+    let doing = std.mem.replace(mut r.doing, .Nothing)
+    let .Some(p) = std.mem.replace(mut r.pending, .None) else { return }
+    let Pending { progress, news, views, broke } = move p
+    if !written {
+        // The bench is ahead of us now.
+        r.loaded = false
+        if doing is .Acting(seat) { r.refuse(seat, if broke { .Crashed } else { .NotSaved }) } else { r.tired = true }
+        return
+    }
+    let before = r.stage
+    r.stage = progress.stage
+    r.why = progress.why.clone()
+    r.crashes = progress.crashes
+    r.save = progress.save
+    if doing is .Acting(seat) {
+        if broke { r.refuse(seat, .Crashed) } else {
+            let i = seat.to_u64()
+            r.seats[i].answered += 1
+            r.seats[i].refused = .None
+            r.seats[i].waiting = .None
+        }
+    }
+    if !broke {
+        if news.len() == 0 {
+            // It has just started. Nobody has anything before the first view.
+            for i in 0..r.seats.len() { r.seats[i].feed.at = progress.seats[i].at; r.seats[i].sent = .None }
+            r.show(views)
+        } else {
+            for i in 0..r.seats.len() { let answered = r.seats[i].answered; r.seats[i].feed.push(answered, news[i].clone(), r.history) }
+        }
+    }
+    if r.stage != before {
+        if !(r.stage is .Playing) { for i in 0..r.seats.len() { if r.seats[i].waiting is .Some(_) { r.refuse(i.to_u32(), .NotPlaying) } } }
+        r.tell_all(.Stage { stage: r.stage, why: r.why.clone() })
+    }
+}
+
+/// The next message for the page in this seat, as bytes. Call it only as fast as the network takes
+/// them: a feed keeps what is missing, so nothing piles up for a slow page.
+pub fn Room.next_for(mut r: Room, seat: u32) -> Option<Vec<u8>> {
+    let i = seat.to_u64()
+    if r.seats[i].holder == 0 { return .None }
+    if r.seats[i].notes.front() is .Some(note) {
+        // Without a game there is no view to wait for.
+        let waits = (r.stage is .Playing | .Over) && !r.tired && (r.seats[i].sent ?? 0) < note.after
+        if !waits { if r.seats[i].notes.pop_front() is .Some(x) { return .Some(x.message.save()) } }
+    }
+    if std.mem.replace(mut r.seats[i].whole, .None) is .Some(w) {
+        r.seats[i].sent = .Some(w.at)
+        return .Some(ToPage.Whole { at: w.at, answered: w.answered, view: w.bytes }.save())
+    }
+    let .Some(at) = r.seats[i].sent else { return .None }
+    if at >= r.seats[i].feed.at { return .None }
+    let message: Option<Vec<u8>> = match r.seats[i].feed.after(at) {
+        .Some(c) => .Some(ToPage.News { at: at + 1, answered: c.answered, news: c.news.clone() }.save()),
+        // This page is so slow that its next change is gone. It gets the whole view.
+        .None => .None,
+    }
+    r.seats[i].sent = if message is .None { .None } else { .Some(at + 1) }
+    message
+}
+
+/// Forgets everything but the save. Whether the bench should `Drop` the game too. Does nothing while the
+/// room is busy.
+pub fn Room.rest(mut r: Room) -> bool {
+    if r.is_busy() { return false }
+    for s in mut r.seats { s.feed.forget() }
+    std.mem.replace(mut r.loaded, false)
+}
+
+priv fn Room.here(r: Room) -> Vec<bool> { [s.holder != 0 for s in r.seats] }
+priv fn Room.progress(r: Room) -> Progress {
+    Progress { stage: r.stage, why: r.why.clone(), crashes: r.crashes, save: r.save.clone(), seats: [Count { answered: s.answered, refused: s.refused, at: s.feed.at } for s in r.seats] }
+}
+/// Views as the game is now, for the pages that wait for one.
+priv fn Room.show(mut r: Room, views: Vec<Vec<u8>>) {
+    for i in 0..r.seats.len() {
+        if r.seats[i].holder == 0 || r.seats[i].sent is .Some(_) || i >= views.len() { continue }
+        r.seats[i].whole = .Some(Whole { at: r.seats[i].feed.at, answered: r.seats[i].answered, bytes: views[i].clone() })
+    }
+}
+/// The seat's act doesn't count. That is its answer: when the same act arrives once more, nothing happens.
+priv fn Room.refuse(mut r: Room, seat: u32, why: Refusal) {
+    let i = seat.to_u64()
+    r.seats[i].waiting = .None
+    r.seats[i].answered += 1
+    r.seats[i].refused = .Some(why)
+    let n = r.seats[i].answered
+    if r.seats[i].holder != 0 { r.seats[i].notes.push_back(Note { after: 0, message: .Refused { n, why } }) }
+}
+/// Tells everyone, after the view that they are getting now.
+priv fn Room.tell_all(mut r: Room, m: ToPage) { for s in mut r.seats { if s.holder != 0 { s.notes.push_back(Note { after: s.feed.at, message: m.clone() }) } } }
+/// Tells everyone but this seat who is here.
+priv fn Room.tell_here(mut r: Room, but: u32) {
+    let here = r.here()
+    for i in 0..r.seats.len() { if i != but.to_u64() && r.seats[i].holder != 0 { r.seats[i].notes.push_back(Note { after: 0, message: .Here { here: here.clone() } }) } }
+}
