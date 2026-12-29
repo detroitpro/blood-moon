@@ -7,7 +7,7 @@ Blood 0.0.26 on the workstation (12 threads, 61 GB). Each test has a number and 
 | 1 | Load every card | **Pass.** 36,397 of 36,409 load in 1.0 s and come back out identical. The other 12 are explained |
 | 2 | Shuffle like Rust | **Pass.** 2,000 decks and mixed draws identical, at Rust's speed |
 | 3 | HTML card table, in both frameworks | **Pass.** No late frame in either framework or browser. We use blood-web |
-| 4 | The same table in 3D | Running |
+| 4 | The same table in 3D | **Pass, with our own renderer.** ThreeBlood needs a changed standard library. `card_stage` shows 400 images in half a second |
 | 5 | The engine inside the page | **Pass.** About 0.01 ms per answer in Chrome and Firefox; the limit was 8 ms |
 | 6 | Two browsers, one drops and returns | Running |
 | 7 | A game that crashes on purpose | **Pass.** A pool of worker processes. A crash costs one answer in one game |
@@ -98,6 +98,28 @@ Measured in normal browser windows at 1280×800 on the Intel GPU, dragging one c
 `card_layout` lays out 130 cards in 2.1 µs and never allocates once warm.
 
 **Not verified:** real screen readers, touch, Safari, dense screens, real card images. Firefox's own overhead is included in its page-work numbers.
+
+## Test 4: the card table in 3D
+
+**ThreeBlood fails gate B.** It must work without changes to Blood's `std`, and it can't. Small test programs on 0.0.26 showed that `std.rt` and `@intrinsic` are refused outside `std`, that Blood has no public mutable globals, that `std.Unsafe` can't pass through its 26 trait implementations and 50 stored callbacks, and that the public `std.hot` holds at most 1,023 values. Removing the file means redesigning how ThreeBlood stores everything. We stopped there, so gate A (images) was never run on it: its numbers stay 13.7 s and 515 MB.
+
+**Our own renderer passes.** [`packages/card_stage`](../../packages/card_stage) draws all cards with one WebGL2 draw call. Images go from the browser's decoder straight to the GPU. [`spikes/table_3d`](../../spikes/table_3d) is the same table as in test 3, from the same positions.
+
+| 1280×800, Intel GPU | Chrome 158 | Firefox 162 |
+| --- | ---: | ---: |
+| 400 images visible (must be under 2 s) | 0.22–0.38 s | 0.32–0.49 s |
+| WASM memory (must be under 100 MB) | 1.5 MB | 1.5 MB |
+| GPU memory added by 400 images | 107 MB | 169 MB |
+| Time between frames at 240 Hz, 400 cards, hand moving: 95% and worst | 4.4 and 8.3 ms | 5 and 9 ms |
+| Page work per frame, same drag, 95% | 0.46 ms | 0.70 ms |
+| The same for the HTML table, in the same session | 2.2 ms | 6.7 ms |
+| Drawing while nothing moves | none | none |
+
+It costs 425 lines of Blood and a 160-line host file (3.1 kB gzip). The table's WASM is 99 kB gzip, against 83 kB for HTML.
+
+The drag numbers are medians over rounds. In one Chrome round, on a busy machine, some gaps reached 66 ms.
+
+**Not verified:** Safari, phones, touch, other GPUs, real Scryfall images, a real GPU crash, and a GPU with fewer than 400 texture layers. WebGL2 promises only 256.
 
 ## Test 5: the engine inside the page
 

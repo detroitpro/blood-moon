@@ -36,7 +36,7 @@ Yes, mainly because of its effect system. Blood is not a purely functional langu
 **Where Blood doesn't help**
 
 - A function that captures values or asks questions can't be stored. So cards can't be functions; they are data that the engine interprets.
-- Very large types compile slowly: no enum over about 60 variants.
+- Some large types compile slowly: an enum with `Vec<Self>` in its variants ([why](../upstream/derive-eq-vec-self.md)). Our effects hold places in a table instead, so they aren't recursive at all.
 - The model checker works on small models, such as who has priority. It can't prove the whole game correct. Replaying phase's games is still the main check.
 - It is a young language that changes almost daily.
 

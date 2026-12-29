@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is running.** Results go into [audit 08](audit/08-phase-0.md). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 has one test left** ([audit 08](audit/08-phase-0.md)). **Phase 1 has started:** milestone 1A agrees with phase ([audit 09](audit/09-engine.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -17,7 +17,7 @@ We are not trying to match phase. It is about 1.4 million lines of production co
 - **phase** is a Magic rules engine in Rust with a React client. Its engine plays a game as a list of actions: you send an action, it changes the state and says who must decide what next.
 - **Blood** is the language we write in. It compiles to native programs and to WebAssembly (WASM) for browsers. It is days old in public, changes almost daily, and its makers don't take outside pull requests.
 - **blood-web** is our web framework. It does what React does: build the HTML and keep it up to date ([ADR 0002](adr/0002-web-framework.md)).
-- **three.js** is a 3D library, not a web framework. **ThreeBlood** is a port of it to Blood. It would draw the table in 3D, next to a web framework, never instead of one.
+- **three.js** is a 3D library, not a web framework. **ThreeBlood** is a port of it to Blood. We tried it and built our own small renderer, `card_stage`, instead.
 - **A host file** is the small piece of JavaScript a browser needs to start WASM and hand it browser features. Blood can't avoid it, so we keep it tiny.
 - **A Web Worker** is a background thread of the page. Phase runs its engine in one, because its AI can take seconds. Ours runs inside the page: one answer takes about 0.01 ms ([Phase 0 test 5](audit/08-phase-0.md)).
 
@@ -36,7 +36,7 @@ Browser page                                  Server (two players)
 | --- | --- | --- |
 | 1 | **HTML table first. 3D is a second painter, not a rewrite** | Phase draws all its cards in HTML; three.js only adds optional effects. Card text, scrolling, languages and screen readers come almost free |
 | 2 | **Card positions are data.** Blood code computes where each card is; a painter only draws | This is what makes 3D cheap to add. It also removes phase's worst client problem: 110 files that measure the page to find their cards |
-| 3 | **3D bet: a trimmed copy of ThreeBlood**, with two tests it must pass | It already drew 200 cards at 60 fps on our Blood version ([audit 07](audit/07-3d-and-browser.md)). Fallback: our own small card renderer |
+| 3 | **3D with our own renderer**, `card_stage` | ThreeBlood failed one of its two tests. Ours shows 400 cards in half a second, in 425 lines ([audit 08](audit/08-phase-0.md#test-4-the-card-table-in-3d)) |
 | 4 | **Not the original three.js** | It works, but the whole scene would live in JavaScript |
 | 5 | **We build `browser`:** WebSocket, Web Worker, IndexedDB | Nobody has published one. All three work in our tests |
 | 6 | **`rooms` starts from blood-realtime** | It already replays missed messages in order. We add seats and private views |
@@ -74,7 +74,6 @@ Every fix is offered upstream, and we never wait for the answer. **The exception
 | --- | --- | --- |
 | Blood 0.0.26 | Pin | Nothing. Upgrade about once a week, in its own commit |
 | `blood-web` | Pin | One line so features can plug in: `js/blood-dom.js:1642` |
-| ThreeBlood | Trim | Image loading, pixel ratio, resizing, the `std` file. Then offer it all back |
 | `blood-realtime` | Pin | Offer a Blood browser client; it only has a TypeScript one |
 | `hyper-blood` | Pin | Plan B for server sockets |
 | `systo` | Patch, in Phase 4 | Port to the current Blood |
@@ -87,7 +86,7 @@ The game lane decides the pace. The other two run beside it and never block it.
 ```
 Game      Phase 0 ──► 1 Engine ──────► 2 Browser play ──► 3 Two players ──► 4 Release ──► 5 Wider
 Packages  node_table, rand_compat ──► browser 0.1 ──► webdev ──► rooms ──► published docs
-3D        trimmed copy ──► images ──► no std patch ──► same table in 3D ──► foil, glow, dice
+3D        card_stage, with the whole table and foil ──► preview, glow ──► in the app
 ```
 
 ## Phase 0: prove the risky parts
@@ -134,7 +133,7 @@ The engine then grows in four milestones. The recorder limits its decks to the c
 
 The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package changes the game, rules ask, current values are always recalculated, cards are data, one package knows phase's format, questions carry their legal answers, and only a `SeatView` can be sent. Also:
 
-- No enum over about 60 variants. Effects are grouped by rules section.
+- Effects are grouped by rules section, and hold places in the card table instead of each other.
 - What a player may see is its own type, `SeatView`. Only that type can be sent, so the compiler stops a leak. Phase relies on nine correct call sites.
 - The board is copied plainly for every answer: 0.08 µs for 400 cards, because it holds no text.
 
@@ -226,21 +225,15 @@ pub service Workers {
 
 **Before 0.1 is done:** move IndexedDB and Worker to the import-free route that WebSocket already uses; report backpressure as an event; add an `Outdated` error for a database another tab upgraded; fix the blocked-open bug; test with real `wss://`. Host JavaScript stays under 10 kB, one file per feature, so an app ships only what it uses.
 
-## The 3D lane
+## The 3D table
 
-| Step | Done when |
-| --- | --- |
-| 1. Trimmed copy in `vendor/threeblood`, on our Blood version | It builds with `blood build` alone: no shell, no source rewriter |
-| 2. Images straight to the GPU, small size | Phase 0 test 4 passes |
-| 3. Remove the 97-line file it adds to `std` | It uses public Blood only, so an upgrade can't break it silently |
-| 4. The same table, from the same positions | Hover, drag and pick work. An idle table draws nothing. Sharp on high-density screens. Survives losing the GPU |
-| 5. Effects | Foil, glow, dissolve, dice |
+We draw it with our own package, [`card_stage`](../packages/card_stage): 425 lines of Blood and one 160-line host file, on WebGL2. ThreeBlood failed one of its two tests: it can't work without changing Blood's standard library ([Phase 0 test 4](audit/08-phase-0.md#test-4-the-card-table-in-3d)).
 
-**What it costs.** About 17,000 to 24,000 lines we could end up owning alone, more than our own engine. That is why steps 2 and 3 are tests: **if either fails, we switch** to a small WebGL2 card renderer, estimated at 500 to 800 lines of Blood from comparable code. It would do foil and glow, but not a full 3D scene.
+It already does hover, drag, picking, tapped cards, fan, piles and foil, from the same positions as the HTML table. HTML stays on top for text and prompts. It draws nothing while nothing moves.
 
-**What we offer back:** the two bug fixes, the 0.0.26 port, direct images, remote image addresses, pixel ratio and resizing.
+**Still to do, when Phase 2 needs it:** a large preview on hover, because small images look soft in the hand on dense screens; trying again when an image doesn't load; glow and dissolve. Dice and full 3D scenes would be new work.
 
-3D stays optional for players. ThreeBlood needs WebGPU, and the HTML table works without it.
+The 3D table stays optional for players. The HTML table works without it.
 
 ## What's missing
 
@@ -251,12 +244,13 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | Nothing published. We have working tests | Phase 0 |
 | 2 | `node_table` | Trees such as card effects in one flat block of numbers, read from serde-shaped JSON | **Built**, Phase 0 test 1 | Phase 0 |
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
-| 4 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
-| 5 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
-| 6 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
-| 7 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
-| 8 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
-| 9 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
+| 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
+| 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
+| 6 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
+| 7 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
+| 8 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
+| 9 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
+| 10 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
 
 **Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them.
 
@@ -292,7 +286,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Rules engine | Rust | `engine/*` | We write it |
 | Web framework | React | `blood-web` | Community |
 | Card table | HTML and SVG | The same, then 3D as an option | We write it |
-| 3D | three.js, for effects | ThreeBlood, trimmed | `vendor/` |
+| 3D | three.js, for effects | `card_stage` on WebGL2 | **Ours** |
 | API | axum | `http` with `@derive(http.Api)` | First-party |
 | WebSocket | axum, `WebSocket` | `blood-realtime` on the server, `browser` on the page | Community, **ours** |
 | Database | SQLite, Supabase | `sql` on SQLite. PostgreSQL only if we need it | First-party |
@@ -307,34 +301,24 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | --- | --- |
 | Blood breaks something almost daily | One pin per workspace. Upgrade in its own commit, about once a week |
 | Large types get slow as the engine grows | Measure check time in CI. If a one-line edit takes over 10 s in Phase 1, move effects from enums to data |
-| ThreeBlood's `std` file breaks on an upgrade | 3D step 3 removes it. Until then 3D stays out of the main app |
-| 3D eats the project | It never blocks the game lane, and two tests can end it |
+| 3D eats the project | It never blocks the game lane. The renderer is small and does only cards |
 | We end up maintaining too much | `VENDORED.md` lists every change. Review the list at each phase exit |
 | Community packages vanish | Pinned commits and our own copies |
 | phase changes daily | We stay on `2111541` and one card-data file |
 | Security of Blood's cryptography and `blood-oath` | No public accounts and no real user data until that changes |
 | Rights | Card text, images and the rules document stay out of the repository. phase is MIT or Apache-2.0; we credit it in [NOTICE.md](../NOTICE.md). Copy nothing from GPL, AGPL or unlicensed projects |
 
-## Bugs to report upstream
+## What to report upstream
 
-Each needs a small reproduction. None is filed yet.
-
-**Blood**
-
-1. `@derive(Eq)` on a recursive enum: check time grows at about N^2.4.
-2. `std.Json` derive refuses `Box<T>`, so also `Option<Box<Self>>`.
-3. No `content` option beside `tag` in the JSON derive.
-4. The JSON derive runs out of steps at 400 variants, and the hint says to raise `@budget`, but putting it above the type was refused.
-
-**blood-web**
-
-5. `examples/counter` does not pass `blood check` on 0.0.26.
-6. No way for a feature to plug into the host without borrowing the audio command.
-
-**ThreeBlood**
-
-7. Large images are scrambled when an output pass runs.
-8. The source rewriter mistypes `std.f64.from_bits`.
+| What | Verdict |
+| --- | --- |
+| Blood: `@derive(Eq)` is slow on enums with `Vec<Self>` in a variant | **A real defect, and no report exists.** [Draft issue](upstream/derive-eq-vec-self.md) |
+| Blood: a derive on a type that mentions `Id<Other>` is handed the whole web of types | Slow at 319 types: 5.1 s for one change instead of 1.6 s ([audit 08](audit/08-phase-0.md)). Needs a small reproduction before we know if it is a defect |
+| Blood: JSON derive refuses `Box<T>` | Already reported: [#5627](https://github.com/anomalyco/blood/issues/5627) |
+| Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
+| Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
+| `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
+| ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
 
 ## Next steps
 
@@ -347,10 +331,10 @@ Each needs a small reproduction. None is filed yet.
 
 **Then**
 
-1. Phase 0 tests 1, 2, 3, 5 and 7 have passed. Tests 4 and 6 are running. Neither affects Phase 1.
-2. Build the recorder in `oracle/`, and check that the same seed twice gives the same file.
-3. Translate 100 recorded games of milestone 1A into our answers. This is the biggest open risk in the engine design.
-4. Milestone 1A, then the performance review by Neon and Astra.
+1. Phase 0 test 6, the last one, is running.
+2. Milestone 1A is done: 1,000 recorded games agree ([audit 09](audit/09-engine.md)). Neon and Astra are reviewing its performance.
+3. Rule on their findings and fix what holds up, before more rules are written.
+4. Milestone 1B: targets, the stack with spells on it, and 15 effects.
 
 ## Questions for Eric
 
@@ -361,5 +345,5 @@ Each needs a small reproduction. None is filed yet.
 | # | Question | Recommendation | What waits for it |
 | --- | --- | --- | --- |
 | 3 | Publish `browser` as soon as 0.1 passes, from a new public repository? | Yes. This repository's history contains [audit 05](audit/05-rhystic.md), which describes Rhystic's private setup, so it shouldn't simply be made public | Publishing |
-| 4 | Do patches and bug reports go out from your GitHub account, and do you want to see each one first? | Yes to both | Filing them |
+| 4 | May we file the [draft issue](upstream/derive-eq-vec-self.md) and offer ThreeBlood its two fixes, from your GitHub account, after you have seen each? | Yes | Filing them |
 | 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |
