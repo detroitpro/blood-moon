@@ -191,7 +191,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 165. **702.1c** Engine gap. No rule dynamically gathers and redistributes each distinct landwalk and protection ability.
 166. **702.14d** Engine gap. Basic landwalk exists, but snow-qualified landwalk is unavailable.
 167. **702.15e** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-168. **702.19b** Engine error. The trample question ignores damage assigned to that blocker by another attacker. Reproduced with one blocker shared by two attackers (CR 702.19b). The same combat code also deals a multi-blocker's full power to each attacker without asking the defending player to divide it (CR 510.1d).
+168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 170. **702.19c** Engine gap. The engine does not support trample over planeswalkers.
 171. **702.22h** Engine gap. Banding is unavailable.
