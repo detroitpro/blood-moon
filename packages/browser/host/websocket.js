@@ -1,5 +1,5 @@
 // Host file for `browser.WebSocket`.
-import { bytes, text } from './browser.js'
+import { bytes, plug, text, wanted } from './browser.js'
 const LIMIT = 1 << 20
 
 export const webSocket = (push) => {
@@ -41,3 +41,5 @@ export const webSocket = (push) => {
     }
   }]
 }
+
+if (wanted(import.meta)) plug([webSocket])

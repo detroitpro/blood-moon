@@ -69,15 +69,20 @@ export const start = async (url, features = [], arg = '') => {
 }
 
 // For blood-web. Call it before the island mounts. Each island gets its own sockets, databases and workers.
+// A page without a script of its own loads the files as `websocket.js#plug`, before blood-dom.js.
+const plugged = []
 export const plug = (features) => {
+  if (plugged.push(...features) > features.length) return
   const caps = globalThis.__bw_caps ??= {}, next = caps.other, islands = new WeakMap()
   caps.other = (kind, id, payload, notify, onClose) => {
     if (kind !== 200) return next?.(kind, id, payload, notify, onClose)
     let page = islands.get(notify)
     if (!page) {
-      islands.set(notify, page = connect(features, (frame) => notify(1000, 0, frame)))
+      islands.set(notify, page = connect(plugged, (frame) => notify(1000, 0, frame)))
       onClose(page.stop)
     }
     page.run(payload)
   }
 }
+// True for a file that was loaded as `file.js#plug`.
+export const wanted = (meta) => meta.url.endsWith('#plug')

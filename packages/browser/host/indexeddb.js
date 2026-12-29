@@ -1,5 +1,5 @@
 // Host file for `browser.IndexedDb`. Every request is one transaction.
-import { bytes, text } from './browser.js'
+import { bytes, plug, text, wanted } from './browser.js'
 const CODES = { SecurityError: 1, QuotaExceededError: 2, VersionError: 3 }
 
 export const indexedDb = (push) => {
@@ -49,3 +49,5 @@ export const indexedDb = (push) => {
     } catch (e) { fail(id, e, op === 0x21 ? 1 : 4) }
   }]
 }
+
+if (wanted(import.meta)) plug([indexedDb])

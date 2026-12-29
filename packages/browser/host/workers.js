@@ -1,5 +1,5 @@
 // Host file for `browser.Workers`. The same file is the script of each worker, for `browser.WorkerPort`.
-import { bytes, start, text } from './browser.js'
+import { bytes, plug, start, text, wanted } from './browser.js'
 
 export const workers = (push) => {
   const all = new Map()
@@ -23,3 +23,4 @@ if (typeof document === 'undefined') start(self.name, [(push) => {
   onmessage = (e) => push(0x41, 0, 0, e.data)
   return [4, (op, id, arg, body) => { const b = body.slice(); postMessage(b, [b.buffer]) }]
 }]).catch((e) => setTimeout(() => { throw e }))
+else if (wanted(import.meta)) plug([workers])
