@@ -26,12 +26,16 @@ priv fn listen_with(t: cards.Book, s: state.State, n: News, sources: Vec<state.O
     if t.haunts() & bit != 0 { for k in 0..s.seats() { for o in s.own(state.Seat { n: k }, .Graveyard) { listen_to(t, s, n, bit, o, false, sources, mut heard) } } }
     if traits(t, s).hears & bit == 0 { return }
     for o in listeners { listen_to(t, s, n, bit, o, false, sources, mut heard) }
+    for o in s.command() { listen_to(t, s, n, bit, o, false, sources, mut heard) }
 }
 priv fn happens_to_a_card(on: cards.When) -> bool { on is .Casts || on is .Cycles || on is .Discards }
 priv fn listen_to(t: cards.Book, s: state.State, n: News, bit: u32, o: state.Obj, by_itself: bool, sources: Vec<state.Obj>, mut heard: Vec<state.Ability>) {
     let x = s.object(o)
     let here = x.zone == state.Zone.Battlefield
-    if t.hears(x.card) & bit != 0 && !(here && traits(t, s).silences && look(t, s, o).silent) {
+    if here && (x.flags & state.CLOAKED) != 0 && n.on is .Targeted && n.object == o && n.others_seat != x.controller {
+        heard.push(state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: WARD2_TRIGGER, about: s.thing(o), who: n.others_seat, other: n.other, source_was: as_it_was(t, s, o) })
+    }
+    if (x.flags & state.FACE_DOWN) == 0 && t.hears(x.card) & bit != 0 && !(here && traits(t, s).silences && look(t, s, o).silent) {
         let p = t.card(x.card)
         for k in p.triggers.first..p.triggers.first + p.triggers.count { listen_for(t, s, n, k, o, x, by_itself, mut heard) }
     }
@@ -57,6 +61,10 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if !fits || !on_side(s, n.who, g.who, e) { return }
     if g.on is .Hurt && g.to_player != (n.object == state.NOTHING) { return }
     if g.on is .GetsCounters && (g.counter != n.counter || (g.reach > 0 && (n.had >= g.reach.to_u32() || n.had + n.amount < g.reach.to_u32()))) { return }
+    if g.on is .RolledDie && ((g.roll_mask != 0 && (n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || (g.reach > 0 && n.amount < g.reach.to_u32())) { return }
+    if g.on is .FlippedCoin && ((g.reach == 1 && n.amount == 0) || (g.reach == 2 && n.amount != 0)) { return }
+    if g.on is .Exerts && g.whose == cards.Whose.Itself && n.amount == 0 { return }
+    if g.on is .ClassLevel && g.reach > 0 && n.amount != g.reach.to_u32() { return }
     if g.on is .Targeted && ((g.by_spell && !n.is_spell) || !on_side(s, n.others_seat, g.others_side, e)) { return }
     if g.other != cards.NO_FILTER { if n.other is .Object { object, .. } { if !fits_filter(t, s, g.other, object, e) { return } } else { return } }
     // "One or more": it triggers once, and "that many" is all of them.
@@ -176,7 +184,7 @@ priv fn tell(t: cards.Book, n: News, mut s: state.State) {
     }
 }
 priv fn wait_for(t: cards.Book, ability: state.Ability, mut s: state.State) {
-    if t.trigger(ability.text).once { state.commit(mut s, .Use { used: state.Used { source: ability.source, text: TRIGGER_USE + ability.text } }) }
+    if ability.text != SPEED_TRIGGER && ability.text != WARD2_TRIGGER && t.trigger(ability.text).once { state.commit(mut s, .Use { used: state.Used { source: ability.source, text: TRIGGER_USE + ability.text } }) }
     state.commit(mut s, .Wait { ability })
 }
 
@@ -289,15 +297,39 @@ priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.Stat
     tell_all(t, [News { on: .Discards, object: if !revealed && s.object(o).zone == state.Zone.Library { state.NOTHING } else { o }, who: s.object(o).owner } for o in all], mut s)
 }
 /// Puts objects onto the battlefield at the same moment, each the way its card says (CR 614.12). An Aura goes
-/// on `host`. They are their owners', or `under` someone's control.
-priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State, under: Option<state.Seat> = .None, with_effect: [EnteringCount] = [], with_loan: cards.LoanId = cards.NO_LOAN) needs { Ask } fails { Paused } {
+/// on `host`. They are their owners', or `under` someone's control. With `transformed` they enter back-face up (CR 712.14a).
+/// With `face_down != 0` they enter face down (CR 708).
+priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State, under: Option<state.Seat> = .None, with_effect: [EnteringCount] = [], with_loan: cards.LoanId = cards.NO_LOAN, transformed: bool = false, face_down: u8 = 0) needs { Ask } fails { Paused } {
     let sideways: Vec<bool> = []
     let hosts: Vec<state.Obj> = []
     let coming: Vec<state.Obj> = []
     let chosen: Vec<state.Remembered> = []
     let source_rules = entry_sources(t, s)
+    let flip_on_entry: Vec<(state.Obj, u16)> = []
+    let start_day = false
     for object in all {
+        let is_fd = face_down != 0 || (s.object(object).flags & state.FACE_DOWN) != 0
+        if is_fd {
+            coming.push(object)
+            hosts.push(state.NOTHING)
+            sideways.push(tapped)
+            continue
+        }
         let p = printed(t, s, object)
+        let enters_as = s.object(object).card
+        if transformed {
+            // CR 712.14a: non-DFC or non-permanent back face remains in its previous zone.
+            if !(p.shape is .Turns) || p.other == cards.NO_CARD || !t.card(p.other).is_permanent() { continue }
+            enters_as = p.other
+            p = t.card(enters_as)
+        } else if p.keywords.has(.Daybound) {
+            if s.day_night() == 0 { start_day = true }
+            else if s.day_night() == 2 && !p.is_back && p.shape is .Turns && p.other != cards.NO_CARD { enters_as = p.other; p = t.card(enters_as) }
+        } else if p.keywords.has(.Nightbound) && p.is_back && s.day_night() == 1 && p.shape is .Turns && p.other != cards.NO_CARD {
+            enters_as = p.other
+            p = t.card(enters_as)
+        }
+        if enters_as != s.object(object).card { flip_on_entry.push((object, enters_as)) }
         let on = host
         if on == state.NOTHING && p.is_permanent() && p.spell is .Some(id) {
             // An Aura that isn't cast: its player chooses, and it isn't aimed at anything (CR 303.4f).
@@ -331,11 +363,27 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         sideways.push(down)
         if how.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat: if s.object(object).zone == state.Zone.Stack { s.object(object).controller } else { seat }, spell: object, of } }) is .Number(n) { chosen.push(state.Remembered { on: object, memo: of.memo(), what: n }) } }
     }
+    // Evaluate "enters with N counters" before moving onto the battlefield (CR 614.12): a creature entering
+    // from a graveyard still counts itself in the graveyard, and doesn't count itself on the battlefield.
+    if start_day && s.day_night() == 0 { state.commit(mut s, .DayNight { to: 1 }) }
+    for pair in flip_on_entry { state.commit(mut s, .Face { object: pair.0, card: pair.1 }) }
+    let pre_counts: Vec<u32> = []
+    for object in coming {
+        let is_fd = face_down != 0 || (s.object(object).flags & state.FACE_DOWN) != 0
+        let counters = if is_fd { cards.NO_AMOUNT } else { printed(t, s, object).enters.counters }
+        if counters != cards.NO_AMOUNT && t.amount(counters) != cards.Amount.ChosenNumber {
+            let r = resolving_static(s, object, s.object(object))
+            if under is .Some(seat) { r.eye.you = seat }
+            pre_counts.push(count_of(t, s, counters, r))
+        } else { pre_counts.push(0) }
+    }
     let with: Vec<(state.Obj, cards.Counter, u32)> = []
     for i in 0..coming.len() {
         let object = coming[i]
         let r = resolving_static(s, object, s.object(object))
         state.commit(mut s, .Move { object, to: .Battlefield, tapped: tapped || sideways[i] })
+        if face_down != 0 { state.commit(mut s, .Mark { object, flag: face_down, on: true }) }
+        let is_fd = (s.object(object).flags & state.FACE_DOWN) != 0
         // It counts what it is now: the mana that was spent for it, too.
         r.incarnation = s.object(object).incarnation
         for x in chosen { if x.on == object { state.commit(mut s, .Remember { remembered: x }) } }
@@ -348,12 +396,15 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
             if result.tapped != s.object(object).tapped { state.commit(mut s, .Tap { object, tapped: result.tapped }) }
             counts = result.counters
         }
-        if p.enters.counters != cards.NO_AMOUNT || !with_effect.is_empty() || p.chapters > 0 || !counts.is_empty() {
+        let enters_counters = if is_fd { cards.NO_AMOUNT } else { p.enters.counters }
+        let saga_lore = !is_fd && p.chapters > 0 && !(enters_counters != cards.NO_AMOUNT && p.enters.kind == cards.LORE)
+        if enters_counters != cards.NO_AMOUNT || !with_effect.is_empty() || saga_lore || !counts.is_empty() {
             for c in with_effect { include_entry_count(mut counts, c.kind, c.amount, true) }
-            if p.enters.counters != cards.NO_AMOUNT {
-                include_entry_count(mut counts, p.enters.kind, count_of(t, s, p.enters.counters, r), true)
+            if enters_counters != cards.NO_AMOUNT {
+                let raw = if t.amount(enters_counters) == cards.Amount.ChosenNumber { count_of(t, s, enters_counters, r) } else { pre_counts[i] }
+                include_entry_count(mut counts, p.enters.kind, raw, true)
             }
-            if p.chapters > 0 { include_entry_count(mut counts, cards.LORE, 1, false) }
+            if saga_lore { include_entry_count(mut counts, cards.LORE, 1, false) }
             // What comes at the same moment changes nothing about it (CR 614.12).
             for c in counts {
                 let n = more_counters(t, s, object, c.kind, c.amount, coming, c.by_effect)?
@@ -368,6 +419,7 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         if hosts[i] != state.NOTHING { state.commit(mut s, .Attach { object, to: hosts[i] }) }
     }
     if with.len() > 0 && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell_all(t, [News { on: .GetsCounters, object: x.0, who: s.object(x.0).controller, amount: x.2, counter: x.1 } for x in with if x.2 > 0], mut s) }
+    let _ = check_ascend(t, mut s)
     arrived(t, coming, mut s)
 }
 
@@ -382,7 +434,7 @@ priv fn token_entry(t: cards.Book, new: Vec<state.Obj>, tapped: bool, sources: V
         let intrinsic = copied && p.enters.tapped && (p.enters.unless == cards.ALWAYS || !holds(t, s, p.enters.unless, r))
         let result = if sources.is_empty() { Rewritten { amount: 1, spent: [], tapped: tapped || intrinsic, counters: [] } } else { entry_change(t, s, o, tapped, intrinsic, sources)? }
         if copied && p.enters.counters != cards.NO_AMOUNT { include_entry_count(mut result.counters, p.enters.kind, count_of(t, s, p.enters.counters, r), true) }
-        if copied && p.chapters > 0 { include_entry_count(mut result.counters, cards.LORE, 1, false) }
+        if copied && p.chapters > 0 && !(p.enters.counters != cards.NO_AMOUNT && p.enters.kind == cards.LORE) { include_entry_count(mut result.counters, cards.LORE, 1, false) }
         changes.push(result)
     }
     for i in 0..new.len() {
@@ -427,7 +479,7 @@ priv fn gain_life(t: cards.Book, seat: state.Seat, whole: u32, mut s: state.Stat
 }
 @inline priv fn lose_life(t: cards.Book, seat: state.Seat, whole: u32, mut s: state.State) -> u32 needs { Ask } fails { Paused } {
     let amount = replaced(t, s, Proposal { on: .LoseLife, seat, amount: whole })?
-    if amount > 0 { state.commit(mut s, .Life { seat, by: 0 - amount.to_i32() }) }
+    if amount > 0 { state.commit(mut s, .Life { seat, by: 0 - amount.to_i32() }); on_life_lost(seat, mut s) }
     amount
 }
 /// Taps them at the same moment.
@@ -496,6 +548,7 @@ priv fn all_alike(all: Vec<state.Ability>) -> bool {
 priv fn put_trigger_on_stack(t: cards.Book, a: state.Ability, mut s: state.State) needs { Ask } fails { Paused } {
     let at: u32 = 0
     for i in 0..s.waiting().len() { if s.waiting()[i] == a { at = i.to_u32(); break } }
+    if a.text == SPEED_TRIGGER || a.text == WARD2_TRIGGER { state.commit(mut s, .PutOnStack { at }); return }
     let g = t.trigger(a.text)
     let about_ctrl = if a.about_was.seen { a.about_was.controller } else { a.who }
     let other_owner = if a.other is .Object { object, .. } { s.object(object).owner } else { NOBODY }
