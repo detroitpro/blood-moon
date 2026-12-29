@@ -1,6 +1,15 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 are built:** one person plays alone in the browser, or two over the server, on a flat table or in 3D ([audit 11](audit/11-table-3d.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+
+| Phase | State |
+| --- | --- |
+| 0 Risky parts | **Done.** All seven tests pass ([audit 08](audit/08-phase-0.md)) |
+| 1 Engine | **Done.** 5,048 of 5,120 recorded games in one run gave the same board at every step, and nearly all of the others are phase's mistakes ([audit 09](audit/09-engine.md)) |
+| 2 Play in the browser | **Done.** One person plays both seats |
+| 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
+| 4 Tooling and release | **Built.** Publishing waits for Eric ([RELEASE.md](RELEASE.md)) |
+| 5 Wider | **Under way.** 17,089 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -111,7 +120,7 @@ Tests 1, 2, 3, 5 and 7 don't depend on each other. 5 can start any time from the
 
 ## Phase 1: the engine slice
 
-About 14,000 lines of Blood. The estimate comes from [audit 01](audit/01-rules-core.md) and is not measured. Phase needs 649,000 for everything it does.
+**Done.** The engine is 11,000 lines of Blood with its tests, and that is already with more than twice the cards of the four milestones below. The estimate was 14,000. Phase needs 649,000 for everything it does.
 
 **The recorder comes first.** A small Rust program in `oracle/` plays seeded games on phase's engine and writes one line per step: the action, the legal actions, the events, and a reduced view (life, zones, tapped, counters, power and toughness, stack, phase, who decides). Our engine replays the file and compares the board. Because our engine asks its own questions, a `replay` package translates phase's actions into our answers. We compare whenever a player has priority, and in mid-effect where both ask the same thing. Two rules from the audit:
 
@@ -137,11 +146,11 @@ The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package chang
 - What a player may see is its own type, `SeatView`. Only that type can be sent, so the compiler stops a leak. Phase relies on nine correct call sites.
 - The board is copied plainly for every answer: 0.08 µs for 400 cards, because it holds no text.
 
-**Exit:** 5,000 recorded games give the same board every time a player has priority. A game can be saved and restored in the middle of an effect. No opponent view ever contains a hidden card.
+**Exit, and met:** 5,000 recorded games give the same board every time a player has priority. A game can be saved and restored in the middle of an effect. No opponent view ever contains a hidden card.
 
 ## Phase 2: play in the browser
 
-**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. All 24 kinds of questions have a widget, and nine ready-made decks use them. It grows with the engine: a new kind of question doesn't compile until someone has decided what it looks like, and a plain list always works.
+**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. All 26 kinds of questions have a widget, and nine ready-made decks use them. It grows with the engine: a new kind of question doesn't compile until someone has decided what it looks like, and a plain list always works.
 
 One person plays both seats on one screen. That tests the whole table without a second player or a computer opponent.
 
@@ -150,7 +159,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 | Engine | Called directly from the page, through its five functions. No JSON in between |
 | `card_layout` | The position module from Phase 0 as a package: rows that shrink to fit, fans, piles. Knows nothing about Magic |
 | HTML painter | Draws the positions, card text and an SVG layer for arrows |
-| Question widgets | **11 widgets for the 24 kinds of questions** our engine asks: click things where they are, a list, a number, two sides and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
+| Question widgets | **11 widgets for the 26 kinds of questions** our engine asks: click things where they are, a list, a number, two sides and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
 | Card images | Small size on the table, large on hover. Always `crossorigin="anonymous"`; mana symbols and card backs from our own server ([why](audit/07-3d-and-browser.md#card-images)) |
 | Saved game | In IndexedDB, through `browser`. Closing the tab loses nothing |
 | `webdev` | Watch, build, reload, compiler errors on the page. Starts here because we will feel the need |
@@ -195,7 +204,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 5: go wider
 
-**All the cards comes first here**, and starts as soon as milestone 1D passes. It runs beside Phases 2 and 3. Every card already loads; what grows is how many the rules fully cover. Phase itself fully covers 30,656 of 36,409 faces.
+**All the cards comes first here.** Every card already loads; what grows is how many the rules fully cover: **17,089** now. Phase itself fully covers 30,656 of 36,409 faces, so about 13,600 more are within reach with its data. They are a long tail. No single missing thing adds more than about 100 cards, so the way there is many small groups, each checked with recorded games.
 
 | Building blocks | Faces fully covered |
 | ---: | ---: |
@@ -366,9 +375,9 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 **Then**
 
-1. Phase 1 is finished when 5,000 games in a row agree. The engine has all four milestones and plays 8,017 cards ([audit 09](audit/09-engine.md)).
-2. Phases 2 and 3 are built. What they still miss is written there and in the two READMEs.
-3. Phase 5 runs beside them: more cards. `lab cards` says what blocks the most.
+1. **More cards**, group by group. `lab cards` says what blocks the most. The next ones: copies of spells and Storm (about 130), casting a card while something resolves (110), looking for the first card that fits (80), cards that turn face up (230), dice and coins (140), mana with conditions (150). After each group: record games with the new cards, replay them, look at every difference.
+2. **What the table misses:** touch, phones and Safari, spectators, more than two players.
+3. **Publishing**, when Eric has answered the questions below.
 
 ## Questions for Eric
 

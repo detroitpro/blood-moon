@@ -46,19 +46,31 @@ From here on the comparison also covers how many spells, lands and abilities eac
 
 New in 1C: static abilities in layers, triggers, activated abilities, Auras, Equipment, keywords until end of turn. New in 1D: "you may", "if you do", conditions, "up to two targets", modes, X, kicker, costs such as sacrificing and discarding, "unless they pay", searching a library, entering tapped or with counters, counters of any kind, spells that cost more or less, cycling, flashback.
 
-**The engine now plays 8,017 of the 36,409 card faces.** `lab cards` prints the number, and what the others need first.
+Those four milestones ended with 8,017 cards, and 297 of 300 games with all of them agreed.
 
-| Set | Cards it draws from | Agree |
+## Since then: 17,089 cards
+
+`ratchet.txt` has today's number, and `lab cards` prints what the other cards need first. New since milestone 1D: planeswalkers, cards with two faces, Sagas, copies, control of other players' permanents, damage that is divided or prevented, exile and playing from there, protection, ward, energy, convoke, improvise and delve, other ways to cast a card, delayed triggers, and choices that a card remembers, such as a colour or a creature type.
+
+After each group of new cards, long runs with random decks from all of them:
+
+| Run | Cards it draws from | Agree |
 | --- | ---: | --- |
-| Permanents and triggers | 5,421 | 476 of 480 |
-| Choices and costs | 7,010 | 476 of 480 |
-| Modes, X, counters | 8,017 | 297 of 300 |
+| 1 | 8,017 | 2,821 of 2,880 |
+| 2 | 10,003 | **5,048 of 5,120** |
+| 3 and 4 | 13,845 | 1,324 of 1,400 |
+| 5 | 15,143 | 3,067 of 3,184 |
 
-<!-- campaign -->
+**That is Phase 1's goal: more than 5,000 games with the same board at every step.** Every game that differed was looked at. Nearly all of the differences are phase's mistakes, or places where the two ask in another order and `replay` can't translate it. The others were ours. They are fixed, and the most useful ones are listed below.
+
+Two more checks run without phase:
+
+- **Random games with made-up cards** (`blood test`) that use every kind of question, with a save and a load in the middle of effects.
+- **`lab listen`** plays both seats and reads every byte that each of them is sent. In more than 2,000 games with real decks nobody could find out anything about a hidden card.
 
 ## Where phase is wrong
 
-A comparison shows mistakes on both sides. Ours were fixed. These are phase's, at `2111541`. The cards are in [`phase-is-wrong.txt`](../../oracle/recorder/phase-is-wrong.txt), and the recorder leaves them out of its decks.
+A comparison shows mistakes on both sides. Ours were fixed. These are phase's, at `2111541`. More than 120 cards are in [`phase-is-wrong.txt`](../../oracle/recorder/phase-is-wrong.txt), each with what goes wrong, and the recorder leaves them out of its decks. The kinds of mistakes that are behind most of them:
 
 | What | Rule | Cards |
 | --- | --- | --- |
@@ -68,10 +80,17 @@ A comparison shows mistakes on both sides. Ours were fixed. These are phase's, a
 | "You may pay. If you do, it gains flying" does nothing | | Skyline Scout and two more |
 | "Sacrifice this artifact" after another effect never happens | | Goblin Cannon |
 | "Each other enchantment" counts the Aura itself | | Ancestral Mask |
+| "Whenever this creature deals damage" triggers once for each creature it hit, and not once for all of it | 510.3 | Olivia's Attendants, Armadillo Cloak, Banshee's Blade |
+| An Aura that was sacrificed for its own ability doesn't know any more what it was attached to | 608.2h | Choking Restraints, Path to Redemption, Phantom Wings, Uneasy Alliance |
+| "If you do" after something that nobody was asked about never happens | | Bob, Reluctant HYDRA Agent; Flame-Kin War Scout |
+| Of several tokens that go away at the end of the turn, only the last one does | 603.7c | Determined Iteration |
+| A step whose condition wasn't true still counts for the step after it | | Impossible Inferno |
 | A player who isn't the active one and chooses a trigger's target gets priority first | 117.3b | Translated in `replay` |
 | The kicker is asked for after the targets | 601.2b, c | Translated in `replay` |
 
-Phase also marks 383 supported-looking cards as not fully understood (`parse_warnings`). We refuse those.
+Phase also marks 401 supported-looking cards as not fully understood (`parse_warnings`). We refuse those.
+
+**Phase's card data has mistakes too,** and a comparison can't show them, because both engines read the same data. One kind we can find: a text that aims at more things than it says "target". The importer refuses those seven cards, such as Incite.
 
 ## What these games found in our engine
 
@@ -82,12 +101,20 @@ Worth knowing, because each was a rule we had read and still got wrong:
 - "Creatures with power 3 or greater don't untap" looks at the finished board (CR 613.11).
 - "Enchanted creature gets +1/+1 for each other creature": other than the creature, not the Aura.
 - "If you don't, sacrifice it and it deals damage equal to its counters": the counters it had when it left.
+- Something that left the battlefield is looked up as it last was: its power, its counters, its controller, what it was attached to, and also whether it was kicked (CR 603.10a, 608.2h). This was the most common kind of mistake by far.
+- A creature whose power counts something has power 0 when it has lost its abilities (CR 613.4a).
+- "Lands you control don't untap" is a rule and not a change to those lands, so it goes for a land that comes later too (CR 611.2c).
+- Attackers are tapped at the same moment. One by one, a trigger could see half of an attack.
+- Two Auras that both say "you control enchanted creature" passed the creature back and forth for ever. The newest one decides. Random games found this one, and not phase.
+- A changeling is an Army.
 
 ## Speed
 
-| Two players, milestone 1A | |
+| Two players | |
 | --- | ---: |
-| One answer in a game of plain creatures, with the re-run | 0.4 µs. It was 0.5 before the reviews and 0.24 after them, with fewer rules |
+| One answer in games with every kind of card (`lab play 60`) | 0.65 µs |
+| The largest recorded boards, with 55 to 72 permanents | 8 to 33 µs, with reading and comparing phase's board |
+| One answer in milestone 1A, with only plain creatures | 0.24 µs |
 | Copying the game | 0.03 µs |
 | One player's view | 0.12 µs |
 | A save | 1.7 µs |
@@ -109,9 +136,9 @@ Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milesto
 | The board is copied when nothing has changed (Neon) | **Fixed** with a version number |
 | 32 keywords are not enough (Astra) | **Fixed.** 64 |
 | A loaded save trusts its answers (Astra) | **Fixed.** Each is checked again |
-| Current power, toughness and keywords are worked out at every look (both) | **To do in 1C**, together with lasting effects: work them out once for each version of the board. Measured by both on made-up boards: 5 to 50 times faster |
-| Triggers need an index by event (both) | **To do in 1C** |
-| Keep only the save of an idle game (Astra) | **To do in Phase 3:** 4.6 kB instead of 29 kB for each four-player game |
+| Current power, toughness and keywords are worked out at every look (both) | **Fixed** in 1C: once for each version of the board |
+| Triggers need an index by event (both) | **Fixed** in 1C: each card and each board know which events matter to them |
+| Keep only the save of an idle game (Astra) | **Fixed** in Phase 3: the workers get the save with each answer |
 | Reuse the lists inside questions (Astra) | **Not now.** It saves allocations but almost no time |
 | One answer for all damage splits in a combat (Astra) | **Not now.** 200 splits take 0.8 ms |
 
@@ -119,8 +146,12 @@ Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milesto
 
 ## What isn't covered
 
-- The other 28,392 faces. The largest groups are two-faced cards (1,679), planeswalkers, effects chosen when they resolve, and things phase itself couldn't read (716).
-- More than two players.
-- One effect that changes what another applies to in the same layer (CR 613.8).
+- **The other 19,320 faces.** About 2,700 of them phase can't play either. The rest is a long tail: no single thing that is missing would add more than about 100 cards.
+- **One effect that changes what another applies to in the same layer** (CR 613.8). It is done for card types, and in no other layer.
+- More than two players: the others go on when one leaves, but "the opponent" is always the only one, and there is no table for it.
+- Mana from several colours for a generic cost: the engine chooses which stays in the pool.
+- A filter that asks for the power of a target that is gone.
+- Counters stop at 65,535.
+- Cards that somebody reveals are shown to nobody but the players the rules ask something. The other player only sees where they go.
 - Players that do illegal things. `rules.fits` refuses those, and phase never sees them.
 - What a random player seldom does, such as floating mana.
