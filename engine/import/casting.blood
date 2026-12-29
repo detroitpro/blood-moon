@@ -1,6 +1,235 @@
 /// Casting and playing cards from anywhere, and cards that a later sentence speaks of.
 namespace import
 
+priv fn played_from(x: std.json.DocNode) -> u8 fails { Unsupported } {
+    only(x, "spell_cast_origin", "|type|data|")?
+    let zone: state.Zone = match text_in(x, "data") {
+        "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile, "Library" => .Library, "Command" => .Command,
+        other => fail Unsupported { what: "spell_cast_origin $other" },
+    }
+    let bit = 1u8 << std.EnumTag.tag(zone).to_u8()
+    match tag(x) {
+        "Equals" => bit, "NotEquals" => 255u8 ^ bit,
+        other => fail Unsupported { what: "spell_cast_origin $other" },
+    }
+}
+
+@derive(Copy) priv struct CastRestriction { only: cards.ConditionId = cards.ALWAYS, zones: u8 = 0, own: bool = false }
+
+priv fn read_cast_costs(xs: std.json.DocNode, choice: cards.CostChoice, mut b: cards.Book) -> cards.CastCosts fails { Unsupported } {
+    let max = if choice is .Required { 8 } else if choice is .Multikicker { 1 } else { 2 }
+    if xs.len() == 0 || xs.len() > max { fail Unsupported { what: "an invalid number of additional costs" } }
+    let prices = [cast_price_of(item(xs, i), mut b)? for i in 0..xs.len()]
+    if choice is .Multikicker && (prices[0].extra != cards.NO_EXTRA || prices[0].mana.xs != 0 || prices[0].mana.has_flexible() || prices[0].mana.value() == 0) {
+        fail Unsupported { what: "multikicker with a variable or nonmana cost" }
+    }
+    cards.CastCosts { choice, prices: b.prices(prices) }
+}
+
+priv fn cast_price_of(n: std.json.DocNode, mut b: cards.Book) -> cards.Price fails { Unsupported } {
+    let p = price_of(n, mut b)?
+    if p.dynamic != cards.NO_AMOUNT { fail Unsupported { what: "a dynamic additional casting cost" } }
+    p
+}
+
+priv fn spell_modes(list: std.json.DocNode, how: std.json.DocNode, words: std.json.DocNode, mut b: cards.Book) -> (cards.Modes, cards.ModeCosts) fails { Unsupported } {
+    let m = modes(list, how, Reading {}, mut b, true)?
+    let prices = cards.ModeCosts {}
+    if has_field(how, "mode_costs") {
+        let costs = at(how, "mode_costs")?
+        if costs.len() != list.len() { fail Unsupported { what: "mode_costs without one price per mode" } }
+        let each: Vec<cards.Price> = []
+        for i in 0..costs.len() {
+            let mana = mana_of(item(costs, i))?
+            if mana.xs > 0 { fail Unsupported { what: "a mode cost with X" } }
+            each.push(cards.Price { mana, extra: cards.NO_EXTRA })
+        }
+        prices.prices = b.prices(each).first + 1
+    }
+    if has_field(how, "entwine_cost") {
+        if m.most != m.count || m.least >= m.most { fail Unsupported { what: "entwine_cost with an unusual mode count" } }
+        prices.entwine = b.add_price(cast_price_of(at(how, "entwine_cost")?, mut b)?) + 1
+        m.most = m.least
+    }
+    for i in 0..words.len() {
+        if item(words, i).get("Escalate") is .Some(cost) {
+            if prices.escalate != 0 || m.least != 1 { fail Unsupported { what: "Escalate with an unusual mode count" } }
+            let p = cast_price_of(cost, mut b)?
+            if p.mana.xs != 0 || p.extra.count.to_u32() * (m.most - 1) > 3 { fail Unsupported { what: "Escalate with a variable or larger cost" } }
+            prices.escalate = b.add_price(p) + 1
+        }
+    }
+    if prices.any() && (m.count > 8 || (prices.entwine > 0 && prices.escalate > 0)) { fail Unsupported { what: "too many mode costs" } }
+    (m, prices)
+}
+
+priv fn cast_restriction(xs: std.json.DocNode, mut b: cards.Book) -> CastRestriction fails { Unsupported } {
+    let out = CastRestriction {}
+    for i in 0..xs.len() {
+        let x = item(xs, i)
+        let kind = tag(x)
+        only(x, "casting restriction", "|type|data|")?
+        if kind == "OnlyFromZones" {
+            let data = at(x, "data")?
+            only(data, kind, "|zones|pool|")?
+            let zones = at(data, "zones")?
+            if zones.len() == 0 || out.zones != 0 { fail Unsupported { what: "casting_restrictions $kind" } }
+            for j in 0..zones.len() {
+                let zone: state.Zone = match text(item(zones, j)) {
+                    "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile, "Library" => .Library, "Command" => .Command,
+                    other => fail Unsupported { what: "casting from $other" },
+                }
+                out.zones = out.zones | (1u8 << std.EnumTag.tag(zone).to_u8())
+            }
+            out.own = match text_in(data, "pool") {
+                "" => false, "OwnGraveyard" => true,
+                other => fail Unsupported { what: "casting from $other" },
+            }
+            continue
+        }
+        let gate = match kind {
+            "DuringYourTurn" => b.add_condition(.YourTurn),
+            "DuringOpponentsTurn" => { let yours = b.add_condition(.YourTurn); b.add_condition(.Not(yours)) }
+            "DuringCombat" => b.add_condition(.InStep { from: std.EnumTag.tag(state.Step.BeginCombat).to_u32(), to: std.EnumTag.tag(state.Step.EndCombat).to_u32() }),
+            "DeclareAttackersStep" => { let k = std.EnumTag.tag(state.Step.DeclareAttackers).to_u32(); b.add_condition(.InStep { from: k, to: k }) }
+            "DeclareBlockersStep" => { let k = std.EnumTag.tag(state.Step.DeclareBlockers).to_u32(); b.add_condition(.InStep { from: k, to: k }) }
+            "DuringOpponentsUpkeep" | "DuringYourEndStep" => {
+                let step: state.Step = if kind == "DuringOpponentsUpkeep" { .Upkeep } else { .End }
+                let k = std.EnumTag.tag(step).to_u32()
+                let in_step = b.add_condition(.InStep { from: k, to: k })
+                let yours = b.add_condition(.YourTurn)
+                let who = if kind == "DuringOpponentsUpkeep" { b.add_condition(.Not(yours)) } else { yours }
+                b.add_condition(.Both { a: in_step, b: who })
+            }
+            "RequiresCondition" => {
+                let data = at(x, "data")?
+                only(data, kind, "|condition|")?
+                condition(at(data, "condition")?, Reading { on_permanent: true }, mut b)?
+            }
+            other => fail Unsupported { what: "casting_restrictions $other" },
+        }
+        out.only = if out.only == cards.ALWAYS { gate } else { b.add_condition(.Both { a: out.only, b: gate }) }
+    }
+    out
+}
+
+/// The price written after a casting keyword (CR 118.9, 118.10).
+priv fn keyword_price(x: std.json.DocNode, mut b: cards.Book) -> cards.Price fails { Unsupported } {
+    if tag(x) == "NonMana" { return cast_price_of(at(x, "data")?, mut b)? }
+    cards.Price { mana: mana_of(x)?, extra: cards.NO_EXTRA }
+}
+
+priv fn more_casting_ways(x: std.json.DocNode, usual: Option<cards.Cost>, mut b: cards.Book) -> Option<cards.Way> fails { Unsupported } {
+    let name = keyword_name(x)
+    let kind: cards.WayKind = match name {
+        "Flashback" => .Flashback, "Escape" => .Escape, "Retrace" => .Retrace, "JumpStart" => .JumpStart,
+        "Spectacle" => .Spectacle, "Surge" => .Surge, "Mayhem" => .Mayhem,
+        "Foretell" => .Foretell, "Plot" => .Plot, "Warp" => .Warp,
+        _ => return .None,
+    }
+    if kind is .Retrace || kind is .JumpStart {
+        let extra = cards.NO_EXTRA
+        let land = if kind is .Retrace {
+            b.add_filter(.Is { all_of: cards.Kinds.of([.Land]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+        } else { cards.NO_FILTER }
+        let _ = extra.add(cards.Give { how: .Discard, what: land, count: 1 })
+        return .Some(cards.Way { kind, from: .Graveyard, cost: usual ?? fail Unsupported { what: "$name without a mana cost" }, extra })
+    }
+    if kind is .Mayhem && text(x) == "Mayhem" {
+        return .Some(cards.Way { kind, from: .Graveyard, cost: usual ?? cards.FREE })
+    }
+    let data = at(x, name)?
+    if kind is .Flashback && tag(data) == "Mana" { return .None }
+    let paid = keyword_price(data, mut b)?
+    if kind is .Foretell { return .Some(cards.Way { kind, from: .Exile, cost: paid.mana, extra: paid.extra, prepare: .Some(cards.Cost { generic: 2, coloured: cards.NO_MANA }) }) }
+    if kind is .Plot {
+        if paid.extra != cards.NO_EXTRA || paid.mana.xs > 0 { fail Unsupported { what: "Plot with a variable or nonmana cost" } }
+        return .Some(cards.Way { kind, from: .Exile, cost: cards.FREE, prepare: .Some(paid.mana) })
+    }
+    if kind is .Warp { return .Some(cards.Way { kind, cost: paid.mana, extra: paid.extra, later: delayed_instruction(.WarpExile, mut b) }) }
+    let from: cards.From = if kind is .Spectacle || kind is .Surge { .Hand } else { .Graveyard }
+    .Some(cards.Way { kind, from, cost: paid.mana, extra: paid.extra })
+}
+
+priv fn cast_variant(name: str) -> cards.WayKind fails { Unsupported } {
+    match name {
+        "Evoke" => .Evoke, "Escape" => .Escape, "Foretell" => .Foretell, "Warp" => .Warp,
+        "Surge" => .Surge, "Spectacle" => .Spectacle, "Mayhem" => .Mayhem, "Dash" => .Dash,
+        "Blitz" => .Blitz, "Overload" => .Overload, "Retrace" => .Retrace, "JumpStart" => .JumpStart, "Cleave" => .Cleave,
+        other => fail Unsupported { what: "cast variant $other" },
+    }
+}
+
+/// The alternate text supplies the spell's targets as well as its instructions (CR 702.148).
+priv fn cleave(n: std.json.DocNode, price: std.json.DocNode, mut b: cards.Book) -> cards.Way fails { Unsupported } {
+    let variant = at(n, "cleave_variant")?
+    only(variant, "cleave_variant", "|abilities|triggers|static_abilities|replacements|")?
+    for field in ["triggers", "static_abilities", "replacements"] {
+        if size_in(variant, field) != 0 { fail Unsupported { what: "cleave_variant changes $field" } }
+    }
+    if has_field(n, "modal") { fail Unsupported { what: "cleave_variant with modes" } }
+    let all = at(variant, "abilities")?
+    let text_ = spell(all, [i for i in 0..all.len()], mut b)? ?? fail Unsupported { what: "cleave_variant without a spell" }
+    cards.Way { kind: .Cleave, cost: mana_of(price)?, spell: .Some(text_) }
+}
+
+/// Phase writes the plot special action a second time as an activated ability (CR 702.170b).
+priv fn plot_duplicate(n: std.json.DocNode, ws: std.json.DocNode, mut b: cards.Book) -> bool fails { Unsupported } {
+    let e = n.get("effect") ?? n
+    if tag(e) != "GrantCastingPermission" || tag(e.get("permission") ?? e) != "Plotted" { return false }
+    if tag(at(e, "target")?) != "SelfRef" || text_in(n, "activation_zone") != "Hand" { return false }
+    let gate = at(n, "activation_restrictions")?
+    if gate.len() != 1 || tag(item(gate, 0)) != "AsSorcery" { return false }
+    only(n, "plot special action", "|kind|cost|effect|activation_zone|activation_restrictions|description|")?
+    only(e, "plot permission", "|type|permission|target|")?
+    only(at(e, "permission")?, "plot permission", "|type|turn_plotted|")?
+    let c = at(n, "cost")?
+    if tag(c) != "Composite" { return false }
+    let xs = at(c, "costs")?
+    if xs.len() != 2 { return false }
+    let mana = item(xs, 0)
+    let exile = item(xs, 1)
+    if tag(mana) != "Mana" || tag(exile) != "Exile" || text_in(exile, "zone") != "Hand" || tag(at(exile, "filter")?) != "SelfRef" || number_in(exile, "count") != 1 { return false }
+    for i in 0..ws.len() {
+        if item(ws, i).get("Plot") is .Some(x) && keyword_price(x, mut b)?.mana == (cost(at(mana, "cost")?)? ?? cards.FREE) { return true }
+    }
+    false
+}
+
+priv fn madness_replacement(x: std.json.DocNode) -> cards.Replacement fails { Unsupported } {
+    let mode = at(x, "mode")?
+    let step = at(x, "execute")?
+    let e = at(step, "effect")?
+    only(mode, "madness replacement", "|type|")?
+    only(step, "madness replacement", "|kind|effect|description|")?
+    only(e, "madness replacement", "|type|target|destination|origin|")?
+    if tag(mode) != "Mandatory" || text_in(step, "kind") != "Spell" || tag(e) != "ChangeZone" || tag(at(e, "target")?) != "SelfRef" ||
+        text_in(e, "origin") != "Hand" || text_in(e, "destination") != "Exile" || has_field(x, "condition") { fail Unsupported { what: "another self-discard replacement" } }
+    cards.Replacement { on: .Discard, change: .DiscardIntoExile, recipient: .Object }
+}
+
+priv fn madness_trigger(n: std.json.DocNode, place: u64, mut b: cards.Book) -> Option<cards.Trigger> fails { Unsupported } {
+    let step = n.get("execute") ?? n
+    let e = step.get("effect") ?? step
+    if tag(e) != "MadnessCast" { return .None }
+    let zones = at(n, "trigger_zones")?
+    only(n, "madness trigger", "|mode|damage_kind|execute|description|trigger_zones|valid_card|")?
+    only(step, "madness trigger", "|kind|effect|description|")?
+    only(e, "MadnessCast", "|type|cost|")?
+    if text_in(n, "mode") != "Discarded" || text_in(step, "kind") != "Spell" || zones.len() != 1 || text(item(zones, 0)) != "Exile" || tag(at(n, "valid_card")?) != "SelfRef" { fail Unsupported { what: "another madness trigger" } }
+    let cost = mana_of(at(e, "cost")?)?
+    let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.MadnessCast { price: b.add_cost(cost) })]) })
+    .Some(cards.Trigger { on: .Discards, whose: .Itself, place: place.to_u8(), does, discarded_to_exile: true })
+}
+
+priv fn check_madness(x: std.json.DocNode, card: Text, b: cards.Book) fails { Unsupported } {
+    let price = mana_of(x)?
+    let xs = card.rare.replacements
+    let replacement = for i in xs.first..xs.first + xs.count { if b.replacement(i).change is .DiscardIntoExile { break true } } else { false }
+    let trigger = card.triggers.any({ tr => tr.discarded_to_exile && b.effect(b.spell(tr.does).effects, 0).what is .MadnessCast { price: at } && b.cost(at) == price })
+    if !replacement || !trigger { fail Unsupported { what: "Madness without its matching replacement and cast" } }
+}
+
 /// Reads an effect of this part. False when it isn't one.
 priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     if tag(e) == "Discover" {
