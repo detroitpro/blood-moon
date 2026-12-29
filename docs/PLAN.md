@@ -347,6 +347,8 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## What to report upstream
 
+Nine reports are written, each with a test that proves it: one for Blood, one for blood-web, one for ThreeBlood and six for phase. They wait for Eric on a page outside this repository (`~/projects/reference/blood-moon-spikes/upstream/index.html`), because the tests for phase quote card text.
+
 | What | Verdict |
 | --- | --- |
 | Blood: `@derive(Eq)` is slow on enums with `Vec<Self>` in a variant | **A real defect, and no report exists** (all 11,951 issues searched on 2026-12-29). [Draft issue](upstream/derive-eq-vec-self.md) |
@@ -382,7 +384,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## Questions for Eric
 
-**Answered on 2026-12-29:** the licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have read it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**Answered on 2026-12-29:** the licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
 **Answered on 2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
 
