@@ -545,7 +545,7 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     if at(n, "mode")?.get("ModifyCost") is .Some(how) { changed_cost(n, how, mut out, mut b)?; return }
     if paying_static(n, mut out, mut b)? { return }
     let mode = text_in(n, "mode")
-    let more = at(n, "mode")?.get("AdditionalLandDrop")
+    let more = land_drops(at(n, "mode")?)?
     if more is .Some(_) || mode == "MayPlayAdditionalLand" || mode == "NoMaximumHandSize" {
         only(n, "static", if in_command { "|mode|affected|description|active_zones|" } else { "|mode|affected|description|" })?
         let for_all = false
@@ -555,7 +555,12 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         } else if !in_command { fail Unsupported { what: "static $mode without affected" } }
         if (out.rare.lands > 0 || out.rare.no_limit) && out.rare.for_all != for_all { fail Unsupported { what: "static $mode for two groups" } }
         out.rare.for_all = for_all
-        if mode == "NoMaximumHandSize" { out.rare.no_limit = true } else { out.rare.lands += if more is .Some(x) { number_in(x, "count").to_u8() } else { 1 } }
+        if mode == "NoMaximumHandSize" { out.rare.no_limit = true }
+        else {
+            let total = out.rare.lands.to_u64() + (more ?? 1).to_u64()
+            if total > 255 { fail Unsupported { what: "too many additional land plays" } }
+            out.rare.lands = total.to_u8()
+        }
         return
     }
     let attaches = out.attaches
@@ -640,6 +645,15 @@ priv fn rule_words(mode: str) -> u64 {
         "CanAttackWithDefender" => bit(.CanAttackWithDefender), "MustBlock" => bit(.MustBlock), _ => 0,
     }
 }
+/// The same allowance can come from a static ability or a resolving instruction (CR 305.2).
+priv fn land_drops(mode: std.json.DocNode) -> Option<u32> fails { Unsupported } {
+    if mode.as_str() == .Some("MayPlayAdditionalLand") { return .Some(1) }
+    let .Some(x) = mode.get("AdditionalLandDrop") else { return .None }
+    only(x, "additional land plays", "|count|")?
+    let count = number_in(x, "count")
+    if count > std.u32.MAX.to_u64() { fail Unsupported { what: "too many additional land plays" } }
+    .Some(count.to_u32())
+}
 /// Rule words from a static mode, including structured modes like `MustBeBlocked` and `CantBeBlockedByMoreThan`.
 priv fn rule_words_node(m: std.json.DocNode) -> u64 fails { Unsupported } {
     if m.as_str() is .Some(s) { return rule_words(s) }
@@ -701,6 +715,24 @@ priv fn becomes(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards
             let words = [b.subtype(x.subtypes, i) for i in 0..x.subtypes.count]
             words.push(b.add_name(text_in(m, "subtype")))
             x.subtypes = b.subtypes(words)
+        }
+        "AddAllCreatureTypes" => {
+            only(m, kind, "|type|")?
+            let words = [b.subtype(x.subtypes, i) for i in 0..x.subtypes.count]
+            for i in 0..cards.TRIBES.len() {
+                let tribe = b.tribe(i.to_u32())
+                if !words.contains(tribe) { words.push(tribe) }
+            }
+            x.subtypes = b.subtypes(words)
+        }
+        "AddStaticMode" => {
+            only(m, kind, "|type|mode|")?
+            let mode = at(m, "mode")?
+            let words = rule_words_node(mode)?
+            let extra = extra_blockers(mode)?
+            if words == 0 && extra == 0 { fail Unsupported { what: "granting static ${mode.as_str() ?? "mode"}" } }
+            x.gains = x.gains | words
+            x.extra_blocks = if x.extra_blocks == 255 || extra == 255 { 255 } else { std.num.min(x.extra_blocks + extra.to_u32(), 254u32) }
         }
         "RemoveAllSubtypes" => { only(m, kind, "|type|set|")?; if text_in(m, "set") != "Creature" { fail Unsupported { what: "losing subtypes of ${text_in(m, "set")}" } }; x.only_these = true }
         "AddKeyword" => {
@@ -779,8 +811,32 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
     let all = at(e, "static_abilities")?
     for i in 0..all.len() {
         let s = item(all, i)
-        only(s, "a lasting effect", "|mode|affected|modifications|description|protection_does_not_remove|")?
+        only(s, "a lasting effect", "|mode|affected|modifications|description|protection_does_not_remove|condition|")?
+        let mode_node = at(s, "mode")?
         let mode = text_in(s, "mode")
+        let gate: cards.If = if s.get("condition") is .Some(check) && !check.is_null() {
+            if until is .Always || r.only != cards.If.Always || r.may || r.scope.is_some() {
+                fail Unsupported { what: "a lasting effect with a condition in another scope or duration" }
+            }
+            .When(condition(check, r, mut b)?)
+        } else { .Always }
+        if land_drops(mode_node)? is .Some(count) {
+            if until != cards.Until.EndOfTurn { fail Unsupported { what: "extra land plays with another duration" } }
+            if s.get("modifications") is .Some(changes) && changes.len() > 0 {
+                let m = item(changes, 0)
+                only(m, "extra land plays", "|type|mode|")?
+                if changes.len() != 1 || tag(m) != "AddStaticMode" || !is_same(at(m, "mode")?, mode_node) {
+                    fail Unsupported { what: "extra land plays with another instruction" }
+                }
+            }
+            let affected = at(s, "affected")?
+            let who: cards.Ref = match tag(affected) {
+                "Controller" => you(r), "Player" | "AllPlayers" => .EachPlayer,
+                other => fail Unsupported { what: "extra land plays for $other" },
+            }
+            lend_step(mut r, .AdditionalLandPlays { who, count }, gate)
+            continue
+        }
         if duration == "" && mode != "Continuous" {
             fail Unsupported { what: "a lasting rule without a duration" }
         }
@@ -805,6 +861,13 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
                 }
             }
         } else if loan.gains == 0 && loan.extra_blocks == 0 { fail Unsupported { what: "$mode until end of turn" } }
+        else if s.get("modifications") is .Some(changes) && changes.len() > 0 {
+            let m = item(changes, 0)
+            only(m, "lasting rule", "|type|mode|")?
+            if changes.len() != 1 || tag(m) != "AddStaticMode" || !is_same(at(m, "mode")?, mode_node) {
+                fail Unsupported { what: "a lasting rule with another instruction" }
+            }
+        }
         let affected = at(s, "affected")?
         let what: cards.Effect = if targeted is .Some(tgt) && e.get("target") is .Some(et) && is_same(affected, et) {
             .Lend { what: tgt, loan: b.add_loan(loan), until }
@@ -822,8 +885,16 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
                 fail Unsupported { what: "a lasting effect on a spell" }
             }
         }
-        add_step(mut r, what)
+        lend_step(mut r, what, gate)
     }
+}
+
+/// This condition belongs to one lasting instruction, not the other changes it is listed with.
+priv fn lend_step(mut r: Reading, what: cards.Effect, gate: cards.If) {
+    if gate == cards.If.Always { add_step(mut r, what); return }
+    r.only = gate
+    add_step(mut r, what)
+    r.only = .Always
 }
 
 /// The sum of two amounts, where the first can be nothing yet.
