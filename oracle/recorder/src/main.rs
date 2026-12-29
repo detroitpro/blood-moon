@@ -54,7 +54,7 @@ impl Pool {
             wanted.remove(line.split(" | ").next().unwrap());
         }
         let mut pool = Pool { creatures: Vec::new(), spells: Vec::new() };
-        for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n)) && c["layout"].is_null()) {
+        for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n)) && (c["layout"].is_null() || c["face_index"] == 0)) {
             let kinds = card["card_type"]["core_types"].as_array().unwrap();
             if let Some(needs) = needs(card).filter(|_| !kinds.contains(&json!("Land"))) {
                 let list = if kinds.contains(&json!("Creature")) { &mut pool.creatures } else { &mut pool.spells };
@@ -196,6 +196,8 @@ fn view(state: &GameState) -> Value {
             if let Some(AttachTarget::Object(host)) = o.attached_to {
                 put("on", json!(host.0));
             }
+            // Which of its two faces it shows.
+            put("as", if o.back_face.is_some() { json!(o.name) } else { json!(false) });
             put("t", json!(o.tapped));
             put("dmg", json!(o.damage_marked(Reader::Outside)));
             put("sick", json!(o.summoning_sick));

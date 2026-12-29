@@ -6,6 +6,8 @@ namespace import
 
 /// A text on its way into the book.
 priv struct Reading {
+    /// The next step has the condition of this one.
+    repeats: bool = false
     targets: Vec<cards.Slot> = []
     effects: Vec<cards.Do> = []
     /// Phase gives a chosen player a number, and later effects use that.
@@ -97,6 +99,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if !(kind == "Activated" && first && (r.delayed || r.in_modes)) && kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
     let link = text_in(a, "sub_link")
     if link != "" && link != "SequentialSibling" { fail Unsupported { what: "link $link" } }
+    // The same condition once more: it was asked before the first of these steps changed anything.
+    let repeats = std.mem.replace(mut r.repeats, false)
     // A step that goes on where the one before stopped has the same condition: "you may", "if you don't".
     let goes_on: cards.If = .Always
     if r.effects.len() > 0 && link == "" { let x = r.effects[r.effects.len() - 1]; goes_on = if x.may { .Done } else if x.only == cards.If.Always { .Always } else { .AsBefore } }
@@ -130,7 +134,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if a.get("condition") is .Some(x) {
         if !x.is_null() && tag(x) != "WhenYouDo" {
             if tag(x) == "AdditionalCostPaidInstead" { let kicked = b.add_condition(.Kicked); instead(kicked, mut r, mut b)? }
-            else if tag(x) == "ConditionInstead" { only(x, "instead", "|type|inner|")?; let c = condition(at(x, "inner")?, r, mut b)?; instead(c, mut r, mut b)? } else { r.only = only_if(x, r, mut b)? }
+            else if tag(x) == "ConditionInstead" { only(x, "instead", "|type|inner|")?; let c = condition(at(x, "inner")?, r, mut b)?; instead(c, mut r, mut b)? } else if repeats { r.only = .AsBefore } else { r.only = only_if(x, r, mut b)? }
         }
     }
     if a.get("else_ability") is .Some(x) { if !x.is_null() { otherwise(a, x, mut r, mut b)? } }
@@ -154,7 +158,10 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if (how == "AdditionalCostPaidInstead" || how == "ConditionInstead") && r.targets.len() > before { fail Unsupported { what: "another target instead" } }
     if a.get("unless_pay") is .Some(x) { if !x.is_null() { unless(x, mut r, mut b)? } }
     if r.several is .Some(_) { fail Unsupported { what: "several of something that isn't a target" } }
-    if next is .Some(x) { if !x.is_null() { chain(x, activated, mut r, mut b)? } }
+    if next is .Some(x) { if !x.is_null() {
+        r.repeats = text_in(x, "sub_link") == "" && (r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
+        chain(x, activated, mut r, mut b)?
+    } }
 }
 /// So many targets a text can have.
 priv const MOST_TARGETS: i16 = 20
@@ -313,6 +320,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "Destroy" => { only(e, kind, "|type|target|cant_regenerate|")?; .Destroy { what: about(at(e, "target")?, group, mut r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
         "DestroyAll" => { only(e, kind, "|type|target|cant_regenerate|")?; .DestroyAll { what: on_board(at(e, "target")?, r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
+        "Transform" => {
+            only(e, kind, "|type|target|scope|")?
+            if e.get("scope") is .Some(x) && tag(x) != "Single" { fail Unsupported { what: "several that transform" } }
+            .Turn(about(at(e, "target")?, group, mut r, mut b)?)
+        }
         "Bounce" => { only(e, kind, "|type|target|selection|")?; .Bounce(about(at(e, "target")?, group, mut r, mut b)?) }
         "BounceAll" => { only(e, kind, "|type|target|")?; .BounceAll(on_board(at(e, "target")?, r, mut b)?) }
         "Counter" => {
@@ -623,7 +635,10 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     only(e, "ChangeZone", "|type|origin|destination|target|enter_tapped|enters_under|")?
     let from = text_in(e, "origin")
     let to = text_in(e, "destination")
+    // A card in your hand is always chosen when it happens.
+    if from == "Hand" && !r.later { fail Unsupported { what: "a card in the hand that isn't chosen" } }
     let what = about(at(e, "target")?, group, mut r, mut b)?
+    if (from == "Hand") != (what is .Picked && r.picked_from is .InHand(_)) { fail Unsupported { what: "ChangeZone from $from of something else" } }
     let tapped = yes(e, "enter_tapped")
     let yours = match text_in(e, "enters_under") { "" => false, "You" => true, other => fail Unsupported { what: "ChangeZone under $other" } }
     let back = cards.Effect.PutOntoField { what, tapped, yours }
@@ -651,8 +666,15 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         fail Unsupported { what: "ChangeZone of it from $from to $to" }
     }
     if what is .Picked {
-        let there = r.picked_from is .InGraveyard(_)
+        let there = r.picked_from is .InGraveyard(_) || r.picked_from is .InHand(_)
         match to {
+            "Library" => { if r.picked_from is .InHand(_) {
+                // Phase shuffles for the card, and once more because the text says so. With one shuffle less our
+                // libraries wouldn't be in the same order.
+                add_step(mut r, .Tuck { what, top: false })
+                r.only = .Done
+                return .Shuffle(.You)
+            } }
             "Exile" => { return .Exile(what) }
             "Hand" => { if there { return .ToHand(what) } else { return .Bounce(what) } }
             "Battlefield" => { if there { return back } }
@@ -852,7 +874,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     if wanted == cards.Target.Any && !any_target { fail Unsupported { what: "an unclear target" } }
     if r.scope is .Some(_) { fail Unsupported { what: "a target for each player" } }
     if r.later {
-        if group != 0 || !(wanted is .Permanent(_) || wanted is .InGraveyard(_)) { fail Unsupported { what: "a later choice of something else" } }
+        if group != 0 || !(wanted is .Permanent(_) || wanted is .InGraveyard(_) || wanted is .InHand(_)) { fail Unsupported { what: "a later choice of something else" } }
         let (least, most) = r.several ?? (1, 1)
         if r.limit != cards.NO_AMOUNT { fail Unsupported { what: "a later choice of as many as something" } }
         r.several = .None
@@ -876,7 +898,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
 }
 
 /// Where the objects are that a filter is about.
-@derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack, Library }
+@derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack, Library, Hand }
 
 priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Target fails { Unsupported } {
     match tag(n) {
@@ -903,7 +925,7 @@ priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Targ
     let place = Place.Board
     let f = filter(n, mut place, r, mut b)?
     let what = b.add_filter(f)
-    match place { .Board => .Permanent(what), .Graveyard => .InGraveyard(what), .Stack => .Spell(what), .Library => fail Unsupported { what: "a target in a library" } }
+    match place { .Board => .Permanent(what), .Graveyard => .InGraveyard(what), .Stack => .Spell(what), .Hand => { if !r.later { fail Unsupported { what: "a target in a hand" } }; .InHand(what) }, .Library => fail Unsupported { what: "a target in a library" } }
 }
 /// "Target opponent": phase writes it as a filter that only says whose side.
 priv fn is_player(n: std.json.DocNode) -> bool { tag(n) == "Typed" && size_in(n, "type_filters") == 0 && size_in(n, "properties") == 0 }
@@ -1019,7 +1041,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
     let kind = tag(p)
     let found: cards.Test = match kind {
         "InZone" => {
-            match text_in(p, "zone") { "Graveyard" => { x.place = .Graveyard }, "Stack" => { x.place = .Stack }, "Battlefield" => {}, other => fail Unsupported { what: "a card in $other" } }
+            match text_in(p, "zone") { "Graveyard" => { x.place = .Graveyard }, "Stack" => { x.place = .Stack }, "Hand" => { x.place = .Hand }, "Battlefield" => {}, other => fail Unsupported { what: "a card in $other" } }
             return
         }
         "EnchantedBy" | "EquippedBy" => { if !r.attaches { fail Unsupported { what: "property $kind for any of them" } }; .Host }
@@ -1309,6 +1331,10 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             only(x, kind, "|type|filter|")?
             let what = on_board(at(x, "filter")?, r, mut b)?
             .Compare { left: b.add_amount(.Count { what, times: 1 }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
+        }
+        "CastVariantPaid" => {
+            only(x, kind, "|type|variant|")?
+            match text_in(x, "variant") { "Evoke" => .CastAs(.Evoke), "Escape" => .CastAs(.Escape), other => fail Unsupported { what: "condition $kind $other" } }
         }
         "AdditionalCostPaid" => {
             only(x, kind, "|type|source|")?

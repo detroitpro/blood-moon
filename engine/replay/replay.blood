@@ -28,6 +28,10 @@ pub struct Walk {
     priv passed: Option<state.Seat>
     /// What they asked last, and what a player gave up for a cost. Phase asks for that at another moment.
     priv asked: str
+    /// A card they play, while they still have to say how: as its other face, or for another cost.
+    priv choosing: Option<state.Obj>
+    /// They try to cast something that can't be paid, and will take it back.
+    priv futile: bool
     /// They ask for a target and offer more than they say is legal.
     priv doubtful: bool
     priv given: Vec<state.Obj>
@@ -85,7 +89,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
     let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: [], passed: .None, asked: "", doubtful: false, given: [], early: [], gone: [], partly: [], tapped: [] }
+    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: [], passed: .None, asked: "", choosing: .None, futile: false, doubtful: false, given: [], early: [], gone: [], partly: [], tapped: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -118,6 +122,24 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.remember_order(line)
         return w.catch_up(line, at)?
     }
+    if w.futile { if kind == "CancelCast" { w.futile = false }; return 0 }
+    let next = text(field(field(line, "asks"), "type"))
+    if (kind == "CastSpell" || kind == "PlayLand") && WAYS.contains("|$next|") { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
+    // For what it costs they ask after the targets. The rules want to know it before (CR 601.2b).
+    if kind == "CastSpell" && (next == "TargetSelection" || next == "OptionalCostChoice") && other_cost(w.g.asking(), object(w.ours, field(data, "object_id"))) is .Some(_) { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
+    if kind == "CancelCast" && w.choosing is .Some(_) { w.choosing = .None; w.early.clear(); return 0 }
+    if w.choosing is .Some(o) && (kind == "ChooseTarget" || kind == "DecideOptionalCost") {
+        if kind == "ChooseTarget" {
+            w.early.push(if field(data, "target").is_null() { .Nothing } else { thing(w, field(data, "target")) })
+            if next == "TargetSelection" || next == "OptionalCostChoice" { return 0 }
+        }
+        w.choosing = .None
+        let other = other_cost(w.g.asking(), o)
+        let usual: rules.Play = if w.g.asking() is .Some(q) { usual_or_only(q, o, .Cast(o)) } else { fail Differs { step: at, what: "our game is over, theirs casts something" } }
+        let play = if kind == "DecideOptionalCost" && number(field(data, "index")) == 0 { other ?? usual } else { usual }
+        give(mut w.g, who, .Play(play), at)?
+        return 1 + w.catch_up(line, at)?
+    }
     if kind == "CancelCast" {
         w.early.clear()
         try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking a spell back is $why" } }
@@ -148,16 +170,28 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     // They ask someone who has lost already.
     if kind == "PayUnlessCost" && w.g.asking() is .None { return 0 }
     // What happens instead is the same for us, whichever they take first.
-    if kind == "ChooseReplacement" { return w.catch_up(line, at)? }
+    if kind == "ChooseReplacement" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
     // We don't ask who can't pay.
     if kind == "PayUnlessCost" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
     if kind == "PassPriority" && q is .Act { .. } && q.seat() != who { w.passed = .Some(who); return 0 }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
-    if q is .Act { plays, .. } {
+    if q is .Act { plays, .. } && !kind.starts_with("Choose") {
         let legal = field(line, "legal")
-        let casts = [p for p in plays if p is .Cast(_)]
-        let lands = [p for p in plays if p is .Land(_)]
+        // A card that can be played in several ways counts once.
+        let casts: Vec<rules.Play> = []
+        let lands: Vec<rules.Play> = []
+        for p in plays {
+            match p {
+                .Cast(_) => casts.push(p),
+                .Land(_) => lands.push(p),
+                .As { object: o, way } => {
+                    let is_land = way == rules.OTHER_FACE && w.g.cards().card(rules.printed(w.g.cards(), w.g.state(), o).other).is(.Land)
+                    if is_land { if !lands.contains(.Land(o)) { lands.push(p) } } else if !casts.any({ c => c == rules.Play.Cast(o) || (c is .As { object: x, .. } && x == o) }) { casts.push(p) }
+                }
+                _ => {}
+            }
+        }
         // It counts mana from abilities that ask for more than a tap. For us those are used before the spell.
         let by_hand = plays.any({ p => p is .Activate { ability, .. } && w.g.cards().ability(ability).adds.at != 0 })
         if casts.len() != number_in(legal, "CastSpell") && !(by_hand && casts.len() < number_in(legal, "CastSpell")) { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}:${play_names(w.g, casts)}" } }
@@ -168,8 +202,16 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     let a: rules.Answer = match kind {
         "PassPriority" => .Play(.Pass),
-        "PlayLand" => .Play(.Land(object(w.ours, field(data, "object_id")))),
-        "CastSpell" => .Play(.Cast(object(w.ours, field(data, "object_id")))),
+        "PlayLand" => { let o = object(w.ours, field(data, "object_id")); .Play(usual_or_only(q, o, .Land(o))) }
+        "CastSpell" => { let o = object(w.ours, field(data, "object_id")); .Play(usual_or_only(q, o, .Cast(o))) }
+        "ChooseAdventureFace" | "ChooseModalFace" | "ChooseAlternativeCast" | "ChooseCastingVariant" => {
+            let o = std.mem.replace(mut w.choosing, .None) ?? fail Differs { step: at, what: "a way to play nothing" }
+            let usual = match kind { "ChooseAdventureFace" => field(data, "creature").as_bool() ?? true, "ChooseModalFace" => !(field(data, "back_face").as_bool() ?? false), "ChooseAlternativeCast" => text(field(field(data, "choice"), "type")) == "Normal", _ => number(field(data, "index")) == 0 }
+            let ways: Vec<rules.Play> = []
+            if q is .Act { plays, .. } { for p in plays { if p is .As { object: x, way } && x == o && (way == rules.OTHER_FACE) == (kind == "ChooseAdventureFace" || kind == "ChooseModalFace") { ways.push(p) } } }
+            if !usual && ways.len() == 0 { w.futile = true; return 0 }
+            if usual { .Play(usual_or_only(q, o, if rules.printed(w.g.cards(), w.g.state(), o).is(.Land) { .Land(o) } else { .Cast(o) })) } else { .Play(ways[0]) }
+        }
         "MulliganDecision" => { if text(field(field(data, "choice"), "type")) == "Keep" { .Keep } else { .Mulligan } }
         "ActivateAbility" => {
             let source = object(w.ours, field(data, "source_id"))
@@ -213,6 +255,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "SelectModes" => { let all = field(data, "indices"); .Modes([number_at(all, i).to_u32() for i in 0..size(all)]) }
         "ChooseX" => .Number(number(field(data, "value")).to_u32()),
         "PayUnlessCost" => { if field(data, "pay").as_bool() ?? false { .Yes } else { .No } }
+        // "Pay 3 life, or it enters tapped."
+        "ChooseReplacement" => { if number(field(data, "index")) == 0 { .Yes } else { .No } }
         "DecideOptionalCost" => { if number(field(data, "index")) == 0 { .Yes } else { .No } }
         "DecideOptionalEffect" | "DecideOptionalEffectAndRemember" => { if (field(data, "accept").as_bool() ?? false) || text(field(field(data, "choice"), "type")) == "Accept" { .Yes } else { .No } }
         "OrderTriggers" => {
@@ -317,7 +361,9 @@ priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) 
 priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
 /// 99 for a recording that doesn't say which trigger it is.
 priv fn is_trigger(w: Walk, a: state.Ability, id: (u64, u64)) -> bool {
-    a.source == (w.ours.lookup(id.0) ?? state.NOTHING) && (id.1 == 99 || w.g.cards().trigger(a.text).place.to_u64() == id.1 || w.g.cards().trigger(a.text).place == 99)
+    // The recording looks for it on the face that the card shows afterwards.
+    let two = w.g.cards().card(w.g.state().object(a.source).card).other != cards.NO_CARD
+    a.source == (w.ours.lookup(id.0) ?? state.NOTHING) && (two || id.1 == 99 || w.g.cards().trigger(a.text).place.to_u64() == id.1 || w.g.cards().trigger(a.text).place == 99)
 }
 priv fn fits_order(w: Walk, ours: Vec<state.Ability>) -> bool {
     if w.ordered.len() != ours.len() { return false }
@@ -368,6 +414,18 @@ priv fn Walk.remember_order(mut w: Walk, line: std.json.DocNode) {
     for i in 0..size(all) { w.listed.push((number(field(item(all, i), "source_id")), if item(all, i).get("place") is .Some(p) { number(p) } else { 99 })) }
 }
 
+/// The questions with which phase asks in which way a card is played.
+priv const WAYS: str = "|CastOffer|ModalFaceChoice|AlternativeCastChoice|CastingVariantChoice|"
+/// Casting this card for another cost, if that is possible.
+priv fn other_cost(q: Option<rules.Question>, o: state.Obj) -> Option<rules.Play> {
+    if q is .Some(.Act { plays, .. }) { for p in plays { if p is .As { object: x, way } && x == o && way != rules.OTHER_FACE { return .Some(p) } } }
+    .None
+}
+/// This play, or the only other way to play this card.
+priv fn usual_or_only(q: rules.Question, o: state.Obj, usual: rules.Play) -> rules.Play {
+    if q is .Act { plays, .. } { if !plays.contains(usual) { for p in plays { if p is .As { object: x, .. } && x == o { return p } } } }
+    usual
+}
 /// Phase has two lists of targets. The first can also have what isn't legal, such as a land for "any target".
 priv fn offers_too_much(asks: std.json.DocNode) -> bool {
     let now = field(asks, "selection")
@@ -389,7 +447,9 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         // They still have to say what they give up. After that we can see what they tapped and aimed at.
         // Of two costs the first can be decided already.
         let earlier = theirs == "PayCost" && !pays_like(q, text(field(field(field(field(line, "asks"), "data"), "kind"), "type")))
-        if (theirs == "PayCost" && !earlier) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" { break }
+        // The first of two, and they ask for the second now.
+        let first = theirs == "PayCost" && w.given.len() > 0 && match q { .Sacrifice { able, count, .. } | .Discard { hand: able, count, .. } | .GiveUp { able, count, .. } => count.to_u64() == w.given.len() && w.given.all({ o => able.contains(o) }), _ => false }
+        if (theirs == "PayCost" && !earlier && !first && !(q is .Target { able, .. } && (w.early.len() > 0 || able.len() == 1))) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" { break }
         let a: rules.Answer = match q {
             .Crew { .. } => { if w.given.len() > 0 { .Cards(std.mem.replace(mut w.given, [])) } else { break } }
             .Sacrifice { able: from, count, .. } | .Discard { hand: from, count, .. } | .GiveUp { able: from, count, .. } => {
@@ -401,6 +461,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Order { abilities, .. } => { if theirs == "OrderTriggers" && number(field(field(field(line, "asks"), "data"), "player")) == seat.n.to_u64() { break }; let places = if fits_order(w, abilities) { in_order(w, abilities, w.ordered) } else { as_on_stack(w, abilities, stack, field(after, "next")) }; w.ordered.clear(); .Order(places) }
             .Kick { .. } => { if theirs == "TargetSelection" || theirs == "OptionalCostChoice" || theirs == "ChooseXValue" { break }; .No }
             .Target { .. } if w.early.len() > 0 => { let x = w.early.remove_copy(0) ?? .Nothing; if x == state.Thing.Nothing { .Nothing } else { .Thing(x) } }
+            .Target { able, .. } if theirs == "PayCost" => .Thing(able[0]),
             // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
             .Target { slot, able, spell, .. } => {
                 let asks = field(field(line, "asks"), "data")
