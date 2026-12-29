@@ -1,0 +1,398 @@
+/// Tests for Part D mechanics, using made-up cards.
+namespace rules
+
+fn resolve_spell(b: cards.Book, mut s: state.State, spell: cards.SpellId, seat: state.Seat) -> bool {
+    let src = state.Obj { n: 0 }
+    let r = Resolving { eye: Eye { you: seat, source: src, spell: src }, incarnation: s.object(src).incarnation, about: .Player(seat), who: seat, chosen: state.Chosen { on: src }, aimed: [] }
+    let ok = true
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(spell)], r, mut s)? } } catch { Paused { .. } => { ok = false } }
+    ok
+}
+
+test "rolling dice is deterministic from the state seed, runs matching rows, and triggers once or per die" {
+    let b = cards.Book.new()
+    let low_branch = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let high_branch = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(5)) })]) })
+    let rows = b.roll_rows([cards.RollRow { low: 1, high: 3, does: low_branch }, cards.RollRow { low: 4, high: 6, does: high_branch }])
+    let roll_spell = b.add_spell(cards.Spell {
+        targets: b.targets([]),
+        effects: b.effects([
+            cards.always(.RollDie { count: b.add_amount(.Fixed(2)), sides: 6, rows, add: cards.NO_AMOUNT, sub: cards.NO_AMOUNT }),
+            cards.always(.LoseLife { who: .EachOpponent, amount: b.add_amount(.Before) }),
+        ]),
+    })
+    let ping_one = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let batched_trig = cards.Trigger { on: .RolledDie, whose: .Anything, who: .You, batched: true, does: ping_one }
+    let high_trig = cards.Trigger { on: .RolledDie, whose: .Anything, who: .You, reach: 4, does: ping_one }
+    let watcher = b.add(cards.Printed { triggers: b.triggers([batched_trig, high_trig]), hears: cards.When.RolledDie.bit(), ..creature(mut b, "Watcher") })
+
+    let s1 = state.State.new([[watcher], [watcher]], 20, state.Seat { n: 0 }, 42)
+    let _ = put(mut s1, watcher)
+    let s2 = state.State.new([[watcher], [watcher]], 20, state.Seat { n: 0 }, 42)
+    let _ = put(mut s2, watcher)
+
+    assert resolve_spell(b, mut s1, roll_spell, state.Seat { n: 0 })
+    assert resolve_spell(b, mut s2, roll_spell, state.Seat { n: 0 })
+    assert s1.player(state.Seat { n: 0 }).life == s2.player(state.Seat { n: 0 }).life
+    assert s1.player(state.Seat { n: 1 }).life == s2.player(state.Seat { n: 1 }).life
+    let total = 20 - s1.player(state.Seat { n: 1 }).life
+    assert total >= 2 && total <= 12
+    // Batched trigger fired once; high trigger fired 0..2 times depending on the two rolls.
+    let waiting_batched: u32 = 0
+    for a in s1.waiting() { if b.trigger(a.text).batched { waiting_batched += 1; assert a.amount == total } }
+    assert waiting_batched == 1
+}
+
+test "flipping coins runs win or lose branch, respects face-only flips, and triggers on wins" {
+    let b = cards.Book.new()
+    let win_branch = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(3)) })]) })
+    let lose_branch = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.LoseLife { who: .You, amount: b.add_amount(.Fixed(2)) })]) })
+    let called_flip = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.FlipCoins { who: .You, count: b.add_amount(.Fixed(4)), until_loss: false, called: true, win: win_branch, lose: lose_branch })]) })
+    let face_only = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.FlipCoins { who: .You, count: b.add_amount(.Fixed(4)), until_loss: false, called: false, win: win_branch, lose: lose_branch })]) })
+    let ping = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let on_win = cards.Trigger { on: .FlippedCoin, whose: .Anything, who: .You, reach: 1, does: ping }
+    let watcher = b.add(cards.Printed { triggers: b.triggers([on_win]), hears: cards.When.FlippedCoin.bit(), ..creature(mut b, "Coin Watcher") })
+
+    let s1 = state.State.new([[watcher], [watcher]], 20, state.Seat { n: 0 }, 7)
+    let _ = put(mut s1, watcher)
+    assert resolve_spell(b, mut s1, called_flip, state.Seat { n: 0 })
+    let wins = s1.waiting().len().to_i32()
+    let expected_life = 20 + wins * 3 - (4 - wins) * 2
+    assert s1.player(state.Seat { n: 0 }).life == expected_life
+
+    // Face-only flips do not trigger "whenever you win a coin flip" (CR 705.2).
+    let s2 = state.State.new([[watcher], [watcher]], 20, state.Seat { n: 0 }, 7)
+    let _ = put(mut s2, watcher)
+    assert resolve_spell(b, mut s2, face_only, state.Seat { n: 0 })
+    assert s2.waiting().len() == 0
+    assert s2.player(state.Seat { n: 0 }).life == expected_life
+}
+
+test "an emblem lives in the command zone, buffs and triggers from there, and survives board wipes" {
+    let b = cards.Book.new()
+    let your_creatures = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([]) })
+    let all_perms = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Permanent]) })
+    let buff = cards.Static { whose: .Fits(your_creatures), change: .Plus { power: b.add_amount(.Fixed(2)), toughness: b.add_amount(.Fixed(2)) } }
+    let ping = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let on_enter = cards.Trigger { on: .Enters, whose: .Fits(your_creatures), does: ping }
+    let emblem = b.add(cards.Printed {
+        name: b.add_name("Emblem"), kinds: cards.Kinds { bits: 0 }, keywords: cards.Keywords { bits: 0 }, cost: .None, token: true,
+        rare: b.add_rare(cards.Rare { no_limit: true }), statics: b.statics([buff]), triggers: b.triggers([on_enter]), hears: cards.When.Enters.bit(),
+    })
+    let make_emblem = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Emblem { who: .You, card: emblem.to_u32() })]) })
+    let wipe = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.DestroyAll { what: all_perms, no_shield: true })]) })
+    let bear = b.add(creature(mut b, "Bear"))
+
+    let s = state.State.new([[bear, bear], [bear]], 20, state.Seat { n: 0 }, 1)
+    let first = put(mut s, bear)
+    assert look(b, s, first).power == 2
+    assert resolve_spell(b, mut s, make_emblem, state.Seat { n: 0 })
+    assert s.command().len() == 1 && s.battlefield().len() == 1
+    assert look(b, s, first).power == 4 && look(b, s, first).toughness == 4
+    assert rares_for(b, s, state.Seat { n: 0 }).any({ x => x.no_limit })
+    // Destroy all permanents removes creatures, never the emblem (CR 114.5).
+    assert resolve_spell(b, mut s, wipe, state.Seat { n: 0 })
+    assert s.battlefield().len() == 0 && s.command().len() == 1
+    // Emblem still triggers when another creature enters.
+    let second = s.own(state.Seat { n: 0 }, .Library)[0]
+    try { provide { NoAnswers } { enter(b, [second], state.NOTHING, false, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert look(b, s, second).power == 4 && s.waiting().len() == 1
+}
+
+test "monstrosity, adapt, and renown put counters once and set designations that reset on zone change" {
+    let b = cards.Book.new()
+    let is_mon = b.add_condition(.HasFlag { what: .Itself, flag: state.MONSTROUS.to_u32() })
+    let ping = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.X) })]) })
+    let on_mon = cards.Trigger { on: .BecomesMonstrous, whose: .Itself, does: ping }
+    let beast = b.add(cards.Printed {
+        statics: b.statics([cards.Static { whose: .Itself, change: .Gain(cards.Keywords.of([.Trample])), only: is_mon }]),
+        triggers: b.triggers([on_mon]), hears: cards.When.BecomesMonstrous.bit(),
+        ..creature(mut b, "Monstrous Beast")
+    })
+    let mon_spell = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Monstrosity(b.add_amount(.Fixed(3))))]) })
+    let adapt_spell = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Adapt(b.add_amount(.Fixed(2))))]) })
+    let renown_spell = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Renown(b.add_amount(.Fixed(1))))]) })
+
+    let s = state.State.new([[beast, beast], [beast]], 20, state.Seat { n: 0 }, 1)
+    let one = put(mut s, beast)
+    let r = Resolving { eye: Eye { you: state.Seat { n: 0 }, source: one, spell: one }, incarnation: s.object(one).incarnation, about: .Player(state.Seat { n: 0 }), who: state.Seat { n: 0 }, chosen: state.Chosen { on: one }, aimed: [] }
+    // Monstrosity works once, grants trample via SourceIsMonstrous, and triggers BecomeMonstrous with amount=3.
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(mon_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 3 && has(b, s, one, .Trample) && s.waiting().len() == 1 && s.waiting()[0].amount == 3
+    // Second monstrosity does nothing even if counters are removed.
+    state.commit(mut s, .Count { object: one, kind: cards.PLUS, by: -3 })
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(mon_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 0
+    // Adapt works when it has 0 +1/+1 counters, then does nothing while it has counters.
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(adapt_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 2
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(adapt_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 2
+    // Renown adds counters once and sets RENOWNED; bouncing resets designations.
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(renown_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 3 && (s.object(one).flags & state.RENOWNED) != 0
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(renown_spell)], r.clone(), mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).plus == 3
+    state.commit(mut s, .Move { object: one, to: .Hand, tapped: false })
+    assert s.object(one).flags == 0
+}
+
+test "ascend grants the city's blessing at ten permanents and stays for the rest of the game" {
+    let b = cards.Book.new()
+    let ascender = b.add(cards.Printed { keywords: cards.Keywords.of([.Ascend]), ..creature(mut b, "Ascender") })
+    let bear = b.add(creature(mut b, "Bear"))
+    let deck: Vec<u16> = [ascender]
+    for _i in 0..9u32 { deck.push(bear) }
+    let s = state.State.new([deck, [bear]], 20, state.Seat { n: 0 }, 1)
+    let a = put(mut s, ascender)
+    for _i in 0..8u32 { let _ = put(mut s, bear) }
+    assert !check_ascend(b, mut s) && !s.player(state.Seat { n: 0 }).blessing
+    let _ = put(mut s, bear)
+    assert check_ascend(b, mut s) && s.player(state.Seat { n: 0 }).blessing
+    // Losing the permanent does not lose the city's blessing (CR 702.131c).
+    state.commit(mut s, .Move { object: a, to: .Graveyard, tapped: false })
+    assert s.player(state.Seat { n: 0 }).blessing
+}
+
+priv fn obj(n: u16) -> state.Obj { state.Obj { n } }
+priv fn blk(a: u16, b: u16) -> state.Block { state.Block { blocker: obj(a), attacker: obj(b) } }
+
+test "blocking requirements, solo block, and extra blockers obey CR 509.1b and 509.1c" {
+    // SoloBlock attacker 1 and MustBeBlocked attacker 1 with two blockers 5, 6: must block with exactly one, not zero or two.
+    let able: Vec<state.Block> = [blk(5, 1), blk(6, 1)]
+    let best = best_blocks(able, [], [obj(1)], [], [], [obj(1)], [], [])
+    let need = block_score(best, [], [obj(1)], [], [])
+    assert need == 1
+    let q = Question.Block { seat: state.Seat { n: 1 }, able, pairs_only: [], solo: [obj(1)], must_be_blocked: [obj(1)], need }
+    assert !fits(q, .Blocks([]))
+    assert fits(q, .Blocks([blk(5, 1)]))
+    assert !fits(q, .Blocks([blk(5, 1), blk(6, 1)]))
+    // ExtraBlockers: blocker 5 can block up to 2 attackers when both are lured.
+    let able2: Vec<state.Block> = [blk(5, 1), blk(5, 2)]
+    let limits: Vec<BlockLimit> = [BlockLimit { blocker: obj(5), max: 2 }]
+    let best2 = best_blocks(able2, [], [], limits, [], [], [obj(1), obj(2)], [])
+    assert best2.len() == 2
+    let q2 = Question.Block { seat: state.Seat { n: 1 }, able: able2, pairs_only: [], limits, lured: [obj(1), obj(2)], need: 2 }
+    assert !fits(q2, .Blocks([blk(5, 1)]))
+    assert fits(q2, .Blocks([blk(5, 1), blk(5, 2)]))
+}
+
+test "start your engines sets speed to 1 and opponent life loss on your turn triggers speed up to 4" {
+    let b = cards.Book.new()
+    let racer = b.add(cards.Printed { keywords: cards.Keywords.of([.StartYourEngines]), ..creature(mut b, "Racer") })
+    let s = state.State.new([[racer], [racer]], 20, state.Seat { n: 0 }, 1)
+    let _ = put(mut s, racer)
+    assert check_speed(b, mut s) && s.player(state.Seat { n: 0 }).speed == 1
+    // Opponent losing life during active player's turn queues the speed trigger once per turn.
+    on_life_lost(state.Seat { n: 1 }, mut s)
+    on_life_lost(state.Seat { n: 1 }, mut s)
+    assert s.waiting().len() == 1 && s.waiting()[0].text == SPEED_TRIGGER
+    try { provide { NoAnswers } { put_triggers_on_stack(b, mut s)?; resolve_top(b, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.player(state.Seat { n: 0 }).speed == 2
+    // Life loss on active player's own turn for active player does not trigger speed.
+    state.commit(mut s, .Now { turn: state.Turn { number: 2, active: state.Seat { n: 0 }, holder: state.Seat { n: 0 }, stage: .Playing } })
+    on_life_lost(state.Seat { n: 0 }, mut s)
+    assert s.waiting().len() == 0
+    // Cap at max speed 4.
+    state.commit(mut s, .Speed { seat: state.Seat { n: 0 }, to: 4, mark_sped: false })
+    on_life_lost(state.Seat { n: 1 }, mut s)
+    assert s.waiting().len() == 0
+}
+
+test "exert keeps a creature tapped through its next untap step and separates attack exert from cost exert" {
+    let b = cards.Book.new()
+    let gain = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let attack_tr = cards.Trigger { on: .Exerts, whose: .Itself, does: gain }
+    let watch_tr = cards.Trigger { on: .Exerts, whose: .Anything, who: .You, does: gain }
+    let hero = b.add(cards.Printed {
+        keywords: cards.Keywords.of([.CanExert]),
+        triggers: b.triggers([attack_tr]), hears: cards.When.Exerts.bit(),
+        ..creature(mut b, "Exerter")
+    })
+    let watcher = b.add(cards.Printed { triggers: b.triggers([watch_tr]), hears: cards.When.Exerts.bit(), ..creature(mut b, "Watcher") })
+    let s = state.State.new([[hero, watcher], [hero]], 20, state.Seat { n: 0 }, 1)
+    let h = put(mut s, hero)
+    let _ = put(mut s, watcher)
+    state.commit(mut s, .Tap { object: h, tapped: true })
+    // Cost exert triggers watcher only (CR 607.2h), not attack-linked trigger.
+    exert_permanent(b, h, state.Seat { n: 0 }, false, mut s)
+    assert (s.object(h).flags & state.EXERTED) != 0 && has(b, s, h, .StaysTapped) && s.waiting().len() == 1
+    // Untap step keeps it tapped, then expires the StaysTapped boost so the following untap untaps it.
+    untap(b, mut s)
+    assert s.object(h).tapped && !has(b, s, h, .StaysTapped)
+    untap(b, mut s)
+    assert !s.object(h).tapped
+    // Attack exert triggers both attack-linked trigger and watcher.
+    exert_permanent(b, h, state.Seat { n: 0 }, true, mut s)
+    assert s.waiting().len() == 3
+}
+
+test "daybound enters day or transformed at night and transitions on turn start" {
+    let b = cards.Book.new()
+    let night_wolf = b.add(cards.Printed { keywords: cards.Keywords.of([.Nightbound]), power: 4, toughness: 4, ..creature(mut b, "Night Wolf") })
+    let day_human = b.add(cards.Printed { keywords: cards.Keywords.of([.Daybound]), power: 2, toughness: 2, ..creature(mut b, "Day Human") })
+    b.pair(day_human, night_wolf, .Turns)
+    let s = state.State.new([[day_human, day_human], [day_human]], 20, state.Seat { n: 0 }, 1)
+    let first = s.own(state.Seat { n: 0 }, .Library)[0]
+    try { provide { NoAnswers } { enter(b, [first], state.NOTHING, false, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.day_night() == 1 && s.object(first).card == day_human
+    // 0 spells cast on previous turn -> becomes night and transforms daybound permanent (CR 730.2a).
+    state.commit(mut s, .Now { turn: state.Turn { number: 2, active: state.Seat { n: 1 }, holder: state.Seat { n: 1 }, stage: .Playing } })
+    check_day_night_turn(b, state.Seat { n: 0 }, mut s)
+    assert s.day_night() == 2 && s.object(first).card == night_wolf
+    // A second daybound permanent entering at night enters transformed (CR 702.145b).
+    let second = s.own(state.Seat { n: 0 }, .Library)[0]
+    try { provide { NoAnswers } { enter(b, [second], state.NOTHING, false, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(second).card == night_wolf
+    // 2 spells cast by previous active player -> becomes day and transforms both back (CR 730.2b).
+    state.commit(mut s, .Note { did: .Cast, object: first, seat: state.Seat { n: 1 }, kinds: cards.Kinds.of([.Creature]) })
+    state.commit(mut s, .Note { did: .Cast, object: second, seat: state.Seat { n: 1 }, kinds: cards.Kinds.of([.Creature]) })
+    state.commit(mut s, .Now { turn: state.Turn { number: 3, active: state.Seat { n: 0 }, holder: state.Seat { n: 0 }, stage: .Playing } })
+    check_day_night_turn(b, state.Seat { n: 1 }, mut s)
+    assert s.day_night() == 1 && s.object(first).card == day_human && s.object(second).card == day_human
+}
+
+test "enter transformed puts a transforming card onto the battlefield back face up" {
+    let b = cards.Book.new()
+    let back = b.add(cards.Printed { power: 5, toughness: 5, ..creature(mut b, "Awakened") })
+    let front = b.add(cards.Printed { power: 1, toughness: 1, ..creature(mut b, "Sleeper") })
+    b.pair(front, back, .Turns)
+    let s = state.State.new([[front], [front]], 20, state.Seat { n: 0 }, 1)
+    let one = s.own(state.Seat { n: 0 }, .Library)[0]
+    try { provide { NoAnswers } { enter(b, [one], state.NOTHING, false, mut s, .None, [], cards.NO_LOAN, true)? } } catch { Paused { .. } => { assert false } }
+    assert s.object(one).zone == state.Zone.Battlefield && s.object(one).card == back && look(b, s, one).power == 5
+}
+
+test "classes start at level 1, advance with SetClassLevel, trigger ClassLevel, and reset on zone change" {
+    let b = cards.Book.new()
+    let lvl2_cond = b.add_condition(.ClassLevel { level: 2, at_least: true })
+    let gain = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(3)) })]) })
+    let lvl_tr = cards.Trigger { on: .ClassLevel, whose: .Itself, reach: 2, does: gain }
+    let up = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.SetClassLevel(2))]) })
+    let cls = b.add(cards.Printed {
+        name: b.add_name("Test Class"), kinds: cards.Kinds.of([.Enchantment]), keywords: cards.Keywords.of([]), cost: .None,
+        statics: b.statics([cards.Static { whose: .Itself, change: .Gain(cards.Keywords.of([.Indestructible])), only: lvl2_cond }]),
+        triggers: b.triggers([lvl_tr]), hears: cards.When.ClassLevel.bit(),
+    })
+    let s = state.State.new([[cls], [cls]], 20, state.Seat { n: 0 }, 1)
+    let c = put(mut s, cls)
+    assert s.class_level(c) == 1 && !has(b, s, c, .Indestructible)
+    let r = Resolving { eye: Eye { you: state.Seat { n: 0 }, source: c, spell: c }, incarnation: s.object(c).incarnation, about: .Player(state.Seat { n: 0 }), who: state.Seat { n: 0 }, chosen: state.Chosen { on: c }, aimed: [] }
+    try { provide { NoAnswers } { let _ = follow(b, [b.spell(up)], r, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert s.class_level(c) == 2 && has(b, s, c, .Indestructible) && s.waiting().len() == 1
+    state.commit(mut s, .Move { object: c, to: .Hand, tapped: false })
+    assert s.class_level(c) == 1
+}
+
+test "saddle marks a mount saddled until end of turn" {
+    let b = cards.Book.new()
+    let mount = b.add(creature(mut b, "Mount"))
+    let s = state.State.new([[mount], [mount]], 20, state.Seat { n: 0 }, 1)
+    let m = put(mut s, mount)
+    let r = Resolving { eye: Eye { you: state.Seat { n: 0 }, source: m, spell: m }, incarnation: s.object(m).incarnation, about: .Player(state.Seat { n: 0 }), who: state.Seat { n: 0 }, chosen: state.Chosen { on: m }, aimed: [] }
+    do_saddle(.Itself, r, mut s)
+    assert (s.object(m).flags & state.SADDLED) != 0
+    state.commit(mut s, .WearOff)
+    assert (s.object(m).flags & state.SADDLED) == 0
+}
+
+test "face down permanents are 2/2 nameless colourless creatures and turning face up triggers TurnFaceUp" {
+    let b = cards.Book.new()
+    let gain = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(4)) })]) })
+    let on_flip = cards.Trigger { on: .TurnedFaceUp, whose: .Itself, does: gain }
+    let up_price = b.add_price(cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA }) + 1
+    let morph_card = b.add(cards.Printed {
+        name: b.add_name("Hidden Giant"), power: 6, toughness: 6, colours: 16, legendary: true,
+        keywords: cards.Keywords.of([.Flying]),
+        rare: b.add_rare(cards.Rare { turn_up: up_price, megamorph: true, ..cards.NO_RARE }),
+        triggers: b.triggers([on_flip]), hears: cards.When.TurnedFaceUp.bit(),
+        ways: b.ways([cards.Way { kind: .Morph, cost: cards.Cost { generic: 3, coloured: cards.NO_MANA } }]),
+        ..creature(mut b, "Hidden Giant")
+    })
+    let s = state.State.new([[morph_card, morph_card], [morph_card]], 20, state.Seat { n: 0 }, 1)
+    let r = Resolving { eye: Eye { you: state.Seat { n: 0 }, source: state.Obj { n: 0 }, spell: state.Obj { n: 0 } }, incarnation: 0, about: .Player(state.Seat { n: 0 }), who: state.Seat { n: 0 }, chosen: state.Chosen { on: state.Obj { n: 0 } }, aimed: [] }
+    // Cloak top card of library: enters as 2/2 colourless nonlegendary creature with no flying and CLOAKED flag.
+    try { provide { NoAnswers } { do_manifest(b, .You, b.add_amount(.Fixed(1)), true, true, mut r, mut s)? } } catch { Paused { .. } => { assert false } }
+    let o = s.battlefield()[0]
+    let l = look(b, s, o)
+    assert (s.object(o).flags & state.FACE_DOWN) != 0 && (s.object(o).flags & state.CLOAKED) != 0
+    assert l.power == 2 && l.toughness == 2 && l.colours == 0 && !l.keywords.has(.Flying) && !is_legendary(b, s, o) && value_of(b, s, o) == 0
+    // Turning face up via special action clears face-down/cloaked, adds +1/+1 counter (megamorph), restores 6/6 + flying, and fires TurnedFaceUp.
+    try { provide { NoAnswers } { do_turn_face_up_action(b, o, state.Seat { n: 0 }, mut s)? } } catch { Paused { .. } => { assert false } }
+    assert (s.object(o).flags & state.FACE_DOWN) == 0 && s.object(o).plus == 1
+    let l2 = look(b, s, o)
+    assert l2.power == 7 && l2.toughness == 7 && l2.keywords.has(.Flying) && is_legendary(b, s, o) && s.waiting().len() == 1
+}
+
+test "face down sentinel is distinct from NO_CARD and hidden characteristics never leak through filters or star sizes" {
+    assert cards.FACE_DOWN_CARD != cards.NO_CARD
+    let b = cards.Book.new()
+    let wizard = b.add_name("Wizard")
+    let wizards = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Tribe(wizard)]) })
+    let star_count = b.add_amount(.Count { what: wizards, times: 1 })
+    let cast_gain = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(3)) })]) })
+    let cast_tr = cards.Trigger { on: .Casts, whose: .Itself, does: cast_gain }
+    let star_morph = b.add(cards.Printed {
+        name: b.add_name("Hidden Sage"), called: b.add_name("hidden sage"),
+        kinds: cards.Kinds.of([.Creature, .Artifact]), colours: 2, legendary: true, snow: true, basic: true,
+        subtypes: b.subtypes([wizard]), power_is: star_count, toughness_is: star_count,
+        cost: .Some(cards.Cost { generic: 4, coloured: cards.NO_MANA }),
+        triggers: b.triggers([cast_tr]), hears: cards.When.Casts.bit(),
+        ways: b.ways([cards.Way { kind: .Morph, cost: cards.Cost { generic: 3, coloured: cards.NO_MANA } }]),
+        ..creature(mut b, "Hidden Sage")
+    })
+    let fd_filter = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([.Flag(state.FACE_DOWN.to_u32())]) })
+    let chisel = b.add(cards.Printed {
+        name: b.add_name("Cost Reducer"), kinds: cards.Kinds.of([.Artifact]), keywords: cards.Keywords.of([]), cost: .None,
+        statics: b.statics([cards.Static { whose: .Itself, change: .SpellCost { what: fd_filter, by: -1, side: .You } }]),
+        changes_costs: true,
+    })
+    let s = state.State.new([[star_morph, star_morph, star_morph, chisel], [star_morph]], 20, state.Seat { n: 0 }, 1)
+    let up = put(mut s, star_morph)
+    let _ = put(mut s, chisel)
+    // Put a second star_morph onto the battlefield face down: must stay 2/2 even with a face-up */* creature on board.
+    let r = Resolving { eye: Eye { you: state.Seat { n: 0 }, source: up, spell: up }, incarnation: 0, about: .Player(state.Seat { n: 0 }), who: state.Seat { n: 0 }, chosen: state.Chosen { on: up }, aimed: [] }
+    try { provide { NoAnswers } { do_manifest(b, .You, b.add_amount(.Fixed(1)), false, true, mut r, mut s)? } } catch { Paused { .. } => { assert false } }
+    let fd = s.battlefield()[2]
+    assert (s.object(fd).flags & state.FACE_DOWN) != 0
+    assert look(b, s, fd).power == 2 && look(b, s, fd).toughness == 2
+    // Hidden properties must never match legal target filters.
+    let eye = Eye { you: state.Seat { n: 1 }, source: state.NOTHING, spell: state.NOTHING }
+    for t_ in [cards.Test.Historic, .Legendary, .Basic, .Snow, .Named(b.add_name("hidden sage")), .Colour(2), .Tribe(wizard), .ManaValue { than: .Exactly, n: 4 }] {
+        let f = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([t_]) })
+        assert !fits_filter(b, s, f, fd, eye)
+    }
+    // Cost reducer applies to face-down Morph cast (reduces {3} to {2}).
+    let hand_card = s.own(state.Seat { n: 0 }, .Library)[0]
+    state.commit(mut s, .Move { object: hand_card, to: .Hand, tapped: false })
+    let probe = s.twin()
+    state.commit(mut probe, .Mark { object: hand_card, flag: state.FACE_DOWN, on: true })
+    assert cost_change(b, probe, state.Seat { n: 0 }, hand_card, true) == -1
+    // Cast trigger on a face-down spell on the stack must not fire.
+    state.commit(mut s, .Move { object: hand_card, to: .Stack, tapped: false })
+    state.commit(mut s, .Mark { object: hand_card, flag: state.FACE_DOWN, on: true })
+    tell(b, News { on: .Casts, object: hand_card, who: state.Seat { n: 0 } }, mut s)
+    assert s.waiting().len() == 0
+}
+
+test "a saga whose final chapter has no legal targets is still sacrificed by state-based actions" {
+    let b = cards.Book.new()
+    let any_creature = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+    let ch1 = b.add_spell(cards.Spell { targets: b.targets([cards.slot(.Permanent(any_creature))]), effects: b.effects([cards.always(.Tap(.Target(0)))]) })
+    let tr = cards.Trigger { on: .GetsCounters, whose: .Itself, counter: cards.LORE, reach: 1, does: ch1 }
+    let saga = b.add(cards.Printed {
+        name: b.add_name("Short Saga"), kinds: cards.Kinds.of([.Enchantment]), keywords: cards.Keywords.of([]), cost: .None,
+        chapters: 1, triggers: b.triggers([tr]), hears: cards.When.GetsCounters.bit(),
+    })
+    let s = state.State.new([[saga], [saga]], 20, state.Seat { n: 0 }, 1)
+    state.commit(mut s, .Now { turn: state.Turn { number: 1, active: state.Seat { n: 0 }, holder: state.Seat { n: 0 }, stage: .Playing, step: .Main1 } })
+    let o = s.own(state.Seat { n: 0 }, .Library)[0]
+    try {
+        provide { NoAnswers } {
+            enter(b, [o], state.NOTHING, false, mut s, .Some(state.Seat { n: 0 }))?
+            let _ = settle(b, mut s)?
+        }
+    } catch { Paused { .. } => { assert false } }
+    // Chapter I had no legal creature target, was forgotten, and SBA sacrificed the Saga.
+    assert s.object(o).zone == state.Zone.Graveyard
+}
