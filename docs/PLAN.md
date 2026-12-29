@@ -39,7 +39,7 @@ Browser page                                  Server (two players)
 | 3 | **3D with our own renderer**, `card_stage` | ThreeBlood failed one of its two tests. Ours shows 400 cards in half a second, in 425 lines ([audit 08](audit/08-phase-0.md#test-4-the-card-table-in-3d)) |
 | 4 | **Not the original three.js** | It works, but the whole scene would live in JavaScript |
 | 5 | **We build `browser`:** WebSocket, Web Worker, IndexedDB | Nobody has published one. All three work in our tests |
-| 6 | **`rooms` starts from blood-realtime** | It already replays missed messages in order. We add seats and private views |
+| 6 | **`rooms` is our own code**, after a start with blood-realtime | blood-realtime can't go on from a position after a restart, and its messages end at 64 kB. What was left to use was 30 lines ([audit 10](audit/10-server.md)) |
 | 7 | **We fix what blocks us** instead of waiting for a maintainer | See the next section |
 | 8 | **Rules ask the player and re-run**, instead of storing what is left to do | It worked in a small test engine, with less code than phase's way ([ADR 0001](adr/0001-rules-engine-shape.md)) |
 | 9 | **No computer opponent** | Eric's decision, 2026-12-29. A random mover stays as a test tool |
@@ -74,7 +74,7 @@ Every fix is offered upstream, and we never wait for the answer. **The exception
 | --- | --- | --- |
 | Blood 0.0.26 | Pin | Nothing. Upgrade about once a week, in its own commit |
 | `blood-web` | Pin | One line so features can plug in: `js/blood-dom.js:1642` |
-| `blood-realtime` | Pin | Offer a Blood browser client; it only has a TypeScript one |
+| `blood-realtime` | Only in `spikes/` | Nothing |
 | `hyper-blood` | Pin | Plan B for server sockets |
 | `systo` | Patch, in Phase 4 | Port to the current Blood |
 | `blood-oath` | Pin | Development only: its author says it isn't for real users |
@@ -162,7 +162,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 | Part | What it is |
 | --- | --- |
 | Server | Typed HTTP API with Blood's `http`. One task owns each worker process, so there are no locks to order |
-| `rooms` | One `blood-realtime` feed per seat, which gives private views and ordered replay. We add seats that survive a drop, history that survives a restart, and a Blood browser client |
+| `rooms` | **Built** ([README](../packages/rooms/README.md), [audit 10](audit/10-server.md)). One feed per seat, which gives private views and ordered replay. Seats that survive a drop, history that survives a restart, and a Blood browser client |
 | Crash safety | A small pool of worker processes. A crash costs one answer in one game ([Phase 0 test 7](audit/08-phase-0.md)) |
 | Accounts | `blood-oath`, development only. A seat belongs to an account |
 | Data | SQLite with `sql.migrate`: `users`, `sessions`, `decks`, `games`. Tokens are stored as hashes; phase stores seat tokens in plain text |
@@ -247,7 +247,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
 | 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
 | 6 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
-| 7 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
+| 7 | `rooms` | Seats, private views, lasting history | **Built**, with `rooms.server`, `rooms.client` and `browser.native` | Phase 3 |
 | 8 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
 | 9 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
 | 10 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
@@ -288,7 +288,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Card table | HTML and SVG | The same, then 3D as an option | We write it |
 | 3D | three.js, for effects | `card_stage` on WebGL2 | **Ours** |
 | API | axum | `http` with `@derive(http.Api)` | First-party |
-| WebSocket | axum, `WebSocket` | `blood-realtime` on the server, `browser` on the page | Community, **ours** |
+| WebSocket | axum, `WebSocket` | `rooms.server` on the server, `browser` on the page | **Ours** |
 | Database | SQLite, Supabase | `sql` on SQLite. PostgreSQL only if we need it | First-party |
 | Accounts | Supabase | `blood-oath`, development only | Community |
 | Tests | cargo test, insta, Playwright | `blood test`, `verify`, [thirtyfour-blood](https://github.com/stevepryde/thirtyfour-blood) | First-party, community |
@@ -321,6 +321,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
+| Blood: storing a value of a generic type in a loop is refused as "cannot mutate … through an immutable borrow" | The type parameter needs `+ std.Storable`. The rule is right, but the message points at the wrong thing. Look for a report first |
 
 ## Next steps
 
