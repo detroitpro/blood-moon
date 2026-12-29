@@ -19,8 +19,9 @@ mode descriptions, prompts copied from the printed text, and all other printed w
 
 A known phase part or a grammar repair takes priority over a written slot edit.
 Use `all: true` when an unread face needs to be rebuilt, such as when phase dropped
-an instruction or put an instruction in the wrong list. The replacement supplies
-all four lists. Omit `at` and `from`, account for each printed line,
+an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
+the wrong lists even if phase reports it as complete. The replacement supplies all
+four lists. Omit `at` and `from`, account for each printed line,
 and use `keep` for line numbers represented by retained fields such as keywords.
 Use `fields` to revise those top-level rule fields when needed.
 
