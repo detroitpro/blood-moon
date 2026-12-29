@@ -54,3 +54,6 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
+- `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
+- Use `ExileTop.face_down` to conceal a card immediately and `HideawayConceal` to let a specified player look at the linked exile group. Add a separate `GrantCastingPermission` when that player may play the cards.
+- Use `LandsPlayedThisTurn` for a land play count and `DamageDealtThisTurn` with an unrestricted source for total damage to a specific player. Damage is distinct from life lost, including when infect changes the damage result.
