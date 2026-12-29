@@ -218,8 +218,8 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 192. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 193. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 194. **707.3** Engine gap. Flip status and flip cards are unavailable.
-195. **707.3** Engine error. Turning a face-down copy face up looks at the underlying card's ability and costs instead of the copied characteristics (CR 707.3).
-196. **707.3** Engine error. The same underlying-card lookup can offer a turn-face-up action after the face-down object copied a creature with no morph (CR 707.3).
+195. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+196. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 197. **707.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 198. **707.5** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 199. **707.5** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -263,7 +263,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 235. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 236. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
-237. **800.4a** Engine error. A permanent that entered under the departing player's control returns to its owner. The rule requires exile when no continuing control effect accounts for that controller. Reproduced in a three-seat game (CR 800.4a).
+237. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 238. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 239. **800.4d** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 240. **801.2a** Format. Limited range of influence.
