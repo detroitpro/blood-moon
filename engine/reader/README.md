@@ -15,7 +15,9 @@ assert parsed.is_some()
 
 ## Limits
 
-The grammar covers a subset of ordinary costs, triggers, targets, fixed amounts, effects and entry replacements. It requires the whole ability to parse. The reader leaves ambiguous source lines, unsupported effects and records with unresolved parser diagnostics for the importer to refuse.
+The grammar covers ordinary costs, triggers, targets, fixed and measured quantities, and a subset of effects and replacements. It requires the whole instruction to parse. For modal records, the printed heading, choice bounds, and ordered option descriptions must agree before a mode is repaired.
+
+Some readable records still need engine support. Examples include activated ability grants with cast-event deadlines, prevention keyed to a declared damage source, and turn-long zone replacements that apply to future objects. These use phase's existing record shapes.
 
 ## Licence
 
