@@ -57,7 +57,7 @@ priv fn targets_up_to(t: cards.Book, s: state.State, slot: cards.Slot, e: Eye, e
     if players is .Some(side) {
         for n in 0..s.seats() {
             let seat = state.Seat { n }
-            if !s.player(seat).out && on_side(s, seat, side, e) && !(different && is_in(others, .Player(seat))) {
+            if !s.player(seat).out && on_side(s, seat, side, e) && !(different && is_in(others, .Player(seat))) && !(!e.unaimed && seat != e.you && player_hexproof(t, s, seat)) {
                 out.push(.Player(seat))
                 if out.len() == limit { return out }
             }
@@ -163,7 +163,11 @@ priv fn is_target(t: cards.Book, s: state.State, wanted: cards.Target, o: state.
     // A spell can't aim at itself (CR 115.5).
     if o == e.spell { return false }
     let x = s.object(o)
-    if x.zone == state.Zone.Battlefield && ((!e.unaimed && (has(t, s, o, .Shroud) || (x.controller != e.you && has(t, s, o, .Hexproof)))) || is_protected(t, s, o, e.source)) { return false }
+    if x.zone == state.Zone.Battlefield {
+        let l = look(t, s, o)
+        if !e.unaimed && (l.keywords.has(.Shroud) || (x.controller != e.you && (l.keywords.has(.Hexproof) || (l.special_hex && is_hexproof_from(t, s, o, e.source))))) { return false }
+        if is_protected(t, s, o, e.source) { return false }
+    }
     match wanted {
         .Any | .AnyOther => is(t, s, o, .Creature) || is(t, s, o, .Planeswalker),
         // An ability on the stack isn't a spell.
@@ -175,10 +179,133 @@ priv fn is_target(t: cards.Book, s: state.State, wanted: cards.Target, o: state.
     }
 }
 
-/// Whether `o` has protection from a colour that `from` has (CR 702.16).
-priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj) -> bool {
-    let colours = (look(t, s, o).keywords.bits >> std.EnumTag.tag(cards.Keyword.FromWhite)) & 31
-    colours != 0 && from != state.NOTHING && look(t, s, from).colours.to_u64() & colours != 0
+/// Whether `o` has protection from `from` (CR 702.16). When `for_attach` is true, checks
+/// `protection_does_not_remove` (Source / Auras) so existing attachments stay on (CR 702.16c-d).
+priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, for_attach: bool = false) -> bool {
+    let l = look(t, s, o)
+    let shift = std.EnumTag.tag(cards.Keyword.FromWhite)
+    if !l.special_prot {
+        let colours = (l.keywords.bits >> shift) & 31
+        return colours != 0 && from != state.NOTHING && look(t, s, from).colours.to_u64() & colours != 0
+    }
+    if from == state.NOTHING { return false }
+    let from_col = look(t, s, from).colours.to_u64()
+    let from_aura = for_attach && is(t, s, from, .Enchantment) && printed(t, s, from).spell is .Some(_)
+    let prot = false
+    let p = printed(t, s, o)
+    let pc = (p.keywords.bits >> shift) & 31
+    if pc != 0 && (from_col & pc) != 0 { prot = true }
+    if p.rare != 0 {
+        let r = t.rare(p.rare)
+        let skip = for_attach && ((r.prot_keeps == 1 && from == o) || (r.prot_keeps == 2 && from_aura))
+        if !skip && r.protects != cards.NO_FILTER && fits_filter(t, s, r.protects, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { prot = true }
+    }
+    let boosts = s.boosts()
+    let next: u64 = 0
+    for source in s.by_age() {
+        let x = s.object(source)
+        while next < boosts.len() && boosts[next].stamp < x.stamp {
+            if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+                loan_protects(t, s, o, from, from_col, from_aura, for_attach, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), shift, mut prot)
+            }
+            next += 1
+        }
+        let all = t.statics_of(x.card)
+        for i in all.first..all.first + all.count {
+            let a = t.static_of(i)
+            match a.change {
+                .Be(id) => {
+                    let loan = t.loan(id)
+                    let relevant = loan.silent || loan.protects != cards.NO_FILTER || loan.prot_keeps != 0 || ((loan.gains >> shift) & 31) != 0 || (loan.chosen & cards.PROTECTED) != 0
+                    if relevant && is_affected(t, s, a, source, x, o, false) {
+                        loan_protects(t, s, o, from, from_col, from_aura, for_attach, source, x.controller, chosen_for(s, loan, source), loan, shift, mut prot)
+                    }
+                }
+                .Gain(words) => {
+                    let gc = (words.bits >> shift) & 31
+                    if gc != 0 && (from_col & gc) != 0 && is_affected(t, s, a, source, x, o, false) { prot = true }
+                }
+                _ => {}
+            }
+        }
+    }
+    while next < boosts.len() {
+        if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+            loan_protects(t, s, o, from, from_col, from_aura, for_attach, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), shift, mut prot)
+        }
+        next += 1
+    }
+    for st in s.standing() {
+        let gc = (st.words >> shift) & 31
+        if gc != 0 && (from_col & gc) != 0 && fits_filter(t, s, st.what, o, Eye { you: st.seat, source: st.source, spell: st.source }) { prot = true }
+    }
+    prot
+}
+priv fn loan_protects(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, from_col: u64, from_aura: bool, for_attach: bool, source: state.Obj, ctrl: state.Seat, chosen: u32, loan: cards.Loan, shift: u64, mut prot: bool) {
+    if loan.silent { prot = false }
+    let skip = for_attach && ((loan.prot_keeps == 1 && source != state.NOTHING && from == source) || (loan.prot_keeps == 2 && from_aura))
+    if skip { return }
+    let gc = (loan.gains >> shift) & 31
+    if (loan.chosen & cards.PROTECTED) != 0 && chosen != cards.NOT_CHOSEN { gc = gc | (1u64 << chosen.to_u64()) }
+    if gc != 0 && (from_col & gc) != 0 { prot = true }
+    if loan.protects != cards.NO_FILTER {
+        let src = if source != state.NOTHING { source } else { o }
+        if fits_filter(t, s, loan.protects, from, Eye { you: ctrl, source: src, spell: src, on: o }) { prot = true }
+    }
+}
+
+/// Whether `o` has hexproof from `from` (CR 702.11d). Only called when `look(o).special_hex` is true.
+priv fn is_hexproof_from(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj) -> bool {
+    if from == state.NOTHING { return false }
+    let from_col = look(t, s, from).colours.to_u64()
+    let hex_bit = cards.Keywords.of([.Hexproof]).bits
+    let hex = false
+    let p = printed(t, s, o)
+    if p.rare != 0 {
+        let r = t.rare(p.rare)
+        if r.hexproof_from != cards.NO_FILTER && fits_filter(t, s, r.hexproof_from, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { hex = true }
+    }
+    let boosts = s.boosts()
+    let next: u64 = 0
+    for source in s.by_age() {
+        let x = s.object(source)
+        while next < boosts.len() && boosts[next].stamp < x.stamp {
+            if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+                loan_hexproof(t, s, o, from, from_col, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), hex_bit, mut hex)
+            }
+            next += 1
+        }
+        let all = t.statics_of(x.card)
+        for i in all.first..all.first + all.count {
+            let a = t.static_of(i)
+            match a.change {
+                .Be(id) => {
+                    let loan = t.loan(id)
+                    let relevant = loan.silent || (loan.loses & hex_bit) != 0 || loan.hexproof_from != cards.NO_FILTER || (loan.chosen & cards.HEXPROOF_CHOSEN) != 0
+                    if relevant && is_affected(t, s, a, source, x, o, false) {
+                        loan_hexproof(t, s, o, from, from_col, source, x.controller, chosen_for(s, loan, source), loan, hex_bit, mut hex)
+                    }
+                }
+                .Lose(words) => { if (words.bits & hex_bit) != 0 && is_affected(t, s, a, source, x, o, false) { hex = false } }
+                _ => {}
+            }
+        }
+    }
+    while next < boosts.len() {
+        if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+            loan_hexproof(t, s, o, from, from_col, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), hex_bit, mut hex)
+        }
+        next += 1
+    }
+    hex
+}
+priv fn loan_hexproof(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, from_col: u64, source: state.Obj, ctrl: state.Seat, chosen: u32, loan: cards.Loan, hex_bit: u64, mut hex: bool) {
+    if loan.silent || (loan.loses & hex_bit) != 0 { hex = false }
+    if (loan.chosen & cards.HEXPROOF_CHOSEN) != 0 && chosen != cards.NOT_CHOSEN && ((from_col >> chosen.to_u64()) & 1) == 1 { hex = true }
+    if loan.hexproof_from != cards.NO_FILTER {
+        let src = if source != state.NOTHING { source } else { o }
+        if fits_filter(t, s, loan.hexproof_from, from, Eye { you: ctrl, source: src, spell: src, on: o }) { hex = true }
+    }
 }
 /// The numbers in a filter are those of whoever asks.
 priv fn asking(s: state.State, e: Eye) -> Resolving {
@@ -199,7 +326,7 @@ pub fn still_legal(t: cards.Book, s: state.State, wanted: cards.Target, at: stat
         .Nothing => false,
         .Player(seat) => {
             let side: cards.Side = match wanted { .Player(side) | .PermanentOrPlayer { side, .. } => side, _ => .Anyone }
-            !s.player(seat).out && on_side(s, seat, side, e)
+            !s.player(seat).out && on_side(s, seat, side, e) && !(!e.unaimed && seat != e.you && player_hexproof(t, s, seat))
         }
         .Object { object, .. } => {
             let z = s.object(object).zone

@@ -125,10 +125,18 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if asked_before != "ReplacementChoice" && !(w.g.asking() is .Some(.Replace { .. })) { w.replacements_waiting.clear() }
     let taps = asked_before == "PayCostTaps"
     if taps { asked_before = "PayCost" }
-    // Paying in several steps, when something could be sacrificed for mana. Afterwards we see what was used.
-    if (asked_before == "ManaPayment" || asked_before == "ManaSourceSelection") && kind != "CancelCast" {
+    // Paying in several steps, when something could be sacrificed for mana, or choosing Phyrexian life/mana. Afterwards we see what was used.
+    if (asked_before == "ManaPayment" || asked_before == "ManaSourceSelection" || kind == "SubmitPhyrexianChoices") && kind != "CancelCast" {
         w.remember_order(line)
         return w.catch_up(line, at)?
+    }
+    if kind == "PayCombatTax" {
+        if field(data, "accept").as_bool() ?? false {
+            w.remember_order(line)
+            return w.catch_up(line, at)?
+        }
+        try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "declining combat tax is $why" } }
+        return 0
     }
     if kind == "SelectCards" && asked_before == "PayCost" {
         w.given = objects(w.ours, field(data, "cards"), false)
@@ -547,7 +555,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         let earlier = theirs == "PayCost" && !pays_like(q, text(field(field(field(field(line, "asks"), "data"), "kind"), "type")))
         // The first of two, and they ask for the second now.
         let first = theirs == "PayCost" && w.given.len() > 0 && match q { .Sacrifice { able, count, .. } | .Discard { hand: able, count, .. } | .GiveUp { able, count, .. } => count.to_u64() == w.given.len() && w.given.all({ o => able.contains(o) }), _ => false }
-        if (theirs == "PayCost" && !earlier && !first && !(q is .Target { able, .. } && (w.early.len() > 0 || able.len() == 1))) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" || (theirs == "DistributeAmong" && q is .Pay { .. }) { break }
+        if (theirs == "PayCost" && !earlier && !first && !(q is .Target { able, .. } && (w.early.len() > 0 || able.len() == 1))) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" || theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "DistributeAmong" && q is .Pay { .. }) { break }
         let army: Option<state.Thing> = if q is .Pick { able, least, most, .. } && least == 1 && most == 1 && theirs == "Priority" { w.more_counters(able, field(after, "board")) } else { .None }
         let a: rules.Answer = match q {
             .Crew { .. } => { if w.given.len() > 0 { .Cards(std.mem.replace(mut w.given, [])) } else { break } }
@@ -598,7 +606,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 .Thing(thing(w, item(chosen, slot.to_u64())))
             }
             // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
-            .Pay { sources, cost, .. } => {
+            .Pay { sources, cost, life, any_colour, .. } => {
                 let tapped: Vec<rules.Tap> = []
                 let board = field(after, "board")
                 for i in 0..size(board) {
@@ -614,21 +622,42 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 // What was sacrificed for mana isn't there any more.
                 for one in sources { if one.gone && one.ability != rules.DELVED && !w.gone.contains(one.source) && !is_there(w, one.source, board) { tapped.push(one) } }
                 // It takes damage for mana only when it has to.
-                let taps = rules.suggest(cost, [x for x in tapped if x.hurts == 0])
-                if taps.len() == 0 { taps = rules.suggest(cost, tapped) }
-                if taps.len() == 0 {
+                let taps = rules.suggest_with_life(cost, [x for x in tapped if x.hurts == 0], life, any_colour)
+                if !rules.pays_with_life(cost, taps, sources, life, any_colour).0 { taps = rules.suggest_with_life(cost, tapped, life, any_colour) }
+                if !rules.pays_with_life(cost, taps, sources, life, any_colour).0 {
                     // It may be gone or untapped again by now.
                     let s = w.g.state()
                     let top = s.stack()[s.stack().len() - 1]
                     let source = source_of(s, top)
                     let aimed = [a.at for a in s.aims() if a.spell == top]
                     for one in sources { if w.gone.contains(one.source) { tapped.push(one) } }
-                    if rules.suggest(cost, tapped).len() == 0 { for one in sources { if one.source == source || aimed.contains(s.thing(one.source)) { tapped.push(one) } } }
-                    taps = rules.suggest(cost, tapped)
+                    if !rules.can_pay_with_life(if any_colour { rules.relax_cost(cost, 1) } else { cost }, if any_colour { rules.relax_taps(tapped) } else { tapped.clone() }, life) { for one in sources { if one.source == source || aimed.contains(s.thing(one.source)) { tapped.push(one) } } }
+                    taps = rules.suggest_with_life(cost, tapped, life, any_colour)
                 }
-                // It sometimes taps more than it needs.
+                // It sometimes taps more than it needs, or chooses a 2-mana ability over a 1-mana one on the same source.
                 // Without a reason to, it doesn't take damage for it.
                 tapped.sort_by { a, b => std.Ord.cmp(a.hurts, b.hurts) }
+                let left_after = size(field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana"))
+                if left_after > 0 {
+                    let made: u64 = 0
+                    for y in taps { made += y.makes.to_u64() + y.also.total().to_u64() }
+                    let want = cost.value().to_u64() + left_after
+                    if made < want {
+                        for k in 0..taps.len() {
+                            if made >= want { break }
+                            let cur = taps[k]
+                            let cur_n = cur.makes.to_u64() + cur.also.total().to_u64()
+                            for x in tapped {
+                                let xn = x.makes.to_u64() + x.also.total().to_u64()
+                                if x.source == cur.source && x.hurts == cur.hurts && xn > cur_n {
+                                    taps[k] = x
+                                    if rules.pays_with_life(cost, taps, sources, life, any_colour).0 { made += xn - cur_n; break }
+                                    taps[k] = cur
+                                }
+                            }
+                        }
+                    }
+                }
                 for x in tapped {
                     let used = false
                     for y in taps { if y.source == x.source { used = true } }
