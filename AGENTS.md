@@ -23,6 +23,8 @@ blood run work.main -- table     # the page to play on, in dist/table. `blood ru
 
 **`main` stays up to date.** When `blood check`, `blood test` and `count` pass, and for a change to the engine also a replay of recorded games, commit and push to `main`. [CI](.github/workflows/check.yml) runs the same on GitHub, but nobody waits for it. A number in `ratchet.txt` can only get better. To let a file break a rule, add a waiver with a reason in [`apps/house_rules`](apps/house_rules/house_rules.blood).
 
+**Working on the rules?** [docs/ENGINE.md](docs/ENGINE.md) says how the engine fits together, how a group of cards gets in, and which tools help.
+
 ## Rules
 
 - **Blood only.** No JavaScript, Python or shell. Three exceptions: the Rust recorder in `oracle/`; small host files in `packages/browser` (one per browser feature, under 10 kB together) and `packages/card_stage`; and the host files of code we vendor, in `vendor/`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first.

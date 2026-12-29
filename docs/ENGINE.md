@@ -1,0 +1,73 @@
+# Working on the rules engine
+
+For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md), then [the map](PLAN.md#the-map-what-every-other-card-needs) for the part you work on. The goal is every card of Magic, and an engine that is right and fast.
+
+## How it fits together
+
+| Where | What |
+| --- | --- |
+| [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
+| [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
+| [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it |
+| [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |
+| [`engine/replay`](../engine/replay) | Plays phase's recorded games on our engine and compares the boards |
+| [`engine/bots`](../engine/bots) | Made-up cards and random players for tests |
+
+**The importer, by file:** `steps` (how a text is read), `which` (filters, targets, "it"), `numbers`, `conditions`, `effects`, `moves`, `tokens`, `permanents` (abilities, triggers, static abilities, entering), `import` (the card itself, costs, keywords). Each part of the plan has a file for its own effects: `casting`, `changes`, `mechanics`, `paying`, `copying`, `players`.
+
+**A rule asks, and runs again.** When a player has to decide, a rule says `Ask.next() ?? fail Paused { question: ... }`. The game then goes back to the last safe point, and runs the rule again when the answer is there ([ADR 0001](adr/0001-rules-engine-shape.md)). So a rule may only depend on the state and on the answers.
+
+## Rules for the code
+
+- **General, not card by card.** Add a word that works wherever it can stand. Never look at a card's name or its text.
+- **Refuse what you don't fully play.** `only(n, "what", "|field|field|")?` lists the fields you read, so a new one is refused. A card that plays wrongly is worse than one that is refused. The number of cards may only go up.
+- **Cite the rule:** `(CR 608.2h)`. A simplification gets a comment that starts with `shortcut:` and says what is left out.
+- **Look first, write later.** Every `commit` throws away what was worked out about the board. A loop that looks and commits in turns took 21 seconds for 8,192 tokens. Collect everything, then commit.
+- **Never walk the whole board for each thing on the board.** Find the few permanents that matter once, as `givers` does.
+- **Keep what every card has small:** `Do`, `Object`, `Printed`, `Ability`. Rare facts go into `Rare`.
+- New code for a part goes into a file of its own in `engine/rules` too, and gets one line in the big `match`. That keeps merges easy.
+- Everything new that a player must not see is hidden in [`engine/seat`](../engine/seat), and has a test.
+- A new kind of question needs a widget: `blood check` shows every place in `apps/table_ui`, `apps/duel` and `engine` that has to know it. Reuse a question when one fits.
+- When the state changes its shape, raise `FORMAT` in `engine/game`.
+
+## Blood, learned the hard way
+
+- `blood check` doesn't find everything that `blood build` refuses. Build before you believe it.
+- `.Name` for an enum needs a type that is known. `let xs: Vec<T> = []` needs the type.
+- A name bound with `is .Some(x)` in a match guard can't be used in the arm.
+- `try` handles one kind of failure. A list that was moved needs `.clone()` before.
+- Methods of a `priv` struct can't be called from another file. Leave `priv` out there.
+- `let found = for x in xs { if ... { break true } } else { false }` is what the linter wants.
+- Never put `Vec<Self>` into an enum. No `Vec` in anything that is `Copy`.
+
+## The workbench
+
+On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
+
+```sh
+B=~/projects/reference/blood-moon-bench/bench
+$B setup NAME              # once
+$B map mana                # what the cards of a part still need, and the most played ones
+$B card "Cavern of Souls"  # text, rulings, and phase's record
+$B why "Cavern of Souls"   # why we refuse it
+$B build                   # after each change
+$B new                     # the cards you have won
+$B record                  # games with them on phase's engine, replayed on ours
+$B look GAME STEP          # what happened there
+$B storm known             # crashes, stuck questions, slow answers
+$B done                    # everything, before you report
+```
+
+The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
+
+## One group of cards, from start to end
+
+1. **Pick words** from `map`: what unlocks many cards first, and the most played ones. Read a few cards that use them, with their rulings.
+2. **Write** the data, the importer and the rule, and a test for the rule with made-up cards. Name it as a sentence.
+3. **`record`** at least 100 games with the new cards. **Look at every difference.** Somebody is wrong: the rulings and the official rules decide who, not phase.
+   - We are wrong: fix it, and test it.
+   - Phase is wrong: add the card to `oracle/recorder/phase-is-wrong.txt` with what goes wrong, in one sentence without card text.
+   - Phase only asks in another order, or in another way: translate it in `engine/replay`.
+4. **`storm`** and `storm known`: no crash, no stuck question, no answer over 16 ms on a normal board.
+5. **`old`**: no recorded game may get worse.
+6. **Commit** each group on its own, with a message that says what can be played now.

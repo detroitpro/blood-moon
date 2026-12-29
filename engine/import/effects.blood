@@ -1,0 +1,285 @@
+/// What each step does. The effects of a part with a file of its own are read there, see `effect_of_a_part`.
+namespace import
+
+priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let duration = how_long.clone()
+    let kind = tag(e)
+    if kind == "CreateDelayedTrigger" { if !is_nothing_said(duration) { fail Unsupported { what: "$kind with duration $duration" } }; later(e, group, mut r, mut b)?; return }
+    r.has_moved = r.only != cards.If.NotDone && moved_just_now(r)
+    if r.their is .None && (mentions(e, "TargetPlayer") || mentions(e, "TargetOpponent")) && !aims_at_player(e) {
+        r.sided = true
+        // "For each opponent, destroy up to one target creature that player controls": nobody aims at the player.
+        // shortcut: with two players there is one opponent.
+        if r.limit != cards.NO_AMOUNT && b.amount(r.limit) is .Opponents { r.their = .Some(EACH_OPPONENT) } else {
+        // The player comes before anything else this step aims at.
+        if r.scope is .Some(_) || r.later || r.targets.len() > 0 { fail Unsupported { what: "a target player inside something else" } }
+        r.targets.push(cards.slot(.Player(if mentions(e, "TargetOpponent") { .Opponent } else { .Anyone })))
+        r.their = .Some(0)
+        r.last = .Some((0, 1))
+        }
+    }
+    if mentions(e, "TargetPlayer") || mentions(e, "TargetOpponent") || mentions(e, "DeclaredPlayer") { r.sided = true }
+    // It only names a target. What happens to it comes in the next step.
+    if kind == "TargetOnly" { only(e, kind, "|type|target|")?; let _ = about(at(e, "target")?, group, mut r, mut b, true)?; if r.may { add_step(mut r, .Decide) }; return }
+    if kind == "GenericEffect" {
+        // It can also be on the effect itself.
+        lend(e, group, mut r, until_when(if duration == "" { duration_of(e) } else { duration })?, mut b)?
+        return
+    }
+    let lasts = kind == "Pump" || kind == "PumpAll"
+    if kind == "GrantCastingPermission" { may_play(e, mut r)?; return }
+    if kind == "PreventDamage" || kind == "ChooseOneOf" || kind == "Choose" { duration = "" }
+    if kind == "GainControl" || (kind == "ChangeZone" && duration == "UntilHostLeavesPlay") { control_or_hold(e, duration, group, mut r, mut b)?; return }
+    // Phase leaves it out for keywords such as bushido.
+    if lasts && duration == "" && r.is_trigger { duration = "UntilEndOfTurn" }
+    if kind == "SwitchPT" && duration == "UntilEndOfTurn" { duration = "" }
+    if lasts != (duration == "UntilEndOfTurn") || (!lasts && duration != "") { fail Unsupported { what: "$kind with duration $duration" } }
+    let done: cards.Effect = match kind {
+        "DealDamage" => {
+            only(e, kind, "|type|amount|target|damage_source|")?
+            // "Target creature you control deals damage equal to its power to target creature": the first target.
+            let from: cards.Ref = match text_in(e, "damage_source") {
+                "" => .Itself,
+                "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(k.0) } else { fail Unsupported { what: "damage by nobody" } } }
+                other => fail Unsupported { what: "damage by $other" },
+            }
+            // "Return target card. It deals damage equal to that card's mana value to another target": the first one.
+            let speaks_of_it = r.last is .Some(_)
+            let before = if from is .Itself && !speaks_of_it { cards.NO_AMOUNT } else { amount(at(e, "amount")?, r, mut b)? }
+            let to = about(at(e, "target")?, group, mut r, mut b, true)?
+            .Damage { amount: if from is .Itself && !speaks_of_it { amount(at(e, "amount")?, r, mut b)? } else { before }, to, from }
+        }
+        "DamageAll" => {
+            only(e, kind, "|type|amount|target|player_filter|")?
+            let players: Option<cards.Ref> = match player_filter(e) { "" => .None, "All" => .Some(.EachPlayer), "Opponent" => .Some(.EachOpponent), other => fail Unsupported { what: "damage to players $other" } }
+            .DamageAll { amount: amount(at(e, "amount")?, r, mut b)?, what: on_board(at(e, "target")?, r, mut b)?, players }
+        }
+        "Destroy" => { only(e, kind, "|type|target|cant_regenerate|")?; .Destroy { what: about(at(e, "target")?, group, mut r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
+        "DestroyAll" => { only(e, kind, "|type|target|cant_regenerate|")?; .DestroyAll { what: on_board(at(e, "target")?, r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
+        "ExileTop" => {
+            only(e, kind, "|type|player|count|position|actor|")?
+            if tag(at(e, "position")?) != "Top" { fail Unsupported { what: "exiling from another place" } }
+            .ExileTop { who: player_named(at(e, "player")?, r)?, count: amount(at(e, "count")?, r, mut b)? }
+        }
+        "RevealTop" => {
+            only(e, kind, "|type|player|count|")?
+            if number_in(e, "count") != 1 { fail Unsupported { what: "RevealTop of several" } }
+            .Reveal { who: player_named(at(e, "player")?, r)?, count: b.add_amount(.Fixed(1)) }
+        }
+        "Choose" => {
+            .Choose(choice(e, mut b)?)
+        }
+        "PreventDamage" => prevent(e, group, mut r, mut b)?,
+        "ChooseOneOf" => {
+            only(e, kind, "|type|chooser|branches|")?
+            if tag(at(e, "chooser")?) != "Controller" { fail Unsupported { what: "one of these, and another player chooses" } }
+            let all = at(e, "branches")?
+            let before = std.mem.replace(mut r.effects, [])
+            let (targets, only_, may) = (r.targets.len(), r.only, r.may)
+            let options: Vec<cards.SpellId> = []
+            for i in 0..all.len() {
+                r.only = .Always
+                chain(item(all, i), false, mut r, mut b)?
+                if r.targets.len() > targets { fail Unsupported { what: "one of these, with a target" } }
+                let effects = b.effects(std.mem.replace(mut r.effects, []))
+                options.push(b.add_spell(cards.Spell { targets: b.targets([]), effects }))
+            }
+            r.effects = before
+            r.only = only_
+            r.may = may
+            .OneOf(b.modes(options, 1, 1))
+        }
+        "Transform" => {
+            only(e, kind, "|type|target|scope|")?
+            if e.get("scope") is .Some(x) && tag(x) != "Single" { fail Unsupported { what: "several that transform" } }
+            .Turn(about(at(e, "target")?, group, mut r, mut b)?)
+        }
+        "Bounce" => { only(e, kind, "|type|target|selection|")?; .Bounce(about(at(e, "target")?, group, mut r, mut b)?) }
+        "BounceAll" => { only(e, kind, "|type|target|")?; .BounceAll(on_board(at(e, "target")?, r, mut b)?) }
+        "Counter" => {
+            only(e, kind, "|type|target|")?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
+            if !(what is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) { fail Unsupported { what: "Counter of something else" } }
+            .Counter(what)
+        }
+        "Draw" => { only(e, kind, "|type|count|target|")?; let who = about(at(e, "target")?, group, mut r, mut b)?; .Draw { who, count: amount(at(e, "count")?, r, mut b)? } }
+        "Discard" => { only(e, kind, "|type|count|target|random|")?; let who = about(at(e, "target")?, group, mut r, mut b)?; .Discard { who, count: amount(at(e, "count")?, r, mut b)?, at_random: yes(e, "random") } }
+        "Fight" => {
+            only(e, kind, "|type|subject|target|")?
+            // "Up to one" is about whom it fights.
+            let several = std.mem.replace(mut r.several, .None)
+            let subject = at(e, "subject")?
+            let a: cards.Ref = if r.attaches && is_host(subject) { .Host } else { about(subject, group, mut r, mut b)? }
+            r.several = several
+            let b_ = about(at(e, "target")?, group, mut r, mut b)?
+            .Fight { a, b: b_ }
+        }
+        "Mill" => {
+            only(e, kind, "|type|count|target|destination|")?
+            if text_in(e, "destination") != "Graveyard" { fail Unsupported { what: "Mill to ${text_in(e, "destination")}" } }
+            let who = about(at(e, "target")?, group, mut r, mut b)?
+            .Mill { who, count: amount(at(e, "count")?, r, mut b)? }
+        }
+        "Scry" => { only(e, kind, "|type|count|target|")?; just_you(e)?; .Scry(amount(at(e, "count")?, r, mut b)?) }
+        "Surveil" => { only(e, kind, "|type|count|target|")?; just_you(e)?; .Surveil(amount(at(e, "count")?, r, mut b)?) }
+        "GainLife" => {
+            only(e, kind, "|type|amount|player|")?
+            let who: cards.Ref = if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { you(r) }
+            .GainLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
+        }
+        "LoseLife" => {
+            only(e, kind, "|type|amount|target|")?
+            let who: cards.Ref = if e.get("target") is .Some(p) { if p.is_null() { you(r) } else { about(p, group, mut r, mut b)? } } else { you(r) }
+            .LoseLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
+        }
+        "Pump" => {
+            only(e, kind, "|type|power|toughness|target|")?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
+            .Pump { what, power: amount(at(e, "power")?, r, mut b)?, toughness: amount(at(e, "toughness")?, r, mut b)? }
+        }
+        "PumpAll" => {
+            only(e, kind, "|type|power|toughness|target|")?
+            .PumpAll { what: on_board(at(e, "target")?, r, mut b)?, power: amount(at(e, "power")?, r, mut b)?, toughness: amount(at(e, "toughness")?, r, mut b)? }
+        }
+        "PutCounter" => {
+            only(e, kind, "|type|counter_type|count|target|")?
+            let kind = counter_kind(text_in(e, "counter_type"), mut b)?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
+            .PutCounters { what, count: amount(at(e, "count")?, r, mut b)?, kind }
+        }
+        "SetTapState" => {
+            only(e, kind, "|type|target|scope|state|")?
+            let tapped = match tag(at(e, "state")?) { "Tap" => true, "Untap" => false, other => fail Unsupported { what: "SetTapState $other" } }
+            match tag(at(e, "scope")?) {
+                "Single" => { let what = about(at(e, "target")?, group, mut r, mut b)?; if tapped { .Tap(what) } else { .Untap(what) } }
+                "All" => .TapAll { what: on_board(at(e, "target")?, r, mut b)?, tapped },
+                other => fail Unsupported { what: "SetTapState for $other" },
+            }
+        }
+        "PutCounterAll" => {
+            only(e, kind, "|type|counter_type|count|target|")?
+            let kind = counter_kind(text_in(e, "counter_type"), mut b)?
+            .PutCountersAll { what: on_board(at(e, "target")?, r, mut b)?, count: amount(at(e, "count")?, r, mut b)?, kind }
+        }
+        "RemoveCounter" => {
+            only(e, kind, "|type|counter_type|count|target|")?
+            let kind = counter_kind(text_in(e, "counter_type"), mut b)?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
+            // It writes -1 for "all".
+            let all = tag(at(e, "count")?) == "Fixed" && number(at(e, "count")?) == -1
+            .TakeCounters { what, count: if all { b.add_amount(.CountersOn { what, kind }) } else { amount(at(e, "count")?, r, mut b)? }, kind }
+        }
+        "Attach" => {
+            only(e, kind, "|type|target|attachment|selection|")?
+            let what: cards.Ref = if e.get("attachment") is .Some(x) && !x.is_null() { match tag(x) { "SelfRef" => .Itself, "ParentTarget" => about(x, group, mut r, mut b)?, other => fail Unsupported { what: "attaching $other" } } } else { .Itself }
+            .Attach { what, to: about(at(e, "target")?, group, mut r, mut b)? }
+        }
+        "Sacrifice" => {
+            only(e, kind, "|type|target|count|")?
+            let what = at(e, "target")?
+            if tag(what) == "SelfRef" {
+                if e.get("count") is .Some(_) && fixed(e, "count")? != 1 { fail Unsupported { what: "Sacrifice of itself more than once" } }
+                .Sacrifice(about(what, group, mut r, mut b)?)
+            } else if tag(what) == "ParentTarget" && !r.delayed && !r.effects.any({ x => x.what is .GainControl { .. } }) { .TheirSacrifice(about(what, group, mut r, mut b)?) }
+            else if tag(what) == "ParentTarget" || tag(what) == "TriggeringSource" || tag(what) == "LastCreated" { .Sacrifice(about(what, group, mut r, mut b)?) }
+            else { let who: cards.Ref = if r.their is .Some(n) && n != EACH_OPPONENT && (mentions(what, "TargetPlayer") || mentions(what, "TargetOpponent")) { .Target(n) } else if mentions(what, "DefendingPlayer") { .Defending } else if r.scope is .None && mentions(what, "ScopedPlayer") { .ThatPlayer } else { you(r) }; .SacrificeSome { who, what: on_board(what, r, mut b)?, count: amount(at(e, "count")?, r, mut b)? } }
+        }
+        "Shuffle" => { only(e, kind, "|type|target|")?; .Shuffle(about(at(e, "target")?, group, mut r, mut b)?) }
+        "PayCost" => {
+            only(e, kind, "|type|cost|payer|")?
+            let price = at(e, "cost")?
+            if tag(price) == "PayEnergy" && tag(at(e, "payer")?) == "Controller" { only(price, kind, "|type|amount|")?; add_step(mut r, .PayEnergy(amount(at(price, "amount")?, r, mut b)?)); return }
+            if tag(price) == "PayLife" && tag(at(e, "payer")?) == "Controller" { only(price, kind, "|type|amount|")?; add_step(mut r, .PayLife(amount(at(price, "amount")?, r, mut b)?)); return }
+            if tag(price) != "Mana" { fail Unsupported { what: "PayCost ${tag(price)}" } }
+            let who = somebody(at(e, "payer")?, r)?
+            let mana = cost(at(price, "cost")?)? ?? cards.FREE
+            if mana.xs > 0 { fail Unsupported { what: "PayCost with {X}" } }
+            .Pay { cost: b.add_cost(mana), who }
+        }
+        "ChangeZoneAll" => {
+            only(e, kind, "|type|origin|destination|target|enter_tapped|")?
+            if tag(at(e, "target")?) == "Player" {
+                // "Exile target player's graveyard."
+                if text_in(e, "origin") != "Graveyard" || text_in(e, "destination") != "Exile" || r.scope is .Some(_) { fail Unsupported { what: "ChangeZoneAll of a player" } }
+                let .Target(n) = about(at(e, "target")?, group, mut r, mut b)? else { fail Unsupported { what: "ChangeZoneAll of nobody" } }
+                add_step(mut r, .MoveAll { what: b.add_filter(.Is { all_of: 0, none_of: 0, side: .Target(n), tests: b.tests([]) }), from_graveyard: true, to: .Exile })
+                return
+            }
+            let place = Place.Board
+            let what = filter(at(e, "target")?, mut place, r, mut b)?
+            let from = text_in(e, "origin")
+            if !((place == Place.Board && (from == "" || from == "Battlefield")) || (place == Place.Graveyard && from == "Graveyard")) { fail Unsupported { what: "ChangeZoneAll from $from" } }
+            let to: cards.Into = match text_in(e, "destination") {
+                "Exile" => .Exile, "Hand" => .Hand, "Graveyard" => .Graveyard, "Battlefield" => { if yes(e, "enter_tapped") { .FieldTapped } else { .Field } }
+                other => fail Unsupported { what: "ChangeZoneAll to $other" },
+            }
+            if r.scope is .Some(_) { fail Unsupported { what: "ChangeZoneAll by each player" } }
+            if place == Place.Board && (to is .Field || to is .FieldTapped) { fail Unsupported { what: "ChangeZoneAll to where it is" } }
+            .MoveAll { what: b.add_filter(what), from_graveyard: place == Place.Graveyard, to }
+        }
+        "Mana" => { only(e, kind, "|type|produced|")?; if r.scope is .Some(_) { fail Unsupported { what: "mana for each player" } }; let x = produced(at(e, "produced")?, r, mut b)?; .AddMana(b.add_adds(x)) }
+        "Regenerate" => { only(e, kind, "|type|target|")?; .Regenerate(about(at(e, "target")?, group, mut r, mut b)?) }
+        "Proliferate" => { only(e, kind, "|type|")?; .Proliferate }
+        "DamageEachPlayer" => {
+            only(e, kind, "|type|amount|player_filter|")?
+            let to: cards.Ref = match player_filter(e) { "All" => .EachPlayer, "Opponent" => .EachOpponent, "Controller" => .You, other => fail Unsupported { what: "damage to each $other" } }
+            // "Equal to the number of creatures that player controls": of the one who is hit.
+            .Damage { amount: amount(at(e, "amount")?, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?, to, from: .Itself }
+        }
+        "Investigate" => { only(e, kind, "|type|")?; .Token { who: you(r), card: clue(mut b).to_u32(), count: b.add_amount(.Fixed(1)), tapped: false, attacking: false } }
+        "GainEnergy" => { only(e, kind, "|type|amount|")?; .GainEnergy { who: you(r), amount: amount(at(e, "amount")?, r, mut b)? } }
+        "GivePlayerCounter" => {
+            only(e, kind, "|type|counter_kind|count|target|")?
+            if text_in(e, "counter_kind") != "Poison" { fail Unsupported { what: "player counter ${text_in(e, "counter_kind")}" } }
+            .Poison { who: about(at(e, "target")?, group, mut r, mut b)?, count: amount(at(e, "count")?, r, mut b)? }
+        }
+        "Explore" => { only(e, kind, "|type|")?; if r.last is .Some(_) || !r.on_permanent { fail Unsupported { what: "something else explores" } }; .Explore(if r.about_itself || r.event == "" { .Itself } else { fail Unsupported { what: "something else explores" } }) }
+        "Connive" => { only(e, kind, "|type|target|count|")?; .Connive { what: about(at(e, "target")?, group, mut r, mut b)?, count: amount(at(e, "count")?, r, mut b)? } }
+        "Bolster" => { only(e, kind, "|type|count|")?; .Bolster(amount(at(e, "count")?, r, mut b)?) }
+        "Amass" => {
+            only(e, kind, "|type|count|subtype|")?
+            let word = text_in(e, "subtype")
+            let token = cards.Printed {
+                name: b.add_name("$word Army"), kinds: cards.Kinds.of([.Creature]), keywords: cards.Keywords { bits: 0 }, cost: .None, colours: 4, token: true, subtypes: b.subtypes([b.add_name(word), b.army()]),
+            }
+            .Amass { count: amount(at(e, "count")?, r, mut b)?, card: b.add(token).to_u32() }
+        }
+        "SwitchPT" => { only(e, kind, "|type|target|")?; .Lend { what: about(at(e, "target")?, group, mut r, mut b)?, loan: b.add_loan(cards.Loan { turned: true }), until: .EndOfTurn } }
+        "MultiplyCounter" => {
+            only(e, kind, "|type|counter_type|multiplier|target|")?
+            if number_in(e, "multiplier") != 2 { fail Unsupported { what: "three times as many counters" } }
+            // "On each creature you control": nobody chooses one.
+            if r.later && tag(at(e, "target")?) == "Typed" { r.later = false; add_step(mut r, .DoubleAll { what: on_board(at(e, "target")?, r, mut b)?, kind: counter_kind(text_in(e, "counter_type"), mut b)? }); return }
+            .DoubleCounters { what: about(at(e, "target")?, group, mut r, mut b)?, kind: counter_kind(text_in(e, "counter_type"), mut b)? }
+        }
+        "AddTargetReplacement" => away(e, mut r, mut b)?,
+        "CopyTokenOf" => copy_of(e, group, mut r, mut b)?,
+        "Populate" => {
+            only(e, kind, "|type|")?
+            let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([.Token]) })
+            add_step(mut r, .Pick { what: .Permanent(what), least: 1, most: 1 })
+            .Copy { of: .Picked, who: .You, count: b.add_amount(.Fixed(1)), loan: cards.NO_LOAN, tapped: false, attacking: false }
+        }
+        "PutAtLibraryPosition" => {
+            only(e, kind, "|type|target|count|position|")?
+            if tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1 { fail Unsupported { what: "several cards at a place in a library" } }
+            let top = match tag(at(e, "position")?) { "Top" => true, "Bottom" => false, other => fail Unsupported { what: "a place in a library: $other" } }
+            .Tuck { what: about(at(e, "target")?, group, mut r, mut b)?, top }
+        }
+        "Dig" => dig(e, mut r, mut b)?,
+        "ChangeZone" => change_zone(e, group, mut r, mut b)?,
+        "Token" => token(e, mut r, mut b)?,
+        other => { if effect_of_a_part(e, how_long, group, mut r, mut b)? { return }; fail Unsupported { what: "effect $other" } }
+    }
+    add_step(mut r, done)
+}
+
+/// The parts of the engine that were added later each read their own effects. True when one of them has added its steps.
+priv fn effect_of_a_part(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    if casting_effect(e, how_long, group, mut r, mut b)? { return true }
+    if changing_effect(e, how_long, group, mut r, mut b)? { return true }
+    if mechanic_effect(e, how_long, group, mut r, mut b)? { return true }
+    if paying_effect(e, how_long, group, mut r, mut b)? { return true }
+    if copying_effect(e, how_long, group, mut r, mut b)? { return true }
+    players_effect(e, how_long, group, mut r, mut b)?
+}

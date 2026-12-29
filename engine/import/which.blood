@@ -1,0 +1,332 @@
+/// Which objects and which players: filters, targets, and what "it" is.
+namespace import
+
+/// Who or what an effect is about. It is a new target unless it points back at one.
+priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, any_target: bool = false, lasting: bool = false) -> cards.Ref fails { Unsupported } {
+    let kind = tag(n)
+    match kind {
+        "Controller" => { return you(r) }
+        "ScopedPlayer" => { if r.scope is .Some(x) { return x }; if has_that_player(r) { return .ThatPlayer } }
+        // shortcut: with two players the chosen opponent is the only one.
+        "SourceChosenPlayer" => { return .EachOpponent }
+        "DefendingPlayer" => { if r.is_trigger { return .Defending } }
+        "SelfRef" => { return if r.moved_itself { .Moved } else { .Itself } }
+        "EventTarget" => { if r.other == "target" || r.other == "partner" { return .Other }; if r.other == "source" { return if r.about_itself { .Itself } else { .It } }; if r.other == "aim" { return if r.about_itself { .Itself } else { .It } } }
+        "TriggeringSource" => {
+            if r.other == "source" || r.other == "partner" || r.other == "aim" { return .Other }
+            // Phase writes "it" for the spell also where the card speaks of itself.
+            if r.event == "spell" && lasting { fail Unsupported { what: "a lasting effect on a spell" } }
+            if r.delayed && !r.dies { return .Kept }
+            if r.on_permanent { return .It }
+        }
+        "TriggeringPlayer" => { if r.other == "source" && r.event != "" { fail Unsupported { what: "one of two players" } }; if r.on_permanent { return .ThatPlayer } }
+        "LastCreated" => { return if r.delayed { .Kept } else { .Created } }
+        "TrackedSet" => {
+            only(n, "TrackedSet", "|type|")?
+            if r.delayed { return .Kept }
+            if r.has_moved { return .Moved }
+        }
+        "ParentTarget" | "ParentTargetController" | "ParentTargetOwner" => {
+            if kind == "ParentTarget" && shows(r) { return .Moved }
+            if r.delayed && r.last is .None && kind == "ParentTarget" { return if r.keeps_itself { .Itself } else if r.dies { .It } else { .Kept } }
+            if r.other == "source" && r.last is .None && kind == "ParentTarget" { fail Unsupported { what: "one of two things" } }
+            if r.reflex && r.last is .None { fail Unsupported { what: "$kind of the first part" } }
+            // "Whenever it blocks a creature, tap that creature."
+            if r.last is .None && (r.other == "target" || r.other == "partner") && kind == "ParentTarget" { return .Other }
+            // Without a target it is what the trigger was about.
+            if r.last is .None && r.about_itself && kind == "ParentTarget" { return .Itself }
+            if r.last is .None && (r.event == "object" || r.event == "spell") && kind == "ParentTarget" { return .It }
+            if r.last is .None && r.event != "" && kind == "ParentTargetController" { if r.other == "source" { fail Unsupported { what: "the controller of one of two things" } }; return .ItsController }
+            let .Some(k) = r.last else { fail Unsupported { what: "$kind without a target" } }
+            if kind == "ParentTarget" && r.has_moved { return .Moved }
+            if kind == "ParentTarget" { return if k.1 == 1 { .Target(k.0) } else { .Targets { first: k.0, count: k.1 } } }
+            if k.1 != 1 { fail Unsupported { what: "$kind of several targets" } }
+            return if kind == "ParentTargetController" { .TargetController(k.0) } else { .TargetOwner(k.0) }
+        }
+        "DeclaredPlayer" => {
+            let wanted = number_in(n, "group")
+            for g in r.groups { if g.0 == wanted { return .Target(g.1) } }
+            fail Unsupported { what: "a player who wasn't chosen" }
+        }
+        _ => {}
+    }
+    // Nobody chooses the creature it is attached to.
+    if r.later && r.attaches && is_host(n) { r.later = false; return .Host }
+    let wanted = target(n, r, mut b)?
+    // Phase also writes "Any" when it couldn't read what the target is.
+    if wanted == cards.Target.Any && !any_target { fail Unsupported { what: "an unclear target" } }
+    if r.scope is .Some(_) { fail Unsupported { what: "a target for each player" } }
+    if r.later {
+        if r.scope is .None && mentions(n, "ScopedPlayer") { fail Unsupported { what: "that player chooses, later" } }
+        if group != 0 || !(wanted is .Permanent(_) || wanted is .InGraveyard(_) || wanted is .InHand(_)) { fail Unsupported { what: "a later choice of something else" } }
+        let (least, most) = r.several ?? (1, 1)
+        if r.limit != cards.NO_AMOUNT { fail Unsupported { what: "a later choice of as many as something" } }
+        r.several = .None
+        r.picked_from = wanted
+        add_step(mut r, .Pick { what: wanted, least, most })
+        return .Picked
+    }
+    let k = r.targets.len().to_u32()
+    if wanted is .Player(_) && r.their is .None && r.several is .None { r.their = .Some(k) }
+    if mentions(n, "Variable") || mentions(n, "CostXPaid") { r.by_x = true }
+    if group != 0 { r.groups.push((group, k)) }
+    if r.several is .Some(all) {
+        r.several = .None
+        for i in 0..all.1 { r.targets.push(cards.Slot { what: wanted, optional: i >= all.0, group: k + 1, limit: r.limit, place: i }) }
+        r.last = .Some((k, all.1))
+        return if all.1 == 1 { .Target(k) } else { .Targets { first: k, count: all.1 } }
+    }
+    r.targets.push(cards.slot(wanted))
+    r.last = .Some((k, 1))
+    .Target(k)
+}
+/// Where the objects are that a filter is about.
+@derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack, Library, Hand }
+priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Target fails { Unsupported } {
+    match tag(n) {
+        "Any" => { return .Any }
+        "Player" => { return .Player(.Anyone) }
+        "Typed" => { if is_player(n) { return .Player(side(n)?) } }
+        // "Target creature or player": the player is one of the choices.
+        "Or" => {
+            let of = at(n, "filters")?
+            let rest: Vec<cards.Filter> = []
+            let player: Option<cards.Side> = .None
+            let place = Place.Board
+            for i in 0..of.len() {
+                let x = item(of, i)
+                if tag(x) == "Player" { player = .Some(.Anyone) } else if is_player(x) { player = .Some(side(x)?) } else { rest.push(filter(x, mut place, r, mut b)?) }
+            }
+            if player is .Some(side) {
+                if place != Place.Board { fail Unsupported { what: "a player or a card somewhere else" } }
+                return .PermanentOrPlayer { what: either(rest, mut b), side }
+            }
+        }
+        _ => {}
+    }
+    let place = Place.Board
+    let f = filter(n, mut place, r, mut b)?
+    let what = b.add_filter(f)
+    match place { .Board => .Permanent(what), .Graveyard => .InGraveyard(what), .Stack => .Spell(what), .Hand => { if !r.later { fail Unsupported { what: "a target in a hand" } }; .InHand(what) }, .Library => fail Unsupported { what: "a target in a library" } }
+}
+/// "Target opponent": phase writes it as a filter that only says whose side.
+priv fn is_player(n: std.json.DocNode) -> bool { tag(n) == "Typed" && size_in(n, "type_filters") == 0 && size_in(n, "properties") == 0 }
+priv fn either(move of: Vec<cards.Filter>, mut b: cards.Book) -> cards.FilterId {
+    if of.len() == 1 { return b.add_filter(of[0]) }
+    let list = b.filters(of)
+    b.add_filter(.Either(list))
+}
+/// A filter for "all" or "each": always about the battlefield.
+priv fn on_board(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
+    let place = Place.Board
+    let f = filter(n, mut place, r, mut b)?
+    if place != Place.Board { fail Unsupported { what: "all cards somewhere else" } }
+    b.add_filter(f)
+}
+/// What one `Typed` asks, before it goes into the book.
+priv struct Asked { all_of: u32, none_of: u32, side: cards.Side, tests: Vec<cards.Test>, place: Place }
+priv fn filter(n: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.Book, only_which: bool = false) -> cards.Filter fails { Unsupported } {
+    if tag(n) == "Or" {
+        let of = at(n, "filters")?
+        let parts: Vec<cards.Filter> = []
+        let start = place
+        for i in 0..of.len() {
+            let here = start
+            parts.push(filter(item(of, i), mut here, r, mut b, only_which)?)
+            if i > 0 && here != place { fail Unsupported { what: "a choice between places" } }
+            place = here
+        }
+        return .Either(b.filters(parts))
+    }
+    let asked = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place }
+    require(n, mut asked, r, mut b)?
+    place = asked.place
+    // Instants and sorceries are never there.
+    if place == Place.Board && asked.all_of & cards.Kinds.of([.Instant, .Sorcery]).bits != 0 { fail Unsupported { what: "something about spells" } }
+    // "Any other target" loses the word "any" in phase's data. Without a kind of thing it could be that.
+    if !only_which && place == Place.Board && asked.all_of == 0 && !names_a_kind(asked.tests) { fail Unsupported { what: "a filter that says only which, not what" } }
+    .Is { all_of: asked.all_of, none_of: asked.none_of, side: asked.side, tests: b.tests(asked.tests) }
+}
+priv fn names_a_kind(tests: Vec<cards.Test>) -> bool {
+    for x in tests { if x is .Permanent || x is .Fits(_) || x is .Subtype(_) || x is .Tribe(_) || x is .Token || x is .Host || x is .Itself { return true } }
+    false
+}
+/// Adds everything `n` asks for to `x`.
+priv fn require(n: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Book) fails { Unsupported } {
+    match tag(n) {
+        "SelfRef" => { x.tests.push(.Itself); return }
+        "StackSpell" => { x.place = .Stack; return }
+        "Not" => {
+            let place = x.place
+            let what = filter(at(n, "filter")?, mut place, r, mut b, true)?
+            if place != x.place { fail Unsupported { what: "not something in another zone" } }
+            x.tests.push(.Not(b.add_filter(what)))
+            return
+        }
+        "And" => {
+            let of = at(n, "filters")?
+            for i in 0..of.len() { require(item(of, i), mut x, r, mut b)? }
+            return
+        }
+        "Typed" => {}
+        other => fail Unsupported { what: "filter $other" },
+    }
+    only(n, "filter", "|type|type_filters|controller|properties|")?
+    if side_target(n, r) is .Some(k) { x.side = if k == EACH_OPPONENT { .Opponent } else { .Target(k) } } else {
+        let who = side(n)?
+        // In a trigger it is the player whose step it is, or who did it.
+        if who is .Their && r.scope is .None { if has_that_player(r) { who = .ThatPlayer } else { fail Unsupported { what: "that player, and nobody is meant" } } }
+        if who is .ThatPlayer && !r.is_trigger { fail Unsupported { what: "the player of a trigger" } }
+        if who != cards.Side.Anyone { x.side = who }
+    }
+    let kinds = at(n, "type_filters")?
+    for i in 0..kinds.len() { kind_test(item(kinds, i), false, mut x, mut b)? }
+    if n.get("properties") is .Some(all) { for i in 0..all.len() { property(item(all, i), mut x, r, mut b)? } }
+}
+/// `Reading.their` when it is about each opponent, and not about a target.
+priv const EACH_OPPONENT: u32 = 4294967295
+/// Whether a trigger's text can still speak of the player it is about.
+priv fn has_that_player(r: Reading) -> bool { r.is_trigger && !r.delayed && !r.reflex && r.other != "source" }
+/// "That player controls": the number of the target it points at.
+priv fn side_target(n: std.json.DocNode, r: Reading) -> Option<u32> {
+    let .Some(c) = n.get("controller") else { return .None }
+    if c.as_str() is .Some(who) && (who == "TargetPlayer" || who == "TargetOpponent") { return r.their }
+    let .Some(d) = c.get("DeclaredPlayer") else { return .None }
+    let wanted = number_in(d, "group")
+    for g in r.groups { if g.0 == wanted { return .Some(g.1) } }
+    .None
+}
+priv fn side(n: std.json.DocNode) -> cards.Side fails { Unsupported } {
+    match text_in(n, "controller") { "" => .Anyone, "You" => .You, "Opponent" => .Opponent, "ScopedPlayer" => .Their, "TriggeringPlayer" => .ThatPlayer, "DefendingPlayer" => .Defender, "SourceChosenPlayer" => .Opponent, other => fail Unsupported { what: "controller $other" } }
+}
+priv fn kind_test(n: std.json.DocNode, not: bool, mut x: Asked, mut b: cards.Book) fails { Unsupported } {
+    if n.get("Non") is .Some(inner) {
+        if not { fail Unsupported { what: "not not a type" } }
+        kind_test(inner, true, mut x, mut b)?
+        return
+    }
+    if n.get("Subtype") is .Some(word) {
+        if text(word) == "Premium" { fail Unsupported { what: "how a card is printed" } }
+        let name = b.add_name(text(word))
+        if NOT_CREATURES.contains("|${text(word)}|") { x.tests.push(if not { .NotSubtype(name) } else { .Subtype(name) }) } else { x.tests.push(if not { .NotTribe(name) } else { .Tribe(name) }) }
+        return
+    }
+    // "An artifact or creature", inside something that asks for more.
+    if n.get("AnyOf") is .Some(all) {
+        let parts: Vec<cards.Filter> = []
+        for i in 0..all.len() {
+            let one = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place: x.place }
+            kind_test(item(all, i), not, mut one, mut b)?
+            parts.push(.Is { all_of: one.all_of, none_of: one.none_of, side: .Anyone, tests: b.tests(one.tests) })
+        }
+        if not { fail Unsupported { what: "none of several types" } }
+        x.tests.push(.Fits(either(move parts, mut b)))
+        return
+    }
+    let word = text(n)
+    if word == "Card" && !not { return }
+    if word == "Permanent" && !not { x.tests.push(.Permanent); return }
+    let .Some(kind) = kind_named(word) else { fail Unsupported { what: "type filter $word" } }
+    let bit = cards.Kinds.of([kind]).bits
+    if not { x.none_of = x.none_of | bit } else { x.all_of = x.all_of | bit }
+}
+/// The subtypes that aren't creature types. The names of planeswalkers aren't either, but nothing changes for them.
+priv const NOT_CREATURES: str = "|Attraction|Blood|Bobblehead|Clue|Contraption|Equipment|Food|Fortification|Gold|Incubator|Infinity|Junk|Lander|Map|Mutagen|Powerstone|Spacecraft|Stone|Treasure|Vehicle|Aura|Background|Cartouche|Case|Class|Curse|Plan|Role|Room|Rune|Saga|Shard|Shrine|Cave|Desert|Forest|Gate|Island|Lair|Locus|Mine|Mountain|Omenpath|Plains|Planet|Power-Plant|Sphere|Swamp|Tower|Town|Urza's|Adventure|Arcane|Chorus|Lesson|Omen|Trap|"
+priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let kind = tag(p)
+    let found: cards.Test = match kind {
+        "InZone" => {
+            match text_in(p, "zone") { "Graveyard" => { x.place = .Graveyard }, "Stack" => { x.place = .Stack }, "Hand" => { x.place = .Hand }, "Battlefield" => {}, other => fail Unsupported { what: "a card in $other" } }
+            return
+        }
+        "EnchantedBy" | "EquippedBy" => { if !r.attaches { fail Unsupported { what: "property $kind for any of them" } }; .Host }
+        "Attacking" => { only(p, kind, "|type|")?; .Attacking }
+        "Blocking" => { only(p, kind, "|type|")?; .Blocking }
+        "Tapped" => .Tapped, "Untapped" => .Untapped, "Token" => .Token, "NonToken" => .NotToken, "Another" => .Another,
+        "HasColor" => .Colour(1u32 << std.EnumTag.tag(colour(text_in(p, "color"))?).to_u32()),
+        "NotColor" => .NoColour(1u32 << std.EnumTag.tag(colour(text_in(p, "color"))?).to_u32()),
+        "WithKeyword" => .Has(keyword_bit(p)?),
+        "WithoutKeyword" => .HasNot(keyword_bit(p)?),
+        "Named" => { only(p, kind, "|type|name|")?; .Named(b.add_name(std.text.lower(text_in(p, "name")))) }
+        "Targets" => {
+            only(p, kind, "|type|filter|")?
+            let place = Place.Board
+            let of = at(p, "filter")?
+            let f = filter(of, mut place, r, mut b)?
+            // "A creature card" is in a graveyard, and "a creature" is on the battlefield.
+            let cards_ = place == Place.Graveyard || (place == Place.Board && tag(of) == "Typed" && has_word(of, "type_filters", "Card"))
+            if place != Place.Board && !cards_ { fail Unsupported { what: "a spell that targets something elsewhere" } }
+            if cards_ { .AimsAtCard(b.add_filter(f)) } else { .AimsAt(b.add_filter(f)) }
+        }
+        "IsChosenColor" => { only(p, kind, "|type|chosen_by|")?; if text_in(p, "chosen_by") != "" && text_in(p, "chosen_by") != "SourceLinked" { fail Unsupported { what: "$kind by ${text_in(p, "chosen_by")}" } }; .OfChosenColour }
+        "IsChosenCreatureType" => { only(p, kind, "|type|")?; .OfChosenTribe }
+        "HasSupertype" => match text_in(p, "value") { "Legendary" => .Legendary, "Basic" => .Basic, "Snow" => .Snow, other => fail Unsupported { what: "supertype $other" } },
+        "NotSupertype" => match text_in(p, "value") { "Basic" => .NotBasic, other => fail Unsupported { what: "not supertype $other" } },
+        "Historic" => { only(p, kind, "|type|")?; .Historic }
+        "ColorCount" => { let (than, more) = comparator(p)?; .Colours { than, n: number_in(p, "count").to_i32() + more } }
+        "Counters" => {
+            only(p, kind, "|type|comparator|count|counters|")?
+            let (than, more) = comparator(p)?
+            let of = at(p, "counters")?
+            let n = at(p, "count")?
+            if tag(n) != "Fixed" { fail Unsupported { what: "$kind of ${tag(n)}" } }
+            .Counters { than, n: number(n) + more, kind: match tag(of) { "Any" => .None, "OfType" => .Some(counter_kind(text_in(of, "data"), mut b)?), other => fail Unsupported { what: "$kind $other" } } }
+        }
+        "Owned" => { only(p, kind, "|type|controller|")?; let who = side(p)?; if who is .Their || who is .ThatPlayer || who is .Defender { fail Unsupported { what: "$kind by ${text_in(p, "controller")}" } }; .Owned(who) }
+        "Cmc" => { if is_worked_out(p) { let (than, n) = steady(p, r, mut b)?; .ManaValueIs { than, n } } else { let (than, n) = compared_with(p)?; .ManaValue { than, n } } }
+        "PtComparison" => {
+            if text_in(p, "scope") != "Current" { fail Unsupported { what: "$kind ${text_in(p, "scope")}" } }
+            if is_worked_out(p) { let (than, n) = steady(p, r, mut b)?; x.tests.push(match text_in(p, "stat") { "Power" => .PowerIs { than, n }, "Toughness" => .ToughnessIs { than, n }, other => fail Unsupported { what: "$kind of $other" } }); return }
+            let (than, n) = compared_with(p)?
+            match text_in(p, "stat") { "Power" => .Power { than, n }, "Toughness" => .Toughness { than, n }, other => fail Unsupported { what: "$kind of $other" } }
+        }
+        other => fail Unsupported { what: "property $other" },
+    }
+    x.tests.push(found)
+}
+/// How to compare, and what to add to the number: more than n is at least n + 1.
+priv fn comparator(p: std.json.DocNode) -> (cards.Than, i32) fails { Unsupported } {
+    match text_in(p, "comparator") { "GE" => (.AtLeast, 0), "LE" => (.AtMost, 0), "EQ" => (.Exactly, 0), "GT" => (.AtLeast, 1), "LT" => (.AtMost, -1), other => fail Unsupported { what: "comparator $other" } }
+}
+priv fn is_worked_out(p: std.json.DocNode) -> bool { tag(p.get("value") ?? p) != "Fixed" }
+priv fn compared_with(p: std.json.DocNode) -> (cards.Than, i32) fails { Unsupported } {
+    let (than, more) = comparator(p)?
+    (than, (at(at(p, "value")?, "value")?.as_i64() ?? 0).to_i32() + more)
+}
+/// A number in a filter. It is asked again and again, so it can't be about what happened on the way.
+priv fn steady(p: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.Than, cards.AmountId) fails { Unsupported } {
+    let (than, more) = comparator(p)?
+    let n = amount(at(p, "value")?, r, mut b)?
+    if !is_steady(b, n) { fail Unsupported { what: "${tag(p)} with a number from before" } }
+    (than, if more == 0 { n } else { b.add_amount(.Sum { a: n, b: b.add_amount(.Fixed(more)) }) })
+}
+priv fn is_steady(b: cards.Book, id: cards.AmountId) -> bool {
+    match b.amount(id) {
+        .Fixed(_) | .Count { .. } | .Devotion(_) | .X => true,
+        .HandOf(who) | .LifeOf(who) | .CountInGraveyard { who, .. } => who is .You || who is .EachPlayer || who is .EachOpponent,
+        .PowerOf(what) | .ToughnessOf(what) | .ValueOf(what) => what is .Itself || what is .Paid,
+        .CountersOn { what, .. } => what is .Itself,
+        .Sum { a, b: c } => is_steady(b, a) && is_steady(b, c),
+        .Times { a, .. } | .Half { a, .. } | .AtLeast { a, .. } => is_steady(b, a),
+        .Before | .Event => false,
+        .Spent { what, .. } => what is .Itself,
+        .ChosenNumber => true,
+        .KindsIn(who) | .CastLastTurn(who) => who is .You || who is .EachPlayer || who is .EachOpponent,
+        .PlayersWho { n, .. } => is_steady(b, n),
+        .AttackedPlayers(_) => true,
+        .Happened { .. } | .Distinct { .. } | .Largest { .. } | .Total { .. } | .Party | .Domain | .Opponents | .EnergyOf(_) => true,
+        .GainedBy(who) | .LostBy(who) | .DrawnBy(who) => who is .You || who is .EachPlayer,
+    }
+}
+priv fn keyword_bit(p: std.json.DocNode) -> u32 fails { Unsupported } {
+    let word = text_in(p, "value")
+    let .Some(k) = keyword_named(word) else { fail Unsupported { what: "with keyword $word" } }
+    std.EnumTag.tag(k).to_u32()
+}
+/// A filter that says what, for a player who is meant without being named.
+priv fn filter_of_side(n: std.json.DocNode, side: cards.Side, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
+    let place = Place.Board
+    let .Is { all_of, none_of, side: named, tests } = filter(n, mut place, r, mut b)? else { fail Unsupported { what: "one of several things of another player" } }
+    if place != Place.Board || (named != cards.Side.Anyone && named != side) { fail Unsupported { what: "things of two players" } }
+    b.add_filter(.Is { all_of, none_of, side, tests })
+}
