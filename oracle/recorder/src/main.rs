@@ -216,7 +216,7 @@ fn view(state: &GameState) -> Value {
         .iter()
         .map(|p| {
             json!({
-                "life": p.life, "poison": p.poison_counters, "hand": ids(&p.hand), "lib": ids(&p.library), "gy": ids(&p.graveyard),
+                "life": p.life, "poison": p.poison_counters, "energy": p.energy, "hand": ids(&p.hand), "lib": ids(&p.library), "gy": ids(&p.graveyard),
                 "mana": serde_json::to_value(&p.mana_pool).unwrap(), "lands": p.lands_played_this_turn, "out": p.is_eliminated,
             })
         })

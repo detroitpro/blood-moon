@@ -2,7 +2,17 @@
 namespace rules
 
 /// Something that happened. `object` can be `NOTHING`.
-@derive(Copy) priv struct News { on: cards.When, object: state.Obj, who: state.Seat, step: u8 = 0, in_combat: bool = false, amount: u32 = 0 }
+@derive(Copy)
+priv struct News {
+    on: cards.When, object: state.Obj, who: state.Seat, step: u8 = 0, in_combat: bool = false, amount: u32 = 0
+    /// The other side, whose it is, and whether it is a spell.
+    other: state.Thing = .Nothing
+    others_seat: state.Seat = NOBODY
+    is_spell: bool = false
+    /// Counters: which kind, and how many there were before.
+    counter: cards.Counter = cards.PLUS
+    had: u32 = 0
+}
 
 /// Adds every trigger on the battlefield that waits for this.
 priv fn listen(t: cards.Book, s: state.State, n: News, mut heard: Vec<state.Ability>) {
@@ -37,11 +47,17 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
         .Anything => true,
     }
     if !fits || !on_side(s, n.who, g.who, e) { return }
+    if g.on is .Hurt && g.to_player != (n.object == state.NOTHING) { return }
+    if g.on is .GetsCounters && (g.counter != n.counter || (g.reach > 0 && (n.had >= g.reach.to_u32() || n.had + n.amount < g.reach.to_u32()))) { return }
+    if g.on is .Targeted && ((g.by_spell && !n.is_spell) || !on_side(s, n.others_seat, g.others_side, e)) { return }
+    if g.other != cards.NO_FILTER { if n.other is .Object { object, .. } { if !fits_filter(t, s, g.other, object, e) { return } } else { return } }
+    // "One or more": it triggers once, and "that many" is all of them.
+    if g.batched { for a in mut heard { if a.source == o && a.text == k { a.amount += std.num.max(n.amount, 1u32).to_i32(); return } } }
     if g.nth != 0 && nth(t, s, n, g.nth_what, e) != g.nth.to_u32() { return }
     if g.once { let use_ = state.Used { source: o, text: TRIGGER_USE + k }; if s.has_used(o, use_.text) { return }; for a in heard { if a.source == o && a.text == k { return } } }
     if g.only != cards.ALWAYS && !holds(t, s, g.only, resolving_static(s, o, x)) { return }
     let about: state.Thing = if n.object == state.NOTHING { .Player(n.who) } else { s.thing(n.object) }
-    heard.push(state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: k, about, who: n.who, amount: std.num.min(n.amount, 1000000u32).to_i32(), source_was: as_it_was(t, s, o), about_was: if n.object == state.NOTHING { state.NOT_SEEN } else { as_it_was(t, s, n.object) } })
+    heard.push(state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: k, about, who: n.who, other: n.other, amount: std.num.min(if g.batched { std.num.max(n.amount, 1u32) } else { n.amount }, 1000000u32).to_i32(), source_was: as_it_was(t, s, o), about_was: if n.object == state.NOTHING { state.NOT_SEEN } else { as_it_was(t, s, n.object) } })
 }
 /// How often this has happened to that player this turn, this time too.
 priv fn nth(t: cards.Book, s: state.State, n: News, what: cards.FilterId, e: Eye) -> u32 {
@@ -58,6 +74,55 @@ priv fn as_it_was(t: cards.Book, s: state.State, o: state.Obj) -> state.Was {
     let w = state.Was { seen: true, power: l.power, toughness: l.toughness, plus: s.object(o).plus.to_u32(), kind: cards.PLUS, count: 0, other: cards.PLUS, others: 0, tapped: s.object(o).tapped, controller: s.object(o).controller, keywords: l.keywords }
     for c in s.other_counters() { if c.on == o { w.other = w.kind; w.others = w.count; w.kind = c.kind; w.count = c.count } }
     w
+}
+/// Several things that happen at the same moment.
+priv fn tell_all(t: cards.Book, all: Vec<News>, mut s: state.State) {
+    let heard: Vec<state.Ability> = []
+    for n in all { listen(t, s, n, mut heard) }
+    for ability in heard { wait_for(t, ability, mut s) }
+}
+/// Whether anything at all waits for one of these.
+priv fn anyone_hears(t: cards.Book, s: state.State, bits: u32) -> bool { (traits(t, s).hears | t.haunts()) & bits != 0 }
+
+/// Puts counters on something, and tells it.
+priv fn add_counters(t: cards.Book, object: state.Obj, kind: cards.Counter, count: u32, mut s: state.State) {
+    if count == 0 { return }
+    let had = s.counters(object, kind)
+    state.commit(mut s, .Count { object, kind, by: std.num.min(count, 1000000u32).to_i32() })
+    if s.object(object).zone == state.Zone.Battlefield && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell(t, News { on: .GetsCounters, object, who: s.object(object).controller, amount: count, counter: kind, had }, mut s) }
+}
+/// Damage that is dealt at the same moment.
+@derive(Copy) priv struct Wound { from: Dealer, on: state.Thing, amount: u32, in_combat: bool }
+/// What follows from it: lifelink gives life once for each source, however many it hit (CR 702.15b, 120.3f), and
+/// what waits for damage hears of it.
+priv fn after_damage(t: cards.Book, wounds: Vec<Wound>, mut s: state.State) {
+    for i in 0..wounds.len() {
+        let w = wounds[i]
+        if !w.from.keywords.has(.Lifelink) || wounds[0..i].any({ x => x.from.object == w.from.object }) { continue }
+        let sum: u32 = 0
+        for x in wounds[i..] { if x.from.object == w.from.object { sum += x.amount } }
+        gain_life(t, w.from.controller, sum, mut s)
+    }
+    if wounds.len() == 0 || !anyone_hears(t, s, cards.When.HitsPlayer.bit() | cards.When.Hurt.bit() | cards.When.Deals.bit() | cards.When.Hits.bit()) { return }
+    let news: Vec<News> = []
+    for i in 0..wounds.len() {
+        let w = wounds[i]
+        let by = s.thing(w.from.object)
+        let (object, who) = match w.on { .Object { object, .. } => (object, s.object(object).controller), .Player(seat) => (state.NOTHING, seat), .Nothing => { continue } }
+        if object == state.NOTHING { news.push(News { on: .HitsPlayer, object: w.from.object, who, amount: w.amount, in_combat: w.in_combat }) }
+        news.push(News { on: .Hits, object: w.from.object, who, amount: w.amount, other: w.on, in_combat: w.in_combat })
+        if !wounds[0..i].any({ x => x.on == w.on }) {
+            let sum: u32 = 0
+            for x in wounds[i..] { if x.on == w.on { sum += x.amount } }
+            news.push(News { on: .Hurt, object, who, amount: sum, other: by, others_seat: w.from.controller, in_combat: w.in_combat })
+        }
+        if !wounds[0..i].any({ x => x.from.object == w.from.object }) {
+            let sum: u32 = 0
+            for x in wounds[i..] { if x.from.object == w.from.object { sum += x.amount } }
+            news.push(News { on: .Deals, object: w.from.object, who: w.from.controller, amount: sum, other: w.on, in_combat: w.in_combat })
+        }
+    }
+    tell_all(t, news, mut s)
 }
 priv fn tell(t: cards.Book, n: News, mut s: state.State) {
     let heard: Vec<state.Ability> = []
@@ -81,6 +146,17 @@ priv fn wait_for(t: cards.Book, ability: state.Ability, mut s: state.State) {
 /// Moves objects at the same moment. What leaves the battlefield sees everything that leaves with it (CR
 /// 603.10a). For the battlefield there is `enter`.
 priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.State, sacrificed: bool = false) {
+    // "If it would die this turn, exile it instead."
+    if s.boosts().len() > 0 && to != state.Zone.Exile {
+        let away = [o for o in all if s.object(o).zone == state.Zone.Battlefield && leaves_to_exile(t, s, o, to)]
+        if away.len() > 0 {
+            let rest = [o for o in all if !away.contains(o)]
+            if sacrificed { let news = [News { on: .Sacrificed, object: o, who: s.object(o).controller } for o in away]; tell_all(t, news, mut s) }
+            move_all(t, away, .Exile, mut s)
+            move_all(t, rest, to, mut s, sacrificed)
+            return
+        }
+    }
     let heard: Vec<state.Ability> = []
     for object in all {
         let x = s.object(object)
@@ -126,6 +202,10 @@ priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.S
         wait_for(t, ability, mut s)
     }
 }
+priv fn leaves_to_exile(t: cards.Book, s: state.State, o: state.Obj, to: state.Zone) -> bool {
+    for b in s.boosts() { if b.on == o && b.loan != cards.NO_LOAN { let fate = t.loan(b.loan).fate; if fate == cards.LEAVES_TO_EXILE || (fate == cards.DIES_TO_EXILE && to == state.Zone.Graveyard) { return true } } }
+    false
+}
 /// Discards these cards of one player. With `cycled` it is the cost of cycling (CR 702.29c).
 priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.State) {
     for object in all { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
@@ -147,7 +227,7 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         if on == state.NOTHING && p.is_permanent() && p.spell is .Some(id) {
             // An Aura that isn't cast: its player chooses, and it isn't aimed at anything (CR 303.4f).
             let you = under ?? s.object(object).owner
-            let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you, source: object, spell: object }, [], false)
+            let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you, source: object, spell: object, unaimed: true }, [], false)
             // With nothing to enchant it stays where it is (CR 303.4g).
             if able.len() == 0 && s.object(object).zone != state.Zone.Stack { continue }
             if able.len() > 0 {
@@ -168,18 +248,27 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         }
         sideways.push(down)
     }
+    let with: Vec<(state.Obj, cards.Counter, u32)> = []
     for i in 0..coming.len() {
         let object = coming[i]
         let r = resolving_static(s, object, s.object(object))
         state.commit(mut s, .Move { object, to: .Battlefield, tapped: sideways[i] })
         let counters = printed(t, s, object).enters.counters
         if counters != cards.NO_AMOUNT { state.commit(mut s, .Count { object, kind: printed(t, s, object).enters.kind, by: count_of(t, s, counters, r).to_i32() }) }
+        // Counters it enters with are put on it (CR 122.6). It hears that itself, because it's there.
+        if counters != cards.NO_AMOUNT { with.push((object, printed(t, s, object).enters.kind, count_of(t, s, counters, r))) }
         if hosts[i] != state.NOTHING { state.commit(mut s, .Attach { object, to: hosts[i] }) }
         if under is .Some(seat) { state.commit(mut s, .GiveTo { object, seat, until_end_of_turn: false }) }
     }
-    for object in coming { arrived(t, object, mut s) }
+    if with.len() > 0 && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell_all(t, [News { on: .GetsCounters, object: x.0, who: s.object(x.0).controller, amount: x.2, counter: x.1 } for x in with if x.2 > 0], mut s) }
+    // A Saga comes with its first chapter (CR 714.3a).
+    for object in coming { if printed(t, s, object).chapters > 0 { add_counters(t, object, cards.LORE, 1, mut s) } }
+    arrived(t, coming, mut s)
 }
-priv fn arrived(t: cards.Book, object: state.Obj, mut s: state.State) { state.commit(mut s, .Note { did: .Entered, object, seat: s.object(object).controller, kinds: look(t, s, object).kinds }); tell(t, News { on: .Enters, object, who: s.object(object).controller }, mut s) }
+priv fn arrived(t: cards.Book, all: Vec<state.Obj>, mut s: state.State) {
+    for object in all { state.commit(mut s, .Note { did: .Entered, object, seat: s.object(object).controller, kinds: look(t, s, object).kinds }) }
+    tell_all(t, [News { on: .Enters, object, who: s.object(object).controller } for object in all], mut s)
+}
 
 priv fn gain_life(t: cards.Book, seat: state.Seat, amount: u32, mut s: state.State) {
     if amount == 0 { return }
@@ -193,9 +282,9 @@ priv fn tap_down(t: cards.Book, object: state.Obj, mut s: state.State) {
 }
 
 /// Untaps it, unless it has a stun counter to lose (CR 122.1d).
-priv fn stand_up(object: state.Obj, mut s: state.State) {
+priv fn stand_up(t: cards.Book, object: state.Obj, mut s: state.State) {
     if !s.object(object).tapped { return }
-    if s.counters(object, cards.STUN) > 0 { state.commit(mut s, .Count { object, kind: cards.STUN, by: -1 }) } else { state.commit(mut s, .Tap { object, tapped: false }) }
+    if s.counters(object, cards.STUN) > 0 { state.commit(mut s, .Count { object, kind: cards.STUN, by: -1 }) } else { state.commit(mut s, .Tap { object, tapped: false }); tell(t, News { on: .Untaps, object, who: s.object(object).controller }, mut s) }
 }
 
 /// Does everything that has to happen before a player gets priority (CR 117.5). Whether anything did.
@@ -223,8 +312,9 @@ priv fn put_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } f
         for a in mine { put_trigger_on_stack(t, a, mut s)? }
         seat = s.after(seat)
     }
-    // What is left belongs to a player who is out.
-    while s.waiting().len() > 0 { state.commit(mut s, .Forget { at: 0 }) }
+    // What belongs to a player who is out never gets there. Others may have triggered just now, by being aimed at.
+    let i: u64 = 0
+    while i < s.waiting().len() { if s.player(s.waiting()[i].controller).out { state.commit(mut s, .Forget { at: i.to_u32() }) } else { i += 1 } }
 }
 /// Copies of one trigger of one permanent. Two permanents that do the same are different: each can speak of
 /// itself.
