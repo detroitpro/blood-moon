@@ -1,6 +1,46 @@
 /// What changes for a while: control, and damage that is prevented.
 namespace import
 
+priv fn entry_counts(all: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.EntryCounts fails { Unsupported } {
+    let with: Vec<cards.EntryCount> = []
+    for i in 0..all.len() {
+        let x = item(all, i)
+        if x.kind() != std.json.Kind.Array || x.len() != 2 { fail Unsupported { what: "entering with unclear counters" } }
+        with.push(cards.EntryCount { kind: counter_kind(text(item(x, 0)), mut b)?, amount: amount(item(x, 1), r, mut b)? })
+    }
+    b.entry_counts(with)
+}
+
+/// Some records put an as-it-enters change in the step after the move.
+priv fn entering_characteristics(a: std.json.DocNode, e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    if text_in(a, "entry_onset") != "WithEntry" || r.effects.is_empty() { return false }
+    let i = r.effects.len() - 1
+    let .PutOntoField { what, tapped, yours, counters, with_loan } = r.effects[i].what else { return false }
+    if counters == cards.NO_ENTRY_COUNTS { return false }
+    if tag(e) != "GenericEffect" { fail Unsupported { what: "another effect as it enters" } }
+    only(e, "an effect as it enters", "|type|duration|static_abilities|target|")?
+    if r.may || has_field(a, "condition") || with_loan != cards.NO_LOAN || duration_of(e) != "Permanent" { fail Unsupported { what: "an effect as it enters with a condition or duration" } }
+    let all = at(e, "static_abilities")?
+    if all.len() != 1 { fail Unsupported { what: "several effects as it enters" } }
+    let rule = item(all, 0)
+    only(rule, "an effect as it enters", "|mode|affected|modifications|description|")?
+    let affected = tag(at(rule, "affected")?)
+    let same = (affected == "TriggeringSource" && what is .It) || (affected == "SelfRef" && what is .Itself) || (affected == "ParentTarget" && (what is .Target(_) || what is .Targets { .. }))
+    if text_in(rule, "mode") != "Continuous" || !same || (has_field(e, "target") && tag(at(e, "target")?) != affected) { fail Unsupported { what: "entry modification of another object" } }
+    let loan = cards.Loan {}
+    let mods = at(rule, "modifications")?
+    for j in 0..mods.len() {
+        let m = item(mods, j)
+        match tag(m) {
+            "AddSubtype" | "RemoveAllSubtypes" => { let _ = becomes(m, mut loan, r, mut b)? }
+            "AddType" => { only(m, "type on entry", "|type|core_type|")?; loan.kinds = loan.kinds | cards.Kinds.of([added_kind(m)?]).bits }
+            other => fail Unsupported { what: "entry modification $other" },
+        }
+    }
+    r.effects[i].what = .PutOntoField { what, tapped, yours, counters, with_loan: b.add_loan(loan) }
+    true
+}
+
 /// "Gain control of target creature", and "exile it until this leaves the battlefield".
 priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     if tag(e) == "GainControl" {
@@ -42,9 +82,279 @@ priv fn prevent(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Bo
 }
 
 /// Reads an effect of this part. False when it isn't one.
-priv fn changing_effect(e: std.json.DocNode, _how_long: str, _group: u64, mut _r: Reading, mut _b: cards.Book) -> bool fails { Unsupported } {
+priv fn changing_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
-        "ExtraTurn" => fail Unsupported { what: "effect ExtraTurn" },
+        "ExtraTurn" => {
+            only(e, "ExtraTurn", "|type|target|count|")?
+            let who: cards.Ref = if has_field(e, "target") {
+                let aim = at(e, "target")?
+                match tag(aim) {
+                    "Controller" => you(r),
+                    "Player" | "TargetPlayer" => about(aim, group, mut r, mut b)?,
+                    other => fail Unsupported { what: "extra turn for $other" },
+                }
+            } else { you(r) }
+            let count = if has_field(e, "count") { amount(at(e, "count")?, r, mut b)? } else { b.add_amount(.Fixed(1)) }
+            add_step(mut r, .ExtraTurns { who, count })
+            true
+        }
+        "AdditionalPhase" => {
+            add_step(mut r, additional_phase(e, r, mut b)?)
+            true
+        }
         _ => false,
     }
+}
+
+priv fn additional_phase(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "AdditionalPhase", "|type|recipient|segment|after|count|followed_by|")?
+    let segment = at(e, "segment")?
+    let after = at(e, "after")?
+    let recipient = at(e, "recipient")?
+    only(segment, "extra phase or step", "|type|data|")?
+    only(after, "extra phase or step after", "|type|data|")?
+    only(recipient, "additional phase player", "|type|")?
+    let count = amount(at(e, "count")?, r, mut b)?
+    if tag(segment) == "Step" && text_in(segment, "data") == "Upkeep" && tag(after) == "ThisStep" && !has_field(e, "followed_by") {
+        return .ExtraUpkeep { who: somebody(recipient, r)?, count }
+    }
+    if tag(segment) != "Phase" || text_in(segment, "data") != "Combat" || tag(after) != "ThisPhase" || tag(recipient) != "NoPlayer" {
+        fail Unsupported { what: "another additional phase or step" }
+    }
+    let when = at(after, "data")?
+    only(when, "additional phase anchor", "|named|")?
+    let after_main = false
+    let after_combat = false
+    if has_field(when, "named") {
+        let names = at(when, "named")?
+        if names.len() == 1 && text(item(names, 0)) == "Combat" { after_combat = true }
+        else if names.len() == 2 && text(item(names, 0)) == "PrecombatMain" && text(item(names, 1)) == "PostcombatMain" { after_main = true }
+        else { fail Unsupported { what: "additional combat after another phase" } }
+    }
+    let with_main = has_field(e, "followed_by")
+    if with_main {
+        let all = at(e, "followed_by")?
+        if all.len() != 1 { fail Unsupported { what: "multiple phases after additional combat" } }
+        let next = item(all, 0)
+        only(next, "phase after an additional combat", "|type|data|")?
+        if tag(next) != "Phase" || text_in(next, "data") != "PostcombatMain" { fail Unsupported { what: "phase other than main after additional combat" } }
+    }
+    .ExtraCombat { count, after_main, after_combat, with_main }
+}
+
+/// Parse the quantity adjustment independently of which event it changes (CR 614.1a).
+priv fn quantity_change(n: std.json.DocNode) -> cards.Quantity fails { Unsupported } {
+    let how = tag(n)
+    match how {
+        "Times" | "Multiply" => {
+            only(n, how, if how == "Times" { "|type|factor|" } else { "|type|factor|inner|" })?
+            let factor = number_in(n, "factor")
+            if factor < 2 || factor > 1000000 { fail Unsupported { what: "replacement factor $factor" } }
+            .Times(factor.to_u32())
+        }
+        "Double" | "Triple" => { only(n, how, "|type|")?; .Times(if how == "Double" { 2 } else { 3 }) }
+        "Plus" | "Minus" | "PreventionMinus" | "Offset" => {
+            only(n, how, if how == "Offset" { "|type|offset|inner|" } else { "|type|value|" })?
+            let v = at(n, if how == "Offset" { "offset" } else { "value" })?
+            if tag(v) == "Fixed" { only(v, how, "|type|value|")?; v = at(v, "value")? }
+            let amount = v.as_i64() ?? fail Unsupported { what: "replacement $how of nonconstant amount" }
+            if amount < 1 || amount > 1000000 { fail Unsupported { what: "replacement $how by $amount" } }
+            if how == "Plus" || how == "Offset" { .Plus(amount.to_u32()) } else { .Minus(amount.to_u32()) }
+        }
+        "Half" => {
+            only(n, how, "|type|rounding|")?
+            .Half { round_up: match text_in(n, "rounding") { "" | "Down" => false, "Up" => true, other => fail Unsupported { what: "replacement half rounded $other" } } }
+        }
+        "Prevent" => { only(n, how, "|type|")?; .Prevent }
+        _ => fail Unsupported { what: "replacement amount $how" },
+    }
+}
+
+priv fn replacement_side(n: str, default_side: cards.Side) -> cards.Side fails { Unsupported } {
+    match n {
+        "" => default_side,
+        "Any" | "AnyPlayer" => .Anyone,
+        "You" | "Controller" => .You,
+        "Opponent" => .Opponent,
+        _ => fail Unsupported { what: "replacement player $n" },
+    }
+}
+
+priv fn replacement_test(x: std.json.DocNode, on: cards.Proposed, mut out: cards.Replacement, mut b: cards.Book) fails { Unsupported } {
+    let r = Reading { on_permanent: true, event: "object", is_trigger: true }
+    let label = tag(x)
+    match label {
+        "EffectCausedPlacement" if on is .Counters => { only(x, label, "|type|")?; out.only_by_effect = true }
+        "OnlyIfQuantity" => {
+            only(x, label, "|type|lhs|rhs|comparator|")?
+            let a = amount(at(x, "lhs")?, r, mut b)?
+            let z = amount(at(x, "rhs")?, r, mut b)?
+            out.only = b.add_condition(compared(a, text_in(x, "comparator"), z, mut b)?)
+            out.amount_test = mentions(x, "EventContextAmount")
+        }
+        "SourceTappedState" => {
+            only(x, label, "|type|tapped|")?
+            let tests = b.tests([if yes(x, "tapped") { cards.Test.Tapped } else { cards.Test.Untapped }])
+            out.only = b.add_condition(.SourceIs(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests })))
+        }
+        _ => out.only = condition(x, r, mut b)?,
+    }
+}
+
+priv fn life_amount(x: std.json.DocNode) -> cards.Quantity fails { Unsupported } {
+    let step = at(x, "execute")?
+    only(step, "life replacement", "|kind|effect|description|")?
+    if text_in(step, "kind") != "Spell" { fail Unsupported { what: "replacement that changes life another way" } }
+    let e = at(step, "effect")?
+    only(e, "life replacement", "|type|amount|")?
+    if tag(e) != "GainLife" { fail Unsupported { what: "life replacement ${tag(e)}" } }
+    let n = at(e, "amount")?
+    let inner = at(n, "inner")?
+    only(inner, "replacement original amount", "|type|qty|")?
+    let qty = at(inner, "qty")?
+    only(qty, "replacement original amount", "|type|")?
+    if tag(inner) != "Ref" || tag(qty) != "EventContextAmount" { fail Unsupported { what: "replacement not based on original life amount" } }
+    quantity_change(n)?
+}
+
+priv fn amount_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<cards.Replacement> fails { Unsupported } {
+    let kind = text_in(x, "event")
+    if kind == "DamageDone" { return .Some(damage_replacement(x, mut b)?) }
+    let on: cards.Proposed = match kind {
+        "AddCounter" => .Counters,
+        "CreateToken" => .Tokens,
+        "GainLife" => .GainLife,
+        "LoseLife" => .LoseLife,
+        "Mill" => .Mill,
+        _ => return .None,
+    }
+    let fields = match on {
+        .Counters => "|event|mode|description|quantity_modification|valid_card|counter_match|condition|",
+        .Tokens => "|event|mode|description|quantity_modification|token_owner_scope|condition|",
+        .GainLife => "|event|mode|description|quantity_modification|execute|valid_player|condition|",
+        _ => "|event|mode|description|quantity_modification|valid_player|condition|",
+    }
+    only(x, "replacement of $kind", fields)?
+    let mode = at(x, "mode")?
+    only(mode, "replacement mode", "|type|")?
+    let optional = match tag(mode) { "Mandatory" => false, "Optional" => true, other => fail Unsupported { what: "replacement $other" } }
+    let how = if has_field(x, "quantity_modification") {
+        if has_field(x, "execute") { fail Unsupported { what: "replacement quantity and another effect" } }
+        quantity_change(at(x, "quantity_modification")?)?
+    } else if on is .GainLife {
+        life_amount(x)?
+    } else {
+        fail Unsupported { what: "replacement of $kind without a quantity change" }
+    }
+    let out = cards.Replacement { on, how, optional }
+    if has_field(x, "condition") { replacement_test(at(x, "condition")?, on, mut out, mut b)? }
+    if on is .Counters {
+        if has_field(x, "counter_match") {
+            let of = at(x, "counter_match")?
+            only(of, "replacement counter match", "|type|data|")?
+            if tag(of) != "OfType" { fail Unsupported { what: "replacement counters of ${tag(of)}" } }
+            out.counter = .Some(counter_kind(text_in(of, "data"), mut b)?)
+        }
+        let whom = at(x, "valid_card")?
+        out.subject = on_board(whom, Reading { on_permanent: true }, mut b)?
+        out.on_its_entry = tag(whom) == "SelfRef" && how is .Prevent
+    } else if on is .Tokens {
+        out.side = replacement_side(text_in(x, "token_owner_scope"), .Anyone)?
+    } else {
+        out.side = replacement_side(text_in(x, "valid_player"), .You)?
+    }
+    .Some(out)
+}
+
+/// A damage replacement uses the same amount operations and can restrict either side of the damage.
+priv fn damage_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
+    only(x, "damage replacement", "|event|mode|description|damage_modification|shield_kind|valid_card|damage_source_filter|damage_target_filter|combat_scope|condition|")?
+    let mode = at(x, "mode")?
+    only(mode, "replacement mode", "|type|")?
+    let optional = match tag(mode) { "Mandatory" => false, "Optional" => true, other => fail Unsupported { what: "damage replacement $other" } }
+    let how: cards.Quantity = if has_field(x, "shield_kind") {
+        if has_field(x, "damage_modification") { fail Unsupported { what: "two damage modifications" } }
+        let shield = at(x, "shield_kind")?
+        only(shield, "damage shield", "|Prevention|")?
+        let p = at(shield, "Prevention")?
+        only(p, "damage shield", "|amount|")?
+        if text_in(p, "amount") != "All" { fail Unsupported { what: "static prevention of a limited amount" } }
+        .Prevent
+    } else {
+        let change = at(x, "damage_modification")?
+        if tag(change) == "SetTo" {
+            only(change, "damage replacement", "|type|value|")?
+            .Set(number_in(change, "value").to_u32())
+        } else if tag(change) == "PreventionMinus" && (at(change, "value")?).get("denominator") is .Some(_) {
+            only(change, "damage replacement", "|type|value|")?
+            let value = at(change, "value")?
+            only(value, "damage fraction", "|numerator|denominator|rounding|")?
+            if number_in(value, "numerator") != 1 || number_in(value, "denominator") != 2 { fail Unsupported { what: "damage prevention of another fraction" } }
+            .Half { round_up: match text_in(value, "rounding") { "Up" => false, "Down" => true, _ => fail Unsupported { what: "damage fraction rounding" } } }
+        } else {
+            quantity_change(change)?
+        }
+    }
+    let out = cards.Replacement { on: .Damage, how, optional }
+    match text_in(x, "combat_scope") {
+        "" | "Any" => {},
+        "CombatOnly" => out.only_combat = true,
+        "NoncombatOnly" => out.only_noncombat = true,
+        other => fail Unsupported { what: "damage replacement scope $other" },
+    }
+    let r = Reading { on_permanent: true }
+    if has_field(x, "damage_source_filter") {
+        let source = at(x, "damage_source_filter")?
+        if tag(source) == "AttachedTo" {
+            only(source, "damage from the host", "|type|")?
+            out.source = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Host]) })
+        } else if tag(source) == "StackSpell" {
+            only(source, "damage from a spell", "|type|")?
+            out.source_on_stack = true
+        } else {
+            let where_ = Place.Stack
+            out.source = b.add_filter(filter(source, mut where_, r, mut b, true)?)
+            if where_ != Place.Stack && where_ != Place.Board { fail Unsupported { what: "damage from another zone" } }
+            // In a damage source predicate phase uses Card for a spell on the stack.
+            out.source_on_stack = tag(source) == "Typed" && has_word(source, "type_filters", "Card")
+            if source.get("properties") is .Some(all) {
+                for i in 0..all.len() {
+                    let p = item(all, i)
+                    if tag(p) != "InZone" { continue }
+                    if text_in(p, "zone") == "Stack" { out.source_on_stack = true }
+                    if text_in(p, "zone") == "Battlefield" { out.source_on_field = true }
+                }
+            }
+        }
+    }
+    if has_field(x, "valid_card") {
+        if has_field(x, "damage_target_filter") { fail Unsupported { what: "two damage recipients" } }
+        out.subject = on_board(at(x, "valid_card")?, r, mut b)?
+        out.recipient = .Object
+    }
+    if has_field(x, "damage_target_filter") {
+        let target = at(x, "damage_target_filter")?
+        if text(target) == "CreatureOnly" {
+            out.recipient = .Object
+            out.subject = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+        } else if target.get("Player") is .Some(p) {
+            only(target, "damage recipients", "|Player|")?
+            only(p, "damage to a player", "|player|")?
+            out.recipient = .Player
+            out.side = replacement_side(tag(at(p, "player")?), .Anyone)?
+        } else if target.get("PlayerOrPermanentsControlledBy") is .Some(p) {
+            only(target, "damage recipients", "|PlayerOrPermanentsControlledBy|")?
+            only(p, "damage to a player or a permanent", "|player|permanent_type|")?
+            out.side = replacement_side(tag(at(p, "player")?), .Anyone)?
+            let kind = text_in(p, "permanent_type")
+            if kind != "" {
+                let .Some(k) = kind_named(kind) else { fail Unsupported { what: "damage to $kind" } }
+                out.subject = b.add_filter(.Is { all_of: cards.Kinds.of([k]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+            }
+        } else {
+            fail Unsupported { what: "damage replacement of another recipient" }
+        }
+    }
+    if has_field(x, "condition") { replacement_test(at(x, "condition")?, .Damage, mut out, mut b)? }
+    out
 }
