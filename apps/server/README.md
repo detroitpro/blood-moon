@@ -2,7 +2,7 @@
 
 Two people play our rules engine from two browsers. It has accounts, saved decks, private rooms by link, and the rooms themselves.
 
-> **For development only.** Blood is pre-alpha, and its cryptography is unaudited. So is [blood-oath](https://github.com/baronunread/blood-oath), which does the accounts, and its authors say that it isn't for real users. No real user data, and no public address.
+> **For development only.** Blood is pre-alpha, and its cryptography is unaudited. So is [blood-oath](https://github.com/baronunread/blood-oath), which does the accounts, and its authors say that it isn't for real users. No real user data, and no public address unless a password is in front of it.
 
 ## Run it
 
@@ -19,6 +19,8 @@ Open <http://localhost:8790>, choose "Against someone" and make an account. You 
 It listens on this machine only. It starts in under a second: it reads all 36,354 cards and keeps those that the engine can play. Run it without arguments to see every option.
 
 `letters=keep` is for development. There is no mail here, so the page fetches the link that confirms an account from `/api/dev/letter`. **Whoever can reach the server can then sign in as anyone.** Without it, letters go to the terminal.
+
+**Behind a proxy** with HTTPS, give it `origin=https://example.com`, the address that players see. Links and cookies use it. Give it `proxy=HEADER` too, or the limits for one address count all visitors as one.
 
 ## The API
 

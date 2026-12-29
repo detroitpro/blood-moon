@@ -8,6 +8,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 | --- | --- |
 | [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
 | [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
+| [`engine/reader`](../engine/reader) | Reads a card's own text where phase couldn't, and writes phase's kind of record. It has to understand the whole line, or it leaves it. `lab read CARDS.json` compares it with every part that phase did read |
 | [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it |
 | [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |
 | [`engine/replay`](../engine/replay) | Plays phase's recorded games on our engine and compares the boards |
@@ -71,3 +72,11 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 4. **`storm`** and `storm known`: no crash, no stuck question, no answer over 16 ms on a normal board.
 5. **`old`**: no recorded game may get worse.
 6. **Commit** each group on its own, with a message that says what can be played now.
+
+## Before you report
+
+- **Every recorded game that disagrees has one of three names:** our mistake, phase's mistake (with the rule it breaks), or the replay's (the two engines were asked in another order, or paid with other mana). "Unresolved" isn't one of them. Fix ours, or refuse the card again. Phase's go into `oracle/recorder/phase-is-wrong.txt`, one line per card.
+- **An older mistake of ours that you meet is yours to fix,** also when the card isn't one of yours. If it is too big, say so on top of the report.
+- **Look for an idea before you add it.** Two parts once built "enters with counters" at the same time. `git log origin/main` and a search in `engine/cards` show what came in.
+- Your branch goes in as one commit. For the next piece, start a new branch from `origin/main` and don't go on with the old one.
+- Wait for your commands. A turn that ends while something still runs counts as a report.

@@ -3,6 +3,7 @@
 Blood Moon is under the MIT licence, in [LICENSE](LICENSE).
 
 Its rules engine is derived from [phase.rs](https://github.com/phase-rs/phase), copyright 2024-2026 phase.rs contributors, who offer it under MIT or Apache-2.0. We use it under MIT, and their notice is in our licence file.
+The card text reader follows the record format and grammar of phase's MIT-licensed `phase-parser`.
 
 [`packages/rand_compat`](packages/rand_compat) is ported from the Rust crates `rand` and `rand_core`, and [`vendor/blood-web`](vendor/blood-web) is a file of blood-web. Each has its own licence file.
 

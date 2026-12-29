@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 17,430 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 17,745 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -225,7 +225,7 @@ What is left after that is another kind of work:
 
 | | Cards |
 | --- | ---: |
-| **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules | 3,483 |
+| **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules. [`engine/reader`](../engine/reader) is the start: it agrees with phase on all 5,577 parts that it reads, and it doesn't know the words of 16,792 others yet | 3,483 |
 | Other formats: planes, schemes, vanguards, conspiracies, stickers | 534 |
 | Only in the digital game: conjure, seek, perpetual | 322 |
 
@@ -325,6 +325,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 8 | `chores` | Work that isn't Blood code, done once and again when something changed | **Built** | Phase 4 |
 | 9 | `ratchet` | Rules of your own, numbers that only get better, waivers with a reason | **Built** | Phase 4 |
 | 10 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
+| 11 | `voice` | Reads a text aloud, and says when each word starts | Nothing. The [video skill](../.agents/skills/blood-video/SKILL.md) uses two command line tools from outside, kokoro-tts and Whisper | Films, no phase waits for it |
 
 **Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them.
 

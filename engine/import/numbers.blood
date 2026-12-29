@@ -25,11 +25,22 @@ priv fn worked_out(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
             let a = worked_out(at(n, "inner")?, r, mut b)?
             .AtLeast { a: b.add_amount(a), least: (at(n, "minimum")?.as_i64() ?? 0).to_i32() }
         }
-        "Sum" => {
-            only(n, "Sum", "|type|exprs|")?
+        "Sum" | "Max" => {
+            let how = tag(n)
+            only(n, how, "|type|exprs|")?
             let all = at(n, "exprs")?
-            if all.len() != 2 { fail Unsupported { what: "Sum of ${all.len()}" } }
-            .Sum { a: amount(item(all, 0), r, mut b)?, b: amount(item(all, 1), r, mut b)? }
+            if all.len() == 0 { return .Fixed(0) }
+            let value = worked_out(item(all, 0), r, mut b)?
+            for i in 1..all.len() {
+                let a = b.add_amount(value)
+                let right = amount(item(all, i), r, mut b)?
+                value = if how == "Sum" { .Sum { a, b: right } } else { .Greatest { a, b: right } }
+            }
+            value
+        }
+        "Difference" => {
+            only(n, "Difference", "|type|left|right|")?
+            .Difference { a: amount(at(n, "left")?, r, mut b)?, b: amount(at(n, "right")?, r, mut b)? }
         }
         "Offset" => {
             let a = worked_out(at(n, "inner")?, r, mut b)?
@@ -55,9 +66,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             let f = filter(at(q, "filter")?, mut place, r, mut b)?
             if place == Place.Board { .Count { what: b.add_filter(f), times: 1 } } else if place == Place.Graveyard { .CountInGraveyard { who: .EachPlayer, what: b.add_filter(f) } } else { fail Unsupported { what: "a number of cards somewhere else" } }
         }
-        "HandSize" => .HandOf(counted_player(q, r)?),
-        "LifeTotal" => .LifeOf(counted_player(q, r)?),
-        "GraveyardSize" => { let all = nothing_special(mut b); .CountInGraveyard { who: counted_player(q, r)?, what: b.add_filter(all) } }
+        "HandSize" | "LifeTotal" | "GraveyardSize" => player_measure(q, r, mut b)?,
         "Devotion" => {
             let of = at(q, "colors")?
             if tag(of) != "Fixed" { fail Unsupported { what: "Devotion to ${tag(of)}" } }
@@ -146,7 +155,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         "ChosenNumber" => { only(q, "ChosenNumber", "|type|")?; .ChosenNumber }
         "EnergyCount" | "PlayerEnergy" => .EnergyOf(.You),
-        "Speed" => { only(q, "Speed", "|type|player|")?; .SpeedOf(counted_player(q, r)?) }
+        "Speed" => { only(q, "Speed", "|type|player|")?; let (who, how) = measured_player(at(q, "player")?, r)?; if how is .Some(how) { .AcrossPlayers { who, value: b.add_amount(.SpeedOf(.Their)), how } } else { .SpeedOf(who) } }
         "HighestSpeed" => { only(q, "HighestSpeed", "|type|")?; .HighestSpeed }
         "PartySize" => { if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the party of another" } }; .Party }
         "BasicLandTypeCount" => { if text_in(q, "controller") != "You" { fail Unsupported { what: "land types of another" } }; .Domain }
@@ -198,7 +207,11 @@ priv fn players_who(f: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards
         .Count { what: filter_of_side(at(f, "filter")?, .Their, each, mut b)?, times: 1 }
     } else {
         only(f, "PlayerCount", "|type|relation|attr|comparator|value|")?
-        measure(at(f, "attr")?, each, mut b)?
+        let attr = at(f, "attr")?
+        match tag(attr) {
+            "HandSize" | "LifeTotal" | "GraveyardSize" => player_measure(attr, each, mut b, true)?,
+            _ => measure(attr, each, mut b)?,
+        }
     }
     let left = b.add_amount(have)
     let right = amount(at(f, if kind == "ControlsCount" { "count" } else { "value" })?, r, mut b)?
@@ -221,16 +234,54 @@ priv fn this_turn(did: cards.Did, who: cards.Side, filter_: Option<std.json.DocN
 }
 priv fn scoped(q: std.json.DocNode) -> cards.Side fails { Unsupported } { match text_in(q, "scope") { "Controller" => .You, "" | "All" => .Anyone, "Opponents" => .Opponent, other => fail Unsupported { what: "this turn, for $other" } } }
 priv fn quality(word: str) -> cards.Quality fails { Unsupported } { match word { "Name" => .Name, "Power" => .Power, "Toughness" => .Toughness, "ManaValue" => .ManaValue, other => fail Unsupported { what: "quality $other" } } }
-/// Whose hand, life or graveyard is counted.
-priv fn counted_player(q: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
-    let kind = tag(at(q, "player")?)
-    if at(q, "player")?.get("aggregate") is .Some(_) { fail Unsupported { what: "${tag(q)} of several players" } }
-    if kind == "ScopedPlayer" && r.scope is .Some(_) { return .Their }
-    if kind == "ScopedPlayer" && has_that_player(r) { return .ThatPlayer }
-    if kind == "SourceChosenPlayer" { return .EachOpponent }
-    if kind == "TriggeringPlayer" && r.is_trigger { return .ThatPlayer }
-    if kind != "Controller" || r.scope is .Some(_) { fail Unsupported { what: "${tag(q)} of $kind" } }
-    .You
+/// A number read for one player, or combined over several players (CR 107.1, 608.2h).
+priv fn player_measure(q: std.json.DocNode, r: Reading, mut b: cards.Book, candidate: bool = false) -> cards.Amount fails { Unsupported } {
+    let kind = tag(q)
+    only(q, kind, "|type|player|")?
+    let p = at(q, "player")?
+    let (who, how) = if candidate {
+        only(p, kind, "|type|")?
+        if tag(p) != "Controller" && tag(p) != "ScopedPlayer" { fail Unsupported { what: "a player attribute of ${tag(p)}" } }
+        (cards.Ref.Their, Option<cards.Aggregate>.None)
+    } else { measured_player(p, r)? }
+    let subject = if how.is_some() { cards.Ref.Their } else { who }
+    let value: cards.Amount = match kind {
+        "HandSize" => .HandOf(subject),
+        "LifeTotal" => .LifeOf(subject),
+        _ => { let all = nothing_special(mut b); .CountInGraveyard { who: subject, what: b.add_filter(all) } }
+    }
+    if how is .Some(how) { .AcrossPlayers { who, value: b.add_amount(value), how } } else { value }
+}
+priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<cards.Aggregate>) fails { Unsupported } {
+    let kind = tag(p)
+    if kind == "Opponent" || kind == "AllPlayers" {
+        only(p, kind, if kind == "Opponent" { "|type|aggregate|" } else { "|type|aggregate|exclude|" })?
+        let who: cards.Ref = if kind == "Opponent" { .EachOpponent } else { .EachPlayer }
+        if p.get("exclude") is .Some(x) && !x.is_null() {
+            only(x, "a player left out of a count", "|type|")?
+            if tag(x) != "Controller" { fail Unsupported { what: "a count excluding ${tag(x)}" } }
+            who = .EachOpponent
+        }
+        let how: cards.Aggregate = match text_in(p, "aggregate") {
+            "" | "Max" => .Max, "Min" => .Min, "Sum" => .Sum,
+            other => fail Unsupported { what: "aggregate $other" },
+        }
+        return (who, .Some(how))
+    }
+    only(p, kind, "|type|")?
+    let who: cards.Ref = match kind {
+        "Controller" => .You,
+        "ScopedPlayer" if r.scope.is_some() => .Their,
+        "ScopedPlayer" | "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+        "Target" => {
+            let .Some(k) = r.last else { fail Unsupported { what: "a number about a player without a target" } }
+            if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "a number about a player with another kind of target" } }
+            .Target(k.0)
+        }
+        "SourceChosenPlayer" => .EachOpponent,
+        other => fail Unsupported { what: "a number about $other" },
+    }
+    (who, .None)
 }
 priv fn measured_thing(q: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     let kind = tag(at(q, "scope")?)
@@ -241,6 +292,8 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading) -> cards.Ref fails { Uns
     if kind == "EventSource" && (r.other == "source" || r.other == "partner" || r.other == "aim") { return .Other }
     if kind == "EventSource" && (r.event == "object" || r.event == "spell") && !r.reflex && !r.delayed { return .It }
     if kind == "EventTarget" && r.other == "target" { return .Other }
+    // "Whenever it blocks a creature, destroy that creature. You gain life equal to that creature's toughness."
+    if kind == "Demonstrative" && r.last is .None && (r.other == "partner" || r.other == "target") && !r.reflex && !r.delayed { return .Other }
     if kind == "CostPaidObject" && !r.is_trigger { return .Paid }
     // "It", "that creature": the target if there is one, or else what the trigger was about.
     if kind == "Target" || kind == "Anaphoric" || kind == "Demonstrative" || kind == "EventSource" {

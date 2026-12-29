@@ -1,0 +1,156 @@
+/// Rewrites proposed events before applying their consequences (CR 614 to 616).
+namespace rules
+
+@derive(Copy)
+priv struct Proposal {
+    on: cards.Proposed
+    seat: state.Seat
+    amount: u32
+    object: state.Obj = state.NOTHING
+    source: state.Obj = state.NOTHING
+    counter: cards.Counter = cards.PLUS
+    by_effect: bool = true
+    combat: bool = false
+}
+
+@derive(Copy, Eq)
+priv struct Instead { source: state.Obj, text: u32, how: cards.Quantity, optional: bool = false }
+@derive(Copy)
+priv struct SpentShield { place: u32, amount: u32 }
+priv struct Rewritten { amount: u32, spent: Vec<SpentShield> }
+
+priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> bool {
+    if a.source == state.NOTHING { return true }
+    let x = t.replacement(a.text)
+    if x.on != event.on || (x.only_by_effect && !event.by_effect) || (x.counter is .Some(k) && k != event.counter) { return false }
+    if (x.only_combat && !event.combat) || (x.only_noncombat && event.combat) { return false }
+    if (x.recipient is .Object && event.object == state.NOTHING) || (x.recipient is .Player && event.object != state.NOTHING) { return false }
+    let r = resolving_static(s, a.source, s.object(a.source))
+    if !on_side(s, event.seat, x.side, r.eye) { return false }
+    if x.subject != cards.NO_FILTER && event.object != state.NOTHING && !fits_filter(t, s, x.subject, event.object, r.eye) { return false }
+    if x.source_on_stack && s.object(event.source).zone != state.Zone.Stack || x.source_on_field && s.object(event.source).zone != state.Zone.Battlefield { return false }
+    if x.source != cards.NO_FILTER && (event.source == state.NOTHING || !fits_filter(t, s, x.source, event.source, r.eye)) { return false }
+    r.event = std.num.min(event.amount, 1000000u32).to_i32()
+    r.who = event.seat
+    r.eye.who = event.seat
+    r.about = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
+    holds(t, s, x.only, r)
+}
+
+priv fn adjusted(n: u32, by: cards.Quantity) -> u32 {
+    if n == 0 { return 0 }
+    let value = match by {
+        .Times(times) => n.to_u64() * times.to_u64(),
+        .Plus(plus) => n.to_u64() + plus.to_u64(),
+        .Minus(minus) => (n - std.num.min(n, minus)).to_u64(),
+        .Half(up) => (n / 2 + if up { n % 2 } else { 0 }).to_u64(),
+        .Set(value) => value.to_u64(),
+        .Prevent => 0,
+    }
+    // shortcut: the engine caps replacement amounts at a million.
+    std.num.min(value, 1000000u64).to_u32()
+}
+
+/// Only skip the order question for transformations whose order cannot affect the outcome.
+priv fn same_order(t: cards.Book, options: Vec<Instead>, n: u32) -> bool {
+    let all_subtract = true
+    let needed: u64 = 0
+    for a in options {
+        if a.optional || (a.source != state.NOTHING && t.replacement(a.text).amount_test) { return false }
+        if a.how is .Minus(amount) { needed += amount.to_u64() } else { all_subtract = false }
+    }
+    if all_subtract && needed <= n.to_u64() { return true }
+    if options.len() == 2 {
+        let (a, b) = (options[0], options[1])
+        let (first, second) = (adjusted(n, a.how), adjusted(n, b.how))
+        let (ab, ba) = (adjusted(first, b.how), adjusted(second, a.how))
+        if ab != ba { return false }
+        if a.source == state.NOTHING && a.how is .Minus && n - first != second - ba { return false }
+        if b.source == state.NOTHING && b.how is .Minus && n - second != first - ab { return false }
+        return true
+    }
+    for i in 0..options.len() {
+        let a = options[i]
+        if a.source == state.NOTHING && a.how is .Minus { return false }
+        for j in 0..i {
+            let b = options[j]
+            if a.how == b.how || a.how is .Prevent || b.how is .Prevent { continue }
+            if (a.how is .Times && b.how is .Times) || (a.how is .Plus && b.how is .Plus) || (a.how is .Minus && b.how is .Minus) { continue }
+            return false
+        }
+    }
+    true
+}
+
+priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excluding: [state.Obj]) -> Vec<Instead> {
+    let sources: Vec<Instead> = []
+    if t.replaces() & event.on.bit() != 0 {
+        let board = traits(t, s)
+        for i in 0..s.replacement_count() {
+            let o = s.replacement_source(i)
+            if board.silences && look(t, s, o).silent { continue }
+            let still_entering = excluding.any({ x => x == o })
+            let xs = t.replacements_of(s.object(o).card)
+            for k in xs.first..xs.first + xs.count {
+                let a = t.replacement(k)
+                if a.on == event.on && (!still_entering || (o == event.object && a.on_its_entry)) { sources.push(Instead { source: o, text: k, how: a.how, optional: a.optional }) }
+            }
+        }
+    }
+    if event.on is .Damage && s.guards().len() != 0 {
+        let on: state.Thing = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
+        let from = s.thing(event.source)
+        for i in 0..s.guards().len() {
+            let g = s.guards()[i]
+            if g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on) || (g.from != state.Thing.Nothing && g.from != from) { continue }
+            sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how: if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) } })
+        }
+    }
+    sources
+}
+
+priv fn rewrite_event(t: cards.Book, s: state.State, initial: Proposal, excluding: [state.Obj]) -> Rewritten needs { Ask } fails { Paused } {
+    let event = initial
+    let spent: Vec<SpentShield> = []
+    if event.amount == 0 { return Rewritten { amount: 0, spent } }
+    let sources = replacements_for(t, s, event, excluding)
+    while event.amount > 0 {
+        let options = [a for a in sources if applies(t, s, event, a)]
+        if options.len() == 0 { break }
+        let next = options[0]
+        if options.len() > 1 && !same_order(t, options, event.amount) {
+            let choices: Vec<ReplacementChoice> = []
+            for a in options {
+                let after = adjusted(event.amount, a.how)
+                if a.source == state.NOTHING {
+                    let g = s.guards()[a.text.to_u64()]
+                    choices.push(ReplacementChoice { source: a.source, after, shield: g.left, combat: g.combat })
+                } else {
+                    choices.push(ReplacementChoice { source: a.source, after })
+                }
+            }
+            if (Ask.next() ?? fail Paused { question: .Replace { seat: event.seat, choices } }) is .Number(i) { next = options[i.to_u64()] }
+        }
+        // Each effect has one opportunity, including one that its player declines (CR 614.5).
+        sources = [a for a in sources if a != next]
+        if next.optional {
+            if (Ask.next() ?? fail Paused { question: .May { seat: s.object(next.source).controller, spell: next.source } }) is .No { continue }
+        }
+        let after = adjusted(event.amount, next.how)
+        if next.source == state.NOTHING && next.how is .Minus { spent.push(SpentShield { place: next.text, amount: event.amount - after }) }
+        event.amount = after
+    }
+    Rewritten { amount: event.amount, spent }
+}
+
+@inline priv fn replaced(t: cards.Book, s: state.State, event: Proposal, excluding: [state.Obj] = []) -> u32 needs { Ask } fails { Paused } {
+    if event.amount == 0 || t.replaces() & event.on.bit() == 0 { return event.amount }
+    rewrite_event(t, s, event, excluding)?.amount
+}
+
+@inline priv fn damage_now(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State) -> u32 needs { Ask } fails { Paused } {
+    if whole == 0 || (t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0) { return whole }
+    let result = rewrite_event(t, s, Proposal { on: .Damage, seat, amount: whole, object, source, combat }, [])?
+    for g in result.spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
+    result.amount
+}
