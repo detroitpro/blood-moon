@@ -50,6 +50,8 @@ pub struct Walk {
     priv partly: Vec<state.Obj>
     /// What they tapped for a cost. It isn't tapped for mana.
     priv tapped: Vec<state.Obj>
+    /// The maximum life to use for the recorded choice of Phyrexian symbols.
+    priv phyrexian_life: Option<i32> = .None
 }
 
 /// The place that the importer writes for abilities that one thing gives another.
@@ -111,10 +113,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
         return 0
     }
-    w.given.clear()
+    if kind != "SubmitPhyrexianChoices" { w.given.clear() }
     let asked_before = std.mem.replace(mut w.asked, "${text(field(field(line, "asks"), "type"))}${if text(field(field(field(field(line, "asks"), "data"), "kind"), "type")) == "TapCreatures" { "Taps" } else { "" }}")
     let doubtful = std.mem.replace(mut w.doubtful, offers_too_much(field(field(line, "asks"), "data")))
-    if kind == "CastSpell" || kind == "ActivateAbility" { w.tapped.clear(); w.parts.clear() }
+    if kind == "CastSpell" || kind == "ActivateAbility" || kind == "CancelCast" {
+        w.tapped.clear()
+        w.parts.clear()
+        w.phyrexian_life = .None
+    }
     if kind != "PassPriority" { w.passed = .None }
     // The words to choose from, when that is what they ask.
     let words = field(field(field(line, "asks"), "data"), "options")
@@ -126,6 +132,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if asked_before != "ReplacementChoice" && asked_before != "ReplacementDecisionOrder" && !(w.g.asking() is .Some(.Replace { .. })) { w.replacements_waiting.clear() }
     let taps = asked_before == "PayCostTaps"
     if taps { asked_before = "PayCost" }
+    if kind == "SubmitPhyrexianChoices" {
+        let chosen = field(data, "choices")
+        w.phyrexian_life = .Some(2 * [i for i in 0..size(chosen) if text(field(item(chosen, i), "type")) == "PayLife"].len().to_i32())
+    }
     // Paying in several steps, when something could be sacrificed for mana, or choosing Phyrexian life/mana. Afterwards we see what was used.
     if (asked_before == "ManaPayment" || asked_before == "ManaSourceSelection" || kind == "SubmitPhyrexianChoices") && kind != "CancelCast" {
         w.remember_order(line)
@@ -186,6 +196,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     // "For each opponent": they aim at the player too.
     if kind == "ChooseTarget" && field(data, "target").get("Player") is .Some(_) && w.g.asking() is .Some(.Target { able, .. }) { if !able.any({ a => a is .Player(_) }) { return 0 } }
+    // A variable cap of zero leaves no target slot to decline.
+    if kind == "ChooseTarget" && asked_before == "TriggerTargetSelection" && field(data, "target").is_null() &&
+        w.g.asking() is .Some(.Act { .. }) && w.g.state().stack().len() == size(field(after, "stack")) {
+        return w.catch_up(line, at)?
+    }
     // The rules have the kicker before the targets (CR 601.2b and c). Phase asks for it after them.
     if kind == "ChooseTarget" && w.g.asking() is .Some(.Kick { .. }) {
         w.early.push(if field(data, "target").is_null() { .Nothing } else { thing(w, field(data, "target")) })
@@ -670,7 +685,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         let earlier = theirs == "PayCost" && !pays_like(q, text(field(field(field(field(line, "asks"), "data"), "kind"), "type")))
         // The first of two, and they ask for the second now.
         let first = theirs == "PayCost" && w.given.len() > 0 && match q { .Sacrifice { able, count, .. } | .Discard { hand: able, count, .. } | .GiveUp { able, count, .. } => count.to_u64() == w.given.len() && w.given.all({ o => able.contains(o) }), _ => false }
-        if (theirs == "PayCost" && !earlier && !first && !(q is .Target { able, .. } && (w.early.len() > 0 || able.len() == 1))) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" || theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "DistributeAmong" && q is .Pay { .. }) { break }
+        let picked = q is .Target { able, .. } && (w.early.len() > 0 || able.len() == 1) || q is .Divide { .. } && !w.parts.is_empty()
+        if (theirs == "PayCost" && !earlier && !first && !picked) || theirs == "ManaPayment" || theirs == "ManaSourceSelection" || theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "DistributeAmong" && q is .Pay { .. }) { break }
         let army: Option<state.Thing> = if q is .Pick { able, least, most, .. } && least == 1 && most == 1 && theirs == "Priority" { w.more_counters(able, field(after, "board")) } else { .None }
         let a: rules.Answer = match q {
             .Crew { .. } => { if w.given.len() > 0 { .Cards(std.mem.replace(mut w.given, [])) } else { break } }
@@ -736,11 +752,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             }
             // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
             .Pay { sources, cost, life: available_life, any_colour, .. } => {
-                let command = field(line, "do")
-                let choices = field(field(command, "data"), "choices")
-                let mana_only = cost.has_phyrexian() && text(field(command, "type")) == "SubmitPhyrexianChoices" && size(choices) > 0 &&
-                    (for i in 0..size(choices) { if text(field(item(choices, i), "type")) != "PayMana" { break false } } else { true })
-                let life = if mana_only { 0 } else { available_life }
+                let life = if cost.has_phyrexian() { std.mem.replace(mut w.phyrexian_life, .None) ?? available_life } else { available_life }
                 let tapped: Vec<rules.Tap> = []
                 let board = field(after, "board")
                 for i in 0..size(board) {
