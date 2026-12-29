@@ -142,7 +142,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 119. **613.5** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 120. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 121. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
-122. **613.6** Engine error. The engine re-filters objects after animation and loses the base size from the same ability. Reproduced with a cross-layer static loan (CR 613.6). The effect must keep the set it affected in its first applicable layer.
+122. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 123. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 124. **613.7a** Engine gap. The engine does not track relative timestamps of several equipment abilities granted by attached sources.
 125. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
