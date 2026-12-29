@@ -141,6 +141,8 @@ The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package chang
 
 ## Phase 2: play in the browser
 
+**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. It grows with the engine: a new kind of question doesn't compile until it has a widget.
+
 One person plays both seats on one screen. That tests the whole table without a second player or a computer opponent.
 
 | Part | What it is |
@@ -246,7 +248,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
 | 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
 | 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
-| 6 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
+| 6 | `webdev` | Watch, build WASM, serve, show compiler errors | **Built**, without JavaScript. It doesn't reload a page that is fine | Phase 2 |
 | 7 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
 | 8 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
 | 9 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
@@ -318,6 +320,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
 | Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
 | Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Found in Phase 0 test 6. Look for a report first |
+| Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. Needs a small reproduction |
 | `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
