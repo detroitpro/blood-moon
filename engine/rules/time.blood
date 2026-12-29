@@ -3,7 +3,7 @@ namespace rules
 
 priv fn extra_turns(t: cards.Book, who: cards.Ref, count: cards.AmountId, mut r: Resolving, mut s: state.State) {
     let taking = players(who, r, s)
-    let seat = s.turn().active
+    let seat = still(s, s.turn().active)
     for _i in 0..s.still_in() {
         if taking.contains(seat) {
             let n = for_each(t, s, count, seat, mut r)
@@ -21,18 +21,29 @@ priv fn next_turn(mut s: state.State) {
         let turns = s.extra_turns()
         let next = turns[turns.len() - 1]
         state.commit(mut s, .TakeExtraTurn)
-        if s.player(next).out || take_skip(next, .Turn, mut s) { continue }
+        if s.player(next).out { expire_skipped_turn(next, mut s); continue }
+        if take_skip(next, .Turn, mut s) { continue }
         start_turn(next, .Some(normal), mut s)
         return
     }
-    let next = s.after(normal)
-    while take_skip(next, .Turn, mut s) { next = s.after(next) }
+    let before = normal
+    let next = s.after(before)
+    while true {
+        let n = (before.n + 1) % s.seats()
+        while n != next.n {
+            expire_skipped_turn(state.Seat { n }, mut s)
+            n = (n + 1) % s.seats()
+        }
+        if !take_skip(next, .Turn, mut s) { break }
+        before = next
+        next = s.after(next)
+    }
     start_turn(next, .None, mut s)
 }
 
 priv fn start_turn(next: state.Seat, normal_after: Option<state.Seat>, mut s: state.State) {
     let turn = s.turn()
-    state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, normal_after, planned: false, extra_upkeeps: 0, combats: 0, ..turn } })
+    state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, normal_after, planned: false, upkeep_only: false, extra_upkeeps: 0, combats: 0, ..turn } })
 }
 
 /// One replacement is used for each skipped occurrence (CR 614.10a).
@@ -50,6 +61,13 @@ priv fn schedule_skip(t: cards.Book, who: cards.Ref, count: cards.AmountId, what
     }
 }
 
+/// A duration tied to a departed player's next turn ends when it would begin (CR 800.4m).
+priv fn expire_skipped_turn(seat: state.Seat, mut s: state.State) {
+    state.commit(mut s, .Expire { until: .YourTurn, seat })
+    state.commit(mut s, .Expire { until: .NextTurnEnd, seat })
+    state.commit(mut s, .Expire { until: .Untap, seat })
+}
+
 /// At a phase boundary, resume the ordinary plan or take the most recently added phase (CR 500.8).
 @inline priv fn next_segment(ordinary: state.Step, after: state.Step, mut s: state.State) -> state.Step {
     let turn = s.turn()
@@ -59,7 +77,7 @@ priv fn schedule_skip(t: cards.Book, who: cards.Ref, count: cards.AmountId, what
     }
     if !turn.planned { return ordinary }
     let boundary = match after {
-        .Upkeep => ordinary == state.Step.Main1,
+        .Upkeep => turn.upkeep_only || ordinary == state.Step.Main1,
         .Draw | .Main1 | .EndCombat | .Main2 | .Cleanup => true,
         _ => false,
     }
@@ -68,6 +86,8 @@ priv fn schedule_skip(t: cards.Book, who: cards.Ref, count: cards.AmountId, what
     if phases.len() == 0 { return .Untap }
     let next = phases[phases.len() - 1]
     state.commit(mut s, .TakePhase)
+    let upkeep_only = next == state.Step.Upkeep
+    if upkeep_only != turn.upkeep_only { state.commit(mut s, .Now { turn: state.Turn { upkeep_only, ..turn } }) }
     next
 }
 
@@ -85,7 +105,21 @@ priv fn end_turn(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused
         state.commit(mut s, .Expire { until: .EndOfCombat, seat: turn.active })
     }
     while s.phases().len() > 0 { state.commit(mut s, .TakePhase) }
-    state.commit(mut s, .Now { turn: state.Turn { ending: true, planned: false, extra_upkeeps: 0, ..s.turn() } })
+    state.commit(mut s, .Now { turn: state.Turn { ending: true, planned: false, upkeep_only: false, extra_upkeeps: 0, ..s.turn() } })
+}
+
+priv fn plan_phases(mut s: state.State) {
+    let turn = s.turn()
+    if turn.planned { return }
+    let ordinary: Vec<state.Step> = match turn.step {
+        .Untap | .Upkeep | .Draw => [.End, .Main2, .BeginCombat, .Main1],
+        .Main1 => [.End, .Main2, .BeginCombat],
+        .BeginCombat | .DeclareAttackers | .DeclareBlockers | .FirstStrikeDamage | .CombatDamage | .EndCombat => [.End, .Main2],
+        .Main2 => [.End],
+        .End | .Cleanup => [],
+    }
+    for step in ordinary { state.commit(mut s, .InsertPhase { step }) }
+    state.commit(mut s, .Now { turn: state.Turn { planned: true, ..turn } })
 }
 
 priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main: bool, mut s: state.State) {
@@ -93,26 +127,24 @@ priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main
     let in_main = turn.step == state.Step.Main1 || turn.step == state.Step.Main2
     let in_combat = turn.step >= state.Step.BeginCombat && turn.step <= state.Step.EndCombat
     if count == 0 || (after_main && !in_main) || (after_combat && !in_combat) { return }
-    if !turn.planned {
-        let ordinary: Vec<state.Step> = match turn.step {
-            .Untap | .Upkeep | .Draw => [.End, .Main2, .BeginCombat, .Main1],
-            .Main1 => [.End, .Main2, .BeginCombat],
-            .BeginCombat | .DeclareAttackers | .DeclareBlockers | .FirstStrikeDamage | .CombatDamage | .EndCombat => [.End, .Main2],
-            .Main2 => [.End],
-            .End | .Cleanup => [],
-        }
-        for step in ordinary { state.commit(mut s, .InsertPhase { step }) }
-        state.commit(mut s, .Now { turn: state.Turn { planned: true, ..turn } })
-    }
+    plan_phases(mut s)
     for _i in 0..count {
         if with_main { state.commit(mut s, .InsertPhase { step: .Main2 }) }
         state.commit(mut s, .InsertPhase { step: .BeginCombat })
     }
 }
 
-priv fn extra_upkeep(t: cards.Book, who: cards.Ref, count: cards.AmountId, r: Resolving, mut s: state.State) {
+priv fn extra_upkeep(t: cards.Book, who: cards.Ref, count: cards.AmountId, after_phase: bool, r: Resolving, mut s: state.State) {
     let turn = s.turn()
-    if turn.step == state.Step.Upkeep && players(who, r, s).contains(turn.active) {
-        state.commit(mut s, .Now { turn: state.Turn { extra_upkeeps: turn.extra_upkeeps + count_of(t, s, count, r), ..turn } })
+    if !players(who, r, s).contains(turn.active) { return }
+    let n = count_of(t, s, count, r)
+    if n == 0 { return }
+    if after_phase {
+        // A new beginning phase is inserted after this whole phase (CR 500.10).
+        plan_phases(mut s)
+        for _i in 0..n { state.commit(mut s, .InsertPhase { step: .Upkeep }) }
+    } else if turn.step == state.Step.Upkeep {
+        // An extra step within the same beginning phase (CR 500.9).
+        state.commit(mut s, .Now { turn: state.Turn { extra_upkeeps: turn.extra_upkeeps + n, ..turn } })
     }
 }

@@ -38,6 +38,17 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         }
         if p.ways.count > 0 { other_ways(t, s, seat, object, p, .Graveyard, slow, sources, has_restricted, pool, mut out) }
     }
+    if !s.commanders().is_empty() {
+        for object in s.command() {
+            if s.object(object).owner != seat || !s.is_commander(object) { continue }
+            let p = printed(t, s, object)
+            if slow || p.is(.Instant) || p.keywords.has(.Flash) {
+                if p.cost is .Some(cost) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) { out.push(.Cast(object)) }
+            }
+            if p.ways.count > 0 { other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out) }
+            if p.other != cards.NO_CARD && !(p.shape is .Turns) && !t.card(p.other).is(.Land) { other_face(t, s, seat, object, p.other, slow, sources, has_restricted, pool, mut out) }
+        }
+    }
     permitted_plays(t, s, seat, slow, sources, has_restricted, pool, mut out)
     let sources_of_more: Vec<state.Obj> = if tr.gives { givers(t, s) } else { [] }
     if tr.has_abilities { for source in s.battlefield() {
@@ -76,7 +87,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
 priv fn may_play_land(t: cards.Book, s: state.State, seat: state.Seat) -> bool {
     let played = s.player(seat).lands_played.to_u32()
     if played == 0 { return true }
-    let able: u32 = 1
+    let able = 1 + s.player(seat).extra_lands
     for x in rares_for(t, s, seat) { able += x.lands.to_u32() }
     played < able
 }
@@ -91,6 +102,7 @@ fn rares_for(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<cards.Rare>
         if !(traits(t, s).silences && look(t, s, o).silent) { out.push(x) }
     }
     for o in s.command() {
+        if s.is_commander(o) { continue }
         let n = printed(t, s, o).rare
         if n == 0 { continue }
         let x = t.rare(n)
@@ -148,12 +160,14 @@ priv fn can_cast(t: cards.Book, s: state.State, seat: state.Seat, object: state.
     can_announce(t, s, seat, object, p, CastPrice { mana: cost, extra, any_mana }, all, pool, has_restricted)
 }
 fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, front: cards.Printed, price: CastPrice, all: [Tap], pool: cards.Mana, has_restricted: bool = false) -> bool {
+    if split_second(t, s, object) { return false }
     if price.way > 0 {
         let wk = t.way(price.way - 1).kind
         if wk is .Morph || wk is .Disguise {
+            let tax = if s.object(object).zone == state.Zone.Command { s.commander_tax(object) } else { 0 }
             let need_twin = traits(t, s).forbids || s.bans().len() > 0 || traits(t, s).changes_costs || has_restricted || s.special_mana().len() > 0
             if !need_twin {
-                let (left, _) = use_pool(price.mana, pool)
+                let (left, _) = use_pool(changed(price.mana, tax), pool)
                 return can_pay_concrete(left, all)
             }
             let x = s.twin()
@@ -163,7 +177,7 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
                 let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
                 if cast_forbidden(t, x, seat, object, slow) { return false }
             }
-            let by = if traits(t, s).changes_costs { cost_change(t, x, seat, object, true) } else { 0 }
+            let by = if traits(t, s).changes_costs { cost_change(t, x, seat, object, true) } else { tax }
             if !has_restricted && s.special_mana().len() == 0 {
                 let (left, _) = use_pool(changed(price.mana, by), pool)
                 return can_pay_concrete(left, all)
@@ -186,7 +200,12 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let e = Eye { you: seat, source: object, spell: object }
     if !can_give_up(t, s, extra, e) { return false }
     let helps = p.keywords.has(.Convoke) || p.keywords.has(.Improvise) || p.keywords.has(.Delve)
-    let by = if tr.changes_costs || p.statics.count > 0 { cost_change(t, s, seat, object, true) } else { 0 }
+    let by = if tr.changes_costs || p.statics.count > 0 || !s.commanders().is_empty() { cost_change(t, s, seat, object, true) } else { 0 }
+    if p.keywords.has(.Assist) {
+        let ctx = PayFor.Spell { object, from: s.object(object).zone, x_cost: false, kicked: false }
+        let generic = changed(cost, by).generic.to_u32()
+        if generic > 0 { by -= assist_budget(t, s, seat, ctx, generic) }
+    }
     // Fast path: no restricted sources, no special mana in pool, no convoke/improvise/delve, no {2/C} or Phyrexian, no any_mana (zero allocation).
     if !has_restricted && !helps && s.special_mana().len() == 0 && !cost.has_flexible() && any_mana == 0 {
         let (left, _) = use_pool(changed(cost, by), pool)
@@ -300,8 +319,8 @@ priv fn choose_modes(t: cards.Book, s: state.State, m: cards.Modes, e: Eye, mut 
 }
 /// How much generic mana more or less a spell costs, by what is on the battlefield and by its own text (CR 601.2f).
 /// Before the targets are chosen, `hopeful` counts on those that make it cheaper.
-priv fn cost_change(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, hopeful: bool) -> i32 {
-    let more: i32 = 0
+priv fn cost_change(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, hopeful: bool, from: Option<state.Zone> = .None) -> i32 {
+    let more = if !s.commanders().is_empty() && (from ?? s.object(object).zone) == state.Zone.Command { s.commander_tax(object) } else { 0 }
     let own = t.statics_of(s.card_of(object))
     for i in own.first..own.first + own.count {
         let a = t.static_of(i)
@@ -320,7 +339,14 @@ priv fn cost_change(t: cards.Book, s: state.State, seat: state.Seat, object: sta
         let e = Eye { you: x.controller, source, spell: state.NOTHING }
         for i in p.statics.first..p.statics.first + p.statics.count {
             let a = t.static_of(i)
-            if a.change is .SpellCost { what, by, side } { let e = Eye { hopeful: hopeful && by < 0, ..e }; if on_side(s, seat, side, e) && fits_filter(t, s, what, object, e) && holds(t, s, a.only, resolving_static(s, source, x)) { more += by.to_i32() } }
+            if a.change is .SpellCost { what, by, side, per } {
+                let e = Eye { hopeful: hopeful && by < 0, ..e }
+                if !on_side(s, seat, side, e) || !fits_filter(t, s, what, object, e) { continue }
+                let r = resolving_static(s, source, x)
+                if holds(t, s, a.only, r) {
+                    more += by.to_i32() * (if per == cards.NO_AMOUNT { 1 } else { count_of(t, s, per, r) }).to_i32()
+                }
+            }
         }
     }
     more
@@ -334,6 +360,7 @@ priv fn changed(cost: cards.Cost, by: i32) -> cards.Cost {
 
 priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, slow: bool, all: [Tap], has_restricted: bool, pool: cards.Mana) -> bool {
     let a = t.ability(ability)
+    if a.adds.at == 0 && split_second(t, s) { return false }
     if (a.slow && !slow) || !can_give_up(t, s, a.extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap) { return false }
     if a.counters is .Fixed(n) {
         let have: u32 = if a.any_counter { let n = s.object(source).plus.to_u32(); for c in s.other_counters() { if c.on == source { n += c.count } }; n } else { s.counters(source, a.kind) }
@@ -437,14 +464,17 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
     let any_mana = price.any_mana
     let has_x = cost.xs > 0
     let from = s.object(object).zone
+    let leaving: Vec<state.Ability> = []
+    if from is .Graveyard { hear_grave_departure(t, s, object, mut leaving) }
     move_to_stack(object, seat, mut s)
+    after_departing(t, leaving, [object], mut s)
     if price.way > 0 {
         let wk = t.way(price.way - 1).kind
         if wk is .Morph || wk is .Disguise {
             state.commit(mut s, .TurnDown { object, ward: wk is .Disguise })
             state.commit(mut s, .Choose { chosen: c })
             let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false }
-            let by = cost_change(t, s, seat, object, false)
+            let by = cost_change(t, s, seat, object, false, .Some(from))
             let empty: Vec<(state.Obj, cards.How)> = []
             let mana = pay(t, seat, cost, state.NOTHING, mut s, .None, ctx, by, 0, any_mana, empty, during)?
             state.commit(mut s, .CastWith { object, from, mana })
@@ -453,7 +483,7 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
             return
         }
     }
-    let by = cost_change(t, s, seat, object, true)
+    let by = cost_change(t, s, seat, object, true, .Some(from))
     let e = Eye { you: seat, source: object, spell: object }
     choose_modes(t, s, p.modes, e, mut c)?
     let avail_life = s.player(seat).life - extra.life.to_i32()
@@ -476,10 +506,18 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
     if c != (state.Chosen { on: object }) { state.commit(mut s, .Choose { chosen: c }) }
     choose_targets(t, texts(t, p, c.modes), e, mut s)?
     // What it costs can depend on what it aims at, so only now it is certain.
-    let by_final = cost_change(t, s, seat, object, false)
+    let by_final = cost_change(t, s, seat, object, false, .Some(from))
     let given = choose_costs(t, s, extra, e)?
     let promised = promised_costs(extra, given)
+    let assisted = cards.NO_MANA
+    if p.keywords.has(.Assist) {
+        assisted = assist(t, seat, object, ctx, changed(cost, by_final), promised, mut s)?
+        by_final -= assisted.total().to_i32()
+    }
     let mana = pay(t, seat, cost, state.NOTHING, mut s, .Some(p.keywords), ctx, by_final, extra.life.to_i32(), any_mana, promised, during)?
+    if assisted != cards.NO_MANA {
+        for i in 0..cards.COLOURS { mana.of[i] = std.num.min(mana.of[i].to_u32() + assisted.of[i].to_u32(), 255u32).to_u8() }
+    }
     state.commit(mut s, .CastWith { object, from, mana })
     give_up(t, price.extra, given, seat, object, mut s)?
     state.commit(mut s, .Note { did: .Cast, object, seat, kinds: p.kinds })
@@ -643,12 +681,12 @@ priv fn activate(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, 
     if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false)? }
     if a.tap { tap_down(t, source, mut s) }
     if a.exerts { exert_permanent(t, source, seat, false, mut s) }
-    if a.untap { state.commit(mut s, .Tap { object: source, tapped: false }) }
+    if a.untap { stand_up(t, source, mut s) }
     if a.sacrifice { remember_paid(t, object, source, mut s); move_all(t, [source], .Graveyard, mut s, true)? }
     if a.discards { discard(t, [source], a.cycles, mut s)? }
     if a.exiles { move_all(t, [source], .Exile, mut s)? }
     if a.returns { move_all(t, [source], .Hand, mut s)? }
-    if a.to_bottom { state.commit(mut s, .ToBottom { object: source }) }
+    if a.to_bottom { move_all(t, [source], .Library, mut s, false, true)? }
 }
 /// shortcut: when a permanent has several kinds of counters, removing "a counter" takes +1/+1 first, then the first kind present.
 priv fn remove_any_counters(o: state.Obj, count: u32, mut s: state.State) {
@@ -749,6 +787,13 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
             .Exile | .ExileFromGraveyard | .ExileFromHand => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; move_all(t, given[i], .Exile, mut s)? }
             .Return => move_all(t, given[i], .Hand, mut s)?,
             .Tap => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; tap_all(t, given[i], mut s) }
+            .Blight => {
+                if given[i].len() != 0 {
+                    let o = given[i][0]
+                    remember_paid(t, spell, o, mut s)
+                    add_counters(t, o, cards.MINUS, x.gives[i].blight.to_u32(), mut s, false, .Some(seat))?
+                }
+            }
         }
     }
 }

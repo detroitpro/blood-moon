@@ -4,10 +4,10 @@ namespace rules
 const OPENING_HAND: u32 = 7
 const HAND_SIZE: u64 = 7
 
-/// Plays from one safe point to the next: until someone gets priority again, or the game is over.
+/// Plays from one safe point to the next. Returns true when only passing priority changed the game.
 ///
 /// The state says exactly where the game is, so this needs no memory of its own.
-pub fn go_on(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+pub fn go_on(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Paused } {
     match s.turn().stage {
         .Shuffling => {
             for n in 0..s.seats() { state.commit(mut s, .Shuffle { seat: state.Seat { n } }) }
@@ -22,9 +22,10 @@ pub fn go_on(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
         }
         // Somebody has just left the game, and that set something off.
         .Playing if !s.is_settled() || s.waiting().len() > 0 => give_priority(t, s.turn().holder, mut s)?,
-        .Playing => act(t, mut s)?,
+        .Playing => { return act(t, mut s)? }
         .Over => {}
     }
+    false
 }
 
 /// Deals, and lets each player mulligan in turn order (CR 103.5).
@@ -43,15 +44,21 @@ priv fn deal_hands(t: cards.Book, mut s: state.State) needs { Ask } fails { Paus
             state.commit(mut s, .Shuffle { seat: who })
             draw_cards(t, who, OPENING_HAND, mut s)
         }
-        deciding = [who for who in again if s.player(who).mulligans.to_u32() < OPENING_HAND]
+        deciding = [who for who in again if cards_to_bottom(s, who) < OPENING_HAND]
     }
     for _i in 0..s.still_in() {
-        let count = s.player(seat).mulligans.to_u32()
+        let count = cards_to_bottom(s, seat)
         if count > 0 {
             if (Ask.next() ?? fail Paused { question: .Bottom { seat, hand: [o for o in s.own(seat, .Hand)], count } }) is .Cards(chosen) { put_on_bottom(chosen, mut s) }
         }
         seat = s.after(seat)
     }
+}
+
+/// In a multiplayer game the first mulligan is free (CR 103.5c).
+priv fn cards_to_bottom(s: state.State, seat: state.Seat) -> u32 {
+    let taken = s.player(seat).mulligans.to_u32()
+    if s.seats() > 2 && taken > 0 { taken - 1 } else { taken }
 }
 
 priv fn put_on_bottom(chosen: [state.Obj], mut s: state.State) {
@@ -75,8 +82,27 @@ priv fn draw_cards(t: cards.Book, seat: state.Seat, count: u32, mut s: state.Sta
 }
 
 pub fn draw(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) needs { Ask } fails { Paused } {
-    if t.replaces() & cards.Proposed.Draw.bit() == 0 { draw_cards(t, seat, count, mut s); return }
+    if s.player(seat).out { return }
+    if t.replaces() & cards.Proposed.Draw.bit() == 0 {
+        if s.commanders().is_empty() { draw_cards(t, seat, count, mut s); return }
+        for _i in 0..count { if !draw_or_return(t, seat, mut s)? { return } }
+        return
+    }
     for _i in 0..count { if !replace_draw(t, seat, [], mut s)? { return } }
+}
+
+priv fn draw_or_return(t: cards.Book, seat: state.Seat, mut s: state.State) -> bool needs { Ask } fails { Paused } {
+    if !s.commanders().is_empty() {
+        let library = s.own(seat, .Library)
+        if library.len() > 0 {
+            let object = library[library.len() - 1]
+            if commander_destination(s, object, .Hand)? == state.Zone.Command {
+                state.commit(mut s, .Move { object, to: .Command, tapped: false })
+                return true
+            }
+        }
+    }
+    draw_card(t, seat, mut s)
 }
 
 /// Each new draw gets its own candidates and inherits the effects used on the draw it replaces (CR 614.5).
@@ -87,9 +113,9 @@ priv fn replace_draw(t: cards.Book, seat: state.Seat, used: [Instead], mut s: st
     if result.dredge is .Some((object, count)) {
         let mill = replaced(t, s, Proposal { on: .Mill, seat, amount: count })?
         move_group(t, top_of(s, seat, mill), .Graveyard, mut s)
-        state.commit(mut s, .Move { object, to: .Hand, tapped: false })
+        move_all(t, [object], .Hand, mut s)?
     } else if result.amount > 0 {
-        if result.draw_used.is_empty() { return draw_card(t, seat, mut s) }
+        if result.draw_used.is_empty() { return draw_or_return(t, seat, mut s)? }
         let inherited = [a for a in used]
         for a in result.draw_used { inherited.push(a) }
         for _i in 0..result.amount { if !replace_draw(t, seat, inherited, mut s)? { return false } }
@@ -98,24 +124,23 @@ priv fn replace_draw(t: cards.Book, seat: state.Seat, used: [Instead], mut s: st
 }
 
 /// One decision of the player with priority, and everything that follows from it.
-priv fn act(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+priv fn act(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Paused } {
     let turn = s.turn()
     let seat = turn.holder
-    let .Play(play) = Ask.next() ?? fail Paused { question: .Act { seat, plays: legal_plays(t, s, seat), during: false } } else { return }
+    let .Play(play) = Ask.next() ?? fail Paused { question: .Act { seat, plays: legal_plays(t, s, seat), during: false } } else { return false }
     match play {
         .Pass => {
             if turn.passes + 1 < s.still_in() {
                 state.commit(mut s, .Now { turn: state.Turn { passes: turn.passes + 1, holder: s.after(seat), ..turn } })
-                return
+                return true
             }
-            if s.stack().len() == 0 { next_step(t, mut s)?; return }
+            if s.stack().len() == 0 { next_step(t, mut s)?; return false }
             resolve_top(t, mut s)?
-            if s.turn().ending && s.turn().stage is .Playing { next_step(t, mut s)?; return }
+            if s.turn().ending && s.turn().stage is .Playing { next_step(t, mut s)?; return false }
             give_priority(t, turn.active, mut s)?
         }
         .Land(object) => {
-            state.commit(mut s, .PlayedLand { seat })
-            enter(t, [object], state.NOTHING, false, mut s, .Some(seat))?
+            play_land(t, object, seat, mut s)?
             give_priority(t, seat, mut s)?
         }
         .Cast(object) => {
@@ -125,8 +150,7 @@ priv fn act(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
         .As { object, way } => {
             if way == OTHER_FACE || way == OTHER_FACE_WITHOUT_MANA { state.commit(mut s, .Face { object, card: printed(t, s, object).other }) }
             if printed(t, s, object).is(.Land) {
-                state.commit(mut s, .PlayedLand { seat })
-                enter(t, [object], state.NOTHING, false, mut s, .Some(seat))?
+                play_land(t, object, seat, mut s)?
             } else { cast(t, object, seat, way, mut s)? }
             give_priority(t, seat, mut s)?
         }
@@ -143,6 +167,7 @@ priv fn act(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
             give_priority(t, seat, mut s)?
         }
     }
+    false
 }
 
 /// Checks the game first (CR 117.5). This is a safe point.
@@ -183,12 +208,15 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         }
         let combats = turn.combats + (if to == state.Step.BeginCombat { 1 } else { 0 })
         state.commit(mut s, .Now { turn: state.Turn { step: to, drew_in_step: false, combats, ..s.turn() } })
-        if to == state.Step.Upkeep { state.commit(mut s, .BeginUpkeep { seat: active }) }
+        let active_in = !s.player(active).out
+        if active_in && to == state.Step.Upkeep { state.commit(mut s, .BeginUpkeep { seat: active }) }
         // Sagas go on (CR 714.3c). Face-down permanents are not Sagas (CR 708.2a).
-        if to == state.Step.Main1 { for o in [o for o in s.battlefield() if s.object(o).controller == active && printed(t, s, o).chapters > 0] { add_counters(t, o, cards.LORE, 1, mut s, false)? } }
+        if active_in && to == state.Step.Main1 { for o in [o for o in s.battlefield() if s.object(o).controller == active && printed(t, s, o).chapters > 0] { add_counters(t, o, cards.LORE, 1, mut s, false)? } }
         tell(t, News { on: .StepBegins, object: state.NOTHING, who: active, step: std.EnumTag.tag(to).to_u8() }, mut s)
+        if active_in && to == state.Step.End { monarch_end(active, mut s) }
+        if active_in && to == state.Step.Main1 { radiation_begins(active, mut s) }
         match to {
-            .Draw => draw(t, active, 1, mut s)?,
+            .Draw if active_in => draw(t, active, 1, mut s)?,
             .DeclareAttackers => declare_attackers(t, mut s)?,
             .DeclareBlockers => declare_blockers(t, mut s)?,
             .FirstStrikeDamage => combat_damage(t, true, mut s)?,
@@ -201,6 +229,7 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
                         discard(t, chosen, false, mut s)?
                     }
                 }
+                if s.seats() > 2 { cleanup_borrowing(t, mut s) }
                 state.commit(mut s, .WearOff)
                 // Nobody gets priority here unless something happened (CR 514.3).
                 if !settle(t, mut s)? { continue }
@@ -237,17 +266,21 @@ priv fn untap(t: cards.Book, mut s: state.State) {
     let active = s.turn().active
     // Decide what can untap first, then untap them all at once (CR 502.2).
     let able: Vec<state.Obj> = []
+    let guests = other_untaps(t, s, active)
     // A resolving spell can prevent an untap even if the permanent loses all its abilities.
     let stopped = [b.on for b in s.boosts() if b.until is .Untap && b.loan != cards.NO_LOAN && cards.Keywords { bits: t.loan(b.loan).gains }.has(.StaysTapped)]
     for object in s.battlefield() {
         let o = s.object(object)
-        if o.controller == active && o.tapped && !stopped.contains(object) && !has(t, s, object, .StaysTapped) { able.push(object) }
+        if !o.tapped { continue }
+        if o.controller == active {
+            if !stopped.contains(object) && !has(t, s, object, .StaysTapped) { able.push(object) }
+        } else if guests.contains(object) { able.push(object) }
     }
     if able.len() > 0 {
         let heard = anyone_hears(t, s, cards.When.Untaps.bit())
         let news: Vec<News> = []
         for object in able {
-            if untap_or_remove_stun(object, mut s) && heard { news.push(News { on: .Untaps, object, who: active }) }
+            if untap_or_remove_stun(object, mut s) && heard { news.push(News { on: .Untaps, object, who: s.object(object).controller }) }
         }
         if news.len() > 0 { tell_all(t, news, mut s) }
     }
