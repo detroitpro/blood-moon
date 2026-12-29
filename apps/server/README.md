@@ -6,29 +6,23 @@ Two people play our rules engine from two browsers. It has accounts, saved decks
 
 ## Run it
 
-You need phase's card file, which isn't in this repository, and a folder with the pages.
+First build the page and its card files, as in [`apps/table`](../table/README.md#start-it). Then, from the root of this repository:
 
 ```sh
-blood build server.main -o server --release
-prlimit --core=0:0 ./server data.db card-data.json pages letters=keep
+blood build server.main -o dist/server --release
+blood run table_dev.main -- build
+prlimit --core=0:0 dist/server dist/data.db dist/cards.json dist/table letters=keep
 ```
 
-It listens on `http://localhost:8790`, on this machine only. It starts in under a second: it reads all 36,354 cards and keeps the 5,421 that the engine can play. Run it without arguments to see every option.
+Open <http://localhost:8790>, choose "Against someone" and make an account. You get a link for the other player. To play against yourself, open it in another browser, or in a private window.
 
-`letters=keep` is for development. There is no mail here, so the link that confirms an account can be fetched from `/api/dev/letter`. **Whoever can reach the server can then sign in as anyone.** Without it, letters go to the terminal.
+It listens on this machine only. It starts in under a second: it reads all 36,354 cards and keeps the 12,123 that the engine can play. Run it without arguments to see every option.
 
-A plain page that plays a seat by itself is in [`apps/duel_page`](../duel_page):
-
-```sh
-mkdir pages && cp apps/duel_page/web/index.html packages/browser/host/{browser,websocket}.js vendor/blood-web/js/blood-dom.js pages/
-blood build duel_page.root -o pages/duel_page.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-```
-
-Open `http://localhost:8790/#TICKET` with a ticket from the API.
+`letters=keep` is for development. There is no mail here, so the page fetches the link that confirms an account from `/api/dev/letter`. **Whoever can reach the server can then sign in as anyone.** Without it, letters go to the terminal.
 
 ## The API
 
-JSON, typed with `@derive(http.Api)` in [`api.blood`](api.blood). Everything that changes something needs our own `Origin` and `Content-Type: application/json`.
+JSON, typed with `@derive(http.Api)` in [`api.blood`](api.blood). The types are in [`duel.api`](../duel_api/api.blood), and the page uses the same ones. Everything that changes something needs our own `Origin` and `Content-Type: application/json`.
 
 | Request | What it does |
 | --- | --- |
@@ -36,13 +30,13 @@ JSON, typed with `@derive(http.Api)` in [`api.blood`](api.blood). Everything tha
 | `GET /api/me` | Who is signed in |
 | `GET /api/decks`, `POST /api/decks` | `{"name", "cards"}`, and `cards` is a list such as `4 Lightning Bolt`. Answers 422 with the name of every card that can't be played, and why |
 | `POST /api/decks/{id}/delete` | |
-| `POST /api/rooms` | `{"deck"}`. Gives a `ticket` for seat 0 and an `invite`. Put that in a link behind `#` |
+| `POST /api/rooms` | `{"deck"}`. Gives a `ticket` for seat 0, an `invite`, and the whole `link` for the other player |
 | `POST /api/rooms/join` | `{"invite", "deck"}`. Gives a `ticket` for seat 1, and the game starts |
 | `GET /api/rooms` | This account's games that are not over |
 | `POST /api/rooms/{id}/seat` | A new ticket for a seat of this account, on another device |
 | `GET /live` | The WebSocket |
 
-A deck has 40 to 250 cards. The rule of four copies isn't checked.
+A deck has 40 to 250 cards. The rule of four copies isn't checked. Lists and card records are read by [`apps/decks`](../decks), as in the page.
 
 ## For a page: `duel.client`
 
@@ -50,7 +44,10 @@ A deck has 40 to 250 cards. The rule of four copies isn't checked.
 
 - `.Changed` comes once for each change of the game, in order, so a page can show them one by one.
 - `answer` checks against the question first. It returns false while the last answer is on its way.
-- `take_back` takes back a spell while it asks for a target or a payment.
+- `take_back` takes back a spell while it is being announced. `give_up` works at any moment.
+- `counter_name(kind)` says what a kind of counter is called.
+
+[`apps/table/seated.blood`](../table/seated.blood) is the page that uses it.
 
 ## What a player can find out
 
@@ -95,7 +92,8 @@ The scripts are in `~/projects/reference/blood-moon-spikes/server/`, outside the
 
 | Script | What it shows |
 | --- | --- |
-| `bun browsers.mjs 20 5` | Chrome against Firefox. Connections are killed, the network goes off, pages are loaded again, the server is killed, and workers are frozen and killed |
+| `bun browsers.mjs 4 SEED` | Chrome against Firefox at the real page, all by clicking. Connections are killed, the network goes off, pages are loaded again, the server is killed, workers are frozen and killed, and a player gives up. About a minute; run two with different seeds side by side |
+| `bun first.mjs` | Two new accounts, a link, and one game, with pictures |
 | `bun kill.mjs 60 15` | SIGKILL at 15 random moments. No answer that a player was told about is lost |
 | `bun load.mjs 400 drops=40` | Load |
 | `bun idle.mjs 1000` | Memory and quiet connections |
@@ -104,6 +102,7 @@ The scripts are in `~/projects/reference/blood-moon-spikes/server/`, outside the
 
 ## Missing
 
-- Conceding, clocks, rematches and spectators.
+- Clocks, rematches and spectators.
+- A new password for someone who forgot theirs. The page only has signing up, in and out.
 - Mail. A real app gives blood-oath a mailer.
 - One server process, for all rooms.

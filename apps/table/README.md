@@ -1,6 +1,6 @@
 # The table
 
-A web page where one person plays both seats of a real game of Magic. The rules engine runs inside the page; there is no server behind it.
+A web page for a real game of Magic. One person plays both seats, with the rules engine inside the page and no server behind it. Or two people play over [the server](../server), each at their own screen.
 
 ## Start it
 
@@ -37,6 +37,12 @@ You are only asked when you can do something besides passing. F and E stop at yo
 
 The game is saved after every step. Close the tab, even in the middle of a spell, and go on later.
 
+### Against someone
+
+When the page comes from the [game server](../server/README.md#run-it), it also offers "Against someone". Make an account, choose a deck, and send the link you get. Whoever opens it chooses a deck too, and the game starts.
+
+Your side is always below, and the table never turns. The page says when the other player isn't connected. Close it, load it again or lose the network: the game waits, and the page's address leads back to it. You can give up in the menu at any moment.
+
 **Card pictures** are off. When you turn them on, the page loads them from Scryfall's image host. A request holds the number of a printing and nothing about you or this project. A picture is loaded once and kept by your browser.
 
 ## How it is built
@@ -44,12 +50,12 @@ The game is saved after every step. Close the tab, even in the middle of a spell
 | Package | What it does |
 | --- | --- |
 | [`table_ui`](../table_ui) | Everything you see: painter, a widget for each question, automatic passing, keyboard. It gets a `seat.View` and gives back a `rules.Answer` |
-| `table` | Connects it to an engine in the page, to the card files and to IndexedDB |
+| `table` | Connects it to a game: an engine in the page with the card files and IndexedDB, or the server |
 | [`decks`](../decks) | Deck lists, the ready-made decks, and the card files |
 | [`table_site`](../table_site) | Writes the HTML and CSS |
 | [`table_dev`](../table_dev) | The build, on [`webdev`](../../packages/webdev) |
 
-**The seam.** `table_ui` doesn't have the package `game` among its dependencies, so it can't touch the game, and the compiler checks that. The page fills `Table.views[n]`, calls `Table.show`, and takes what the player wants with `Table.take_want`. [`playing.blood`](playing.blood) does that with an engine in the page. For a server, fill the view with `seat.View.load(bytes)` and send `Answer.save()`; a test plays whole games that way.
+**The seam.** `table_ui` doesn't have the package `game` among its dependencies, so it can't touch the game, and the compiler checks that. The page fills `Table.views[n]`, calls `Table.show`, and takes what the player wants with `Table.take_want`. [`playing.blood`](playing.blood) does that with an engine in the page, and [`seated.blood`](seated.blood) with a seat on the server. A table with `me` belongs to one player. [`lobby.blood`](lobby.blood) is everything before a game on the server.
 
 **A new question in the engine** doesn't compile until it has a widget. `widget` in [`choice.blood`](../table_ui/choice.blood) decides which, and three more functions name every question: `offers` (what can be clicked), `Choice.done` (the answer) and `Table.asks` (the words). When one of the widgets fits, that is all.
 
@@ -67,7 +73,7 @@ A search shows equal cards as one stack, sorted, and a field finds a card by nam
 
 ```sh
 blood test apps/table_ui      # random players play whole games with clicks alone
-blood test apps/table         # saves, damaged saves, loading cards
+blood test apps/table         # saves, loading cards, and two pages over a room that breaks at random
 ```
 
 ## Limits

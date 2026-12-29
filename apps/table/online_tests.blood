@@ -1,0 +1,250 @@
+/// Two whole pages play over a real room, while connections break, pages are loaded again and the server starts again.
+///
+/// Only the sockets, the database and the HTTP server are missing. Real browsers have those (apps/server/README.md).
+namespace table
+
+fn made_up(name: str, kind: str, rest: str, cost: str) -> str {
+    "{\"name\":\"$name\",\"oracle_text\":\"\",\"mana_cost\":$cost,\"card_type\":{\"supertypes\":[],\"core_types\":[\"$kind\"],\"subtypes\":[]},\"static_abilities\":[],\"keywords\":[],\"triggers\":[],$rest}"
+}
+fn made_up_cost(generic: u32) -> str { "{\"type\":\"Cost\",\"shards\":[\"Red\"],\"generic\":$generic}" }
+/// Lands, creatures and a spell that hits anything.
+fn made_up_deck() -> duel.Setup needs { std.sys.Random } fails { import.Unsupported, std.os.Errno } {
+    let one = "{\"type\":\"Fixed\",\"value\":1}"
+    let records = [
+        made_up("Red Hill", "Land", "\"abilities\":[{\"kind\":\"Activated\",\"is_mana_ability\":true,\"cost\":{\"type\":\"Tap\"},\"effect\":{\"type\":\"Mana\",\"produced\":{\"type\":\"AnyOneColor\",\"count\":$one,\"color_options\":[\"Red\"]}}}]", "{\"type\":\"NoCost\"}")
+        made_up("Small Fox", "Creature", "\"power\":{\"type\":\"Fixed\",\"value\":2},\"toughness\":{\"type\":\"Fixed\",\"value\":1},\"abilities\":[]", made_up_cost(0))
+        made_up("Large Fox", "Creature", "\"power\":{\"type\":\"Fixed\",\"value\":4},\"toughness\":{\"type\":\"Fixed\",\"value\":3},\"abilities\":[]", made_up_cost(2))
+        made_up("Spark", "Instant", "\"abilities\":[{\"kind\":\"Spell\",\"effect\":{\"type\":\"DealDamage\",\"amount\":{\"type\":\"Fixed\",\"value\":3},\"target\":{\"type\":\"Any\"}}}]", made_up_cost(0))
+    ]
+    let deck: Vec<u16> = [(if i < 22 { 0u16 } else { 1 + i % 3 }) for i in 0..60u16]
+    duel.deal(records, [deck.clone(), deck])?
+}
+
+const ROOM: u64 = 7
+fn ticket(seat: u32) -> duel.api.Seat { duel.api.Seat { room: "$ROOM", seat, ticket: "$ROOM,$seat,${std.enc.hex_str(Vec.filled<u8>(rooms.KEY_BYTES, 9 + seat.to_u8()))}", invite: .None, link: .None } }
+
+/// A page in a browser, and its line to the server.
+struct Screen { seat: u32, app: App, socket: u32, line: u64, reloads: u32 }
+struct Meeting { room: rooms.Room, bench: rooms.Workbench<duel.Duel>, kept: rooms.Kept, setup: Vec<u8>, screens: Vec<Screen>, lines: u64, luck: std.rand.Rng, tape: std.Tape, drops: u32, restarts: u32, refused: u32 }
+
+fn Meeting.new(seed: u64) -> Meeting needs { std.sys.Random } fails { import.Unsupported, std.os.Errno } {
+    let keys: Vec<Vec<u8>> = []
+    for seat in 0..2u8 { let hash: Vec<u8> = []; hash.push_bytes(std.crypto.sha256(Vec.filled<u8>(rooms.KEY_BYTES, 9 + seat))); keys.push(hash) }
+    let kept = rooms.Kept { id: ROOM, progress: rooms.Progress { stage: .Ready, seats: [rooms.Count {}, rooms.Count {}] }, keys }
+    let m = Meeting { room: rooms.Room.open(kept.clone()), bench: rooms.Workbench.new<duel.Duel>(2), kept, setup: made_up_deck()?.save(), screens: [], lines: 0, luck: std.rand.seeded(seed), tape: std.tape.fresh(seed), drops: 0, restarts: 0, refused: 0 }
+    for seat in 0..2u32 { m.screens.push(Screen { seat, app: App.new(), socket: 0, line: 0, reloads: 0 }); m.load(seat.to_u64()) }
+    m
+}
+/// The page is loaded, and the API gives it its seat: what a page does with `#room=7` in its address.
+fn Meeting.load(mut m: Meeting, i: u64) {
+    m.screens[i].app.close()
+    m.screens[i].app = App.new()
+    m.tell(i, .PopState("/#room=$ROOM"))
+    m.tell(i, .FetchOk(ASK_ME, web.FetchReply { status: 200, body: "{\"id\":\"1\",\"email\":\"a@example.com\"}" }))
+    m.tell(i, .FetchOk(ASK_SEAT, web.FetchReply { status: 200, body: std.json.encode(ticket(i.to_u32())) }))
+}
+fn Meeting.tell(mut m: Meeting, i: u64, e: web.HostEvent) { let c = web.Cmds.new<Msg>(); let _ = heard(mut m.screens[i].app, e, mut c); m.carry(i, c) }
+fn Meeting.press(mut m: Meeting, i: u64, msg: table_ui.Msg) { let c = web.Cmds.new<Msg>(); let _ = on(mut m.screens[i].app, .Table(msg), web.Event.empty(), mut c); m.carry(i, c) }
+
+fn frame(op: u8, id: u32, arg: u32, body: [u8]) -> Vec<u8> { let out = std.bytes.Bytes.new(); out.push_u32_le(body.len().to_u32()); out.push_byte(op); out.push_u32_le(id); out.push_u32_le(arg); out.push_bytes(body); std.bytes.Bytes.into_vec(out) }
+fn Meeting.give(mut m: Meeting, i: u64, op: u8, id: u32, arg: u32, body: [u8]) { let c = web.Cmds.new<Msg>(); let _ = stored(mut m.screens[i].app, frame(op, id, arg, body), mut c); m.carry(i, c) }
+/// What the page asked its browser for. The browser opens the socket at once.
+fn Meeting.carry(mut m: Meeting, i: u64, c: web.Cmds<Msg>) {
+    for h in c.host {
+        if h.kind != browser.WEB_COMMAND { continue }
+        let at: u64 = 0
+        while at + 13 <= h.payload.len() {
+            let end = at + 13 + std.bytes.load_u32_le(h.payload, at).to_u64()
+            let id = std.bytes.load_u32_le(h.payload, at + 5)
+            let op = h.payload[at + 4]
+            let body = h.payload.view_of()[at + 13..end]
+            at = end
+            if op == 0x11 { m.hang_up(i); m.lines += 1; m.screens[i].socket = id; m.screens[i].line = m.lines; m.give(i, 0x11, id, 0, []) }
+            if op == 0x14 && id == m.screens[i].socket { m.hang_up(i) }
+            if op != 0x13 || id != m.screens[i].socket { continue }
+            match rooms.ToServer.load(body) ?? continue {
+                .Join { key, at: position, .. } => { assert m.room.opens(i.to_u32(), key); let _ = m.room.sit(i.to_u32(), m.screens[i].line, position) }
+                .Act { n, act } => { assert m.room.act(i.to_u32(), n, act) }
+            }
+        }
+    }
+}
+fn Meeting.hang_up(mut m: Meeting, i: u64) { if m.screens[i].line != 0 { m.room.leave(i.to_u32(), m.screens[i].line) }; m.screens[i].line = 0 }
+/// The network breaks: what was on its way is gone, and the page hears about it.
+fn Meeting.drop_line(mut m: Meeting, i: u64) { let id = m.screens[i].socket; m.hang_up(i); m.drops += 1; m.give(i, 0x14, id, 1006, []) }
+
+/// The server does one thing, and writes it down.
+fn Meeting.serve(mut m: Meeting) {
+    while m.room.step() is .Some(step) {
+        let order: rooms.Order = match step {
+            .Start => .Start { room: ROOM, setup: m.setup.clone() }
+            .Load => .Load { room: ROOM, setup: m.setup.clone(), save: m.kept.progress.save.clone() }
+            .Act { seat, act } => .Act { room: ROOM, seat, act: act.clone() }
+            .Look => .Look(ROOM)
+        }
+        let report = m.bench.work(order)
+        if report is .Refused { m.refused += 1 }
+        if m.room.hear(report) is .Some(p) {
+            m.kept.progress = p
+            // Killed after it was written down, and before anyone was told.
+            if m.luck.below(50) == 0 { m.restart(); return }
+            m.room.settle(true)
+        }
+    }
+    for i in 0..2u64 { while m.screens[i].line != 0 && m.room.holder(i.to_u32()) == m.screens[i].line { let message = m.room.next_for(i.to_u32()) ?? break; m.give(i, 0x13, m.screens[i].socket, 0, message) } }
+}
+fn Meeting.restart(mut m: Meeting) {
+    m.restarts += 1
+    m.room = rooms.Room.open(m.kept.clone())
+    m.bench = rooms.Workbench.new<duel.Duel>(2)
+    for i in 0..2u64 { m.screens[i].line = 0; let id = m.screens[i].socket; m.give(i, 0x14, id, 1006, []) }
+}
+
+/// A player at the table, with clicks. False when it isn't their turn.
+fn Meeting.play(mut m: Meeting, i: u64) -> bool {
+    if m.screens[i].app.seated.len() == 0 || m.screens[i].app.seated[0].table.sent || !m.screens[i].app.seated[0].is_open() { return false }
+    let q = match m.screens[i].app.seated[0].table.question() { .Some(x) => x.clone(), .None => return false }
+    let a = bots.pick(q, mut m.tape)
+    match a {
+        .Play(.Land(o)) | .Play(.Cast(o)) => m.press(i, .Card(o)),
+        .Cards(all) => { for o in all { m.press(i, .Card(o)) }; m.press(i, .Press(.Main)) }
+        .Blocks(all) => { for b in all { m.press(i, .Card(b.blocker)); if m.screens[i].app.seated[0].table.choice.waiting is .Some(_) { m.press(i, .Card(b.attacker)) } }; m.press(i, .Press(.Main)) }
+        .Thing(.Object { object, .. }) => m.press(i, .Card(object)),
+        .Thing(.Player(who)) => m.press(i, .Player(who)),
+        .Mulligan | .No => m.press(i, .Press(.Other)),
+        _ => m.press(i, .Press(.Main)),
+    }
+    // Mana by itself opens a menu. Then the turn just goes on.
+    if m.screens[i].app.seated.len() > 0 && m.screens[i].app.seated[0].table.choice.menu is .Some(_) { let _ = m.screens[i].app.seated[0].table.key("Escape"); m.press(i, .Press(.Main)) }
+    true
+}
+fn Meeting.is_over(m: Meeting) -> bool { !m.screens.any({ s => s.app.seated.len() == 0 || !s.app.seated[0].table.is_over() || !s.app.seated[0].is_open() }) }
+
+fn meet(seeds: Vec<u64>, faults: bool) needs { std.sys.Random, std.test.Asserts } fails { import.Unsupported, std.os.Errno } {
+    let (drops, restarts, reloads): (u32, u32, u32) = (0, 0, 0)
+    for seed in seeds {
+        let m = Meeting.new(seed)?
+        let rounds: u32 = 0
+        while !m.is_over() && rounds < 6000 {
+            rounds += 1
+            m.serve()
+            for i in 0..2u64 {
+                if m.luck.below(3) > 0 { let _ = m.play(i) }
+                if !faults { continue }
+                let bad = m.luck.below(60)
+                if bad == 0 && m.screens[i].line != 0 { m.drop_line(i) }
+                if bad == 1 && m.luck.below(3) == 0 { m.hang_up(i); m.screens[i].reloads += 1; m.load(i) }
+                if bad == 2 && m.luck.below(3) == 0 { m.restart() }
+            }
+        }
+        // Both see the same end, and nothing that a player did was ever refused.
+        assert m.is_over() && m.refused == 0
+        let (a, b) = (m.screens[0].app.seated[0].table.view().players(), m.screens[1].app.seated[0].table.view().players())
+        assert a.len() == 2 && a[0].out == b[0].out && a[1].out == b[1].out && a[0].life == b[0].life && (a[0].out || a[1].out)
+        // Each table stays with its player, and knows nothing of the other hand.
+        for s in m.screens {
+            let t = s.app.seated[0].table
+            assert t.viewer.n.to_u32() == s.seat && t.handovers == 0
+            assert !t.view().cards().any({ c => c.zone == state.Zone.Hand && c.owner != t.viewer })
+        }
+        drops += m.drops
+        restarts += m.restarts
+        for s in m.screens { reloads += s.reloads; s.app.close() }
+    }
+    if faults { assert drops > 5 && restarts > 3 && reloads > 1 }
+}
+test "two pages play whole games over a room, with clicks" { provide { std.sys.Random.Live } { meet([1, 2, 3], false)? } }
+test "connections, pages and the server break, and no page ever answers a question that is gone, part 1" { provide { std.sys.Random.Live } { meet([11, 12, 13, 14], true)? } }
+test "connections, pages and the server break, and no page ever answers a question that is gone, part 2" { provide { std.sys.Random.Live } { meet([21, 22, 23, 24], true)? } }
+
+test "a player gives up while the other one decides, also when the connection is down at that moment" {
+    provide { std.sys.Random.Live } {
+        for down in [false, true] {
+            let m = Meeting.new(5)?
+            m.serve()
+            // Both keep their hands. Then one of them has to act.
+            for i in 0..2u64 { m.press(i, .Press(.Main)); m.serve(); m.press(i, .Press(.Main)); m.serve() }
+            let idle: u64 = if m.screens[0].app.seated[0].table.question() is .Some(_) { 1 } else { 0 }
+            assert m.screens[idle].app.seated[0].table.question() is .None
+            if down { let id = m.screens[idle].socket; m.hang_up(idle); let _ = id }
+            m.press(idle, .Press(.GiveUp))
+            m.press(idle, .Press(.Really))
+            if down { m.drop_line(idle) }
+            for _i in 0..5 { m.serve() }
+            assert m.is_over()
+            let v = m.screens[1 - idle].app.seated[0].table
+            assert v.asks().title == "You win" && v.asks().more == "Opponent gave up." && m.screens[idle].app.seated[0].table.asks().title == "Opponent wins"
+        }
+    }
+}
+test "the other player's connection is shown, and the page says when its own is gone" {
+    provide { std.sys.Random.Live } {
+        let m = Meeting.new(6)?
+        m.serve()
+        assert !m.screens[0].app.seated[0].table.away
+        m.hang_up(1)
+        m.serve()
+        assert m.screens[0].app.seated[0].table.away && m.screens[0].app.seated[0].table.trouble == ""
+        // The browser of the second one hears about it, and connects again.
+        m.give(1, 0x14, m.screens[1].socket, 1006, [])
+        m.serve()
+        assert !m.screens[0].app.seated[0].table.away
+        // Taken over by another device: back to the start, with the reason.
+        m.give(0, 0x14, m.screens[0].socket, 4001, [])
+        assert m.screens[0].app.seated.len() == 0 && m.screens[0].app.lobby.notice.contains("another window")
+    }
+}
+
+/// A page whose server answers what the test says.
+fn reply(mut a: App, id: u32, status: u32, body: str) -> Vec<str> { let c = web.Cmds.new<Msg>(); let _ = heard(mut a, .FetchOk(id, web.FetchReply { status, body: body.clone() }), mut c); asked_for(c) }
+fn say_so(mut a: App, m: Msg, value: str) -> Vec<str> { let c = web.Cmds.new<Msg>(); let _ = on(mut a, m, web.Event.text(web.EVENT_CLICK, value), mut c); asked_for(c) }
+/// The first two lines of each request: the method and the address.
+fn asked_for(c: web.Cmds<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in c.host { let text = std.text.from_utf8_lossy(h.payload); if text.starts_with("GET\n") || text.starts_with("POST\n") { let lines = text.lines(); out.push("${lines[0]} ${lines[1]}") } }
+    out
+}
+fn arrive(mut a: App, address: str) -> Vec<str> { let c = web.Cmds.new<Msg>(); let _ = heard(mut a, .PopState(address.clone()), mut c); asked_for(c) }
+
+test "without a game server the page offers nothing it can't do" {
+    let a = App.new()
+    assert arrive(mut a, "/") == ["GET /api/me"]
+    let _ = reply(mut a, ASK_ME, 404, "missing")
+    assert a.lobby.there == .Some(false) && !a.online
+}
+test "an invitation survives signing up, and joining with a new deck saves the deck first" {
+    let a = App.new()
+    let _ = arrive(mut a, "/#room=12.abcd")
+    let _ = reply(mut a, ASK_ME, 401, "")
+    assert a.lobby.there == .Some(true) && a.lobby.me is .None && a.online
+    let _ = say_so(mut a, .Email, " new+1@example.com ")
+    let _ = say_so(mut a, .Password, "a long password")
+    assert say_so(mut a, .SignUp, "") == ["POST /api/auth/sign-up/email"]
+    assert reply(mut a, ASK_SIGN_UP, 204, "") == ["GET /api/dev/letter?to=new%2B1%40example.com"]
+    let _ = reply(mut a, ASK_LETTER, 200, "{\"link\":\"http://localhost:1/#token=xyz\"}")
+    assert a.lobby.token == "xyz" && say_so(mut a, .SignIn, "") == ["POST /api/auth/sign-up/confirm"]
+    assert reply(mut a, ASK_CONFIRM, 200, "{}") == ["GET /api/me"] && a.lobby.password == ""
+    assert reply(mut a, ASK_ME, 200, "{\"id\":\"1\",\"email\":\"new@example.com\"}") == ["GET /api/decks", "GET /api/rooms", "POST /api/rooms/12/seat"]
+    let _ = reply(mut a, ASK_SEAT, 404, "")
+    assert a.lobby.invited && say_so(mut a, .Sit, "") == ["POST /api/decks"]
+    // The server refuses a card, and says which.
+    let _ = reply(mut a, ASK_SAVE, 422, "{\"id\":null,\"refused\":[\"Odd One: no\"]}")
+    assert a.wrong[2] == ["Odd One: no"] && !a.lobby.busy
+    let _ = say_so(mut a, .Sit, "")
+    assert a.wrong[2].len() == 0 && reply(mut a, ASK_SAVE, 201, "{\"id\":\"3\",\"refused\":[]}") == ["GET /api/decks", "POST /api/rooms/join"]
+    let _ = reply(mut a, ASK_JOIN, 200, std.json.encode(ticket(1)))
+    assert a.seated.len() == 1
+    a.close()
+}
+test "a link to a game that isn't this player's, or is full, says so" {
+    let a = App.new()
+    let _ = arrive(mut a, "/#room=12")
+    let _ = reply(mut a, ASK_ME, 200, "{\"id\":\"1\",\"email\":\"a@example.com\"}")
+    let _ = reply(mut a, ASK_SEAT, 404, "")
+    assert a.lobby.notice == "You have no seat in that game." && a.lobby.room == ""
+    // Another link, in the same page.
+    assert arrive(mut a, "/#room=13.ff") == ["POST /api/rooms/13/seat"]
+    let _ = reply(mut a, ASK_SEAT, 404, "")
+    let _ = reply(mut a, ASK_JOIN, 409, "")
+    assert a.lobby.notice == "Both seats of this game are taken." && !a.lobby.invited
+}
