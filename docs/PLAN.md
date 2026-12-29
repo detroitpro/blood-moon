@@ -56,7 +56,7 @@ Performance is a feature, so it is measured from the first engine code, not tune
 - **The rules never loop over every card in Magic**, only over cards in the game. Triggers and replacement effects are found by the kind of event, not by asking every card.
 - **Hot paths don't allocate** once they are warm. `@budget(max_heap_allocs: 0)` tests check it.
 
-**Outside review.** When milestone 1A plays whole games, two reviewers look at performance independently: Neon (`gemini-4-neon`) and Astra (`gpt-6.2-astra`). It comes that early because the shape of the state is cheap to change then and expensive later. They get the code, the benchmarks and the profiles, not our conclusions.
+**Outside review.** When milestone 1A plays whole games, two reviewers look at performance independently: Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`). It comes that early because the shape of the state is cheap to change then and expensive later. They get the code, the benchmarks and the profiles, not our conclusions.
 
 ## How we treat other people's code
 
@@ -85,7 +85,7 @@ The game lane decides the pace. The other two run beside it and never block it.
 
 ```
 Game      Phase 0 ──► 1 Engine ──────► 2 Browser play ──► 3 Two players ──► 4 Release ──► 5 Wider
-Packages  browser 0.1 ──► json_shapes, rand_compat ──► webdev ──► rooms ──► published docs
+Packages  node_table, rand_compat ──► browser 0.1 ──► webdev ──► rooms ──► published docs
 3D        trimmed copy ──► images ──► no std patch ──► same table in 3D ──► foil, glow, dice
 ```
 
@@ -97,7 +97,7 @@ Small throwaway programs, each with a number and a verdict in `docs/audit/08-pha
 
 | # | Test | How | Passes if |
 | --- | --- | --- | --- |
-| 1 | Load every card | First version of `json_shapes`, on phase's 10,771 test records and then on its full published file (36,409 faces, 102 MB of JSON). Building blocks we don't know become `Unsupported`, with their name kept | Every record loads. Nothing in a card we support is lost. A one-line edit checks in under 2 s. We know the load time, memory and packed size of all cards |
+| 1 | Load every card | A new package, `node_table`, on phase's 10,771 test records and then on its full published file (36,409 faces, 102 MB of JSON). Building blocks we don't know become `Unsupported`, with their name kept | Every record loads. Nothing in a card we support is lost. A one-line edit checks in under 2 s. We know the load time, memory and packed size of all cards |
 | 2 | Shuffle like Rust | Port `seed_from_u64` (PCG32), ChaCha20 and the shuffle from `rand` 0.9.5; a small Rust program in `oracle/` prints the expected order | 1,000 seeds, 60 and 100 cards, all identical |
 | 3 | HTML card table, in both frameworks | 200 cards from one shared position module: hover, drag, a hand fan, keyboard | 95% of frames under 16.7 ms while dragging, in Chrome and Firefox. We pick one |
 | 4 | The same table in ThreeBlood | Same position module; images sent straight to the GPU, small size | 400 card images visible in under 2 s, under 100 MB of WASM memory. Today: 13.7 s and 515 MB |
@@ -248,8 +248,8 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | # | Package | What it does | What exists today | Needed in |
 | --- | --- | --- | --- | --- |
 | 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | Nothing published. We have working tests | Phase 0 |
-| 2 | `json_shapes` | JSON for the shapes Rust's serde users have | `tag` only. Packages can define their own derives, as `sql` does | Phase 0 |
-| 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | Other generators only | Phase 0 |
+| 2 | `node_table` | Trees such as card effects in one flat block of numbers, read from serde-shaped JSON | **Built**, Phase 0 test 1 | Phase 0 |
+| 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
 | 4 | `card_layout` | Positions for hands, rows and piles | Nothing | Phase 0, 2 |
 | 5 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
 | 6 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
