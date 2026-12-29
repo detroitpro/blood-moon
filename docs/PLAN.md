@@ -347,7 +347,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## What to report upstream
 
-Three reports are written, each with a test that proves it: one for Blood, one for blood-web and one for ThreeBlood. None is sent yet.
+Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://github.com/anomalyco/blood/issues/12018), [blood-web 42](https://github.com/anomalyco/blood-web/pull/42) and [ThreeBlood 36](https://github.com/ThreeNativeHQ/threeblood/issues/36). When blood-web takes ours, `vendor/blood-web` can go.
 
 | What | Verdict |
 | --- | --- |
@@ -383,6 +383,6 @@ Three reports are written, each with a test that proves it: one for Blood, one f
 
 ## Decisions by Eric
 
-**2026-12-29:** this whole repository is public. The most played cards come first. Nothing goes to phase: its mistakes stay in [a note of our own](upstream/phase-rules-mistakes.md). The licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**2026-12-29:** this whole repository is public. `main` stays up to date: work goes there as soon as our own tests, the count and a replay pass. We don't wait for CI. The most played cards come first. Nothing goes to phase: its mistakes stay in [a note of our own](upstream/phase-rules-mistakes.md). The licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
 **2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.

@@ -21,7 +21,7 @@ Only this file is copied. The Blood package `web` is used unchanged from git.
 
    `plug` in `packages/browser/host/browser.js` uses it. `cleanups` runs when the island closes, so its sockets close with it.
 
-   Upstream: not offered yet. See [What to report upstream](../../docs/PLAN.md#what-to-report-upstream) in the plan.
+   Upstream: offered as [pull request 42](https://github.com/anomalyco/blood-web/pull/42). See [What to report upstream](../../docs/PLAN.md#what-to-report-upstream) in the plan.
 
 ## Upgrade
 

@@ -1,6 +1,6 @@
 # Draft issue: `@derive(Eq)` on an enum with `Vec<Self>` fields makes `blood check` slow
 
-Not filed. Eric reads it with its proof first. Measured again on 2026-12-29 with the same result.
+Filed on 2026-12-29 as [anomalyco/blood#12018](https://github.com/anomalyco/blood/issues/12018).
 
 **Version:** 0.0.26. Same on 0.0.21, 0.0.22 and 0.0.23, so it is not a recent regression.
 **Platform:** Linux x86_64, i5-11600K, Clang 21.
