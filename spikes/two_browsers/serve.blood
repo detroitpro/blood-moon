@@ -1,0 +1,206 @@
+/// The sockets. One loop owns every room and connection, so there are no locks. It sleeps until a socket is
+/// ready, and looks at that one only.
+namespace two_browsers
+
+/// A page counts as gone when it hears nothing for longer than this. Pings are not visible to a page.
+priv const BEAT_MS: u64 = 2_000
+priv const JOIN_MS: u64 = 5_000
+/// Stop taking from the feed when this much waits for the network. The feed keeps the rest.
+priv const BACKLOG: u64 = 16_384
+
+priv linear struct Peer {
+    id: u64
+    socket: realtime.ws.Socket
+    game: u64
+    seat: u32
+    sub: Option<realtime.Subscription<two_browsers_game.Seen>>
+    since: u64
+    beat_at: u64
+    writing: bool
+}
+
+pub struct Hall {
+    rooms: Vec<Room>
+    secret: u64
+    last_id: u64
+    /// Connection id to its place in the list of peers.
+    places: Map<u64, u64>
+}
+
+pub fn Hall.new(count: u32, history: u64, seed: u64, stream: u64) -> Hall fails { realtime.Error } {
+    let rooms: Vec<Room> = []
+    for i in 0..count.to_u64() { rooms.push(Room.new(seed + i, stream + i * 2, history)?) }
+    Hall { rooms, secret: seed, last_id: 0, places: Map.new() }
+}
+
+priv fn token(id: u64) -> std.sys.Token { std.sys.Token { raw: id } }
+
+/// Runs until `stop`. `incoming` brings upgraded connections, and its sender wakes `poller`.
+pub fn Hall.run(mut h: Hall, mut poller: std.sys.Poller, incoming: std.sync.Channel<http.DetachedConn>, stop: std.sync.Atomic<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, realtime.Access, realtime.Time } fails { std.sys.IoError } {
+    let peers = Vec.new_linear<Peer>()
+    defer { for p in move peers { p.end(mut poller) } }
+    let events: Vec<std.sys.PollEvent> = []
+    let next_round: u64 = 0
+    // Connections with more input than one turn takes.
+    let again: Vec<u64> = []
+    while !stop.load(.Acquire) {
+        let wait: u64 = if again.is_empty() { 250_000_000 } else { 0 }
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(wait))?
+        let now = std.sys.Clock.now() / 1_000_000
+        h.welcome(mut peers, mut poller, incoming, now)
+        for id in std.mem.take(mut again) { if h.serve(mut peers, mut poller, id, now) { again.push(id) } }
+        for e in events {
+            if e.token.raw == std.sys.WAKE_TOKEN.raw { continue }
+            if h.serve(mut peers, mut poller, e.token.raw, now) && !again.contains(e.token.raw) { again.push(e.token.raw) }
+        }
+        if now < next_round { continue }
+        next_round = now + 500
+        let i = peers.len()
+        while i > 0 {
+            i -= 1
+            let ok = (try peers[i].tend(now)) is .Ok(_)
+            if !ok { h.remove(mut peers, mut poller, i) }
+        }
+    }
+}
+
+priv fn Hall.welcome(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, incoming: std.sync.Channel<http.DetachedConn>, now: u64)
+    needs { std.sys.Net, std.sys.Poll } {
+    let fresh = Vec.new_linear<http.DetachedConn>()
+    let _ = incoming.drain(mut fresh)
+    for conn in move fresh {
+        let socket = realtime.ws.Socket.open(move conn, now)
+        h.last_id += 1
+        let watched = try std.sys.Poll.register_fd(mut poller, socket.borrow_fd(), token(h.last_id), std.sys.Interest.of(.Readable))
+        if watched is .Err(_) { socket.close(); continue }
+        h.places.insert(h.last_id, peers.len_linear())
+        peers.push_linear(Peer { id: h.last_id, socket, game: 0, seat: 0, sub: .None, since: now, beat_at: now + BEAT_MS, writing: false })
+    }
+}
+
+/// Takes what a connection sent. True when there may be more.
+priv fn Hall.serve(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, id: u64, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, realtime.Access, realtime.Time } {
+    let moved = false
+    let more = false
+    let dead = false
+    for turn in 0..32u32 {
+        let .Some(i) = h.places.lookup(id) else { return false }
+        match (try peers[i].socket.receive(now)) {
+            .Err(_) => { dead = true; break },
+            .Ok(.None) => break,
+            .Ok(.Some(text)) => {
+                more = turn == 31
+                match (try h.obey(mut peers, mut poller, id, text, now)) {
+                    .Ok(played) => moved = moved || played,
+                    .Err(_) => { dead = true; break },
+                }
+            },
+        }
+    }
+    let .Some(i) = h.places.lookup(id) else { return false }
+    let game = peers[i].game
+    let joined = peers[i].sub.is_some()
+    if dead { h.remove(mut peers, mut poller, i) }
+    if moved && joined { for seat in 0..2u64 { h.send_to(mut peers, mut poller, h.rooms[game].holders[seat], now) } }
+    else { h.send_to(mut peers, mut poller, id, now) }
+    more && !dead
+}
+
+/// True when a move was played.
+priv fn Hall.obey(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, id: u64, text: str, now: u64) -> bool
+    needs { std.sys.Net, std.sys.Poll, realtime.Access, realtime.Time } fails { realtime.Error } {
+    let m = std.json.decode<two_browsers_game.ToServer>(text) catch { std.json.Bad { .. } => fail .InvalidPayload }
+    let .Some(at) = h.places.lookup(id) else { fail .Closed }
+    if m.join is .Some(join) {
+        let game = join.game.to_u64()
+        if peers[at].sub.is_some() || game >= h.rooms.len() || join.seat > 1 { fail .InvalidPayload }
+        if !std.crypto.ct_eq(std.bytes.of_str(join.key), std.bytes.of_str(key_of(h.secret, join.game, join.seat))) { fail .Denied }
+        h.free_seat(mut peers, mut poller, h.rooms[game].holders[join.seat.to_u64()], now)
+        let .Some(i) = h.places.lookup(id) else { fail .Closed }
+        let (sub, answer) = h.rooms[game].join(join.seat, join.last)?
+        h.rooms[game].holders[join.seat.to_u64()] = id
+        peers[i].game = game
+        peers[i].seat = join.seat
+        peers[i].sub = .Some(sub)
+        peers[i].socket.queue(answer)?
+        return false
+    }
+    let .Some(play) = m.play else { fail .InvalidPayload }
+    if peers[at].sub.is_none() { fail .Denied }
+    match h.rooms[peers[at].game].take(peers[at].seat, play)? {
+        .Played => true,
+        .Repeated => false,
+        .Gap => fail .InvalidPayload,
+    }
+}
+
+/// The newest connection gets the seat. The old one may be a page that lost its network without anyone noticing.
+priv fn Hall.free_seat(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, holder: u64, now: u64)
+    needs { std.sys.Net, std.sys.Poll } {
+    let .Some(i) = h.places.lookup(holder) else { return }
+    // It closes either way, so it doesn't matter whether the old page hears this.
+    peers[i].socket.queue(two_browsers_game.ToPage { taken: .Some(true) }) ?? ()
+    peers[i].socket.flush(now) ?? ()
+    h.remove(mut peers, mut poller, i)
+}
+
+/// Sends what waits in the seat's feed, as far as the network takes it.
+priv fn Hall.send_to(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, id: u64, now: u64)
+    needs { std.sys.Net, std.sys.Poll, realtime.Access, realtime.Time } {
+    let .Some(i) = h.places.lookup(id) else { return }
+    let sent = try h.push_out(mut peers[i], now)
+    if sent is .Err(_) { h.remove(mut peers, mut poller, i); return }
+    let writing = peers[i].socket.pending_bytes() > 0
+    if writing == peers[i].writing { return }
+    peers[i].writing = writing
+    let want = std.sys.Interest.of(.Readable)
+    if writing { want = want.with(.Writable) }
+    let changed = try std.sys.Poll.modify_fd(mut poller, peers[i].socket.borrow_fd(), token(id), want)
+    if changed is .Err(_) { h.remove(mut peers, mut poller, i) }
+}
+
+priv fn Hall.push_out(mut h: Hall, mut p: Peer, now: u64) needs { std.sys.Net, realtime.Access, realtime.Time } fails { realtime.Error } {
+    while true {
+        if p.sub is .Some(sub) {
+            while p.socket.pending_bytes() < BACKLOG {
+                let .Some(m) = h.rooms[p.game].next_for(p.seat, sub)? else { break }
+                p.socket.queue(m)?
+                p.beat_at = now + BEAT_MS
+            }
+        }
+        if p.socket.pending_bytes() == 0 { return }
+        p.socket.flush(now)?
+        if p.socket.pending_bytes() > 0 { return }
+    }
+}
+
+/// Pings, deadlines and the beat that a page can see.
+priv fn Peer.tend(mut p: Peer, now: u64) needs { std.sys.Net } fails { realtime.Error } {
+    if p.sub.is_none() && now > p.since + JOIN_MS { fail .Closed }
+    if now >= p.beat_at {
+        p.beat_at = now + BEAT_MS
+        if p.socket.pending_bytes() == 0 { p.socket.queue(two_browsers_game.ToPage { beat: .Some(1) })? }
+    }
+    p.socket.flush(now)?
+}
+
+priv fn Hall.remove(mut h: Hall, mut peers: Vec<Peer>, mut poller: std.sys.Poller, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    let p = peers.swap_remove(i) catch { NotFound { .. } => return }
+    let _ = h.places.remove(p.id)
+    if i < peers.len_linear() { h.places.insert(peers[i].id, i) }
+    if p.sub is .Some(sub) {
+        h.rooms[p.game].hub.close(sub)
+        let seat = p.seat.to_u64()
+        if h.rooms[p.game].holders[seat] == p.id { h.rooms[p.game].holders[seat] = 0 }
+    }
+    p.end(mut poller)
+}
+
+priv fn Peer.end(move p: Peer, mut poller: std.sys.Poller) needs { std.sys.Net, std.sys.Poll } {
+    let Peer { socket, .. } = move p
+    // The kernel forgets a closed descriptor anyway.
+    std.sys.Poll.deregister_fd(mut poller, socket.borrow_fd()) ?? ()
+    socket.close()
+}

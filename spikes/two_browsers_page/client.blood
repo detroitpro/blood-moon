@@ -1,0 +1,169 @@
+/// Keeps one seat's view right while the connection comes and goes. Knows no framework: a `rooms` client would be this.
+namespace two_browsers_page
+
+/// Silence for this many ticks of a second means the connection is gone, whatever the browser believes.
+priv const SILENT_TICKS: u32 = 5
+priv const TABLE: str = "seats"
+
+/// What survives a refresh: the view, its position, and the moves the server hasn't confirmed.
+@derive(Eq, Show, std.Json)
+pub struct Saved {
+    pub stream: str = ""
+    pub at: u64 = 0
+    pub view: two_browsers_game.SeatView
+    pub pending: Vec<two_browsers_game.Move> = []
+}
+
+pub struct Client {
+    join: two_browsers_game.Join
+    saved: Saved
+    socket: browser.Socket
+    online: bool
+    /// The server has answered `Join` on this page. Before that, move numbers aren't known.
+    joined: bool
+    head: u64
+    moves: u32
+    tries: u32
+    silent: u32
+    stopped: bool
+    db: Option<browser.Database>
+    saving: bool
+    unsaved: bool
+    /// For the test. All but the last two should stay 0.
+    gaps: u32
+    repeats: u32
+    snapshots: u32
+    connections: u32
+    restored: bool
+}
+
+priv fn number(parts: Vec<str>, i: u64) -> u32 { if i < parts.len() { (std.num.parse_u64(parts[i]) ?? 0).to_u32() } else { 0 } }
+
+/// `state` is `game,seat,key`.
+pub fn Client.new(state: str) -> Client {
+    let parts = state.split(",")
+    let seat = number(parts, 1)
+    let key = if parts.len() == 3 { parts[2].clone() } else { "" }
+    Client {
+        join: two_browsers_game.Join { game: number(parts, 0), seat, key, last: "" },
+        saved: Saved { view: two_browsers_game.SeatView.empty(seat) },
+        socket: browser.Socket { id: 0 }, online: false, joined: false, head: 0, moves: 0, tries: 0, silent: 0, stopped: false,
+        db: .None, saving: false, unsaved: false, gaps: 0, repeats: 0, snapshots: 0, connections: 0, restored: false,
+    }
+}
+
+pub fn Client.view(c: Client) -> view two_browsers_game.SeatView from { c } { c.saved.view }
+pub fn Client.caught_up(c: Client) -> bool { c.online && c.joined && c.saved.at >= c.head }
+
+priv fn Client.key(c: Client) -> str { "${c.join.game}/${c.join.seat}" }
+
+/// Reads the save first; the connection follows, so that it can ask for just what is missing.
+pub fn Client.begin(mut c: Client) needs { browser.IndexedDb } { let _ = browser.IndexedDb.open("two_browsers", 1, [TABLE]) }
+
+priv fn Client.connect(mut c: Client) needs { browser.WebSocket } {
+    if c.stopped { return }
+    c.online = false
+    c.silent = 0
+    // Waits a little longer each time, up to two seconds.
+    c.socket = browser.WebSocket.open("/live", std.num.min(c.tries * 100, 2000))
+    c.tries += 1
+}
+
+priv fn Client.send(mut c: Client, m: two_browsers_game.ToServer) needs { browser.WebSocket } {
+    let _ = browser.WebSocket.send_text(c.socket, std.json.encode(m))
+}
+
+/// Plays a card. It stays in the hand until the server says so.
+pub fn Client.play(mut c: Client, card: str) needs { browser.WebSocket, browser.IndexedDb } {
+    if !c.joined || c.stopped || c.is_pending(card) { return }
+    let last = if c.saved.pending.is_empty() { c.moves } else { c.saved.pending[c.saved.pending.len() - 1].n }
+    let m = two_browsers_game.Move { n: last + 1, card: card.clone() }
+    c.saved.pending.push(m.clone())
+    if c.online { c.send(two_browsers_game.ToServer { play: .Some(m) }) }
+    c.save()
+}
+
+pub fn Client.is_pending(c: Client, card: str) -> bool { (c.saved.pending.find_index { m => m.card == card }) is .Some(_) }
+
+/// Once a second.
+pub fn Client.tick(mut c: Client) needs { browser.WebSocket } {
+    if c.stopped || c.socket.id == 0 { return }
+    c.silent += 1
+    if c.silent > SILENT_TICKS { browser.WebSocket.close(c.socket); c.connect() }
+}
+
+pub fn Client.listen(mut c: Client) needs { browser.WebSocket, browser.IndexedDb } {
+    while browser.WebSocket.next() is .Some(e) { c.on_socket(move e) }
+    while browser.IndexedDb.next() is .Some(e) { c.on_store(move e) }
+}
+
+priv fn Client.on_socket(mut c: Client, move e: browser.SocketEvent) needs { browser.WebSocket, browser.IndexedDb } {
+    match move e {
+        .Opened { socket } if socket == c.socket => {
+            c.connections += 1
+            c.silent = 0
+            let last = if c.saved.stream.is_empty() { "" } else { "${c.saved.stream}:${c.saved.at}" }
+            c.send(two_browsers_game.ToServer { join: .Some(two_browsers_game.Join { game: c.join.game, seat: c.join.seat, key: c.join.key.clone(), last }) })
+        },
+        .Text { socket, text } if socket == c.socket => {
+            c.silent = 0
+            let m = std.json.decode<two_browsers_game.ToPage>(text) catch { std.json.Bad { .. } => return c.again() }
+            c.on_message(move m)
+        },
+        .Closed { socket, .. } if socket == c.socket => c.connect(),
+        _ => {},
+    }
+}
+
+/// The two sides disagree about the position. Joining again settles it.
+priv fn Client.again(mut c: Client) needs { browser.WebSocket } { browser.WebSocket.close(c.socket); c.connect() }
+
+priv fn Client.on_message(mut c: Client, move m: two_browsers_game.ToPage) needs { browser.WebSocket, browser.IndexedDb } {
+    if m.taken is .Some(_) { c.stopped = true; c.online = false; browser.WebSocket.close(c.socket); return }
+    if m.hello is .Some(hello) {
+        c.saved.stream = hello.stream.clone()
+        if hello.view is .Some(view) { c.saved.view = view.clone(); c.saved.at = hello.head; c.snapshots += 1 }
+        c.head = hello.head
+        c.moves = hello.moves
+        c.joined = true
+        c.online = true
+        c.tries = 0
+        c.saved.pending.retain { p => p.n > hello.moves }
+        for p in c.saved.pending.clone() { c.send(two_browsers_game.ToServer { play: .Some(p.clone()) }) }
+        c.save()
+        return
+    }
+    let .Some(next) = m.seen else { return }
+    if next.r != c.saved.at + 1 {
+        if next.r <= c.saved.at { c.repeats += 1 } else { c.gaps += 1 }
+        return c.again()
+    }
+    c.saved.at = next.r
+    c.saved.view.apply(next.s)
+    if next.s.by == c.join.seat { c.moves = std.num.max(c.moves, next.s.n); c.saved.pending.retain { p => p.n > next.s.n } }
+    c.save()
+}
+
+/// One write at a time, always of the newest state. A page that dies in between starts from the one before.
+priv fn Client.save(mut c: Client) needs { browser.IndexedDb } {
+    let .Some(db) = c.db else { return }
+    if c.saving { c.unsaved = true; return }
+    c.saving = true
+    c.unsaved = false
+    let _ = browser.IndexedDb.write(db, [.Put { table: TABLE, key: c.key(), value: std.bytes.of_str(std.json.encode(c.saved)) }])
+}
+
+priv fn Client.on_store(mut c: Client, move e: browser.StoreEvent) needs { browser.WebSocket, browser.IndexedDb } {
+    match move e {
+        .Opened { db, .. } => { c.db = .Some(db); let _ = browser.IndexedDb.get(db, TABLE, c.key()) },
+        .Read { value, .. } => {
+            if value is .Some(bytes) && (try std.json.decode<Saved>(std.text.from_utf8_lossy(bytes))) is .Ok(saved) { c.saved = saved; c.restored = true }
+            c.connect()
+        },
+        .Written { .. } => { c.saving = false; if c.unsaved { c.save() } },
+        .Lost { .. } => c.db = .None,
+        // Without storage the game goes on; a refresh then starts from a snapshot.
+        .Failed { .. } => { c.saving = false; if c.socket.id == 0 { c.connect() } },
+        .Blocked { .. } => {},
+    }
+}

@@ -1,0 +1,105 @@
+namespace two_browsers
+
+priv layer Monotonic: realtime.Time needs { std.sys.Clock } { fn now_ns() -> u64 { std.sys.Clock.now() } }
+
+/// No script here: `websocket.js#plug` tells blood-web about the file, and blood-dom.js starts the island.
+priv const PAGE_HEAD: str = """
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Two browsers</title><link rel="icon" href="data:,">
+<style>body{font:15px system-ui;margin:2rem;background:#14201b;color:#e8ede9}button{font:inherit;padding:.5rem;margin:.2rem}</style></head><body>
+"""
+priv const PAGE_TAIL: str = """
+<script type="module" src="/websocket.js#plug"></script>
+<script type="module" src="/indexeddb.js#plug"></script>
+<script type="module" src="/blood-dom.js"></script></body></html>
+"""
+
+/// `/?0,1,KEY` is game 0, seat 1. The three come back out as the island's first state.
+priv fn page_for(query: str) -> Option<str> {
+    if query.len() > 64 { return .None }
+    for i in 0..query.len() { let c = query.byte(i); if !(c == ',' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None } }
+    .Some("$PAGE_HEAD<main data-bw-island=\"two\" data-bw-src=\"/two_browsers_page.wasm\" data-bw-on=\"load\" data-bw-mode=\"mount\" data-bw-state=\"$query\"></main>$PAGE_TAIL")
+}
+
+priv const FILES: [str; 5] = ["browser.js", "websocket.js", "indexeddb.js", "blood-dom.js", "two_browsers_page.wasm"]
+
+priv layer Site(files: Vec<Vec<u8>>, incoming: std.sync.Channel<http.DetachedConn>, waker: std.sys.Waker): http.Exchange {
+    fn routes(mut router: http.RouterBuilder) fails { http.RouteConflict } {
+        router.add(.Get, "/", 1)?
+        router.add_stream(.Get, "/live", 2)?
+        for i in 0..FILES.len() { router.add(.Get, "/${FILES[i]}", 10 + i.to_u32())? }
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        if req.route_id == 1 {
+            let .Some(html) = page_for(std.text.from_utf8_lossy(req.query())) else { return .Reply(http.Response.status(400)) }
+            return .Reply(http.Response.text(200, move html).with_content_type("text/html; charset=utf-8"))
+        }
+        if req.route_id == 2 {
+            // Another site's page must not play with this visitor's connection.
+            let host = req.header("Host").unwrap_or("")
+            if req.header("Origin") is .Some(origin) && origin != "http://$host" && origin != "https://$host" { return .Reply(http.Response.status(403)) }
+            return realtime.ws.upgrade(req)
+        }
+        let i = (req.route_id - 10).to_u64()
+        let kind = if FILES[i].ends_with(".wasm") { "application/wasm" } else { "text/javascript" }
+        .Reply(http.Response.bytes(200, files[i].clone()).with_content_type(kind))
+    }
+
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
+        match incoming.try_send(move conn) {
+            .Ok(()) => { waker.wake(); .None },
+            .Err(e) => match move e { .Full { item } | .Closed { item } => .Some(move item) },
+        }
+    }
+}
+
+priv fn number(args: Vec<str>, i: u64, otherwise: u64) -> u64 {
+    if i >= args.len() { return otherwise }
+    std.num.parse_u64(args[i]) ?? otherwise
+}
+
+/// `two_browsers FOLDER [PORT] [GAMES] [HISTORY] [SEED]`. FOLDER holds the page's files.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seats, Monotonic } {
+        try { run(std.os.args())?; 0 } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("two_browsers: $kind $path"); 1 },
+            _ => { std.sys.Stdio.eprintln("two_browsers: could not start"); 1 },
+        }
+    }
+}
+
+priv fn run(args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, realtime.Access, realtime.Time }
+    fails { std.sys.IoError, std.os.Errno, realtime.Error } {
+    if args.is_empty() { std.sys.Stdio.eprintln("usage: two_browsers FOLDER [PORT] [GAMES] [HISTORY] [SEED]"); return }
+    let files: Vec<Vec<u8>> = []
+    for i in 0..FILES.len() { files.push(std.sys.Fs.read("${args[0]}/${FILES[i]}")?) }
+    let port = number(args, 1, 8788).to_u16()
+    let seed = number(args, 4, std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0) >> 1)
+    // Positions from an earlier start must not fit this one.
+    let stream = std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0) >> 2 | 1
+    let hall = Hall.new(number(args, 2, 1).to_u32(), number(args, 3, 1000), seed, stream)?
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    let waker = poller.waker(std.sys.WAKE_TOKEN)?
+    defer waker.release()
+    let incoming = std.sync.Channel.new<http.DetachedConn>(4096)
+    defer { for conn in move incoming.into_vec() { conn.close() } }
+    std.sys.Stdio.eprintln("http://127.0.0.1:$port/?0,0,${key_of(seed, 0, 0)}")
+    std.sys.Stdio.eprintln("http://127.0.0.1:$port/?0,1,${key_of(seed, 0, 1)}")
+    std.sys.Stdio.eprintln("secret $seed")
+    let stop = std.sync.Atomic.new(false)
+    scope {
+        let web = fork {
+            provide { Site(files, incoming, waker), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+                try { http.serve_exchange(port, http.ServeOptions { max_conns: 8192 })? } catch {
+                    _ => std.sys.Stdio.eprintln("two_browsers: can't listen on port $port"),
+                }
+            }
+            stop.store(true, .Release)
+        }
+        defer std.tasks.Task.cancel(move web)
+        hall.run(mut poller, incoming, stop)?
+    }
+}
