@@ -7,9 +7,9 @@ Blood 0.0.26 on the workstation (12 threads, 61 GB). Each test has a number and 
 | 1 | Load every card | **Pass.** 36,397 of 36,409 load in 1.0 s and come back out identical. The other 12 are explained |
 | 2 | Shuffle like Rust | **Pass.** 2,000 decks and mixed draws identical, at Rust's speed |
 | 3 | HTML card table, in both frameworks | **Pass.** No late frame in either framework or browser. We use blood-web |
-| 4 | The same table in 3D | Waits for [question 1](../PLAN.md#questions-for-eric) |
+| 4 | The same table in 3D | Running |
 | 5 | The engine inside the page | **Pass.** About 0.01 ms per answer in Chrome and Firefox; the limit was 8 ms |
-| 6 | Two browsers, one drops and returns | Waits for [question 2](../PLAN.md#questions-for-eric) |
+| 6 | Two browsers, one drops and returns | Running |
 | 7 | A game that crashes on purpose | **Pass.** A pool of worker processes. A crash costs one answer in one game |
 
 ## Test 1: load every card

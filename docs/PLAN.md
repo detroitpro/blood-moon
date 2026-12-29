@@ -347,21 +347,19 @@ Each needs a small reproduction. None is filed yet.
 
 **Then**
 
-1. Phase 0 tests 1, 2, 3, 5 and 7 have passed. Test 4 waits for question 1 and test 6 for question 2. Neither affects Phase 1.
+1. Phase 0 tests 1, 2, 3, 5 and 7 have passed. Tests 4 and 6 are running. Neither affects Phase 1.
 2. Build the recorder in `oracle/`, and check that the same seed twice gives the same file.
 3. Translate 100 recorded games of milestone 1A into our answers. This is the biggest open risk in the engine design.
 4. Milestone 1A, then the performance review by Neon and Astra.
 
 ## Questions for Eric
 
-**Answered on 2026-12-29:** the engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**Answered on 2026-12-29:** a trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
 **Answered on 2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
 
 | # | Question | Recommendation | What waits for it |
 | --- | --- | --- | --- |
-| 1 | Is the 3D bet right: a trimmed ThreeBlood, with two tests that can end it? | Yes | The 3D lane, starting with test 4 |
-| 2 | The rules allow one thin JavaScript file. May we have one small file per browser feature (under 10 kB together), plus ThreeBlood's own host files in `vendor/`? | Yes. Shipping one big file would make every app carry features it doesn't use | `browser` 0.1, so test 6; the 3D lane |
 | 3 | Publish `browser` as soon as 0.1 passes, from a new public repository? | Yes. This repository's history contains [audit 05](audit/05-rhystic.md), which describes Rhystic's private setup, so it shouldn't simply be made public | Publishing |
 | 4 | Do patches and bug reports go out from your GitHub account, and do you want to see each one first? | Yes to both | Filing them |
 | 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |

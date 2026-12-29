@@ -18,7 +18,7 @@ blood lint
 
 ## Rules
 
-- **Blood only.** No JavaScript, Python or shell. Two exceptions: the Rust recorder in `oracle/`, and one thin host file in `packages/browser`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first.
+- **Blood only.** No JavaScript, Python or shell. Three exceptions: the Rust recorder in `oracle/`; small host files in `packages/browser`, one per browser feature and under 10 kB together; and the host files of code we vendor, in `vendor/`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first.
 - **No enum over about 60 variants.** Large recursive enums take minutes and gigabytes to check ([audit 06](docs/audit/06-blood-hands-on.md)). Group by rules section.
 - **The engine is pure.** Its packages declare `caps: []`. Time and randomness come in as arguments or services.
 - **Hidden cards never leave the engine unfiltered.** Every new action has a test that an opponent's view does not contain the hidden card.
