@@ -49,3 +49,5 @@ On the measured native build, `Obj` is 2 bytes and `Object` is 32 bytes. Widenin
 The widening needs a save format bump and a pass over sentinel checks, array sizes, the lifetime counters for public seat names, packed answers, replay translation and UI bindings. A direct-index table still uses space proportional to its highest allocated ID. If public IDs get sparse or range beyond practical dense storage, use a bounded slot index behind them.
 
 Keep widening independent from grouping. A larger ID space removes a correctness limit. It does not by itself make a large answer faster.
+
+The 32-bit prototype measured 4 bytes for `Obj` and 36 for `Object`, matching the 120 kB estimate across two 10,000-object states. Best interleaved `lab play 60` runs measured 707 ns per answer with 16-bit IDs and 722 ns with 32-bit IDs, a 2.1% increase. The engine takes the wider IDs. Card IDs stay 16 bits. Saves advance to format 25 and use the wider object numbers.
