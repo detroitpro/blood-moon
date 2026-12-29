@@ -122,6 +122,14 @@ fn tag(value: &Value) -> &str {
 fn choose(state: &GameState, legal: &[GameAction], rng: &mut StdRng) -> GameAction {
     let named: Vec<(String, &GameAction)> =
         legal.iter().map(|a| (tag(&serde_json::to_value(a).unwrap()).to_string(), a)).collect();
+    // Paying by hand shows nothing new, and cancelling halfway leaves mana behind. Phase pays by itself.
+    for simple in ["BackToManaPayment", "PassPriority"] {
+        if matches!(state.waiting_for, WaitingFor::ManaPayment { .. } | WaitingFor::ManaSourceSelection { .. }) {
+            if let Some(a) = named.iter().find(|n| n.0 == simple) {
+                return a.1.clone();
+            }
+        }
+    }
     if named.iter().any(|n| n.0 == "MulliganDecision") && rng.random_range(0..10) < 7 {
         let keep = legal.iter().find(|a| serde_json::to_value(a).unwrap()["data"]["choice"]["type"] == "Keep");
         if let Some(keep) = keep {
@@ -227,8 +235,18 @@ fn view(state: &GameState) -> Value {
             _ => json!([e.source_id.0, e.controller.0, targets(e)]),
         })
         .collect();
+    // Triggers that are in their final order, and not on the stack yet.
+    let queue = serde_json::to_value(&state.deferred_triggers).unwrap();
+    let next: Vec<Value> = queue.as_array().map_or(Vec::new(), |all| {
+        all.iter()
+            .map(|t| {
+                let source = ObjectId(t["pending"]["source_id"].as_u64().unwrap());
+                json!([source.0, place_of(state, source, t["pending"]["description"].as_str().unwrap_or(""))])
+            })
+            .collect()
+    });
     json!({
-        "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
+        "next": next, "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
         "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
     })
 }
