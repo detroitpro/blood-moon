@@ -249,6 +249,55 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if kind == "ChooseReplacement" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
     // We don't ask who can't pay.
     if kind == "PayUnlessCost" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
+    // CopyRetarget: we skip asking when no other target can be chosen.
+    if (kind == "ChooseTarget" || kind == "KeepAllCopyTargets") && asked_before == "CopyRetarget" && !(w.g.asking() is .Some(.Target { .. })) {
+        w.remember_order(line)
+        return w.catch_up(line, at)?
+    }
+    if kind == "KeepAllCopyTargets" {
+        let keep_spell: Option<state.Obj> = .None
+        while w.g.asking() is .Some(.Target { seat, spell, optional: true, .. }) && seat == who {
+            if keep_spell is .Some(k) && k != spell { break }
+            keep_spell = .Some(spell)
+            give(mut w.g, who, .Nothing, at)?
+            answers += 1
+        }
+        w.remember_order(line)
+        return answers + w.catch_up(line, at)?
+    }
+    if kind == "SelectCards" && asked_before == "ChooseFromZoneChoice" {
+        if w.g.asking() is .Some(.Act { seat, plays, during: true, .. }) && seat == who {
+            let picked = field(data, "cards")
+            let play: rules.Play = .Pass
+            if size(picked) > 0 {
+                let o = object(w.ours, item(picked, 0))
+                let want = usual_or_only(w.g.asking() ?? .Act { seat, plays: [], during: true }, o, .Cast(o))
+                if plays.contains(want) { play = want }
+            }
+            give(mut w.g, who, .Play(play), at)?
+            w.remember_order(line)
+            return 1 + w.catch_up(line, at)?
+        }
+        if w.g.asking() is .Some(.Act { during: false, .. }) {
+            w.remember_order(line)
+            return w.catch_up(line, at)?
+        }
+    }
+    if kind == "RetargetSpell" {
+        let all = field(data, "new_targets")
+        for i in 0..size(all) {
+            let one = item(all, i)
+            w.early.push(if one.is_null() { .Nothing } else { thing(w, one) })
+        }
+        while w.g.asking() is .Some(.Target { seat, .. }) && seat == who && w.early.len() > 0 {
+            let x = w.early.remove_copy(0) ?? .Nothing
+            give(mut w.g, who, if x == state.Thing.Nothing { .Nothing } else { .Thing(x) }, at)?
+            answers += 1
+        }
+        w.early.clear()
+        w.remember_order(line)
+        return answers + w.catch_up(line, at)?
+    }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
     if kind == "PassPriority" && q is .Act { .. } && q.seat() != who { w.passed = .Some(who); return 0 }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
@@ -540,6 +589,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
     let answers: u64 = 0
     while true {
         w.meet_tokens(after)
+        w.meet_stack_abilities(field(line, "asks"), after)
         let .Some(q) = w.g.asking() else { break }
         let seat = q.seat()
         // They still have to say what they give up. After that we can see what they tapped and aimed at.
@@ -570,7 +620,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Target { able, .. } if theirs == "PayCost" => .Thing(able[0]),
             // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
             .Target { slot, able, spell, .. } => {
-                if theirs == "ReplacementChoice" { break }
+                if theirs == "ReplacementChoice" || theirs == "CopyRetarget" || theirs == "RetargetChoice" { break }
                 let asks = field(field(line, "asks"), "data")
                 // An Aura that comes back finds its creature by itself.
                 if w.g.state().object(spell).zone != state.Zone.Stack && theirs != "ReturnAsAuraTarget" && able.len() == 1 { give(mut w.g, seat, .Thing(able[0]), at)?; answers += 1; continue }
@@ -693,6 +743,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         answers += 1
     }
     w.meet_tokens(after)
+    w.meet_stack_abilities(field(line, "asks"), after)
     answers
 }
 
@@ -709,7 +760,13 @@ priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
     for i in 0..size(board) {
         let x = item(board, i)
         let id = number(field(x, "id"))
-        if x.get("token") is .None || w.ours.lookup(id) is .Some(_) { continue }
+        if x.get("token") is .None { continue }
+        if w.ours.lookup(id) is .Some(o) {
+            // A permanent spell copy mapped on the stack gets a new incarnation on the battlefield.
+            let t = w.g.state().thing(o)
+            if !w.tokens.contains(t) { w.tokens.push(t) }
+            continue
+        }
         let name = text(field(x, "token"))
         let found: Option<state.Obj> = .None
         for o in w.g.state().battlefield() {
@@ -719,6 +776,88 @@ priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
             w.tokens.push(w.g.state().thing(o))
             w.ours.insert(id, o)
         }
+    }
+    let stack = field(view, "stack")
+    for i in 0..size(stack) {
+        let x = item(stack, i)
+        if size(x) != 3 { continue }
+        let id = number_at(x, 0)
+        if w.ours.lookup(id) is .Some(_) { continue }
+        let found: Option<state.Obj> = .None
+        for o in w.g.state().stack() {
+            if found is .None && w.g.state().object(o).token && w.g.state().ability(o).is_none() && !w.tokens.contains(w.g.state().thing(o)) { found = .Some(o) }
+        }
+        // Phase can assign a fresh source_id to a copied activated ability (e.g. Crew).
+        if found is .None && i < w.g.state().stack().len() {
+            let o = w.g.state().stack()[i]
+            if w.g.state().ability(o).is_some() && !w.tokens.contains(w.g.state().thing(o)) { found = .Some(o) }
+        }
+        if found is .Some(o) {
+            w.tokens.push(w.g.state().thing(o))
+            w.ours.insert(id, o)
+        }
+    }
+}
+
+/// Phase's stack view lists an ability's source rather than its own entry id. When a target prompt
+/// or stack target names unknown ids alongside our unmapped stack abilities, match them in creation order.
+priv fn Walk.meet_stack_abilities(mut w: Walk, asks: std.json.DocNode, view: std.json.DocNode) {
+    let .Some(.Target { able, .. }) = w.g.asking() else { return }
+    let unmapped: Vec<state.Obj> = []
+    for x in able {
+        if x is .Object { object: o, .. } {
+            if w.g.state().ability(o).is_some() && !w.tokens.contains(x) { unmapped.push(o) }
+        }
+    }
+    if unmapped.len() == 0 { return }
+    let ids: Vec<u64> = []
+    let kind = text(field(asks, "type"))
+    if kind == "TargetSelection" || kind == "TriggerTargetSelection" {
+        let offered = field(field(field(asks, "data"), "selection"), "current_legal_targets")
+        for i in 0..size(offered) {
+            let x = item(offered, i)
+            if x.get("Object") is .Some(n) { let id = number(n); if w.ours.lookup(id).is_none() && !ids.contains(id) { ids.push(id) } }
+        }
+    } else if kind == "CopyRetarget" {
+        let d = field(asks, "data")
+        let slot_i = number_in(d, "current_slot")
+        let slots = field(d, "target_slots")
+        if slot_i < size(slots) {
+            let slot = item(slots, slot_i)
+            let cur = field(slot, "current")
+            if cur.get("Object") is .Some(n) { let id = number(n); if w.ours.lookup(id).is_none() && !ids.contains(id) { ids.push(id) } }
+            let alts = field(slot, "legal_alternatives")
+            for i in 0..size(alts) {
+                let x = item(alts, i)
+                if x.get("Object") is .Some(n) { let id = number(n); if w.ours.lookup(id).is_none() && !ids.contains(id) { ids.push(id) } }
+            }
+        }
+    } else if kind == "RetargetChoice" {
+        let offered = field(field(asks, "data"), "legal_new_targets")
+        for i in 0..size(offered) {
+            let x = item(offered, i)
+            if x.get("Object") is .Some(n) { let id = number(n); if w.ours.lookup(id).is_none() && !ids.contains(id) { ids.push(id) } }
+        }
+    }
+    if ids.len() != unmapped.len() {
+        ids.clear()
+        let stack = field(view, "stack")
+        for i in 0..size(stack) {
+            let entry = item(stack, i)
+            if size(entry) < 3 { continue }
+            let ts = item(entry, 2)
+            for k in 0..size(ts) {
+                let x = item(ts, k)
+                if x.get("Object") is .Some(n) { let id = number(n); if w.ours.lookup(id).is_none() && !ids.contains(id) { ids.push(id) } }
+            }
+        }
+    }
+    // When copying while an ability resolves, phase has already popped the resolving entry off the stack.
+    if ids.len() != unmapped.len() && !(kind == "CopyRetarget" && ids.len() + 1 == unmapped.len()) { return }
+    ids.sort()
+    for i in 0..ids.len() {
+        w.tokens.push(w.g.state().thing(unmapped[i]))
+        w.ours.insert(ids[i], unmapped[i])
     }
 }
 

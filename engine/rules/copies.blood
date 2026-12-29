@@ -1,0 +1,301 @@
+/// Copies of spells and abilities on the stack (CR 707.10) and changing targets (CR 115.7).
+namespace rules
+
+/// Copies a spell or ability on the stack `count` times (CR 707.10).
+/// A copy isn't cast. It keeps modes, X, kicker, paid info and divided shares.
+priv fn copy_spell(t: cards.Book, what: cards.Ref, copier: cards.Ref, count: cards.AmountId, loan: cards.LoanId, may_retarget: bool, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let n = count_of(t, s, count, r)
+    if n == 0 { return }
+    let seats = players(copier, r, s)
+    if seats.len() == 0 { return }
+    // shortcut: for "an opponent copies it" in multiplayer, the first opponent in turn order copies it.
+    let seat = seats[0]
+    let on_stack = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Stack]
+    if on_stack.len() > 0 {
+        for orig in on_stack {
+            if s.ability(orig) is .Some(a) {
+                copy_ability_n(t, orig, a, seat, n, may_retarget, mut s)?
+            } else {
+                let x = s.object(orig)
+                let base_loan = existing_copy_loan(s, orig)
+                let aims = [(a.at, a.share) for a in s.aims() if a.spell == orig]
+                let chosen = state.Chosen { flashback: false, ..s.chosen(orig) }
+                copy_spell_n(t, x.card, s.front(orig), chosen, aims, base_loan, loan, seat, n, may_retarget, mut s)?
+            }
+        }
+        return
+    }
+    // Last known information when the spell left the stack before a copy trigger (e.g. Storm) resolved (CR 707.10, 608.2h).
+    let departed: Option<state.Departed> = match what {
+        .Itself => s.departed_spell(r.eye.source, r.incarnation),
+        .It => if r.about is .Object { object, incarnation } { s.departed_spell(object, incarnation) } else { .None },
+        _ => .None,
+    }
+    let .Some(d) = departed else { return }
+    let aims = [(a.at, a.share) for a in s.gone_aims_of(d.object, d.incarnation)]
+    let chosen = state.Chosen { flashback: false, ..d.chosen }
+    copy_spell_n(t, d.card, d.front, chosen, aims, d.loan, loan, seat, n, may_retarget, mut s)?
+}
+
+priv fn existing_copy_loan(s: state.State, o: state.Obj) -> cards.LoanId {
+    let found = cards.NO_LOAN
+    for c in s.copies() { if c.on == o && c.loan != cards.NO_LOAN { found = c.loan } }
+    found
+}
+
+priv fn copy_ability_n(t: cards.Book, orig: state.Obj, a: state.Ability, seat: state.Seat, n: u32, may_retarget: bool, mut s: state.State) needs { Ask } fails { Paused } {
+    let chosen = s.chosen(orig)
+    let aims = [(x.at, x.share) for x in s.aims() if x.spell == orig]
+    for _i in 0..n {
+        state.commit(mut s, .Activate { ability: state.Ability { object: state.NOTHING, controller: seat, ..a } })
+        let copy = top_of_stack(s)
+        let c = state.Chosen { on: copy, ..chosen }
+        if c != (state.Chosen { on: copy }) { state.commit(mut s, .Choose { chosen: c }) }
+        for idx in 0..aims.len() {
+            state.commit(mut s, .Aim { spell: copy, at: aims[idx].0 })
+            if aims[idx].1 != 0 { state.commit(mut s, .Share { spell: copy, place: idx.to_u32(), part: aims[idx].1 }) }
+        }
+        if may_retarget { retarget_stack(t, copy, seat, .All, .None, true, mut s)? }
+        else { notify_targeted(t, copy, [], mut s) }
+    }
+}
+
+priv fn copy_spell_n(t: cards.Book, card: u16, front: u16, chosen: state.Chosen, aims: [(state.Thing, u32)], base_loan: cards.LoanId, loan: cards.LoanId, seat: state.Seat, n: u32, may_retarget: bool, mut s: state.State) needs { Ask } fails { Paused } {
+    for _i in 0..n {
+        state.commit(mut s, .MakeSpell { card, seat, front })
+        let copy = top_of_stack(s)
+        let c = state.Chosen { on: copy, ..chosen }
+        if c != (state.Chosen { on: copy }) { state.commit(mut s, .Choose { chosen: c }) }
+        if base_loan != cards.NO_LOAN { state.commit(mut s, .CopyEffect { copied: state.Copied { on: copy, card, loan: base_loan, until: .Always, seat } }) }
+        if loan != cards.NO_LOAN { state.commit(mut s, .CopyEffect { copied: state.Copied { on: copy, card, loan, until: .Always, seat } }) }
+        for idx in 0..aims.len() {
+            state.commit(mut s, .Aim { spell: copy, at: aims[idx].0 })
+            if aims[idx].1 != 0 { state.commit(mut s, .Share { spell: copy, place: idx.to_u32(), part: aims[idx].1 }) }
+        }
+        if may_retarget { retarget_stack(t, copy, seat, .All, .None, true, mut s)? }
+        else { notify_targeted(t, copy, [], mut s) }
+        tell(t, News { on: .Copies, object: copy, who: seat }, mut s)
+    }
+}
+
+/// Changes target(s) of target spell or ability on the stack (CR 115.7).
+priv fn change_targets(t: cards.Book, what: cards.Ref, scope: cards.RetargetScope, forced: Option<cards.Ref>, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let forced_thing: Option<state.Thing> = if forced is .Some(ref_) {
+        let objs = objects(ref_, r, s)
+        if objs.len() > 0 { .Some(s.thing(objs[0])) } else {
+            let ps = players(ref_, r, s)
+            if ps.len() > 0 { .Some(.Player(ps[0])) } else { return }
+        }
+    } else { .None }
+    for target_spell in objects(what, r, s) {
+        if s.object(target_spell).zone == state.Zone.Stack {
+            retarget_stack(t, target_spell, r.eye.you, scope, forced_thing, false, mut s)?
+        }
+    }
+}
+
+/// Retargets a spell or ability on the stack (CR 115.7, 707.10c).
+priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, forced: Option<state.Thing>, is_new_copy: bool, mut s: state.State) needs { Ask } fails { Paused } {
+    let orig_aims = [a.at for a in s.aims() if a.spell == target_spell]
+    let (spell_texts, e) = stack_target_context(t, s, target_spell)
+    let total_slots: u64 = 0
+    for text in spell_texts { total_slots += text.targets.count.to_u64() }
+    if orig_aims.len() == 0 || orig_aims.len() != total_slots {
+        if is_new_copy { notify_targeted(t, target_spell, [], mut s) }
+        return
+    }
+    if forced is .Some(new_at) {
+        retarget_forced(t, target_spell, chooser, scope, new_at, spell_texts, e, orig_aims, mut s)?
+        if is_new_copy { notify_targeted(t, target_spell, [], mut s) } else { notify_targeted(t, target_spell, orig_aims, mut s) }
+        return
+    }
+    let must_change = scope is .Single
+    if must_change {
+        // CR 115.7a: all active targets must change to another legal target, or none do.
+        let first: u64 = 0
+        for text in spell_texts {
+            let count = text.targets.count.to_u64()
+            let slice = orig_aims[first..first + count]
+            if !can_finish_mode(t, s, text.targets, slice, e, [], true) { return }
+            first += count
+        }
+    }
+    let first: u64 = 0
+    for text in spell_texts {
+        let count = text.targets.count.to_u64()
+        let slice = orig_aims[first..first + count]
+        let chosen: Vec<state.Thing> = []
+        for i in 0..count {
+            let orig = slice[i]
+            if orig == state.Thing.Nothing { chosen.push(.Nothing); continue }
+            let slot_def = t.target(text.targets, i.to_u32())
+            let mode_e = eye_with_earlier(e, chosen)
+            let legal = targets(t, s, slot_def, mode_e, chosen, false)
+            let can_keep = !must_change && !conflicts_earlier(t, slot_def, chosen, orig) && can_finish_mode(t, s, text.targets, slice, mode_e, with_one(chosen, orig), false)
+            let able: Vec<state.Thing> = []
+            for one in legal {
+                if must_change && one == orig { continue }
+                let next_e = if one is .Player(seat) { Eye { aim: seat, ..mode_e } } else { mode_e }
+                if can_finish_mode(t, s, text.targets, slice, next_e, with_one(chosen, one), must_change) { able.push(one) }
+            }
+            let picked = if !must_change && (able.len() == 0 || (can_keep && able.len() == 1 && able[0] == orig)) {
+                orig
+            } else if must_change && able.len() == 0 {
+                orig
+            } else {
+                let a = Ask.next() ?? fail Paused { question: .Target { seat: chooser, spell: target_spell, slot: (first + i).to_u32(), able, optional: can_keep } }
+                if a is .Thing(x) { x } else { orig }
+            }
+            chosen.push(picked)
+        }
+        for i in 0..count {
+            if chosen[i] != slice[i] { state.commit(mut s, .Retarget { spell: target_spell, place: (first + i).to_u32(), at: chosen[i] }) }
+        }
+        first += count
+    }
+    if is_new_copy { notify_targeted(t, target_spell, [], mut s) } else { notify_targeted(t, target_spell, orig_aims, mut s) }
+}
+
+priv fn retarget_forced(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, new_at: state.Thing, spell_texts: Vec<cards.Spell>, e: Eye, orig_aims: Vec<state.Thing>, mut s: state.State) needs { Ask } fails { Paused } {
+    if scope is .Single {
+        let places: Vec<u32> = []
+        let first: u64 = 0
+        for text in spell_texts {
+            let count = text.targets.count.to_u64()
+            let chosen: Vec<state.Thing> = []
+            for i in 0..count {
+                let orig = orig_aims[first + i]
+                if orig == state.Thing.Nothing { chosen.push(.Nothing); continue }
+                if orig == new_at { return }
+                let slot_def = t.target(text.targets, i.to_u32())
+                let mode_e = eye_with_earlier(e, chosen)
+                if !targets(t, s, slot_def, mode_e, chosen, false).contains(new_at) { return }
+                chosen.push(new_at)
+                places.push((first + i).to_u32())
+            }
+            first += count
+        }
+        for p in places { state.commit(mut s, .Retarget { spell: target_spell, place: p, at: new_at }) }
+        return
+    }
+    // CR 115.7b: change one target to `new_at`.
+    let eligible: Vec<u32> = []
+    let first: u64 = 0
+    for text in spell_texts {
+        let count = text.targets.count.to_u64()
+        let slice = orig_aims[first..first + count]
+        for i in 0..count {
+            if slice[i] == state.Thing.Nothing || slice[i] == new_at { continue }
+            let trial = slice.to_vec()
+            trial[i] = new_at
+            if mode_assignment_legal(t, s, text.targets, trial, e) { eligible.push((first + i).to_u32()) }
+        }
+        first += count
+    }
+    if eligible.len() == 0 { return }
+    let chosen_place = eligible[0]
+    if eligible.len() > 1 {
+        let able: Vec<state.Thing> = []
+        for p in eligible { let x = orig_aims[p.to_u64()]; if !able.contains(x) { able.push(x) } }
+        if able.len() > 1 {
+            let a = Ask.next() ?? fail Paused { question: .Pick { seat: chooser, spell: target_spell, able, least: 1, most: 1 } }
+            if a is .Things(picked) && picked.len() == 1 {
+                for p in eligible { if orig_aims[p.to_u64()] == picked[0] { chosen_place = p; break } }
+            }
+        }
+    }
+    state.commit(mut s, .Retarget { spell: target_spell, place: chosen_place, at: new_at })
+}
+
+priv fn mode_assignment_legal(t: cards.Book, s: state.State, wanted: cards.Targets, trial: [state.Thing], e: Eye) -> bool {
+    let earlier: Vec<state.Thing> = []
+    for i in 0..wanted.count.to_u64() {
+        let x = trial[i]
+        if x == state.Thing.Nothing { earlier.push(.Nothing); continue }
+        let slot_def = t.target(wanted, i.to_u32())
+        let mode_e = eye_with_earlier(e, earlier)
+        if !targets(t, s, slot_def, mode_e, earlier, false).contains(x) { return false }
+        earlier.push(x)
+    }
+    true
+}
+
+priv fn stack_target_context(t: cards.Book, s: state.State, target_spell: state.Obj) -> (Vec<cards.Spell>, Eye) {
+    if s.ability(target_spell) is .Some(a) {
+        let chosen = if a.triggered { chosen_then(s, a) } else { s.chosen(target_spell) }
+        let t_list = if a.triggered {
+            said(t, t.trigger(a.text).does, t.trigger(a.text).modes, s.chosen(target_spell).modes)
+        } else {
+            said(t, t.ability(a.text).does, t.ability(a.text).modes, s.chosen(target_spell).modes)
+        }
+        return (t_list, Eye { you: a.controller, source: a.source, spell: target_spell, who: a.who, x: chosen.x })
+    }
+    let c = s.chosen(target_spell)
+    let p = casting_text(t, printed(t, s, target_spell), c.way)
+    (texts(t, p, c.modes), Eye { you: s.object(target_spell).controller, source: target_spell, spell: target_spell, x: c.x })
+}
+
+priv fn eye_with_earlier(e: Eye, earlier: [state.Thing]) -> Eye {
+    let out = e
+    for x in earlier { if x is .Player(seat) { out.aim = seat } }
+    out
+}
+
+priv fn with_one(earlier: [state.Thing], one: state.Thing) -> Vec<state.Thing> {
+    let out = earlier.to_vec()
+    out.push(one)
+    out
+}
+
+priv fn conflicts_earlier(t: cards.Book, slot: cards.Slot, earlier: [state.Thing], one: state.Thing) -> bool {
+    let another = says_another(t, slot.what)
+    if slot.group == 0 && !another { return false }
+    let others = if another || slot.group == 0 { earlier } else { earlier[std.num.min(slot.group.to_u64() - 1, earlier.len())..earlier.len()] }
+    is_in(others, one)
+}
+
+/// Whether the remaining target slots in a mode can be legally completed (CR 115.7e).
+priv fn can_finish_mode(t: cards.Book, s: state.State, wanted: cards.Targets, origs: [state.Thing], e: Eye, move chosen: Vec<state.Thing>, must_change: bool) -> bool {
+    let i = chosen.len()
+    if i == origs.len() { return true }
+    let orig = origs[i]
+    if orig == state.Thing.Nothing {
+        chosen.push(.Nothing)
+        let ok = can_finish_mode(t, s, wanted, origs, e, chosen, must_change)
+        return ok
+    }
+    let slot_def = t.target(wanted, i.to_u32())
+    let mode_e = eye_with_earlier(e, chosen)
+    if !must_change && !conflicts_earlier(t, slot_def, chosen, orig) {
+        let next_e = if orig is .Player(seat) { Eye { aim: seat, ..mode_e } } else { mode_e }
+        if can_finish_mode(t, s, wanted, origs, next_e, with_one(chosen, orig), false) { return true }
+    }
+    let later_distinct = for k in i + 1..origs.len() {
+        if origs[k] == state.Thing.Nothing { continue }
+        let later = t.target(wanted, k.to_u32())
+        if later.group != 0 || says_another(t, later.what) { break true }
+    } else { false }
+    let legal = targets(t, s, slot_def, mode_e, chosen, !later_distinct && !must_change)
+    for one in legal {
+        if must_change && one == orig { continue }
+        let next_e = if one is .Player(seat) { Eye { aim: seat, ..mode_e } } else { mode_e }
+        if can_finish_mode(t, s, wanted, origs, next_e, with_one(chosen, one), must_change) { return true }
+    }
+    false
+}
+
+/// Fires `When.Targeted` for permanents newly targeted by `target_spell` (CR 603.2, 707.10c, 115.7).
+priv fn notify_targeted(t: cards.Book, target_spell: state.Obj, previously: [state.Thing], mut s: state.State) {
+    if !anyone_hears(t, s, cards.When.Targeted.bit()) { return }
+    let controller = s.object(target_spell).controller
+    let is_spell = s.ability(target_spell) is .None
+    let news: Vec<News> = []
+    for at in aims_of(s, target_spell) {
+        if at is .Object { object, .. } {
+            if s.object(object).zone == state.Zone.Battlefield && !is_in(previously, at) && !news.any({ n => n.object == object }) {
+                news.push(News { on: .Targeted, object, who: controller, others_seat: controller, other: s.thing(target_spell), is_spell })
+            }
+        }
+    }
+    tell_all(t, news, mut s)
+}

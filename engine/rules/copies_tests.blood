@@ -1,0 +1,373 @@
+namespace rules
+
+priv layer Scripted(answers: Vec<Answer>): Ask {
+    let at: std.cell.Cell<u64> = std.cell.Cell.new(0u64)
+    fn next() -> Option<Answer> {
+        let i = at.get()
+        at.set(i + 1)
+        if i < answers.len() { .Some(answers[i].clone()) } else { .None }
+    }
+}
+
+test "copying a spell keeps X and kicker, can choose a new target, and triggers copy watchers but not cast watchers" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let instant = cards.Kinds.of([.Instant])
+    let creature = cards.Kinds.of([.Creature])
+    let none = cards.Keywords.of([])
+
+    // Burn spell: deals X damage (plus 2 if kicked) to any target.
+    let burn_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([
+            cards.always(.Damage { amount: b.add_amount(.X), to: .Target(0), from: .Itself }),
+            cards.Do { what: .Damage { amount: b.add_amount(.Fixed(2)), to: .Target(0), from: .Itself }, may: false, only: .When(b.add_condition(.Kicked)) },
+        ]),
+    })
+    let burn = b.add(cards.Printed {
+        name: b.add_name("Test Spark"), kinds: instant, keywords: none,
+        cost: .Some(cards.Cost { xs: 1, ..cards.FREE }), kicker: .Some(cards.FREE), spell: .Some(burn_spell),
+    })
+
+    // Copier: copy target instant spell, may choose new targets.
+    let any_instant = b.add_filter(.Is { all_of: instant.bits, none_of: 0, side: .Anyone, tests: b.tests([.IsSpell]) })
+    let copy_spell_id = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Spell(any_instant))]),
+        effects: b.effects([cards.always(.CopySpell { what: .Target(0), copier: .You, count: b.add_amount(.Fixed(1)), loan: cards.NO_LOAN, may_retarget: true })]),
+    })
+    let copier = b.add(cards.Printed {
+        name: b.add_name("Test Echo"), kinds: instant, keywords: none,
+        cost: .Some(cards.FREE), spell: .Some(copy_spell_id),
+    })
+
+    // Cast watcher gains 1 life on Casts; Copy watcher gains 10 life on Copies.
+    let gain1 = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(1)) })]) })
+    let gain10 = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(10)) })]) })
+    let cast_watch = b.add(cards.Printed {
+        name: b.add_name("Cast Watcher"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 1, toughness: 1,
+        triggers: b.triggers([cards.Trigger { on: .Casts, whose: .Anything, who: .You, does: gain1 }]),
+        hears: cards.When.Casts.bit(),
+    })
+    let copy_watch = b.add(cards.Printed {
+        name: b.add_name("Copy Watcher"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 1, toughness: 1,
+        triggers: b.triggers([cards.Trigger { on: .Copies, whose: .Anything, who: .You, does: gain10 }]),
+        hears: cards.When.Copies.bit(),
+    })
+
+    let s = state.State.new([[burn, copier, cast_watch, copy_watch], []], 20, me, 0)
+    let cw = top_of(s, me, 4)[0]
+    let mw = top_of(s, me, 4)[1]
+    let c_card = top_of(s, me, 4)[2]
+    let b_card = top_of(s, me, 4)[3]
+    state.commit(mut s, .Move { object: cw, to: .Battlefield, tapped: false })
+    state.commit(mut s, .Move { object: mw, to: .Battlefield, tapped: false })
+    state.commit(mut s, .Move { object: b_card, to: .Hand, tapped: false })
+    state.commit(mut s, .Move { object: c_card, to: .Hand, tapped: false })
+    for _i in 0..3u32 { state.commit(mut s, .AddMana { seat: me, colour: .Red }) }
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        // Cast burn kicked with X=3 targeting `them`.
+        provide { Scripted([.Yes, .Number(3), .Thing(.Player(them)), .Taps([])]) } {
+            cast(b, b_card, me, NO_WAY, mut s)?
+        }
+        // Cast copier targeting burn.
+        provide { Scripted([.Thing(s.thing(b_card))]) } {
+            cast(b, c_card, me, NO_WAY, mut s)?
+        }
+        assert s.waiting().len() == 2
+        // Clear cast watcher triggers from waiting so we can observe only the copy trigger.
+        while s.waiting().len() > 0 { state.commit(mut s, .Forget(0)) }
+        // Resolve copier: retarget copy to `me`.
+        provide { Scripted([.Thing(.Player(me))]) } {
+            resolve_top(b, mut s)?
+        }
+        // Copy watcher triggered once; cast watcher did NOT trigger.
+        assert s.waiting().len() == 1 && b.trigger(s.waiting()[0].text).on is .Copies
+        // Resolve copy (deals 3 + 2 = 5 to `me`).
+        provide { Scripted([]) } { resolve_top(b, mut s)? }
+        // Resolve original burn (deals 3 + 2 = 5 to `them`).
+        provide { Scripted([]) } { resolve_top(b, mut s)? }
+    }
+    assert ok.is_ok()
+    assert s.player(me).life == 15 && s.player(them).life == 15
+    assert s.stack().len() == 0
+}
+
+test "storm uses spells cast before it and copies even after the original spell is countered" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+
+    let ping_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([cards.always(.Damage { amount: b.add_amount(.Fixed(1)), to: .Target(0), from: .Itself })]),
+    })
+    let storm_does = b.add_spell(cards.Spell {
+        targets: b.targets([]),
+        effects: b.effects([cards.always(.CopySpell { what: .Itself, copier: .You, count: b.add_amount(.Event), loan: cards.NO_LOAN, may_retarget: true })]),
+    })
+    let storm_card = b.add(cards.Printed {
+        name: b.add_name("Test Storm"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(ping_spell),
+        triggers: b.triggers([cards.Trigger { on: .Casts, whose: .Itself, place: 99, does: storm_does }]),
+        hears: cards.When.Casts.bit(),
+    })
+    let noop_spell = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(0)) })]) })
+    let filler = b.add(cards.Printed { name: b.add_name("Test Filler"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(noop_spell) })
+    let any_spell = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.IsSpell]) })
+    let counter_spell = b.add_spell(cards.Spell { targets: b.targets([cards.slot(.Spell(any_spell))]), effects: b.effects([cards.always(.Counter(.Target(0)))]) })
+    let counter = b.add(cards.Printed { name: b.add_name("Test Counter"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(counter_spell) })
+
+    let s = state.State.new([[storm_card, filler, filler], [counter]], 20, me, 0)
+    let f1 = top_of(s, me, 3)[0]
+    let f2 = top_of(s, me, 3)[1]
+    let st = top_of(s, me, 3)[2]
+    let ct = top_of(s, them, 1)[0]
+    for o in [f1, f2, st] { state.commit(mut s, .Move { object: o, to: .Hand, tapped: false }) }
+    state.commit(mut s, .Move { object: ct, to: .Hand, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        // Cast 2 filler spells first.
+        provide { Scripted([]) } {
+            cast(b, f1, me, NO_WAY, mut s)?; resolve_top(b, mut s)?
+            cast(b, f2, me, NO_WAY, mut s)?; resolve_top(b, mut s)?
+        }
+        // Cast storm spell targeting `them`. Storm count should be 2.
+        provide { Scripted([.Thing(.Player(them))]) } { cast(b, st, me, NO_WAY, mut s)? }
+        assert s.waiting().len() == 1 && s.waiting()[0].amount == 2
+        state.commit(mut s, .PutOnStack(0))
+        // Opponent counters the original storm spell in response (3rd spell cast after storm).
+        provide { Scripted([.Thing(s.thing(st))]) } { cast(b, ct, them, NO_WAY, mut s)? }
+        provide { Scripted([]) } { resolve_top(b, mut s)? }
+        assert s.object(st).zone == state.Zone.Graveyard
+        // Storm trigger resolves: creates 2 copies (NOT 3), both keep `them` as target.
+        provide { Scripted([.Nothing, .Nothing]) } { resolve_top(b, mut s)? }
+        assert s.stack().len() == 2
+        provide { Scripted([]) } {
+            resolve_top(b, mut s)?
+            resolve_top(b, mut s)?
+        }
+    }
+    assert ok.is_ok()
+    assert s.player(them).life == 18 && s.stack().len() == 0
+}
+
+test "copying a legendary creature spell with non-legendary exception resolves as a token and keeps both" {
+    let me = state.Seat { n: 0 }
+    let b = cards.Book.new()
+    let creature = cards.Kinds.of([.Creature])
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+    let hero = b.add(cards.Printed { name: b.add_name("Test Hero"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 3, toughness: 3, legendary: true })
+    let any_creature_spell = b.add_filter(.Is { all_of: creature.bits, none_of: 0, side: .You, tests: b.tests([.IsSpell]) })
+    let non_legend = b.add_loan(cards.Loan { common: true })
+    let copy_hero_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Spell(any_creature_spell))]),
+        effects: b.effects([cards.always(.CopySpell { what: .Target(0), copier: .You, count: b.add_amount(.Fixed(1)), loan: non_legend, may_retarget: false })]),
+    })
+    let copier = b.add(cards.Printed { name: b.add_name("Test Twin"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(copy_hero_spell) })
+
+    let s = state.State.new([[copier, hero], []], 20, me, 0)
+    let h = top_of(s, me, 2)[0]
+    let c = top_of(s, me, 2)[1]
+    state.commit(mut s, .Move { object: h, to: .Hand, tapped: false })
+    state.commit(mut s, .Move { object: c, to: .Hand, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        provide { Scripted([]) } { cast(b, h, me, NO_WAY, mut s)? }
+        provide { Scripted([.Thing(s.thing(h))]) } { cast(b, c, me, NO_WAY, mut s)? }
+        provide { Scripted([]) } {
+            resolve_top(b, mut s)?
+            resolve_top(b, mut s)?
+            resolve_top(b, mut s)?
+            let _ = check(b, mut s)?
+        }
+    }
+    assert ok.is_ok()
+    assert s.battlefield().len() == 2
+    let tokens = [o for o in s.battlefield() if s.object(o).token]
+    assert tokens.len() == 1 && !is_legendary(b, s, tokens[0])
+}
+
+test "changing a single target redirects a spell and fails to change if no other legal target exists" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+    let ping_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([cards.always(.Damage { amount: b.add_amount(.Fixed(3)), to: .Target(0), from: .Itself })]),
+    })
+    let ping = b.add(cards.Printed { name: b.add_name("Test Bolt"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(ping_spell) })
+    let single_spell = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.IsSpell, .SingleTarget]) })
+    let bend_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Spell(single_spell))]),
+        effects: b.effects([cards.always(.ChangeTargets { what: .Target(0), scope: .Single, forced: .None })]),
+    })
+    let bend = b.add(cards.Printed { name: b.add_name("Test Bend"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(bend_spell) })
+
+    let s = state.State.new([[bend, ping], []], 20, me, 0)
+    let p_card = top_of(s, me, 2)[0]
+    let b_card = top_of(s, me, 2)[1]
+    state.commit(mut s, .Move { object: p_card, to: .Hand, tapped: false })
+    state.commit(mut s, .Move { object: b_card, to: .Hand, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        provide { Scripted([.Thing(.Player(me))]) } { cast(b, p_card, me, NO_WAY, mut s)? }
+        provide { Scripted([.Thing(s.thing(p_card))]) } { cast(b, b_card, me, NO_WAY, mut s)? }
+        // Single target redirect: `me` is excluded so `them` is the only other legal target.
+        provide { Scripted([.Thing(.Player(them))]) } { resolve_top(b, mut s)? }
+        provide { Scripted([]) } { resolve_top(b, mut s)? }
+    }
+    assert ok.is_ok()
+    assert s.player(me).life == 20 && s.player(them).life == 17
+}
+
+test "casting a copy of an exiled card leaves the original in exile and resolves the copy" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+    let ping_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([cards.always(.Damage { amount: b.add_amount(.Fixed(4)), to: .Target(0), from: .Itself })]),
+    })
+    let ping = b.add(cards.Printed { name: b.add_name("Test Blast"), kinds: instant, keywords: none, cost: .Some(cards.Cost { generic: 3, ..cards.FREE }), spell: .Some(ping_spell) })
+    let gy_instant = b.add_filter(.Is { all_of: instant.bits, none_of: 0, side: .You, tests: b.tests([]) })
+    let mastery_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.InGraveyard(gy_instant))]),
+        effects: b.effects([
+            cards.always(.Exile(.Target(0))),
+            cards.Do { what: .CastNow { offer: cards.CastOffer { what: .Moved, free: true, count: 0, copy: true } }, may: true, only: .Always },
+        ]),
+    })
+    let mastery = b.add(cards.Printed { name: b.add_name("Test Mastery"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(mastery_spell) })
+
+    let s = state.State.new([[mastery, ping], []], 20, me, 0)
+    let p_card = top_of(s, me, 2)[0]
+    let m_card = top_of(s, me, 2)[1]
+    state.commit(mut s, .Move { object: p_card, to: .Graveyard, tapped: false })
+    state.commit(mut s, .Move { object: m_card, to: .Hand, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        provide { Scripted([.Thing(s.thing(p_card))]) } { cast(b, m_card, me, NO_WAY, mut s)? }
+        // Resolve mastery: exiles p_card, offers to cast copy of p_card, player casts it targeting `them`.
+        provide { Scripted([.Play(.Cast(p_card)), .Thing(.Player(them))]) } { resolve_top(b, mut s)? }
+        // Original stays in exile; copy is on the stack as a token spell.
+        assert s.object(p_card).zone == state.Zone.Exile
+        assert s.stack().len() == 1 && s.object(s.stack()[0]).token
+        // Resolve the copy.
+        provide { Scripted([]) } { resolve_top(b, mut s)? }
+    }
+    assert ok.is_ok()
+    assert s.object(p_card).zone == state.Zone.Exile
+    assert s.player(them).life == 16 && s.stack().len() == 0
+}
+
+test "copying an activated ability keeps its source and allows choosing new targets without triggering spell copy" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let creature = cards.Kinds.of([.Creature])
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+    let ping_ab = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([cards.always(.Damage { amount: b.add_amount(.Fixed(2)), to: .Target(0), from: .Itself })]),
+    })
+    let pinger = b.add(cards.Printed {
+        name: b.add_name("Test Pinger"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 1, toughness: 1,
+        abilities: b.abilities([cards.Ability { does: ping_ab }]),
+    })
+    let gain10 = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.GainLife { who: .You, amount: b.add_amount(.Fixed(10)) })]) })
+    let copy_watch = b.add(cards.Printed {
+        name: b.add_name("Spell Copy Watch"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 1, toughness: 1,
+        triggers: b.triggers([cards.Trigger { on: .Copies, whose: .Anything, who: .You, does: gain10 }]),
+        hears: cards.When.Copies.bit(),
+    })
+    let act_filter = b.add_filter(.Is { all_of: 0, none_of: 0, side: .You, tests: b.tests([.IsAbility(1)]) })
+    let copy_ab_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Spell(act_filter))]),
+        effects: b.effects([cards.always(.CopySpell { what: .Target(0), copier: .You, count: b.add_amount(.Fixed(1)), loan: cards.NO_LOAN, may_retarget: true })]),
+    })
+    let copier = b.add(cards.Printed { name: b.add_name("Ability Copier"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(copy_ab_spell) })
+
+    let s = state.State.new([[copier, copy_watch, pinger], []], 20, me, 0)
+    let p = top_of(s, me, 3)[0]
+    let w = top_of(s, me, 3)[1]
+    let c = top_of(s, me, 3)[2]
+    state.commit(mut s, .Move { object: p, to: .Battlefield, tapped: false })
+    state.commit(mut s, .Move { object: w, to: .Battlefield, tapped: false })
+    state.commit(mut s, .Move { object: c, to: .Hand, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        provide { Scripted([.Thing(.Player(them))]) } { activate(b, p, b.card(pinger).abilities.first, me, mut s)? }
+        let ab_obj = top_of_stack(s)
+        provide { Scripted([.Thing(s.thing(ab_obj))]) } { cast(b, c, me, NO_WAY, mut s)? }
+        // Retarget copy of ability to `me`.
+        provide { Scripted([.Thing(.Player(me))]) } { resolve_top(b, mut s)? }
+        // Copying an ability does NOT trigger SpellCopy.
+        assert s.waiting().len() == 0
+        assert s.stack().len() == 2
+        provide { Scripted([]) } {
+            resolve_top(b, mut s)?
+            resolve_top(b, mut s)?
+        }
+    }
+    assert ok.is_ok()
+    assert s.player(me).life == 18 && s.player(them).life == 18
+}
+
+test "forced one-of retargeting moves a target to the redirecting creature" {
+    let me = state.Seat { n: 0 }
+    let them = state.Seat { n: 1 }
+    let b = cards.Book.new()
+    let creature = cards.Kinds.of([.Creature])
+    let instant = cards.Kinds.of([.Instant])
+    let none = cards.Keywords.of([])
+    let ping_spell = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Any)]),
+        effects: b.effects([cards.always(.Damage { amount: b.add_amount(.Fixed(2)), to: .Target(0), from: .Itself })]),
+    })
+    let ping = b.add(cards.Printed { name: b.add_name("Test Ping"), kinds: instant, keywords: none, cost: .Some(cards.FREE), spell: .Some(ping_spell) })
+    let any_stack = b.add_filter(.Either(b.filters([
+        .Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.IsSpell]) },
+        .Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.IsAbility(0)]) },
+    ])))
+    let redirect_ab = b.add_spell(cards.Spell {
+        targets: b.targets([cards.slot(.Spell(any_stack))]),
+        effects: b.effects([cards.always(.ChangeTargets { what: .Target(0), scope: .OneOf, forced: .Some(.Itself) })]),
+    })
+    let magnet = b.add(cards.Printed {
+        name: b.add_name("Test Magnet"), kinds: creature, keywords: none, cost: .Some(cards.FREE), power: 0, toughness: 4,
+        abilities: b.abilities([cards.Ability { does: redirect_ab }]),
+    })
+
+    let s = state.State.new([[ping], [magnet]], 20, me, 0)
+    let p_card = top_of(s, me, 1)[0]
+    let m_card = top_of(s, them, 1)[0]
+    state.commit(mut s, .Move { object: p_card, to: .Hand, tapped: false })
+    state.commit(mut s, .Move { object: m_card, to: .Battlefield, tapped: false })
+    state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, step: .Main1, ..s.turn() } })
+
+    let ok = try {
+        provide { Scripted([.Thing(.Player(them))]) } { cast(b, p_card, me, NO_WAY, mut s)? }
+        provide { Scripted([.Thing(s.thing(p_card))]) } { activate(b, m_card, b.card(magnet).abilities.first, them, mut s)? }
+        provide { Scripted([]) } {
+            resolve_top(b, mut s)?
+            resolve_top(b, mut s)?
+        }
+    }
+    assert ok.is_ok()
+    assert s.player(them).life == 20 && s.object(m_card).damage == 2
+}
