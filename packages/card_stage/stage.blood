@@ -1,0 +1,271 @@
+/// Cards in a shallow 3D space above a table. The caller says where each card should be, the stage eases it there,
+/// finds the card under a point, and writes one message per frame for `card-stage.js`.
+///
+/// Units are the caller's. The table is a `width` by `height` rectangle with y downwards; a card with no lift and
+/// no tilt is drawn exactly where its numbers say. The eye looks straight down at the middle of the table.
+namespace card_stage
+
+/// How far the eye is above the table. A card lifted by a tenth of it looks a ninth larger.
+priv const EYE: f32 = 1600.0
+/// A card covers 63% of the way to its goal in this time.
+priv const EASE_MS: f32 = 45.0
+/// Closer than this to its goal, in table units or degrees, a card is there.
+priv const NEAR: f32 = 0.05
+/// How far a held card leans into its movement, in degrees.
+priv const MAX_LEAN: f32 = 22.0
+priv const DEGREE: f32 = 0.017453292
+
+/// Where a card is and how it is turned.
+@derive(Copy, Eq, Show)
+pub struct Pose {
+    /// The centre of the card.
+    pub x: f32
+    pub y: f32
+    pub width: f32
+    pub height: f32
+    /// Degrees, clockwise.
+    pub rotation: f32 = 0.0
+    /// Height above the table.
+    pub lift: f32 = 0.0
+    /// Degrees around the card's own horizontal and vertical axis.
+    pub tilt_x: f32 = 0.0
+    pub tilt_y: f32 = 0.0
+    /// Higher is in front.
+    pub z: u32 = 0
+}
+
+/// What a card looks like. Colours are `0xRRGGBBAA`.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// From `Stage.image`. Without one, or until it has loaded, the card is plain `tint`.
+    pub image: Option<u32> = .None
+    pub tint: u32 = 0x8a8f98ff
+    /// 0 for none, 1 for a full foil.
+    pub foil: f32 = 0.0
+    /// The colour of a line around the card, or 0.
+    pub ring: u32 = 0
+}
+
+pub struct Options {
+    /// Size of the table. It is scaled to fit the canvas and centred.
+    pub width: f32
+    pub height: f32
+    /// Every image is stored at this size.
+    pub image_width: u32
+    pub image_height: u32
+    /// Room for this many different images, reserved on the GPU at the start.
+    pub max_images: u32
+}
+
+priv struct Card {
+    now: Pose
+    goal: Pose
+    look: Look
+    /// Follows a pointer: no easing across the table, and it leans.
+    held: bool
+    held_x: f32
+    held_y: f32
+}
+
+pub struct Stage {
+    /// Cards jump instead of easing, for people who asked for less motion.
+    pub still: bool
+    priv options: Options
+    priv cards: Vec<Card>
+    /// Card numbers from back to front.
+    priv order: Vec<u32>
+    priv images: Map<str, u32>
+    /// Text the host has not seen yet: shaders and image addresses.
+    priv news: str
+    priv scale: f32
+    priv left: f32
+    priv top: f32
+    priv changed: bool
+    priv moving: bool
+    priv resort: bool
+}
+
+/// A stage with `count` cards, all of size zero until they are placed.
+pub fn Stage.new(count: u32, options: Options) -> Stage {
+    let nowhere = Pose { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    let blank = Card { now: nowhere, goal: nowhere, look: Look {}, held: false, held_x: 0.0, held_y: 0.0 }
+    Stage {
+        still: false,
+        news: setup_text(options),
+        options: options.clone(),
+        cards: Vec.filled<Card>(count.to_u64(), blank),
+        order: [i for i in 0..count],
+        images: Map.new(),
+        scale: 1.0,
+        left: 0.0,
+        top: 0.0,
+        changed: true,
+        moving: false,
+        resort: false,
+    }
+}
+
+/// Fits the table into a canvas of this many CSS pixels.
+pub fn Stage.resize(mut s: Stage, width: f32, height: f32) {
+    s.scale = std.f32.max(std.f32.min(width / s.options.width, height / s.options.height), 0.001)
+    s.left = (width - s.options.width * s.scale) / 2.0
+    s.top = (height - s.options.height * s.scale) / 2.0
+}
+
+/// CSS pixels per table unit. HTML over the canvas uses it to line up.
+pub fn Stage.scale(s: Stage) -> f32 { s.scale }
+
+/// Turns a point on the canvas, in CSS pixels, into a point on the table.
+pub fn Stage.to_table(s: Stage, x: f32, y: f32) -> (f32, f32) { ((x - s.left) / s.scale, (y - s.top) / s.scale) }
+
+/// The number of the image at `url`, which the browser starts to load. The same address gives the same number.
+/// The server must allow other origins (CORS). `.None` when `max_images` are in use.
+pub fn Stage.image(mut s: Stage, url: str) -> Option<u32> {
+    if s.images.get_view(url) is .Some(known) { return .Some(known) }
+    let next = s.images.len().to_u32()
+    if next >= s.options.max_images { return .None }
+    s.images.insert(url.clone(), next)
+    s.news.push("\0")
+    s.news.push(url)
+    s.changed = true
+    .Some(next)
+}
+
+pub fn Stage.set_look(mut s: Stage, card: u32, look: Look) {
+    if s.cards[card.to_u64()].look == look { return }
+    s.cards[card.to_u64()].look = look
+    s.changed = true
+}
+
+/// Lets go of a card if it was held, and eases it to `goal`.
+pub fn Stage.move_to(mut s: Stage, card: u32, goal: Pose) { s.aim(card, goal, false) }
+
+/// Puts a card at `goal` at once.
+pub fn Stage.jump_to(mut s: Stage, card: u32, goal: Pose) {
+    s.aim(card, goal, false)
+    s.cards[card.to_u64()].now = goal
+}
+
+/// Keeps a card under the pointer: it is at `goal` at once, but its size, lift and turn still ease.
+pub fn Stage.hold(mut s: Stage, card: u32, goal: Pose) { s.aim(card, goal, true) }
+
+priv fn Stage.aim(mut s: Stage, card: u32, goal: Pose, held: bool) {
+    let c = card.to_u64()
+    if s.cards[c].goal == goal && s.cards[c].held == held { return }
+    if held && !s.cards[c].held {
+        s.cards[c].held_x = goal.x
+        s.cards[c].held_y = goal.y
+    }
+    s.cards[c].held = held
+    s.cards[c].goal = goal
+    if held {
+        s.cards[c].now.x = goal.x
+        s.cards[c].now.y = goal.y
+    }
+    // A card rises to the front at once, but falls back only when it has arrived.
+    if goal.z > s.cards[c].now.z { s.cards[c].now.z = goal.z }
+    s.resort = true
+    s.changed = true
+    s.moving = true
+}
+
+/// Whether another frame is needed even if nobody calls the stage again.
+pub fn Stage.is_moving(s: Stage) -> bool { s.moving }
+
+/// Moves every card closer to its goal.
+priv fn step(mut s: Stage, ms: f32) {
+    // The first frame after a rest has no useful time, and a tab that was hidden has too much.
+    let time = if ms <= 0.0 { 16.7 } else { std.f32.min(ms, 50.0) }
+    let part = if s.still { 1.0 } else { 1.0 - std.f32.exp(-time / EASE_MS) }
+    s.moving = false
+    for c in mut s.cards {
+        let goal = c.goal
+        if c.held && !s.still {
+            goal.tilt_y = std.f32.clamp((c.now.x - c.held_x) / time * 9.0, -MAX_LEAN, MAX_LEAN)
+            goal.tilt_x = std.f32.clamp((c.held_y - c.now.y) / time * 9.0, -MAX_LEAN, MAX_LEAN)
+            c.held_x = c.now.x
+            c.held_y = c.now.y
+        }
+        if c.now == goal { continue }
+        let far = false
+        ease(mut c.now.x, goal.x, part, mut far)
+        ease(mut c.now.y, goal.y, part, mut far)
+        ease(mut c.now.width, goal.width, part, mut far)
+        ease(mut c.now.height, goal.height, part, mut far)
+        ease(mut c.now.rotation, goal.rotation, part, mut far)
+        ease(mut c.now.lift, goal.lift, part, mut far)
+        ease(mut c.now.tilt_x, goal.tilt_x, part, mut far)
+        ease(mut c.now.tilt_y, goal.tilt_y, part, mut far)
+        if !far && c.now.z != goal.z {
+            c.now.z = goal.z
+            s.resort = true
+        }
+        s.changed = true
+        // A held card that has caught up still has to stand up again after its last movement.
+        if far || (c.held && goal != c.goal) { s.moving = true }
+    }
+}
+
+@inline
+priv fn ease(mut now: f32, goal: f32, part: f32, mut far: bool) {
+    now += (goal - now) * part
+    if std.f32.abs(goal - now) < NEAR { now = goal } else { far = true }
+}
+
+/// Sorts from back to front. Few cards change place between frames, which insertion sort is best at.
+priv fn sort_order(mut s: Stage) {
+    s.resort = false
+    for i in 1..s.order.len() {
+        let card = s.order[i]
+        let z = s.cards[card.to_u64()].now.z
+        let at = i
+        while at > 0 && s.cards[s.order[at - 1].to_u64()].now.z > z {
+            s.order[at] = s.order[at - 1]
+            at -= 1
+        }
+        s.order[at] = card
+    }
+}
+
+/// The card in front at a point on the table, as it is drawn now.
+pub fn Stage.pick(mut s: Stage, x: f32, y: f32) -> Option<u32> {
+    if s.resort { sort_order(mut s) }
+    let i = s.order.len()
+    while i > 0 {
+        i -= 1
+        if hits(s.cards[s.order[i].to_u64()].now, s.options, x, y) { return .Some(s.order[i]) }
+    }
+    .None
+}
+
+/// Whether a card with this pose covers a point on the table.
+pub fn Stage.covers(s: Stage, pose: Pose, x: f32, y: f32) -> bool { hits(pose, s.options, x, y) }
+
+/// Follows the line from the eye through the point to the plane of the card. The vertex shader does the reverse.
+priv fn hits(p: Pose, o: Options, x: f32, y: f32) -> bool {
+    let eye_x = o.width / 2.0
+    let eye_y = o.height / 2.0
+    // Most cards are nowhere near: compare with a circle around the card first.
+    let near = 1.0 - p.lift / EYE
+    let away_x = eye_x + (x - eye_x) * near - p.x
+    let away_y = eye_y + (y - eye_y) * near - p.y
+    let reach = p.width + p.height
+    if away_x * away_x + away_y * away_y > reach * reach { return false }
+    let (sin_x, cos_x) = std.f32.sin_cos(p.tilt_x * DEGREE)
+    let (sin_y, cos_y) = std.f32.sin_cos(p.tilt_y * DEGREE)
+    let (sin_z, cos_z) = std.f32.sin_cos(p.rotation * DEGREE)
+    // The card's right, down and outward directions.
+    let right = (cos_y * cos_z, cos_y * sin_z, -sin_y)
+    let down = (sin_x * sin_y * cos_z - cos_x * sin_z, sin_x * sin_y * sin_z + cos_x * cos_z, sin_x * cos_y)
+    let out = (cos_x * sin_y * cos_z + sin_x * sin_z, cos_x * sin_y * sin_z - sin_x * cos_z, cos_x * cos_y)
+    let ray = (x - eye_x, y - eye_y, -EYE)
+    let facing = dot(ray, out)
+    if std.f32.abs(facing) < 0.001 { return false }
+    let from_eye = (p.x - eye_x, p.y - eye_y, p.lift - EYE)
+    let t = dot(from_eye, out) / facing
+    let at = (ray.0 * t - from_eye.0, ray.1 * t - from_eye.1, ray.2 * t - from_eye.2)
+    std.f32.abs(dot(at, right)) <= p.width / 2.0 && std.f32.abs(dot(at, down)) <= p.height / 2.0
+}
+
+@inline
+priv fn dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 { a.0 * b.0 + a.1 * b.1 + a.2 * b.2 }
