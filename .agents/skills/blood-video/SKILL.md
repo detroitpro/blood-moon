@@ -57,12 +57,12 @@ Impacts sit on the beat of the music. Move the line, not the beat. The music sto
 
 ## 4. Preview, and the gate
 
-Draw every scene rough and render the whole film small. A minute takes 35 seconds. For the maintainer use `--size 960x540 --fps 30 --crf 16`, which takes about two minutes: a smaller one looks grainy when it is enlarged.
+Draw every scene rough and render the whole film at half size. A minute of film takes a little under two minutes. `--scale 1` belongs to 960x540, the size of the stage: with a smaller `--size` you see only its top left corner.
 
 ```sh
 cp $FILM/*.blood src/examples/flagship/storm/ && ./scripts/bloodshot build storm
 ./target/storm --audio-out /tmp/mix.wav
-./target/storm --render /tmp/p.mp4 --no-audio --no-verify --size 480x270 --scale 1 --fps 24 --shutter-samples 1
+./target/storm --render /tmp/p.mp4 --no-audio --no-verify --size 960x540 --scale 1 --fps 30 --shutter-samples 1 --crf 16
 ffmpeg -y -i /tmp/p.mp4 -i /tmp/mix.wav -vf "drawtext=text='%{pts\\:hms}':x=8:y=8:fontsize=14:fontcolor=white" -c:a aac previs.mp4
 ```
 
@@ -75,7 +75,9 @@ ffmpeg -y -i /tmp/p.mp4 -i /tmp/mix.wav -vf "drawtext=text='%{pts\\:hms}':x=8:y=
 ./target/storm --lint --json        # `dropped by Stage capacity` is always a mistake
 ```
 
-**The gate:** show the maintainer the preview with sound, the beats as a table (second, words, picture, sound), and three frames at full size. Ask about flow, cadence and words. Polish and full quality start after their yes. A change to words or timing costs a minute here, and a quarter of an hour later.
+- **Is it safe to watch?** Fast flashes, above all of red, can trigger epileptic seizures. `./scripts/bloodshot qa --video previs.mp4 --max-flashes 3 --json` has to end with `flash_violations: 0`. It looks at parts of the picture too, so a swarm of blinking letters can fail. Hold the light longer, or make the change smaller. A film that fails isn't handed on for publishing.
+
+**The gate:** show the maintainer the preview with sound, the beats as a table (second, words, picture, sound), and three frames at full size. Ask about flow, cadence and words. Polish and full quality start after their yes. A change to words or timing costs two minutes here, and a quarter of an hour later.
 
 ## 5. Sound
 
