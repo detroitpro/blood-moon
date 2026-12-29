@@ -69,7 +69,7 @@ Re-running costs more per answer. People answer a few times a minute, so they wo
 5. **Only one package knows phase's card format.** It translates phase's records into our effects. Phase's 244 effect types never reach the rules.
 6. **A question carries its legal answers.** One function checks every answer from every player. Phase has 16 separate guard files.
 7. **What a player may see is its own type**, `SeatView`, and nothing else can be sent.
-8. **The board holds numbers, not text.** Names, rules text and printed values live once in a shared, read-only card table. A card on the board points into it. Copying the board is then copying a small block of memory.
+8. **The board holds numbers, not text.** Names, rules text and printed values live once in a shared, read-only card table. A card on the board points into it. Copying the board is then copying a small block of memory: 0.08 µs for 400 cards in [Phase 0 test 5](../audit/08-phase-0.md), against about 95 µs with text.
 
 ## The outside of the engine
 
@@ -113,7 +113,6 @@ oracle/       the Rust recorder
 - Casting with mana payment, combat, triggers and real layer dependencies in this design.
 - Treating priority as a question. The tests start effects directly.
 - Finding legal plays by trying a rule on a copy of the game. At about 0.1 ms per copy, 50 candidates should take about 5 ms (estimated).
-- The design in WASM.
 
 ## Alternatives
 

@@ -19,7 +19,7 @@ We are not trying to match phase. It is about 1.4 million lines of production co
 - **blood-web** and **bloodstream** are two web frameworks in Blood. They do what React does: build the HTML and keep it up to date. We pick one in Phase 0.
 - **three.js** is a 3D library, not a web framework. **ThreeBlood** is a port of it to Blood. It would draw the table in 3D, next to a web framework, never instead of one.
 - **A host file** is the small piece of JavaScript a browser needs to start WASM and hand it browser features. Blood can't avoid it, so we keep it tiny.
-- **A Web Worker** is a background thread of the page. Phase runs its engine in one, because its AI can take seconds. Ours starts inside the page, which is simpler, and moves to a worker only if Phase 0 test 5 says so.
+- **A Web Worker** is a background thread of the page. Phase runs its engine in one, because its AI can take seconds. Ours runs inside the page: one answer takes about 0.01 ms ([Phase 0 test 5](audit/08-phase-0.md)).
 
 ```
 Browser page                                  Server (two players)
@@ -135,7 +135,7 @@ The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package chang
 
 - No enum over about 60 variants. Effects are grouped by rules section.
 - What a player may see is its own type, `SeatView`. Only that type can be sent, so the compiler stops a leak. Phase relies on nine correct call sites.
-- State is copied with plain clones first (69 µs for a 400-card board). Change that only if a profile says so.
+- The board is copied plainly for every answer: 0.08 µs for 400 cards, because it holds no text.
 
 **Exit:** 5,000 recorded games give the same board every time a player has priority. A game can be saved and restored in the middle of an effect. No opponent view ever contains a hidden card.
 
@@ -161,9 +161,9 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 | Part | What it is |
 | --- | --- |
-| Server | Typed HTTP API with Blood's `http`. One task owns each game, so there are no locks to order |
+| Server | Typed HTTP API with Blood's `http`. One task owns each worker process, so there are no locks to order |
 | `rooms` | One `blood-realtime` feed per seat, which gives private views and ordered replay. We add seats that survive a drop, history that survives a restart, and a Blood browser client |
-| Crash safety | The winner of Phase 0 test 7 |
+| Crash safety | A small pool of worker processes. A crash costs one answer in one game ([Phase 0 test 7](audit/08-phase-0.md)) |
 | Accounts | `blood-oath`, development only. A seat belongs to an account |
 | Data | SQLite with `sql.migrate`: `users`, `sessions`, `decks`, `games`. Tokens are stored as hashes; phase stores seat tokens in plain text |
 | Joining | Private rooms by link, as in Rhystic Table. No lobby |
