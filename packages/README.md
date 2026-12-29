@@ -35,4 +35,4 @@ What we missed in the [Blood](https://github.com/anomalyco/blood) ecosystem whil
 
 Tested with Blood 0.0.26, which is pre-alpha and changes almost daily. Pin it in your project with `blood toolchain use 0.0.26`.
 
-Licence: to be decided.
+Licence: MIT, in [LICENSE](LICENSE). [`rand_compat`](rand_compat) has its own, with the notice of the code it is ported from.

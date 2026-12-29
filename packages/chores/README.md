@@ -99,4 +99,4 @@ Without arguments it lists the chores. `--again` does the named ones even when t
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

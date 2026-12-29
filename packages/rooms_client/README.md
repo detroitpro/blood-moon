@@ -62,4 +62,4 @@ What each of them promises is in the README of [`rooms`](../rooms#the-page).
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

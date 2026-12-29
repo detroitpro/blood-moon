@@ -56,4 +56,4 @@ provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

@@ -349,19 +349,20 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 | What | Verdict |
 | --- | --- |
-| Blood: `@derive(Eq)` is slow on enums with `Vec<Self>` in a variant | **A real defect, and no report exists.** [Draft issue](upstream/derive-eq-vec-self.md) |
+| Blood: `@derive(Eq)` is slow on enums with `Vec<Self>` in a variant | **A real defect, and no report exists** (all 11,951 issues searched on 2026-12-29). [Draft issue](upstream/derive-eq-vec-self.md) |
 | Blood: a derive on a type that mentions `Id<Other>` is handed the whole web of types | Slow at 319 types: 5.1 s for one change instead of 1.6 s ([audit 08](audit/08-phase-0.md)). Needs a small reproduction before we know if it is a defect |
 | Blood: JSON derive refuses `Box<T>` | Already reported: [#5627](https://github.com/anomalyco/blood/issues/5627) |
 | Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
 | Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
-| Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Found in Phase 0 test 6. Look for a report first |
-| Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. Needs a small reproduction |
+| Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Already reported: [#7543](https://github.com/anomalyco/blood/issues/7543). It needs a layer that holds a `u64`, as ours does |
+| Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. We have no small reproduction, and a dozen reports of `UseUninit` are open, so we don't file it |
 | Chrome 158: after an element's class changes, a rule about its child (`.tapped .face`) sometimes keeps applying. `getComputedStyle` shows the old value too | Found in Phase 2, about once in a thousand cards, headless. We put each state on the element it styles. Not Blood's fault; needs a small reproduction |
 | `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
-| ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
-| Blood: storing a value of a generic type in a loop is refused as "cannot mutate … through an immutable borrow" | The type parameter needs `+ std.Storable`. The rule is right, but the message points at the wrong thing. Look for a report first |
-| Blood: a `for` over a local inside `defer` is refused as "cannot mutate `p` while iterating over it" when a `?` follows. Nothing changes `p`: `let p = make(); defer { for c in p.list { say(c) } }; risky()?` | A wrong refusal, found in Phase 4. The same loop in a function that `defer` calls is accepted. Look for a report first |
+| ThreeBlood: the source rewriter mistypes `std.f64.from_bits` | A real bug, still there at `ebdc4bd`, with a one-line fix |
+| ThreeBlood: large images are scrambled when an output pass runs | They have replaced that code since `23c7011`. Nothing to report |
+| Blood: storing a value of a generic type in a loop is refused as "cannot mutate … through an immutable borrow" | Fixed in 0.0.26: the hint now names `std.Storable` ([#967](https://github.com/anomalyco/blood/issues/967)) |
+| Blood: a `for` over a local inside `defer` is refused as "cannot mutate `p` while iterating over it" when a `?` follows. Nothing changes `p`: `let p = make(); defer { for c in p.list { say(c) } }; risky()?` | Already reported: [#7032](https://github.com/anomalyco/blood/issues/7032). The same loop in a function that `defer` calls is accepted |
 | Blood: `fork` can't take ownership of a value, not even of a list made for it in a loop | Works as documented: send it through a channel. An example in the guide would help |
 
 ## Next steps
@@ -381,12 +382,10 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## Questions for Eric
 
-**Answered on 2026-12-29:** a trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**Answered on 2026-12-29:** the licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have read it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
 **Answered on 2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
 
 | # | Question | Recommendation | What waits for it |
 | --- | --- | --- | --- |
-| 3 | Publish `browser` as soon as 0.1 passes, from a new public repository? | Yes. This repository's history contains [audit 05](audit/05-rhystic.md), which describes Rhystic's private setup, so it shouldn't simply be made public | Publishing |
-| 4 | May we file the [draft issue](upstream/derive-eq-vec-self.md) and offer ThreeBlood its two fixes, from your GitHub account, after you have seen each? | Yes | Filing them |
-| 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |
+| 3 | Make this whole repository public? | Yes, once Eric has read [audit 05](audit/05-rhystic.md). It is the only thing here about another project of theirs: 53 lines on how Rhystic is built, without secrets. If it should stay private, we take it out of the history first | Publishing |

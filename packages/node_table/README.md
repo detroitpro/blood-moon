@@ -70,4 +70,4 @@ Measured with Blood 0.0.26 on 36,409 records, 102 MB of JSON, using 319 types wi
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

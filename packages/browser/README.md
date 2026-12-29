@@ -239,4 +239,4 @@ The example above is 39 kB of WASM, 17 kB gzip.
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

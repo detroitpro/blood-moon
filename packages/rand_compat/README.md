@@ -35,6 +35,6 @@ Against numbers printed by the Rust crates: 2,000 shuffled decks, and every kind
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](LICENSE). Ported from the Rust crates `rand` and `rand_core`, whose notice is in it.
 
 Ported from `rand` and `rand_core` 0.9.5, which are MIT or Apache-2.0.

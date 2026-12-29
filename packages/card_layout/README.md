@@ -49,4 +49,4 @@ A place is the centre of a card, its size before it's turned, its rotation in de
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

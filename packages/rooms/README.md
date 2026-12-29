@@ -284,4 +284,4 @@ A page sees why its connection ended:
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

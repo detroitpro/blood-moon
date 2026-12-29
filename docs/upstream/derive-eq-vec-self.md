@@ -1,6 +1,6 @@
 # Draft issue: `@derive(Eq)` on an enum with `Vec<Self>` fields makes `blood check` slow
 
-Not filed. Waits for Eric (question 3 in [the plan](../PLAN.md#questions-for-eric)).
+Not filed. Eric reads it with its proof first. Measured again on 2026-12-29 with the same result.
 
 **Version:** 0.0.26. Same on 0.0.21, 0.0.22 and 0.0.23, so it is not a recent regression.
 **Platform:** Linux x86_64, i5-11600K, Clang 21.

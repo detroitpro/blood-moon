@@ -55,4 +55,4 @@ pub fn main() -> u8 {
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

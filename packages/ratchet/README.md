@@ -76,4 +76,4 @@ A waiver lets one file break one rule. It needs a reason, and when nothing needs
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

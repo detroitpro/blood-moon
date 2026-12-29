@@ -10,9 +10,11 @@ There is no registry, no `blood pkg publish` and no dry run. A release is a publ
 
 ## For Eric
 
-1. **Choose the licence.** The plan recommends MIT or Apache-2.0. Then put the file or files in `packages/`, and replace "To be decided." in the 11 READMEs and "to be decided" in `packages/README.md`. `rand_compat` is ported from code under that same pair of licences.
-2. **Choose the name of the public repository.** Use a new one: the history of this one has [audit 05](audit/05-rhystic.md). Then replace `OWNER/REPO` in all READMEs of `packages/`.
-3. Run `blood run work.main -- release`, and in `dist/release`: `git init`, commit, `git tag v0.1.0`, push with the tag.
+1. The licence is MIT, and it is in every package.
+2. **Decide which repository goes public.** Then replace `OWNER/REPO` in all READMEs of `packages/`.
+   - **This one, whole.** A package installs straight from it: 0.5 s and 20 MB, tried on 2026-12-29. Its history has no passwords, keys, card text or pictures. The one thing to read first is [audit 05](audit/05-rhystic.md), about how Rhystic is built. If that should stay private, take it out of the history before the push.
+   - **A second one with only the packages.** `blood run work.main -- release` makes it.
+3. For this one: push, and `git tag v0.1.0` with it. For a second one, in `dist/release`: `git init`, commit, tag, push.
 4. From another folder, follow the README of `browser` once more. It's the only step that hasn't been tried with a real address.
 5. Decide whether to tell people. The directory blood.so finds projects on GitHub. We don't know how to ask for a place there.
 

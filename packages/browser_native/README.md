@@ -48,4 +48,4 @@ fn greet(port: u16) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).

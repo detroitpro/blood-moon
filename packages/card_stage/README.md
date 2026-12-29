@@ -100,4 +100,4 @@ The host file needs `browser.js` of the package [`browser`](../browser) beside i
 
 ## Licence
 
-To be decided.
+MIT, in [LICENSE](../LICENSE).
