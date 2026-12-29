@@ -1,0 +1,381 @@
+/// Shows one scene after the other. It knows where cards are and how they look, and tells the page which one was used.
+///
+/// Every card of a scene has a slot in the stage for as long as it is there. A new scene says where each card should be now,
+/// and the painter decides how it gets there.
+namespace table_stage
+
+priv struct Slot {
+    /// `.None`: free.
+    id: Option<u32>
+    thing: table_scene.Thing
+    /// It isn't in the scene any more, and is gone when it arrives.
+    leaves: bool
+    seen: bool
+}
+priv struct Known { face: table_scene.Face, image: Option<u32>, used: u64 }
+
+pub struct Painter {
+    pub calls: card_stage.Calls
+    /// There is one as soon as the page has said how large everything is. A list, because it is changed in place.
+    priv stage: Vec<card_stage.Stage>
+    priv letters: card_stage.Letters
+    priv width: f32
+    priv height: f32
+    priv density: f32
+    priv still: bool
+    priv lost: bool
+    /// The page knows that the first picture was drawn.
+    priv told: bool
+    /// The last scene, without its faces.
+    priv scene: Option<table_scene.Scene>
+    priv faces: Vec<Known>
+    priv slots: Vec<Slot>
+    priv back: Option<u32>
+    priv hovered: Option<u64>
+    /// Where the pointer went down, and on what.
+    priv pressed: Option<(u64, f32, f32)>
+    priv drags: bool
+    priv x: f32
+    priv y: f32
+    priv scenes: u64
+    priv cursor: str
+}
+priv const LYING: table_scene.At = table_scene.At { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+priv const NOTHING: table_scene.Thing = table_scene.Thing { id: 0, face: 0, at: LYING }
+
+pub fn Painter.new() -> Painter {
+    Painter {
+        calls: card_stage.Calls.new(), stage: [], letters: card_stage.Letters.usual(), width: 0.0, height: 0.0, density: 1.0, still: false, lost: false, told: false, scene: .None, faces: [], slots: [], back: .None,
+        hovered: .None, pressed: .None, drags: false, x: -1.0, y: -1.0, scenes: 0, cursor: "",
+    }
+}
+
+/// The size of a window of 1280 by 720 is 1, the same as for the rest of the table.
+priv fn unit(width: f32, height: f32) -> f32 { std.f32.clamp(std.f32.min(width / 1280.0, height / 720.0), 0.7, 2.0) }
+/// A little more than the size of a card on the screen, so that text stays sharp when a card comes nearer. In steps, so that few new sizes
+/// of the window need new pictures.
+priv fn image_height(p: Painter) -> u32 { (std.f32.clamp(std.f32.ceil(unit(p.width, p.height) * p.density * 190.0 / 32.0), 7.0, 20.0) * 32.0).to_u32() }
+/// Room for as many pictures as fit into this much memory of the graphics card.
+priv const IMAGE_BYTES: u32 = 100_000_000
+priv fn options(p: Painter) -> card_stage.Options {
+    let high = image_height(p)
+    let wide = (high.to_f32() / HIGH * 100.0 / 8.0).to_u32() * 8
+    card_stage.Options { width: p.width, height: p.height, image_width: wide, image_height: high, max_images: std.num.clamp(IMAGE_BYTES / (wide * high * 16 / 3), 48, 240) }
+}
+
+pub fn Painter.hear(mut p: Painter, e: card_stage.PageEvent) {
+    match e {
+        .Message(bytes) => { if (try table_scene.Scene.load(bytes)) is .Ok(s) { p.show(move s) } }
+        .Size { width, height, density } => p.resize(width, height, density),
+        .Letters(widths) => { if card_stage.Letters.measured(widths) is .Some(l) { p.letters = l } }
+        .LessMotion(yes) => { p.still = yes; for s in mut p.stage { s.still = yes } }
+        .Graphics(lost) => { p.lost = lost; if lost { p.calls.tell("lost", "") } else if p.told { p.calls.tell("ready", "") } else { p.calls.next_frame() } }
+        .Frame(ms) => p.frame(ms),
+        .Pointer { what, x, y } => p.point(what, x, y),
+    }
+}
+
+priv fn Painter.resize(mut p: Painter, width: f32, height: f32, density: f32) {
+    if width < 1.0 || height < 1.0 { return }
+    let before = if p.stage.len() > 0 { image_height(p) } else { 0 }
+    p.width = width
+    p.height = height
+    p.density = density
+    if before != image_height(p) {
+        // Pictures of another size need another stage. Everything is put where it was.
+        p.stage = [card_stage.Stage.new(0, options(p), SURFACE)]
+        p.stage[0].still = p.still
+        p.back = .None
+        for f in mut p.faces { f.image = .None }
+        p.stage[0].grow(p.slots.len().to_u32())
+        for i in 0..p.slots.len() { if p.slots[i].id is .Some(_) { let goal = p.pose_of(i, true); p.stage[0].jump_to(i.to_u32(), goal) } }
+        p.dress()
+    }
+    p.set_table()
+    p.calls.next_frame()
+}
+/// The table, the eye, and the halves.
+priv fn Painter.set_table(mut p: Painter) {
+    let (width, height) = (p.width, p.height)
+    for s in mut p.stage {
+        s.set_size(width, height)
+        s.resize(width, height)
+        if p.scene is .Some(x) { s.set_camera(x.camera); s.set_mood(mood(x, unit(width, height))) }
+    }
+}
+
+priv fn Painter.frame(mut p: Painter, ms: f32) {
+    let moving = false
+    for s in mut p.stage {
+        if s.frame(ms) is .Some(bytes) { p.calls.draw(bytes) }
+        moving = s.is_moving()
+    }
+    // Whoever has left makes room when they have arrived.
+    for i in 0..p.slots.len() {
+        if !p.slots[i].leaves || p.stage[0].is_travelling(i.to_u32()) { continue }
+        p.free(i)
+        moving = true
+    }
+    // A card that arrives under the pointer rises then.
+    if p.hovered is .Some(i) && !p.stage[0].is_travelling(i.to_u32()) && p.stage[0].goal(i.to_u32()) != p.pose_of(i, false) && !p.drags { p.settle(i) }
+    if moving { p.calls.next_frame() }
+    if !p.told && !p.lost && p.stage.len() > 0 { p.told = true; p.calls.tell("ready", "") }
+}
+priv fn Painter.free(mut p: Painter, i: u64) {
+    p.slots[i] = Slot { id: .None, thing: NOTHING, leaves: false, seen: false }
+    p.stage[0].jump_to(i.to_u32(), card_stage.Pose { x: 0.0, y: 0.0, width: 0.0, height: 0.0 })
+    if p.hovered == .Some(i) { p.hovered = .None }
+    if p.pressed is .Some((at, _, _)) && at == i { p.pressed = .None; p.drags = false }
+}
+
+// Where cards are.
+
+/// Turns a place of the scene into one of the stage.
+priv fn stands_at(c: card_stage.Camera, at: table_scene.At) -> card_stage.Pose {
+    let flat = card_stage.Pose { x: at.x, y: at.y, width: at.width, height: at.height, lift: at.lift }
+    let pose = if at.stands { c.facing(at.x, at.y, at.width, at.height, NEARER + at.lift) } else { flat }
+    card_stage.Pose { rotation: at.rotation, tilt_y: if at.hidden { 180.0 } else { 0.0 }, z: at.z, ..pose }
+}
+/// How far cards that face the eye are in front of the window.
+priv const NEARER: f32 = 40.0
+
+/// Where the card in this slot belongs. `rest`: without what the pointer does to it.
+fn Painter.pose_of(p: Painter, i: u64, rest: bool) -> card_stage.Pose {
+    let c = if p.scene is .Some(s) { s.camera } else { card_stage.Camera { x: 0.0, y: 0.0 } }
+    let thing = p.slots[i].thing
+    let at = thing.at
+    if rest { return stands_at(c, at) }
+    let up = p.hovered == .Some(i) && thing.rises
+    if thing.glow == table_scene.Glow.Chosen && at.stands { at.y -= at.height * 0.06 }
+    if up {
+        // From -1 to 1 across the card: it leans towards the pointer.
+        let (aside, below) = if at.stands { ((p.x - at.x) / at.width * 2.0, 0.0f32) } else { (0.0f32, 0.0f32) }
+        if at.stands { at.y -= at.height * 0.12; at.width *= 1.08; at.height *= 1.08; at.lift += 30.0; at.rotation *= 0.4 } else { at.lift += 22.0 }
+        at.z += if at.stands { 1000 } else { 500 }
+        return card_stage.Pose { tilt_y: std.f32.clamp(aside, -1.0, 1.0) * 7.0, tilt_x: below, ..stands_at(c, at) }
+    }
+    stands_at(c, at)
+}
+/// Sends the card in this slot where it belongs.
+priv fn Painter.settle(mut p: Painter, i: u64) {
+    let goal = p.pose_of(i, false)
+    p.stage[0].move_to(i.to_u32(), goal)
+    p.calls.next_frame()
+}
+
+/// Takes in the next scene.
+fn Painter.show(mut p: Painter, move s: table_scene.Scene) {
+    if p.stage.len() == 0 { p.width = s.width; p.height = s.height; p.resize(s.width, s.height, p.density) }
+    p.scenes += 1
+    if s.known_faces == 0 { p.forget_faces() }
+    let new = std.mem.take(mut s.new_faces)
+    for f in move new { p.faces.push(Known { face: f, image: .None, used: 0 }) }
+    let first = p.scene is .None
+    let resized = p.scene is .Some(was) && (was.width != s.width || was.height != s.height)
+    let (things, gone) = (std.mem.take(mut s.things), std.mem.take(mut s.gone))
+    p.scene = .Some(s)
+    p.set_table()
+    let where_: Map<u32, u64> = Map.new()
+    for i in 0..p.slots.len() { p.slots[i].seen = false; if p.slots[i].id is .Some(id) { where_.insert(id, i) } }
+    let camera = p.stage[0].camera()
+    // New cards come one after the other, a whole hand faster than a single card.
+    let wait: f32 = 0.0
+    let new: u32 = 0
+    for x in things { if x.from is .Some(_) && !where_.contains(x.id) { new += 1 } }
+    let pause: f32 = if first { 12.0 } else if new > 3 { 16.0 } else { 55.0 }
+    for x in things {
+        if where_.lookup(x.id) is .Some(i) {
+            p.slots[i] = Slot { id: .Some(x.id), thing: x, leaves: false, seen: true }
+            let goal = p.pose_of(i, false)
+            let now = p.stage[0].pose(i.to_u32())
+            if first || resized { p.stage[0].jump_to(i.to_u32(), goal) } else if p.stage[0].goal(i.to_u32()) != goal || p.drags { p.stage[0].send(i.to_u32(), goal, trip(now, goal, 0.0)) }
+            continue
+        }
+        let i = p.free_slot()
+        p.slots[i] = Slot { id: .Some(x.id), thing: x, leaves: false, seen: true }
+        let goal = p.pose_of(i, false)
+        let start = match x.from {
+            .Some(from) => stands_at(camera, from),
+            .None => card_stage.Pose { lift: goal.lift + 70.0, fade: 1.0, ..goal },
+        }
+        p.stage[0].jump_to(i.to_u32(), start)
+        p.stage[0].send(i.to_u32(), goal, trip(start, goal, wait))
+        if x.from is .Some(_) || first { wait = std.f32.min(wait + pause, 400.0) }
+    }
+    for i in 0..p.slots.len() {
+        if p.slots[i].seen || p.slots[i].leaves { continue }
+        let .Some(id) = p.slots[i].id else { continue }
+        let now = p.stage[0].pose(i.to_u32())
+        let goal = card_stage.Pose { lift: now.lift + 40.0, fade: 1.0, ..now }
+        for g in gone { if g.id == id { goal = stands_at(camera, g.to) } }
+        p.slots[i].leaves = true
+        p.stage[0].send(i.to_u32(), goal, trip(now, goal, 0.0))
+    }
+    p.pressed = .None
+    p.drags = false
+    p.dress()
+    // The card under the pointer can be another one now.
+    p.look_under()
+    p.calls.next_frame()
+}
+/// A short way for cards that only move over. A card that changes its place in the game rises and takes its time.
+priv fn trip(from: card_stage.Pose, to: card_stage.Pose, wait: f32) -> card_stage.Trip {
+    let far = std.f32.hypot(to.x - from.x, to.y - from.y)
+    let turns = from.stand != to.stand || from.tilt_y != to.tilt_y
+    if turns || far > 90.0 { return card_stage.Trip { ms: 240.0 + std.f32.min(far * 0.16, 140.0), wait, arch: if turns { 60.0 } else { 26.0 }, over: 2000 + to.z } }
+    card_stage.Trip { ms: 190.0, wait, arch: if from.rotation != to.rotation { 16.0 } else { 0.0 } }
+}
+priv fn Painter.free_slot(mut p: Painter) -> u64 {
+    if p.slots.find_index({ s => s.id is .None }) is .Some(i) { return i }
+    p.slots.push(Slot { id: .None, thing: NOTHING, leaves: false, seen: false })
+    p.stage[0].grow(p.slots.len().to_u32())
+    p.slots.len() - 1
+}
+
+// How cards look.
+
+/// The colour of the light around a card, and how far it shines.
+priv fn ring_of(g: table_scene.Glow) -> (u32, f32) { match g { .Off => (0, 0.0), .Attacking => (0xff5a4aff, 5.0), .Can => (0xffd08aff, 5.0), .Chosen => (0xf7e6dcff, 7.0), .Waiting => (0x8fd8ffff, 7.0) } }
+/// Gives every card its face and its light.
+priv fn Painter.dress(mut p: Painter) {
+    if p.stage.len() == 0 { return }
+    let size = unit(p.width, p.height)
+    p.back = p.stage[0].draw(drawing_of(table_scene.Face { tint: table_scene.BACK }, p.letters))
+    for i in 0..p.slots.len() {
+        if p.slots[i].id is .None { continue }
+        let thing = p.slots[i].thing
+        let n = thing.face.to_u64()
+        if n >= p.faces.len() { continue }
+        let image = if p.faces[n].face.tint == table_scene.BACK { p.back } else { p.image_of(n) }
+        let (ring, glow) = ring_of(thing.glow)
+        let look = card_stage.Look { image, back: p.back, tint: TINTS[std.num.min(p.faces[n].face.tint, 7).to_u64()], foil: if thing.foil { 0.35 } else { 0.0 }, ring, glow: glow * size, dim: if thing.dim { 0.34 } else { 0.0 }, shadow: if thing.casts { 1.0 } else { 0.0 } }
+        p.stage[0].set_look(i.to_u32(), look)
+    }
+}
+/// The picture of this face, drawn when it is needed for the first time. When there is no room, the one that wasn't seen for the longest time makes room.
+priv fn Painter.image_of(mut p: Painter, n: u64) -> Option<u32> {
+    p.faces[n].used = p.scenes
+    if p.faces[n].image is .Some(image) { return .Some(image) }
+    let d = drawing_of(p.faces[n].face, p.letters)
+    let image = p.stage[0].draw(d)
+    if image is .None {
+        let oldest: Option<u64> = .None
+        for i in 0..p.faces.len() {
+            if p.faces[i].image is .None || p.faces[i].used == p.scenes || p.is_shown(i) { continue }
+            if oldest is .None || (oldest is .Some(o) && p.faces[i].used < p.faces[o].used) { oldest = .Some(i) }
+        }
+        if oldest is .Some(o) {
+            if p.faces[o].image is .Some(old) { p.stage[0].forget(old) }
+            p.faces[o].image = .None
+            image = p.stage[0].draw(d)
+        }
+    }
+    p.faces[n].image = image
+    image
+}
+priv fn Painter.is_shown(p: Painter, face: u64) -> bool { p.slots.any({ s => s.id is .Some(_) && s.thing.face.to_u64() == face }) }
+/// The table starts to count from the beginning, so the old numbers mean nothing any more.
+priv fn Painter.forget_faces(mut p: Painter) {
+    for f in p.faces { if f.image is .Some(image) { p.stage[0].forget(image) } }
+    p.faces.clear()
+    // Whoever is on the way out has no face to leave with.
+    for i in 0..p.slots.len() { if p.slots[i].leaves { p.free(i) } }
+}
+
+// The pointer.
+
+/// The card in front at this point, where the cards are at rest. What a click means never depends on how far a movement has
+/// come: a card can be used in its new place at once, and one that rises under the pointer doesn't take the place of its
+/// neighbour. Where nothing lies, a card that flies over counts.
+fn Painter.under(p: Painter, x: f32, y: f32) -> Option<u64> {
+    if p.in_front(x, y, { i => .Some(p.pose_of(i, true)) }) is .Some(i) { return .Some(i) }
+    if p.in_front(x, y, { i => if p.stage[0].is_travelling(i.to_u32()) { .Some(p.stage[0].pose(i.to_u32())) } else { .None } }) is .Some(i) { return .Some(i) }
+    // The part of a card that has risen above its place still belongs to it.
+    if p.hovered is .Some(i) && p.stage[0].covers(p.stage[0].pose(i.to_u32()), x, y) { return .Some(i) }
+    .None
+}
+priv fn Painter.in_front(p: Painter, x: f32, y: f32, where_: u64 -> Option<card_stage.Pose>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let front: u32 = 0
+    for i in 0..p.slots.len() {
+        if p.slots[i].id is .None || p.slots[i].leaves { continue }
+        if where_(i) is .Some(pose) && (best is .None || pose.z >= front) && p.stage[0].covers(pose, x, y) { best = .Some(i); front = pose.z }
+    }
+    best
+}
+
+priv const DRAG: f32 = 7.0
+priv fn Painter.point(mut p: Painter, what: card_stage.Touch, x: f32, y: f32) {
+    if p.stage.len() == 0 { return }
+    p.x = x
+    p.y = y
+    match what {
+        .Move => {
+            if p.pressed is .Some((i, from_x, from_y)) && p.slots[i].thing.drags && (p.drags || std.f32.hypot(x - from_x, y - from_y) > DRAG) { p.drag(i); return }
+            p.look_under()
+        }
+        .Down => { p.look_under(); p.pressed = match p.under(x, y) { .Some(i) => .Some((i, x, y)), .None => .None } }
+        .Up => {
+            let .Some((i, from_x, from_y)) = p.pressed else { return }
+            p.pressed = .None
+            if p.drags { p.drop_(i); return }
+            // A click is a press and a release on the same card, or in the same place: the card can have moved on in between.
+            if p.under(x, y) == .Some(i) || std.f32.hypot(x - from_x, y - from_y) < DRAG { if p.slots[i].id is .Some(id) { p.calls.tell("card", "$id") } }
+        }
+        .Leave => {
+            if p.pressed is .Some((i, _, _)) { p.pressed = .None; p.drags = false; p.settle(i) }
+            p.x = -1.0
+            p.y = -1.0
+            p.look_under()
+        }
+    }
+}
+/// Finds what the pointer is on, tells the page when that is something else, and lets the card rise.
+priv fn Painter.look_under(mut p: Painter) {
+    let now = if p.x < 0.0 || p.drags { Option<u64>.None } else { p.under(p.x, p.y) }
+    if now is .Some(i) && now == p.hovered && p.slots[i].thing.at.stands && !p.stage[0].is_travelling(i.to_u32()) { p.settle(i) }
+    let clicks = now is .Some(i) && p.slots[i].thing.clicks
+    p.point_like(if clicks { "pointer" } else { "default" })
+    if now == p.hovered { return }
+    let before = p.hovered
+    p.hovered = now
+    if before is .Some(i) {
+        if p.slots[i].id is .Some(id) { p.calls.tell("away", "$id") }
+        if !p.slots[i].leaves && !p.stage[0].is_travelling(i.to_u32()) { p.settle(i) }
+    }
+    if now is .Some(i) {
+        if p.slots[i].id is .Some(id) { p.calls.tell("look", "$id") }
+        if !p.stage[0].is_travelling(i.to_u32()) { p.settle(i) }
+    }
+}
+priv fn Painter.point_like(mut p: Painter, name: str) { if p.cursor != name { p.cursor = name.clone(); p.calls.cursor(name) } }
+
+priv fn Painter.drag(mut p: Painter, i: u64) {
+    if !p.drags {
+        p.drags = true
+        if p.slots[i].id is .Some(id) { p.calls.tell("away", "$id") }
+        p.hovered = .None
+        p.point_like("grabbing")
+    }
+    let at = p.slots[i].thing.at
+    let pose = p.stage[0].camera().facing(p.x, p.y, at.width, at.height, 90.0)
+    // A little back from facing the eye, so that it looks held and not drawn.
+    p.stage[0].hold(i.to_u32(), card_stage.Pose { stand: pose.stand * 0.6, z: 5000, ..pose })
+    p.calls.next_frame()
+}
+/// Dropped outside of its own place it counts as a click, and on another card as a click on both.
+priv fn Painter.drop_(mut p: Painter, i: u64) {
+    let at = p.slots[i].thing.at
+    let away = std.f32.abs(p.y - at.y) > at.height * 0.6 || std.f32.abs(p.x - at.x) > at.width * 1.5
+    let on: Option<u32> = .None
+    let front: u32 = 0
+    for k in 0..p.slots.len() {
+        let pose = p.pose_of(k, true)
+        if k != i && !p.slots[k].leaves && pose.z >= front && p.stage[0].covers(pose, p.x, p.y) { if p.slots[k].id is .Some(id) { on = .Some(id); front = pose.z } }
+    }
+    p.drags = false
+    p.settle(i)
+    let .Some(id) = p.slots[i].id else { return }
+    if at.stands && !away { return }
+    p.calls.tell("drop", if on is .Some(other) { "$id $other" } else { "$id" })
+}
