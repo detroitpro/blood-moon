@@ -49,7 +49,10 @@ fn needs(card: &Value) -> Option<Vec<usize>> {
 
 impl Pool {
     fn named(cards: &BTreeMap<String, Value>, names: &str) -> Pool {
-        let wanted: std::collections::HashSet<&str> = names.lines().collect();
+        let mut wanted: std::collections::HashSet<&str> = names.lines().collect();
+        for line in include_str!("../phase-is-wrong.txt").lines() {
+            wanted.remove(line.split(" | ").next().unwrap());
+        }
         let mut pool = Pool { creatures: Vec::new(), spells: Vec::new() };
         for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n)) && c["layout"].is_null()) {
             let kinds = card["card_type"]["core_types"].as_array().unwrap();
@@ -277,7 +280,9 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
     .to_string()];
     while lines.len() < MAX_STEPS && state.turn_number <= MAX_TURNS && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
         let who = next_to_act(&state);
-        let legal = legal_for(&state, who);
+        let mut legal = legal_for(&state, who);
+        // "And do the same next time" would answer later questions out of sight.
+        legal.retain(|a| tag(&serde_json::to_value(a).unwrap()) != "DecideOptionalEffectAndRemember");
         if legal.is_empty() {
             lines.push(json!({"stuck": serde_json::to_value(&state.waiting_for).unwrap()}).to_string());
             break;

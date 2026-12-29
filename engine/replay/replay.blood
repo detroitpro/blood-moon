@@ -21,6 +21,9 @@ pub struct Walk {
     priv tokens: Vec<state.Thing>
     /// The sources of the triggers they asked to order.
     priv listed: Vec<u64>
+    /// A player who passed before it was their turn to. When a player who isn't the active one chooses a
+    /// trigger's target, phase gives that player priority. It should be the active player (CR 117.3b).
+    priv passed: Option<state.Seat>
 }
 
 /// The names of the cards in a recording, each once.
@@ -65,7 +68,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
     let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [], tokens: [], listed: [] }
+    Walk { g, ours, put_back: [], tokens: [], listed: [], passed: .None }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -85,12 +88,15 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         return 0
     }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
+    if kind == "PassPriority" && q is .Act { .. } && q.seat() != who { w.passed = .Some(who); return 0 }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
     if q is .Act { plays, .. } {
         let legal = field(line, "legal")
         let casts = [p for p in plays if p is .Cast(_)]
         let lands = [p for p in plays if p is .Land(_)]
-        if casts.len() != number_in(legal, "CastSpell") { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}" } }
+        if casts.len() != number_in(legal, "CastSpell") { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}:${play_names(w.g, casts)}" } }
+        let uses = [p for p in plays if p is .Activate { .. }]
+        if uses.len() > number_in(legal, "ActivateAbility") { fail Differs { step: at, what: "${uses.len()} abilities can be used, theirs ${number_in(legal, "ActivateAbility")}:${play_names(w.g, uses)}" } }
         if lands.len() != number_in(legal, "PlayLand") { fail Differs { step: at, what: "${lands.len()} lands can be played, theirs ${number_in(legal, "PlayLand")}" } }
     }
     let a: rules.Answer = match kind {
@@ -106,7 +112,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             for k in printed.first..printed.first + printed.count { if w.g.cards().ability(k).place.to_u64() == place { found = .Some(.Activate { source, ability: k }) } }
             .Play(found ?? fail Differs { step: at, what: "an ability we don't know" })
         }
-        "DecideOptionalEffect" => { if field(data, "accept").as_bool() ?? false { .Yes } else { .No } }
+        "DecideOptionalEffect" | "DecideOptionalEffectAndRemember" => { if (field(data, "accept").as_bool() ?? false) || text(field(field(data, "choice"), "type")) == "Accept" { .Yes } else { .No } }
         "OrderTriggers" => {
             let .Order { abilities, .. } = q else { fail Differs { step: at, what: "they order triggers, we ask $asked" } }
             .Order(their_order(w, abilities, field(data, "order")))
@@ -147,42 +153,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     try { w.g.answer(who, a)? } catch { why => fail Differs { step: at, what: "$kind by seat ${who.n} is $why: we ask $asked" } }
     answers += 1
-    answers += w.order_alone(line, at)?
-    // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
-    let theirs = text(field(field(line, "asks"), "type"))
-    let stack = field(after, "stack")
-    while w.g.asking() is .Some(.Target { seat, slot, able, .. }) && theirs != "TargetSelection" && theirs != "TriggerTargetSelection" {
-        // Several triggers can have gone on the stack. Ours are there from the bottom up to this one.
-        let place = w.g.state().stack().len() - 1
-        let chosen = if place < size(stack) { item(item(stack, place), 2) } else { item(stack, place) }
-        if size(chosen) <= slot.to_u64() { fail Differs { step: at, what: "we ask for target $slot, they have ${size(chosen)}" } }
-        if able.len() != 1 { fail Differs { step: at, what: "they had one choice for target $slot, we have ${able.len()}" } }
-        let one = thing(w, item(chosen, slot.to_u64()))
-        give(mut w.g, seat, .Thing(one), at)?
-        answers += 1
-    }
-    // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
-    if w.g.asking() is .Some(.Pay { seat, sources, .. }) {
-        let taps: Vec<rules.Tap> = []
-        let board = field(after, "board")
-        for i in 0..size(board) {
-            let x = item(board, i)
-            if field(x, "t").as_bool() ?? false {
-                let o = object(w.ours, field(x, "id"))
-                for tap in sources { if tap.source == o { taps.push(tap) } }
-            }
-        }
-        give(mut w.g, seat, .Taps(taps), at)?
-        answers += 1
-    }
-    // Now that everyone has kept, the cards that waited.
-    while w.g.asking() is .Some(.Bottom { seat, .. }) {
-        let found: Option<Vec<state.Obj>> = .None
-        for p in w.put_back { if p.0 == seat { found = .Some(p.1.clone()) } }
-        let .Some(chosen) = found else { break }
-        give(mut w.g, seat, .Cards(chosen), at)?
-        answers += 1
-    }
+    w.remember_order(line)
+    answers += w.catch_up(line, at)?
     let passed = pass_without_attackers(mut w.g, at)?
     w.meet_tokens(after)
     answers + passed
@@ -203,6 +175,14 @@ priv fn give(mut g: game.Game, seat: state.Seat, move a: rules.Answer, at: u64) 
     try { g.answer(seat, a)? } catch { why => fail Differs { step: at, what: "our own answer is $why" } }
 }
 
+priv fn play_names(g: game.Game, plays: Vec<rules.Play>) -> str {
+    let out = ""
+    for p in plays {
+        let o = match p { .Cast(o) => o, .Activate { source, .. } => source, _ => { continue } }
+        out.push(" ${g.cards().name(g.state().object(o).card)},")
+    }
+    out
+}
 priv fn name_of_question(q: rules.Question) -> str {
     match q {
         .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers",
@@ -224,20 +204,73 @@ priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) 
     for i in 0..size(order) { let k = number_at(order, i); if k < listed.len() { out.push(listed[k]) } }
     out
 }
-/// Keeps the sources of the triggers they are about to order. When we ask and they don't, the order
-/// doesn't matter to them.
-priv fn Walk.order_alone(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
-    let asks = field(line, "asks")
-    if text(field(asks, "type")) == "OrderTriggers" {
-        w.listed.clear()
-        let all = field(field(asks, "data"), "triggers")
-        for i in 0..size(all) { w.listed.push(number(field(item(all, i), "source_id"))) }
-        return 0
+priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
+/// Our triggers in the order in which theirs went on the stack. Those that aren't there yet come last.
+priv fn as_on_stack(w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in w.g.state().stack().len()..size(stack) {
+        let source = object(w.ours, item(item(stack, i), 0))
+        for k in 0..ours.len() { if ours[k].source == source && !out.contains(k.to_u32()) { out.push(k.to_u32()); break } }
     }
+    for k in 0..ours.len() { if !out.contains(k.to_u32()) { out.push(k.to_u32()) } }
+    out
+}
+/// Keeps the sources of the triggers they are about to order.
+priv fn Walk.remember_order(mut w: Walk, line: std.json.DocNode) {
+    let asks = field(line, "asks")
+    if text(field(asks, "type")) != "OrderTriggers" { return }
+    w.listed.clear()
+    let all = field(field(asks, "data"), "triggers")
+    for i in 0..size(all) { w.listed.push(number(field(item(all, i), "source_id"))) }
+}
+
+/// Answers what phase decided without asking, until both wait for the same thing.
+priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+    let theirs = text(field(field(line, "asks"), "type"))
+    let after = field(line, "view")
+    let stack = field(after, "stack")
     let answers: u64 = 0
-    while w.g.asking() is .Some(.Order { seat, abilities }) {
-        let same = [i.to_u32() for i in 0..abilities.len()]
-        give(mut w.g, seat, .Order(same), at)?
+    while true {
+        let .Some(q) = w.g.asking() else { break }
+        let seat = q.seat()
+        let a: rules.Answer = match q {
+            // It doesn't matter to them, or they remember an earlier answer. Their stack says what they did.
+            .Order { abilities, .. } => { if theirs == "OrderTriggers" { break }; .Order(as_on_stack(w, abilities, stack)) }
+            // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
+            .Target { slot, able, spell, .. } => {
+                let asks = field(field(line, "asks"), "data")
+                let trigger = if w.g.state().ability(spell) is .Some(a) { a.triggered } else { false }
+                if trigger { if theirs == "TriggerTargetSelection" && object(w.ours, field(asks, "source_id")) == source_of(w.g.state(), spell) { break } } else if theirs == "TargetSelection" { break }
+                let place = w.g.state().stack().len() - 1
+                let chosen = if place < size(stack) { item(item(stack, place), 2) } else { item(stack, place) }
+                if size(chosen) <= slot.to_u64() { fail Differs { step: at, what: "we ask for target $slot, they have ${size(chosen)}" } }
+                if able.len() != 1 { fail Differs { step: at, what: "they had one choice for target $slot, we have ${able.len()}" } }
+                .Thing(thing(w, item(chosen, slot.to_u64())))
+            }
+            // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
+            .Pay { sources, cost, .. } => {
+                let tapped: Vec<rules.Tap> = []
+                let board = field(after, "board")
+                for i in 0..size(board) {
+                    let x = item(board, i)
+                    if field(x, "t").as_bool() ?? false {
+                        let o = object(w.ours, field(x, "id"))
+                        for one in sources { if one.source == o { tapped.push(one) } }
+                    }
+                }
+                .Taps(rules.suggest(cost, tapped))
+            }
+            // Now that everyone has kept, the cards that waited.
+            .Bottom { .. } => {
+                let found: Option<Vec<state.Obj>> = .None
+                for p in w.put_back { if p.0 == seat { found = .Some(p.1.clone()) } }
+                let .Some(chosen) = found else { break }
+                .Cards(chosen)
+            }
+            .Act { .. } => { if w.passed != .Some(seat) { break }; w.passed = .None; .Play(.Pass) }
+            _ => { break }
+        }
+        give(mut w.g, seat, a, at)?
         answers += 1
     }
     answers
