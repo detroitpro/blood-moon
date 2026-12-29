@@ -83,13 +83,13 @@ Release build, workstation, one machine for everything, 4 workers, random player
 
 | | |
 | --- | ---: |
-| Round trip in a browser, through a proxy, median and 99th percentile | 0.5 and 1.5 ms |
-| 400 games at once at full speed, 40 connections broken every second | 26,000 answers and 43 whole games a second. 17,000 and 28 when the machine was busy |
-| Server memory during that | 108 MB, and 13 MB for each worker |
+| From a click's answer to its news at the real page, through a proxy, median and 99th percentile | 1.1 to 2.1 ms and 10 to 22 ms. It includes the page's own painting |
+| 400 games at once at full speed, 40 connections broken every second | 26,000 answers and 43 whole games a second. With 200 games, a busy machine and today's engine: 17,000 and 30 |
+| Server memory during that | 110 MB, and 11 to 13 MB for each worker |
 | 2,000 quiet connections | 1% of one core |
 | Memory of a game that is loaded | 121 kB in a worker, about 20 kB in the server with both players connected |
-| Memory of a game at rest | its save: 2.5 kB at the start. The worker uses the 121 kB for other games |
-| Server killed and running again | 0.5 s |
+| Memory of a game at rest | its save: 2.5 kB at the start and up to 3.1 kB in 20 games. The worker uses the 121 kB for other games |
+| Server killed and running again | 0.5 to 0.9 s |
 
 The scripts are in `~/projects/reference/blood-moon-spikes/server/`, outside the repository because they are JavaScript.
 

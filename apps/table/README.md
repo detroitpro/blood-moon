@@ -55,7 +55,7 @@ Your side is always below, and the table never turns. The page says when the oth
 | [`table_site`](../table_site) | Writes the HTML and CSS |
 | [`table_dev`](../table_dev) | The build, on [`webdev`](../../packages/webdev) |
 
-**The seam.** `table_ui` doesn't have the package `game` among its dependencies, so it can't touch the game, and the compiler checks that. The page fills `Table.views[n]`, calls `Table.show`, and takes what the player wants with `Table.take_want`. [`playing.blood`](playing.blood) does that with an engine in the page, and [`seated.blood`](seated.blood) with a seat on the server. A table with `me` belongs to one player. [`lobby.blood`](lobby.blood) is everything before a game on the server.
+**The seam.** `table_ui` doesn't have the package `game` among its dependencies, so it can't touch the game, and the compiler checks that. The page fills `Table.views[n]`, calls `Table.show`, and takes what the player wants with `Table.take_want`. Views come from a `seat.Eye`. The cards in them have names that only that seat uses, so an answer goes back through the same `Eye`. [`playing.blood`](playing.blood) does that with an engine in the page, and [`seated.blood`](seated.blood) with a seat on the server. A table with `me` belongs to one player. [`lobby.blood`](lobby.blood) is everything before a game on the server.
 
 **A new question in the engine** doesn't compile until it has a widget. `widget` in [`choice.blood`](../table_ui/choice.blood) decides which, and three more functions name every question: `offers` (what can be clicked), `Choice.done` (the answer) and `Table.asks` (the words). When one of the widgets fits, that is all.
 
@@ -82,4 +82,5 @@ blood test apps/table         # saves, loading cards, and two pages over a room 
 - "Take one of these" doesn't say where the other cards go, because the question doesn't.
 - A trigger that another one starts ("when you do") shows the whole text of its card.
 - A card number in a view means something only with the same decks read in the same order.
+- The page says that a player who loses the network isn't connected only after 25 seconds, when the server gives up on them. When a connection breaks, it says so at once.
 - Not tested: Safari, touch, and real screen readers.
