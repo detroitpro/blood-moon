@@ -183,6 +183,7 @@ fn place_of(state: &GameState, source: ObjectId, description: &str) -> usize {
 /// What our engine must agree with. Everything is visible here: this never goes to a player.
 fn view(state: &GameState) -> Value {
     let combat = state.combat.as_ref();
+    let commander = state.format_config.commander_damage_threshold.is_some();
     let board: Vec<Value> = state
         .battlefield
         .iter()
@@ -207,6 +208,9 @@ fn view(state: &GameState) -> Value {
             if let Some(c) = combat {
                 if let Some(a) = c.attackers.iter().find(|a| a.object_id == *id) {
                     v["atk"] = json!(a.blocked);
+                    if commander {
+                        v["defender"] = json!(a.attack_target);
+                    }
                 }
                 if let Some(b) = c.blocker_to_attacker.get(id) {
                     v["blk"] = json!(b.iter().map(|x| x.0).collect::<Vec<_>>());
@@ -263,12 +267,12 @@ fn view(state: &GameState) -> Value {
         "next": next, "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
         "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
     });
-    if state.format_config.commander_damage_threshold.is_some() {
+    if commander {
         let mut casts: Vec<_> = state.commander_cast_count.iter().map(|(id, count)| (id.0, *count)).collect();
         let mut damage: Vec<_> = state.commander_damage.iter().map(|hit| (hit.commander.0, hit.player.0, hit.damage)).collect();
         casts.sort_unstable();
         damage.sort_unstable();
-        snapshot["command"] = ids(&state.command_zone);
+        snapshot["command"] = json!(ids(&state.command_zone));
         snapshot["commander_casts"] = json!(casts);
         snapshot["commander_damage"] = json!(damage);
     }
