@@ -1,0 +1,158 @@
+/// Trees kept in one flat block of numbers.
+///
+/// A tree value such as a card's effect is a small `Copy` enum or struct. Its children are not
+/// inside it: they are `Id`s, positions in the `Table`. Reading a node reads a few numbers. Nothing
+/// is allocated, nothing is copied deeply, and the types aren't recursive, so they check quickly.
+/// A table on disk is the same numbers, so loading one is reading a file.
+namespace node_table
+
+pub struct Table {
+    priv words: Vec<u32>
+    priv text: std.bytes.Bytes
+    /// Where each text starts. One more entry than there are texts.
+    priv starts: Vec<u32>
+    priv seen: Map<str, u32>
+}
+
+/// Where one `T` is.
+@derive(Copy, Eq, Show) pub struct Id<T> { pub at: u32 }
+
+/// Several `T`s in a row. The numbers at `at` say where each one is.
+@derive(Copy, Eq, Show) pub struct List<T> { pub at: u32, pub count: u32 }
+
+/// A text in the table. The same text is stored once, so equal texts have equal numbers.
+@derive(Copy, Eq, Show) pub struct Text { pub n: u32 }
+
+/// One JSON value, or a field that isn't there.
+@derive(Copy) pub struct Json { pub node: std.json.DocNode, pub here: bool }
+pub fn Json.of(node: std.json.DocNode) -> Json from { node } { Json { node, here: true } }
+
+/// Something in the JSON that the types don't describe. Nothing is skipped silently.
+@derive(Eq, Show) pub struct Bad { pub what: str }
+
+/// A type that can live in a table. Derive it; the three forms are in the README.
+@deriver(
+    node_table.derive_node,
+    attrs: node_table.NodeAttrs,
+    uses: [node_table.Bad, node_table.tag_of, node_table.key_of, node_table.unknown, node_table.part, node_table.only,
+        node_table.word, node_table.next_op, node_table.open, node_table.field, node_table.close, node_table.unit, node_table.keyed, node_table.close_keyed],
+)
+pub trait Node {
+    /// From JSON.
+    fn load(j: Json, mut t: Table) -> Self from {} fails { Bad }
+    /// Whether this enum has a variant for `tag`.
+    fn knows(tag: str) -> bool
+    fn save(x: Self, t: Table, mut out: std.bytes.Bytes)
+    fn pack(x: Self, mut words: Vec<u32>)
+    fn unpack(words: [u32], mut at: u64) -> Self from {}
+}
+
+pub struct NodeAttrs {
+    /// `"X"` or `{"X": payload}` instead of `{"type": "X", ...}`.
+    pub keyed: bool = false
+    /// Each variant holds another enum. Splits an enum that is too big for the compiler.
+    pub group: bool = false
+}
+
+pub fn Table.new() -> Table { Table { words: [], text: std.bytes.Bytes.new(), starts: [0], seen: Map.new() } }
+pub fn Table.size(t: Table) -> u64 { t.words.len() * 4 + t.text.len() + t.starts.len() * 4 }
+pub fn Table.words(t: Table) -> [u32] { t.words }
+
+/// Adds `x` and says where it is.
+pub fn Table.add<T: Node>(mut t: Table, x: T) -> Id<T> {
+    let at = t.words.len().to_u32()
+    Node.pack(x, mut t.words)
+    Id<T> { at }
+}
+pub fn Table.add_list<T: Node>(mut t: Table, xs: Vec<T>) -> List<T> {
+    if xs.len() == 0 { return List<T> { at: 0, count: 0 } }
+    let places: Vec<u32> = Vec.with_capacity(xs.len())
+    for x in xs {
+        places.push(t.words.len().to_u32())
+        Node.pack(x, mut t.words)
+    }
+    let at = t.words.len().to_u32()
+    for p in places { t.words.push(p) }
+    List<T> { at, count: xs.len().to_u32() }
+}
+pub fn Table.add_text(mut t: Table, text: str) -> Text {
+    if t.seen.lookup(text) is .Some(n) { return Text { n } }
+    let n = (t.starts.len() - 1).to_u32()
+    t.text.push_str(text)
+    t.starts.push(t.text.len().to_u32())
+    t.seen.insert(text.clone(), n)
+    Text { n }
+}
+
+@inline pub fn Table.get<T: Node>(t: Table, id: Id<T>) -> T {
+    let at = id.at.to_u64()
+    Node.unpack(t.words, mut at)
+}
+@inline pub fn Table.item<T: Node>(t: Table, list: List<T>, i: u64) -> T requires i < list.count.to_u64() {
+    let at = t.words[list.at.to_u64() + i].to_u64()
+    Node.unpack(t.words, mut at)
+}
+pub fn Table.read(t: Table, x: Text) -> str {
+    let n = x.n.to_u64()
+    std.text.from_utf8_slice(t.text.view_of()[t.starts[n].to_u64()..t.starts[n + 1].to_u64()]) ?? ""
+}
+
+// What derived code calls.
+
+pub fn word(mut words: Vec<u32>, n: u32) { words.push(n) }
+@inline pub fn next_word(words: [u32], mut at: u64) -> u32 {
+    let w = words[at]
+    at += 1
+    w
+}
+@inline pub fn next_op(words: [u32], mut at: u64) -> u64 { next_word(words, mut at).to_u64() }
+pub fn part(j: Json, name: str) -> Json from { j } {
+    if !j.here { return j }
+    match j.node.get(name) { .Some(node) => Json { node, here: true }, .None => Json { node: j.node, here: false } }
+}
+pub fn tag_of(j: Json) -> str fails { Bad } {
+    let tag = part(j, "type")
+    if tag.here && tag.node.kind() == std.json.Kind.Str { return tag.node.as_str() ?? "" }
+    fail Bad { what: "expected an object with a type" }
+}
+/// The name in `"X"` or `{"X": payload}`.
+pub fn key_of(j: Json) -> str fails { Bad } {
+    if !j.here { fail Bad { what: "missing choice" } }
+    let n = j.node
+    if n.kind() == std.json.Kind.Str { return n.as_str() ?? "" }
+    if n.kind() != std.json.Kind.Object { fail Bad { what: "expected a name or an object with one key" } }
+    let fields = n.fields()
+    if fields.next(n) is .Some(f) { return f.key_str() }
+    fail Bad { what: "empty object" }
+}
+
+pub fn unknown(owner: str, tag: str) -> Bad { Bad { what: "$owner has no $tag" } }
+
+/// Whether leaving `n` out would mean the same: null, false or an empty list.
+priv fn says_nothing(n: std.json.DocNode) -> bool {
+    n.is_null() || (n.as_bool() ?? true) == false || (n.kind() == std.json.Kind.Array && n.len() == 0)
+}
+/// Refuses any field of `j` that isn't in `names`, a list such as `"\nmana\nlife\n"`.
+pub fn only(j: Json, owner: str, names: str) fails { Bad } {
+    if !j.here { fail Bad { what: "missing $owner" } }
+    let n = j.node
+    if n.kind() != std.json.Kind.Object { fail Bad { what: "$owner is not an object" } }
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        let key = f.key_str()
+        if key != "type" && !names.contains("\n$key\n") && !says_nothing(f.value) { fail Bad { what: "$owner has an unknown field $key" } }
+    }
+}
+
+pub fn open(mut out: std.bytes.Bytes, tag: str) {
+    out.push_str("{")
+    if !tag.is_empty() { out.push_str("\"type\":\"$tag\"") }
+}
+pub fn field(mut out: std.bytes.Bytes, name: str, first: bool) {
+    if !first { out.push_str(",") }
+    out.push_str("\"$name\":")
+}
+pub fn close(mut out: std.bytes.Bytes) { out.push_str("}") }
+pub fn unit(mut out: std.bytes.Bytes, name: str) { out.push_str("\"$name\"") }
+pub fn keyed(mut out: std.bytes.Bytes, name: str) { out.push_str("{\"$name\":") }
+pub fn close_keyed(mut out: std.bytes.Bytes) { out.push_str("}") }
