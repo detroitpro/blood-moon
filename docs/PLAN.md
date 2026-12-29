@@ -76,7 +76,7 @@ Every fix is offered upstream, and we never wait for the answer. **The exception
 | `blood-web` | Pin | One line so features can plug in: `js/blood-dom.js:1642` |
 | `blood-realtime` | Only in `spikes/` | Nothing |
 | `hyper-blood` | Pin | Plan B for server sockets |
-| `systo` | Patch, in Phase 4 | Port to the current Blood |
+| `systo`, `dialysis` | Not used | We wrote `chores` and `ratchet` instead ([ADR 0003](adr/0003-chores.md), [0004](adr/0004-ratchet.md)) |
 | `blood-oath` | Pin | Development only: its author says it isn't for real users |
 
 ## Three lanes
@@ -172,7 +172,32 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 4: tooling and release
 
-Port and extend `systo` for work that isn't Blood code: card data, WASM bundles, stylesheets, browser tests, images. Keep its cache replaceable, because Blood may add a shared one ([#6522](https://github.com/anomalyco/blood/issues/6522)). Add lint rules with ratchets on top of `dialysis`. Finish the docs of each package that proved itself.
+**Built on 2026-12-29.** What is left is Eric's: [docs/RELEASE.md](RELEASE.md).
+
+| Part | What there is |
+| --- | --- |
+| Work that isn't Blood code | [`chores`](../packages/chores), a small runner of our own ([ADR 0003](adr/0003-chores.md)), and our jobs in [`apps/work`](../apps/work/work.blood). `systo` solves another problem |
+| Checks that only get better | [`ratchet`](../packages/ratchet) ([ADR 0004](adr/0004-ratchet.md)), our rules in [`apps/house_rules`](../apps/house_rules/rules.blood), and the numbers in [`ratchet.txt`](../ratchet.txt) |
+| The number of cards | `blood run work.main -- count`. 12,123 today |
+| CI | [`check.yml`](../.github/workflows/check.yml): five commands. Each was run in a clean clone. It hasn't run on GitHub yet |
+| Packages | A README for each, with examples that are compiled, and whole programs in [`examples/`](../examples) |
+
+**When the table is merged,** `apps/work` gets two more chores. They were tried on that branch, and build the table from nothing in 15 s:
+
+```blood
+chores.Chore {
+    name: "shelves", about: "the card file spread over 256 small ones, for the table"
+    after: ["cards", "lab"], makes: ["dist/table/cards/"]
+    steps: [.Run(.{ program: LAB, args: ["shelve", CARDS, "dist/table/cards"] })]
+}
+chores.Chore {
+    name: "table", about: "the table for one browser, built small. `blood run table_dev.main` serves it"
+    after: ["shelves"], reads: ["apps", "engine", "package.lock", "packages", "vendor", "workspace.blood"]
+    steps: [blood(["run", "table_dev.main", "--", "build"])]
+}
+```
+
+`webdev` then needs the README parts Install, Limits and Licence, and its example in a file that is compiled: `house_rules` says so.
 
 **Exit:** a stranger can install `browser` and `rooms` from the README alone.
 
@@ -248,8 +273,8 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
 | 6 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
 | 7 | `rooms` | Seats, private views, lasting history | **Built**, with `rooms.server`, `rooms.client` and `browser.native` | Phase 3 |
-| 8 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
-| 9 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
+| 8 | `chores` | Work that isn't Blood code, done once and again when something changed | **Built** | Phase 4 |
+| 9 | `ratchet` | Rules of your own, numbers that only get better, waivers with a reason | **Built** | Phase 4 |
 | 10 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
 
 **Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them.
@@ -257,11 +282,13 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 ## Repository layout
 
 ```
-workspace.blood        one toolchain pin, members: apps/* engine/* packages/* vendor/*
+workspace.blood        one toolchain pin, members: apps/* engine/* examples/* packages/* spikes/*
 apps/
   table/               the web client
   server/              HTTP, WebSocket, accounts, decks, games
   lab/                 command line: replay recorded games, compare, benchmark
+  work/                the jobs around the code: card file, recorder, replay, pages
+  house_rules/         the rules of AGENTS.md that a program can check
 engine/                caps: [] in every package; no I/O, clock or randomness of its own
   state/               the game as data, and the only way to change it
   cards/               our effects as data
@@ -271,6 +298,7 @@ engine/                caps: [] in every package; no I/O, clock or randomness of
   import/              phase's card records to our card table file
   replay/              phase's recorded games to our answers, and the comparison
 packages/              things other projects can install; nothing here knows about Magic
+examples/              whole programs that use them, from their READMEs
 vendor/                other people's code that we changed, each with VENDORED.md
 spikes/                Phase 0 throwaway programs
 oracle/                the Rust recorder, outside the Blood workspace
@@ -322,6 +350,8 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
 | Blood: storing a value of a generic type in a loop is refused as "cannot mutate … through an immutable borrow" | The type parameter needs `+ std.Storable`. The rule is right, but the message points at the wrong thing. Look for a report first |
+| Blood: a `for` over a local inside `defer` is refused as "cannot mutate `p` while iterating over it" when a `?` follows. Nothing changes `p`: `let p = make(); defer { for c in p.list { say(c) } }; risky()?` | A wrong refusal, found in Phase 4. The same loop in a function that `defer` calls is accepted. Look for a report first |
+| Blood: `fork` can't take ownership of a value, not even of a list made for it in a loop | Works as documented: send it through a channel. An example in the guide would help |
 
 ## Next steps
 
