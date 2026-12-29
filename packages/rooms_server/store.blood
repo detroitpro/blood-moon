@@ -36,10 +36,19 @@ CREATE TABLE crashes(
 );
 """
 
+/// The second step, for clocks and notes: `sql.Migration { version: 2, name: "clocks", up: rooms.server.CLOCKS }`.
+pub const CLOCKS: str = """
+ALTER TABLE games ADD COLUMN timed INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN note BLOB;
+CREATE INDEX timed_games ON games(stage) WHERE timed = 1;
+"""
+
 /// The loop's view of the database. It never tells a page about a change before `keep` has returned.
 pub service Store {
     fn find(room: u64) -> Option<rooms.Kept> fails { sql.Error }
     fn setup(room: u64) -> Vec<u8> fails { sql.Error }
+    /// The games with a clock that are going on. Their time runs, also when nobody comes back to them.
+    fn timed() -> Vec<u64> fails { sql.Error }
     /// Writes all of them down, or none.
     fn keep(changes: [Change]) fails { sql.Error }
 }
@@ -47,18 +56,14 @@ pub struct Change { pub room: u64, pub progress: rooms.Progress, pub crash: Opti
 /// Enough to see a crash again: load `save`, then do `act`.
 pub struct Crash { pub step: str, pub act: Vec<u8>, pub save: Vec<u8>, pub said: str }
 
-@derive(sql.Row) priv struct GameRow { progress: Vec<u8> }
+@derive(sql.Row) priv struct GameRow { progress: Vec<u8>, note: Option<Vec<u8>> }
+@derive(sql.Row) priv struct ProgressRow { progress: Vec<u8> }
+@derive(Copy, sql.Row) priv struct IdRow { id: i64 }
 @derive(sql.Row) priv struct SeatRow { seat: i64, key: Vec<u8> }
 
 pub layer Store.Sql: Store needs { sql.Db, std.sys.Clock } {
-    fn find(room: u64) -> Option<rooms.Kept> fails { sql.Error } {
-        let id = room.to_i64()
-        let .Some(row) = sql"SELECT progress FROM games WHERE id = $id".query_opt<GameRow>()? else { return .None }
-        let progress = unpack(row.progress)?
-        let keys: Vec<Vec<u8>> = Vec.filled<Vec<u8>>(progress.seats.len(), [])
-        for s in sql"SELECT seat, key FROM seats WHERE game = $id".query_as<SeatRow>()? { if s.seat.to_u64() < keys.len() { keys[s.seat.to_u64()] = s.key.clone() } }
-        .Some(rooms.Kept { id: room, progress, keys })
-    }
+    fn find(room: u64) -> Option<rooms.Kept> fails { sql.Error } { read_room(room)? }
+    fn timed() -> Vec<u64> fails { sql.Error } { [r.id.to_u64() for r in sql"SELECT id FROM games WHERE timed = 1 AND stage = ${stage_number(.Playing)}".query_as<IdRow>()?] }
     fn setup(room: u64) -> Vec<u8> fails { sql.Error } { sql"SELECT setup FROM setups WHERE game = ${room.to_i64()}".scalar<Vec<u8>>()? }
     fn keep(changes: [Change]) fails { sql.Error } {
         let now = seconds()
@@ -75,6 +80,17 @@ pub layer Store.Sql: Store needs { sql.Db, std.sys.Clock } {
     }
 }
 
+/// Everything about a room as it was written down last.
+pub fn read_room(room: u64) -> Option<rooms.Kept> needs { sql.Db } fails { sql.Error } {
+    let id = room.to_i64()
+    let .Some(row) = sql"SELECT progress, note FROM games WHERE id = $id".query_opt<GameRow>()? else { return .None }
+    let progress = unpack(row.progress)?
+    let keys: Vec<Vec<u8>> = Vec.filled<Vec<u8>>(progress.seats.len(), [])
+    for s in sql"SELECT seat, key FROM seats WHERE game = $id".query_as<SeatRow>()? { if s.seat.to_u64() < keys.len() { keys[s.seat.to_u64()] = s.key.clone() } }
+    let note: Vec<u8> = if row.note is .Some(n) { n.clone() } else { [] }
+    .Some(rooms.Kept { id: room, progress, keys, note })
+}
+
 priv fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 priv fn stage_number(s: rooms.Stage) -> i64 { std.EnumTag.tag(s).to_i64() }
 priv fn pack(p: rooms.Progress) -> Vec<u8> {
@@ -83,9 +99,17 @@ priv fn pack(p: rooms.Progress) -> Vec<u8> {
     Vec { items: out }
 }
 priv fn unpack(bytes: Vec<u8>) -> rooms.Progress fails { sql.Error } {
+    let new: Option<rooms.Progress> = try unpack_as<rooms.Progress>(bytes)
+    if new is .Some(p) { return p }
+    let old = unpack_as<Before>(bytes)?
+    rooms.Progress { stage: old.stage, why: old.why.clone(), crashes: old.crashes, save: old.save.clone(), seats: old.seats.clone() }
+}
+/// `rooms.Progress` as it was before there were clocks. Games from then can still be in the database.
+@derive(bind.Pack) priv struct Before { stage: rooms.Stage, why: str, crashes: u32, save: Vec<u8>, seats: Vec<rooms.Count> }
+priv fn unpack_as<T: bind.Pack>(bytes: [u8]) -> T fails { sql.Error } {
     try {
         let r = bind.reader(bytes)?
-        let p: rooms.Progress = bind.Pack.unpack(bytes, mut r)?
+        let p: T = bind.Pack.unpack(bytes, mut r)?
         bind.finished(bytes, r)?
         p
     } catch { _ => fail .Decode }
@@ -102,26 +126,65 @@ pub struct Opened { pub ticket: Ticket, pub invite: Vec<u8> }
 pub enum NoSeat {
     /// No such room, or the wrong invitation.
     NotInvited
-    /// Every seat is taken.
+    /// Every seat is taken, or this account has one already.
     Full
 }
 
-/// Makes a room and takes its first seat. `account` can be `.None` for a game without accounts.
-pub fn open_room(seats: u32, account: Option<str>) -> Opened needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+/// Makes a room and takes its first seat. `account` can be `.None` for a game without accounts, and `clock` for one
+/// without a clock.
+pub fn open_room(seats: u32, account: Option<str>, clock: Option<rooms.Clock> = .None) -> Opened needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let room = std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0) >> 1
     let invite = std.sys.Random.bytes(16)?
     let key = std.sys.Random.bytes(rooms.KEY_BYTES)?
-    let progress = pack(rooms.Progress { stage: .Waiting, seats: Vec.filled<rooms.Count>(seats.to_u64(), rooms.Count {}) })
+    let progress = pack(new_progress(seats.to_u64(), clock))
+    let timed: i64 = if clock is .Some(_) { 1 } else { 0 }
     let now = seconds()
     let made = sql.tx_write(|mut tx: sql.Tx| -> i64 {
-        let _ = tx.exec(sql"INSERT INTO games(id, stage, progress, invite, made_at, moved_at) VALUES(${room.to_i64()}, 0, $progress, ${hash(invite)}, $now, $now)")?
+        let _ = tx.exec(sql"INSERT INTO games(id, stage, progress, invite, made_at, moved_at, timed) VALUES(${room.to_i64()}, 0, $progress, ${hash(invite)}, $now, $now, $timed)")?
         tx.exec(sql"INSERT INTO seats(game, seat, key, account) VALUES(${room.to_i64()}, 0, ${hash(key)}, $account)")?
     })?
     let _ = made
     Opened { ticket: Ticket { room, seat: 0, key }, invite }
 }
 
-/// Takes the next free seat. `.Err` says why not.
+priv fn new_progress(seats: u64, clock: Option<rooms.Clock>) -> rooms.Progress { rooms.Progress { stage: .Waiting, seats: Vec.filled<rooms.Count>(seats, rooms.Count {}), clock } }
+
+/// What someone with an invitation may know before they take a seat.
+@derive(Copy) pub struct Invitation { pub clock: Option<rooms.Clock>, pub full: bool }
+/// `.None` when there is no such room, or it is another room's invitation.
+pub fn look_in(room: u64, invite: [u8]) -> Option<Invitation> needs { sql.Db } fails { sql.Error } {
+    let id = room.to_i64()
+    let .Some(row) = sql"SELECT progress FROM games WHERE id = $id AND invite = ${hash(invite)}".query_opt<ProgressRow>()? else { return .None }
+    let p = unpack(row.progress)?
+    .Some(Invitation { clock: p.clock, full: sql"SELECT count(*) FROM seats WHERE game = $id".scalar<i64>()?.to_u64() >= p.seats.len() })
+}
+
+/// Makes a room whose seats are taken already, such as another game for the same people. `accounts` has one for each seat.
+/// Nobody has a key yet: each of them gets theirs with `new_key`. Nobody else can come in.
+pub fn open_for(accounts: [str], clock: Option<rooms.Clock> = .None) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let room = std.bytes.load_u64_le(std.sys.Random.bytes(8)?, 0) >> 1
+    let keys: Vec<Vec<u8>> = []
+    for _a in accounts { keys.push(hash(std.sys.Random.bytes(rooms.KEY_BYTES)?)) }
+    let progress = pack(new_progress(accounts.len(), clock))
+    let timed: i64 = if clock is .Some(_) { 1 } else { 0 }
+    let now = seconds()
+    let made = sql.tx_write(|mut tx: sql.Tx| -> u64 {
+        let _ = tx.exec(sql"INSERT INTO games(id, stage, progress, made_at, moved_at, timed) VALUES(${room.to_i64()}, 0, $progress, $now, $now, $timed)")?
+        for i in 0..accounts.len() { let _ = tx.exec(sql"INSERT INTO seats(game, seat, key, account) VALUES(${room.to_i64()}, ${i.to_i64()}, ${keys[i]}, ${accounts[i]})")? }
+        room
+    })?
+    made
+}
+
+/// Has something to say to everyone in the room, now and whenever they come. It takes the place of the last note. Then tell the
+/// loop with `Server.ring`.
+pub fn put_note(room: u64, note: [u8]) needs { sql.Db } fails { sql.Error } {
+    let bytes: Vec<u8> = []
+    bytes.push_bytes(note)
+    let _ = sql"UPDATE games SET note = $bytes WHERE id = ${room.to_i64()}".exec()?
+}
+
+/// Takes the next free seat. `.Err` says why not. An account can have only one seat in a room.
 pub fn take_seat(room: u64, invite: [u8], account: Option<str>) -> Result<Ticket, NoSeat> needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     let key = std.sys.Random.bytes(rooms.KEY_BYTES)?
     let hashed = hash(key)
@@ -129,9 +192,10 @@ pub fn take_seat(room: u64, invite: [u8], account: Option<str>) -> Result<Ticket
     let wanted = hash(invite)
     // In one transaction, so two people can't get the same seat.
     let seat = sql.tx_write(|mut tx: sql.Tx| -> i64 {
-        let .Some(row) = tx.query_opt<GameRow>(sql"SELECT progress FROM games WHERE id = $id AND invite = $wanted")? else { return -1 }
+        let .Some(row) = tx.query_opt<ProgressRow>(sql"SELECT progress FROM games WHERE id = $id AND invite = $wanted")? else { return -1 }
         let next = tx.scalar<i64>(sql"SELECT count(*) FROM seats WHERE game = $id")?
         if next.to_u64() >= unpack(row.progress)?.seats.len() { return -2 }
+        if account is .Some(a) { if tx.scalar<i64>(sql"SELECT count(*) FROM seats WHERE game = $id AND account = $a")? > 0 { return -2 } }
         let _ = tx.exec(sql"INSERT INTO seats(game, seat, key, account) VALUES($id, $next, $hashed, $account)")?
         next
     })?
@@ -146,7 +210,7 @@ pub fn ready(room: u64, setup: [u8]) -> bool needs { sql.Db } fails { sql.Error 
     bytes.push_bytes(setup)
     let id = room.to_i64()
     sql.tx_write(|mut tx: sql.Tx| -> bool {
-        let .Some(row) = tx.query_opt<GameRow>(sql"SELECT progress FROM games WHERE id = $id AND stage = 0")? else { return false }
+        let .Some(row) = tx.query_opt<ProgressRow>(sql"SELECT progress FROM games WHERE id = $id AND stage = 0")? else { return false }
         let p = unpack(row.progress)?
         p.stage = .Ready
         let _ = tx.exec(sql"INSERT INTO setups(game, setup) VALUES($id, $bytes)")?

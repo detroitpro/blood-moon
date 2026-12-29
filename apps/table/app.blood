@@ -16,9 +16,24 @@ pub enum Msg {
     Against { someone: bool }
     Email
     Password
+    NewPassword
+    Code
     SignIn
     SignUp
     SignOut
+    /// The part for a new password and recovery codes, and the form for a forgotten password.
+    Open { form: Form }
+    ChangePassword
+    NewCodes
+    Recover
+    CopyCodes
+    HaveCodes
+    /// The clock for a new room.
+    Clock { which: u32 }
+    /// Another game with another deck: whether the one who lost begins, that this is the deck, or back to the table.
+    Begin { me: bool }
+    PlayAgain
+    BackToTable
     /// Makes a room, or takes the seat that a link leads to.
     Sit
     /// Goes on with a game on the server.
@@ -48,6 +63,9 @@ pub struct App {
     pub lobby: Lobby
     /// Whether the start screen is for a game against someone.
     pub online: bool
+    /// Choosing a deck for another game with the same player, whose table is still there behind it.
+    pub choosing: bool
+    pub begins: bool
     /// The page's address without what is behind `#`.
     priv path: str
     /// The clock for the connection is running.
@@ -87,7 +105,7 @@ pub const ONLINE: u32 = 2
 pub fn App.new() -> App {
     let texts: Vec<str> = [decks.READY[i].list.trim() for i in 0..3u64]
     App {
-        mail: browser.Mailbox.open(), db: .None, ask_game: browser.Request { id: 0 }, ask_settings: browser.Request { id: 0 }, playing: [], seated: [], lobby: Lobby.new(), online: false, path: "/", ticks: false, title: "", saved: .None, settings: table_ui.Settings {},
+        mail: browser.Mailbox.open(), db: .None, ask_game: browser.Request { id: 0 }, ask_settings: browser.Request { id: 0 }, playing: [], seated: [], lobby: Lobby.new(), online: false, choosing: false, begins: true, path: "/", ticks: false, title: "", saved: .None, settings: table_ui.Settings {},
         texts, titles: [decks.READY[i].title.clone() for i in 0..3u64], first: 2, wrong: [[], [], []], notice: "", waiting: .Nothing, library: decks.Library.new(), coming: [], seed: .None, width: 1280.0, height: 720.0,
     }
 }
@@ -148,6 +166,25 @@ priv fn App.obey(mut a: App, msg: Msg, value: str, mut c: web.Cmds<Msg>) -> bool
         .Against(someone) => { a.online = someone; a.lobby.notice = ""; true }
         .Email => { a.lobby.email = value.clone(); false }
         .Password => { a.lobby.password = value.clone(); false }
+        .NewPassword => { a.lobby.new_password = value.clone(); false }
+        .Code => { a.lobby.code = value.clone(); false }
+        .Open(form) => { a.lobby.turn_to(form); true }
+        .ChangePassword => { a.lobby.change_password(mut c); true }
+        .NewCodes => { a.lobby.make_codes(mut c); true }
+        .Recover => { a.lobby.recover(mut c); true }
+        .CopyCodes => { c.clipboard_write(std.text.join(a.lobby.codes, "\n")); a.lobby.copied = true; true }
+        .HaveCodes => { a.lobby.codes = []; a.lobby.copied = false; true }
+        .Clock(which) => { a.lobby.clock = which; true }
+        .Begin(me) => { a.begins = me; true }
+        .BackToTable => { a.back_to_table(); true }
+        .PlayAgain => {
+            if a.seated.len() == 0 { return false }
+            a.wrong[ONLINE.to_u64()].clear()
+            let begin: Option<bool> = if a.seated[0].table.again is .Open { chooses, .. } && chooses { .Some(a.begins) } else { .None }
+            let room = a.seated[0].room.clone()
+            a.lobby.play_again_with(room, begin, a.titles[ONLINE.to_u64()], a.texts[ONLINE.to_u64()], mut c)
+            true
+        }
         .SignIn => { a.lobby.sign_in(mut c); true }
         .SignUp => { a.lobby.sign_up(mut c); true }
         .SignOut => { a.lobby.sign_out(mut c); true }
@@ -228,7 +265,13 @@ priv fn App.after_table(mut a: App, mut c: web.Cmds<Msg>) -> bool needs { browse
         bind.Pack.pack(settings, mut out)
         a.put(SETTINGS, Vec { items: out })
     }
-    if next == Next.Leave { a.playing.clear(); if a.seated.len() > 0 { a.stand_up(mut c) } }
+    match next {
+        .Leave => { a.playing.clear(); if a.seated.len() > 0 { a.stand_up(mut c) } }
+        .Again(begin) => { let room = a.seated[0].room.clone(); a.lobby.play_again(room, true, begin, mut c) }
+        .NotAgain => { let room = a.seated[0].room.clone(); a.lobby.play_again(room, false, .None, mut c) }
+        .OtherDeck => { a.choosing = true; a.begins = true; a.lobby.notice = ""; a.wrong[ONLINE.to_u64()].clear() }
+        .Nothing | .Save => {}
+    }
     next != Next.Nothing
 }
 
@@ -236,8 +279,11 @@ priv fn App.after_table(mut a: App, mut c: web.Cmds<Msg>) -> bool needs { browse
 priv fn App.sit(mut a: App, at: duel.api.Seat, mut c: web.Cmds<Msg>) needs { browser.WebSocket } {
     let .Some(s) = Seated.open(at, a.settings, a.width, a.height) else { a.lobby.notice = "The server gave this page something else than a seat."; return }
     a.playing.clear()
+    // The table of the last game, when this is another one with the same player.
+    for old in mut a.seated { old.leave() }
     a.seated.clear()
     a.seated.push(s)
+    a.choosing = false
     // The secret stays in the address of the player who made the room: whoever opens it can take the other seat.
     if at.invite is .Some(invite) { a.lobby.room = invite.clone() } else if number_of(a.lobby.room) != at.room { a.lobby.room = at.room.clone() }
     a.lobby.invited = false
@@ -248,13 +294,17 @@ priv fn App.sit(mut a: App, at: duel.api.Seat, mut c: web.Cmds<Msg>) needs { bro
 }
 /// Back to the start screen. The game goes on without this page, until the player comes back.
 priv fn App.stand_up(mut a: App, mut c: web.Cmds<Msg>) needs { browser.WebSocket } {
+    // Nobody should wait for someone who has left.
+    if a.seated.len() > 0 && a.seated[0].table.again is .Open { asked, .. } && asked { let room = a.seated[0].room.clone(); a.lobby.play_again(room, false, .None, mut c) }
     for s in mut a.seated { s.leave() }
     a.seated.clear()
+    a.choosing = false
     a.lobby.room = ""
     a.lobby.invited = false
     c.replace_state(a.path)
     if a.lobby.me is .Some(_) { a.lobby.look_up(mut c) }
 }
+priv fn App.back_to_table(mut a: App) { a.choosing = false; for s in mut a.seated { s.table.go_to(.Main) } }
 /// Takes in what the server said, and answers.
 priv fn App.listen(mut a: App, mut c: web.Cmds<Msg>) -> bool needs { browser.IndexedDb, browser.WebSocket } {
     let changed = false
@@ -266,6 +316,8 @@ priv fn App.listen(mut a: App, mut c: web.Cmds<Msg>) -> bool needs { browser.Ind
         a.stand_up(mut c)
         a.lobby.notice = why
     }
+    // Both want to play again, and there is a room for it.
+    if a.seated.len() > 0 && a.seated[0].next != "" && !a.lobby.busy { a.lobby.room = a.seated[0].next.clone(); a.lobby.ask_for_seat(mut c) }
     changed
 }
 /// The page was opened with this address, or got another one.
@@ -292,7 +344,7 @@ priv fn App.forget(mut a: App) needs { browser.IndexedDb } {
 /// Sends what is left to the browser: calls of the storage and the socket, where the keyboard goes, and the title.
 priv fn App.finish(mut a: App, mut c: web.Cmds<Msg>) {
     for p in mut a.playing { hand_over_focus(mut p.table, mut c) }
-    for s in mut a.seated { if s.is_open() { hand_over_focus(mut s.table, mut c) } }
+    for s in mut a.seated { if s.is_open() && !a.choosing { hand_over_focus(mut s.table, mut c) } }
     // Somebody who looks at another tab sees that it is their turn.
     let title = if a.seated.len() > 0 && a.seated[0].table.question() is .Some(_) && !a.seated[0].table.sent { "Your turn: Blood Moon" } else { "Blood Moon" }
     if title != a.title { c.set_title(title); a.title = title.clone() }
@@ -318,7 +370,7 @@ priv fn App.hear(mut a: App, e: web.HostEvent, mut c: web.Cmds<Msg>) -> bool nee
             if k.composing || (k.repeat && !arrow) || k.mods & (web.MOD_CTRL | web.MOD_ALT | web.MOD_META) != 0 { return false }
             let used = false
             for p in mut a.playing { used = p.table.key(k.key, k.in_editable) }
-            for s in mut a.seated { if s.is_open() { used = s.table.key(k.key, k.in_editable) } }
+            for s in mut a.seated { if s.is_open() && !a.choosing { used = s.table.key(k.key, k.in_editable) } }
             if used { c.prevent_default(); let _ = a.after_table(mut c) }
             used
         }
@@ -326,8 +378,9 @@ priv fn App.hear(mut a: App, e: web.HostEvent, mut c: web.Cmds<Msg>) -> bool nee
         .Timeout(_) => {
             a.ticks = a.seated.len() > 0
             if a.ticks { c.timeout(ASK_TICK, 1000) }
-            for s in mut a.seated { s.tick() }
-            a.listen(mut c)
+            let ticked = false
+            for s in mut a.seated { ticked = s.tick() }
+            a.listen(mut c) || ticked
         }
         .Clock(_, t) => {
             // Mixed, so that games started one after the other don't look alike.
@@ -352,6 +405,12 @@ priv fn App.answered(mut a: App, id: u32, status: u32, body: str, mut c: web.Cmd
         .Seat(at) => a.sit(at, mut c),
         // Whoever has an account here most likely wants to use it.
         .Welcome => { if a.playing.len() == 0 { a.online = true } }
+        .Asked => a.back_to_table(),
+    }
+    // What went wrong has to be read where the player is.
+    for s in mut a.seated {
+        if a.lobby.notice != "" { s.table.problem = a.lobby.notice.clone() }
+        if id == ASK_SEAT && status == 404 { s.next = "" }
     }
     true
 }

@@ -11,11 +11,15 @@ pub enum Refused {
     NotFound
     /// Both seats are taken, or one of them by this same account.
     RoomIsFull
+    /// Another game with the same player comes after this one.
+    StillPlaying
+    /// A clock with more or less time than anyone can want.
+    OddClock
     TooMany
     Broken
 }
 impl http.Status for Refused {
-    fn status(e: Self) -> u16 { match e { .SignInFirst => 401, .Elsewhere => 403, .NotFound => 404, .RoomIsFull => 409, .TooMany => 429, .Broken => 500 } }
+    fn status(e: Self) -> u16 { match e { .SignInFirst => 401, .Elsewhere => 403, .NotFound => 404, .RoomIsFull | .StillPlaying => 409, .OddClock => 422, .TooMany => 429, .Broken => 500 } }
 }
 
 @derive(http.Api)
@@ -53,6 +57,12 @@ pub service Api {
     @http.body(room)
     fn open_room(req: http.Request, room: duel.api.NewRoom) -> duel.api.Seat fails { Refused }
 
+    /// What a link leads to, for somebody who has not sat down yet.
+    @http.post(path: "/rooms/invited")
+    @http.request(req)
+    @http.body(link)
+    fn invited(req: http.Request, link: duel.api.Invited) -> duel.api.Invitation fails { Refused }
+
     /// The game starts with this.
     @http.post(path: "/rooms/join")
     @http.request(req)
@@ -64,6 +74,13 @@ pub service Api {
     @http.request(req)
     fn seat(req: http.Request, id: u64) -> duel.api.Seat fails { Refused }
 
+    /// After a game: this player wants another one, or doesn't any more. When both do, it starts. Everybody in the room
+    /// hears about it over the WebSocket, as a `duel.api.Next`.
+    @http.post(path: "/rooms/{id}/again")
+    @http.request(req)
+    @http.body(wish)
+    fn again(req: http.Request, id: u64, wish: duel.api.Again) -> bool fails { Refused }
+
     /// Only in development: the newest letter to this address, because there is no mail.
     @http.get(path: "/dev/letter")
     fn letter(to: str) -> duel.api.Letter fails { Refused }
@@ -74,6 +91,9 @@ pub fn tables() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }
         sql.Migration { version: 2, name: "decks", up: DECKS }
+        sql.Migration { version: 3, name: "clocks", up: rooms.server.CLOCKS }
+        sql.Migration { version: 4, name: "again", up: AGAIN }
+        sql.Migration { version: 5, name: "recovery", up: RECOVERY }
     ]
 }
 /// `lists` keeps each player's deck as it was when they sat down.
@@ -93,16 +113,34 @@ CREATE TABLE lists(
     PRIMARY KEY(game, seat)
 );
 """
+/// Who wants to play again after a game, with which deck when it is another one, and who begins. `nexts` is the game that
+/// came of it, and there can be only one.
+priv const AGAIN: str = """
+CREATE TABLE wishes(
+    game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    seat INTEGER NOT NULL,
+    cards TEXT,
+    begin INTEGER,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(game, seat)
+);
+CREATE TABLE nexts(game INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE, next INTEGER NOT NULL);
+"""
+/// Somebody who asked for another game so many seconds ago has most likely left.
+priv const WISH_LASTS: i64 = 600
 priv const MOST_DECKS: i64 = 100
 
 @derive(sql.Row) priv struct DeckRow { id: i64, name: str, cards: str }
 @derive(sql.Row) priv struct ListRow { cards: str }
+@derive(Copy, sql.Row) priv struct PlaceRow { seat: i64, stage: i64 }
+@derive(sql.Row) priv struct WishRow { seat: i64, cards: Option<str>, begin: Option<i64> }
+@derive(sql.Row) priv struct NameRow { account: Option<str> }
 @derive(Copy, sql.Row) priv struct GameRow { id: i64, seat: i64, stage: i64, made_at: i64, moved_at: i64 }
 
 pub layer Api.Live(library: view Library, server: view rooms.server.Server, most_games: u64): Api needs { sql.Db, oath.Auth, Letters, std.Log, std.sys.Clock, std.sys.Random } {
     fn cards() -> duel.api.Count { let (playable, all) = library.count(); duel.api.Count { playable, all } }
 
-    fn me(req: http.Request) -> duel.api.Me fails { Refused } { let u = who(req, false)?; duel.api.Me { id: u.id.clone(), email: u.email.clone() } }
+    fn me(req: http.Request) -> duel.api.Me fails { Refused } { let u = who(req, false)?; duel.api.Me { id: u.id.clone(), email: u.email.clone(), codes: codes_left(u.id) catch { e => fail broken(e) } } }
 
     fn decks(req: http.Request) -> Vec<duel.api.Deck> fails { Refused } {
         let u = who(req, false)?
@@ -136,20 +174,26 @@ pub layer Api.Live(library: view Library, server: view rooms.server.Server, most
     fn open_room(req: http.Request, room: duel.api.NewRoom) -> duel.api.Seat fails { Refused } {
         let u = who(req, true)?
         let cards = deck_of(room.deck, u.id)?
+        let clock = clock_of(room.clock)?
         room_for_one_more(u.id, most_games)?
-        let made = rooms.server.open_room(2, .Some(u.id.clone())) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        let made = rooms.server.open_room(2, .Some(u.id.clone()), clock) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
         keep_list(made.ticket, cards)?
         let invite = "${made.ticket.room}.${std.enc.hex_str(made.invite)}"
         duel.api.Seat { link: .Some("${oath.http.address(req)}/#room=$invite"), invite: .Some(invite), ..seat_of(made.ticket) }
     }
 
+    fn invited(req: http.Request, link: duel.api.Invited) -> duel.api.Invitation fails { Refused } {
+        let _ = who(req, true)?
+        let (room, secret) = invitation_of(link.invite)?
+        let found = rooms.server.look_in(room, secret) catch { e => fail broken(e) }
+        let .Some(x) = found else { fail .NotFound }
+        duel.api.Invitation { full: x.full, clock: if x.clock is .Some(c) { .Some(duel.api.Clock { minutes: (c.each_ms / 60_000).to_u32(), seconds: (c.turn_ms / 1_000).to_u32() }) } else { .None } }
+    }
+
     fn join_room(req: http.Request, join: duel.api.JoinRoom) -> duel.api.Seat fails { Refused } {
         let u = who(req, true)?
         let cards = deck_of(join.deck, u.id)?
-        let parts = join.invite.split(".")
-        if parts.len() != 2 { fail .NotFound }
-        let room = std.num.parse_u64(parts[0]) ?? fail .NotFound
-        let secret = std.enc.hex_decode_vec(parts[1]) ?? fail .NotFound
+        let (room, secret) = invitation_of(join.invite)?
         room_for_one_more(u.id, most_games)?
         let taken = rooms.server.take_seat(room, secret, .Some(u.id.clone())) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
         let ticket = match taken { .Ok(t) => t, .Err(why) => { if why is .Full { fail .RoomIsFull }; fail .NotFound } }
@@ -168,6 +212,16 @@ pub layer Api.Live(library: view Library, server: view rooms.server.Server, most
         seat_of(ticket)
     }
 
+    fn again(req: http.Request, id: u64, wish: duel.api.Again) -> bool fails { Refused } {
+        let u = who(req, true)?
+        let found = sql"SELECT seats.seat AS seat, games.stage AS stage FROM seats JOIN games ON games.id = seats.game WHERE games.id = ${id.to_i64()} AND seats.account = ${u.id}".query_opt<PlaceRow>() catch { e => fail broken(e) }
+        let .Some(place) = found else { fail .NotFound }
+        if place.stage < 3 { fail .StillPlaying }
+        let cards: Option<str> = if wish.deck is .Some(deck) { .Some(deck_of(deck, u.id)?) } else { .None }
+        if wish.yes { room_for_one_more(u.id, most_games)? }
+        wish_again(library, server, id, place.seat, wish, cards) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+    }
+
     fn letter(to: str) -> duel.api.Letter fails { Refused } { duel.api.Letter { link: Letters.newest(to) ?? fail Refused.NotFound } }
 }
 
@@ -180,6 +234,57 @@ priv fn who(req: http.Request, changes: bool) -> oath.User needs { oath.Auth, st
     let now = oath.http.session(req) catch { e => fail broken(e) }
     let .Some(current) = now else { fail .SignInFirst }
     current.user
+}
+
+/// `ROOM.SECRET`, as it is in a link.
+priv fn invitation_of(link: str) -> (u64, Vec<u8>) fails { Refused } {
+    let parts = link.split(".")
+    if parts.len() != 2 { fail .NotFound }
+    (std.num.parse_u64(parts[0]) ?? fail .NotFound, std.enc.hex_decode_vec(parts[1]) ?? fail .NotFound)
+}
+/// A player who isn't connected has a minute for the whole game before their own time runs.
+priv fn clock_of(c: Option<duel.api.Clock>) -> Option<rooms.Clock> fails { Refused } {
+    let .Some(x) = c else { return .None }
+    if x.minutes == 0 || x.minutes > duel.api.MOST_MINUTES || x.seconds > duel.api.MOST_SECONDS { fail .OddClock }
+    .Some(rooms.Clock { each_ms: x.minutes.to_u64() * 60_000, turn_ms: x.seconds.to_u64() * 1_000 })
+}
+
+/// Writes down that this seat wants to play again, or doesn't any more. When all want it, there is another room, and it
+/// starts. The players hear who wants what, and nothing about a deck.
+priv fn wish_again(library: Library, server: rooms.server.Server, room: u64, seat: i64, wish: duel.api.Again, cards: Option<str>) -> bool
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let id = room.to_i64()
+    // The next game has begun. Nothing here changes that.
+    if sql"SELECT count(*) FROM nexts WHERE game = $id".scalar<i64>()? > 0 { return true }
+    let begin: Option<i64> = if wish.begin is .Some(b) { .Some(if b { 1 } else { 0 }) } else { .None }
+    let _ = sql"DELETE FROM wishes WHERE game = $id AND (seat = $seat OR at < ${now_s() - WISH_LASTS})".exec()?
+    if wish.yes { let _ = sql"INSERT INTO wishes(game, seat, cards, begin, at) VALUES($id, $seat, $cards, $begin, ${now_s()})".exec()? }
+    let all = sql"SELECT seat, cards, begin FROM wishes WHERE game = $id ORDER BY seat".query_as<WishRow>()?
+    let next: Option<str> = if all.len() == 2 { next_game(library, server, room, all)? } else { .None }
+    rooms.server.put_note(room, std.bytes.of_str(std.json.encode(duel.api.Next { wants: [all.any({ w => w.seat == n }) for n in 0..2i64], room: next })))?
+    server.ring(room)
+    true
+}
+/// Another game for the same two, with the same clock. Whoever lost the last one has said who begins.
+priv fn next_game(library: Library, server: rooms.server.Server, room: u64, wishes: [WishRow]) -> Option<str>
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let id = room.to_i64()
+    let .Some(kept) = rooms.server.read_room(room)? else { return .None }
+    let lists = [r.cards.clone() for r in sql"SELECT cards FROM lists WHERE game = $id ORDER BY seat".query_as<ListRow>()?]
+    let first: Option<u8> = .None
+    for i in 0..wishes.len() {
+        if wishes[i].cards is .Some(other) { lists[i] = other.clone() }
+        if kept.progress.lost == [i.to_u32()] && wishes[i].begin is .Some(b) { first = .Some(if b == 1 { i.to_u8() } else { 1 - i.to_u8() }) }
+    }
+    let .Some(setup) = deal_decks(library, lists, first)? else { return .None }
+    let accounts = [r.account.clone() ?? "" for r in sql"SELECT account FROM seats WHERE game = $id ORDER BY seat".query_as<NameRow>()?]
+    let next = rooms.server.open_for(accounts, kept.progress.clock)?
+    // The same moment can't have made one already: there is one place for it.
+    let _ = sql"INSERT INTO nexts(game, next) VALUES($id, ${next.to_i64()})".exec()?
+    for i in 0..lists.len() { let _ = sql"INSERT INTO lists(game, seat, cards) VALUES(${next.to_i64()}, ${i.to_i64()}, ${lists[i]})".exec()? }
+    let _ = rooms.server.ready(next, setup.save())?
+    server.ring(next)
+    .Some("$next")
 }
 
 priv fn deck_of(id: str, account: str) -> str needs { sql.Db, std.Log } fails { Refused } {

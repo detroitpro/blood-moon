@@ -6,10 +6,15 @@ fn token(id: u64) -> std.sys.Token { std.sys.Token { raw: id } }
 fn Hall.loop_(mut h: Hall, server: Server, lanes: Vec<std.sync.Channel<Job>>, done: std.sync.Channel<Done>, failed: std.sync.Atomic<bool>)
     needs { Store, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
     let events: Vec<std.sys.PollEvent> = []
+    h.now = now_ms()
+    // Clocks go on after a restart, also for those who don't come back.
+    let timed = Store.timed() catch { e => { std.Log.error("rooms: can't read the games with a clock: $e", []); [] } }
+    for room in timed { if (try h.find(room, h.now)) is .Ok(true) { h.touch(room) } }
     while !server.stopping.load(.Acquire) {
         if failed.load(.Acquire) { fail std.sys.IoError { kind: .NotFound, path: "a worker process" } }
         let _ = std.sys.Poll.wait(mut h.poller, mut events, .Some(h.until_due(now_ms())))?
         let now = now_ms()
+        h.now = now
         h.welcome(server, now)
         for e in events { if e.token.raw != std.sys.WAKE_TOKEN.raw { h.serve(e.token.raw, now, e.hangup || e.error) } }
         while server.rings.try_recv() is .Ok(room) { h.refresh(room, now) }
@@ -28,6 +33,7 @@ priv fn Hall.until_due(h: Hall, now: u64) -> u64 {
     if h.beats.front() is .Some(d) { next = std.num.min(next, d.at) }
     if h.pauses.front() is .Some(d) { next = std.num.min(next, d.at) }
     if h.rests.front() is .Some(d) { next = std.num.min(next, d.at) }
+    if h.clocks.front() is .Some(d) { next = std.num.min(next, d.at) }
     // Rounded up, or it would wake just before the time and find nothing.
     (next.saturating_sub(now) * 1_000_000).saturating_add(if next > now { 1_000_000 } else { 0 })
 }
@@ -48,7 +54,7 @@ priv fn Hall.welcome(mut h: Hall, server: Server, now: u64) needs { Store, std.L
         h.from.insert(from, same + 1)
         h.at.insert(id, h.peers.len_linear())
         let pace = ratelimit.Limiter.new(ratelimit.Config.per_second(h.limits.messages_a_second, h.limits.burst))
-        h.peers.push_linear(Peer { id, line, from, room: 0, seat: 0, since: now, beats: 0, spoke: false, writing: false, watched: true, paused: false, leaving: false, pace })
+        h.peers.push_linear(Peer { id, line, from, room: 0, seat: 0, since: now, quiet: false, spoke: false, writing: false, watched: true, paused: false, leaving: false, pace })
         h.beats.push_back(Due { at: now + BEAT_MS, id })
         if crowded { h.part(id, .Crowded, now) }
         // A page can say who it is in the same breath as the upgrade.
@@ -76,6 +82,7 @@ priv fn Hall.serve(mut h: Hall, id: u64, now: u64, broken: bool) needs { Store, 
         }
     }
     let .Some(i) = h.at.lookup(id) else { return }
+    if h.peers[i].quiet && h.peers[i].line.heard_at == now { h.hush(i, false) }
     if h.peers[i].room != 0 { h.touch(h.peers[i].room) } else { h.push_out(id, now) }
 }
 
@@ -89,6 +96,7 @@ priv fn Hall.obey(mut h: Hall, id: u64, i: u64, bytes: [u8], now: u64) needs { S
             let p = h.rooms.index_of_opt(room) ?? fail .Said(.NoSeat)
             let all = h.rooms.values_view_mut()
             if !all[p].room.opens(seat, key) { fail .Said(.NoSeat) }
+            all[p].room.at_time(now)
             let before = all[p].room.sit(seat, id, at)
             all[p].used_at = now
             h.peers[i].room = room
@@ -102,6 +110,7 @@ priv fn Hall.obey(mut h: Hall, id: u64, i: u64, bytes: [u8], now: u64) needs { S
             let p = h.rooms.index_of_opt(room) ?? fail .Said(.BadMessage)
             let all = h.rooms.values_view_mut()
             all[p].used_at = now
+            all[p].room.at_time(now)
             if !all[p].room.act(h.peers[i].seat, n, act) { fail .Said(.OutOfStep) }
         }
     }
@@ -114,7 +123,7 @@ priv fn Hall.find(mut h: Hall, room: u64, now: u64) -> bool needs { Store, std.L
     let found = Store.find(room) catch { e => { std.Log.error("rooms: can't read a room: $e", []); fail .Said(.Restarting) } }
     let .Some(kept) = found else { return false }
     h.next_lane += 1
-    h.rooms.insert(room, Place { room: rooms.Room.open(kept, h.limits.history), lane: h.next_lane, used_at: now, touched: false, step: "", act: [] })
+    h.rooms.insert(room, Place { room: rooms.Room.open(kept, h.limits.history), lane: h.next_lane, used_at: now, touched: false, ticks: false, step: "", act: [] })
     h.rests.push_back(Due { at: now + h.limits.rest_after_ms, id: room })
     true
 }
@@ -143,6 +152,7 @@ priv fn Hall.write_down(mut h: Hall, move reports: Vec<Done>, now: u64) needs { 
             save.push_bytes(all[p].room.save())
             .Some(Crash { step: all[p].step.clone(), act: all[p].act.clone(), save, said: said.clone() })
         } else { .None }
+        all[p].room.at_time(now)
         if all[p].room.hear(report) is .Some(progress) { changes.push(Change { room, progress, crash }) }
         h.touch(room)
     }
@@ -164,11 +174,13 @@ priv fn Hall.move_on(mut h: Hall, room: u64, now: u64, lanes: Vec<std.sync.Chann
     for seat in 0..before[p].room.seats() { h.push_out(h.holder(room, seat), now) }
     let q = h.rooms.index_of_opt(room) ?? return
     let all = h.rooms.values_view_mut()
+    if all[q].room.is_timed() && !all[q].ticks { all[q].ticks = true; h.clocks.push_back(Due { at: now + CLOCK_MS, id: room }) }
     let .Some(step) = all[q].room.step() else { return }
     let lane = all[q].lane % lanes.len_linear()
     all[q].act = []
     let order: Option<rooms.Order> = match step {
         .Look => { all[q].step = "a look"; .Some(.Look(room)) }
+        .TimeUp(seat) => { all[q].step = "the end of seat $seat's time"; .Some(.TimeUp { room, seat }) }
         .Act { seat, act } => { all[q].step = "an act of seat $seat"; all[q].act = act.clone(); .Some(.Act { room, seat, act: act.clone() }) }
         .Start | .Load => {
             all[q].step = if step is .Start { "the start" } else { "loading" }
@@ -259,12 +271,24 @@ priv fn Hall.do_what_is_due(mut h: Hall, now: u64, lanes: Vec<std.sync.Channel<J
         if h.peers[i].leaving { h.remove(id); continue }
         if h.peers[i].room == 0 && now >= h.peers[i].since + JOIN_MS { h.part(id, .Silent, now); continue }
         if (try check(h.peers[i].line, now)) is .Err(why) { if why is .Said(g) { h.part(id, g, now) } else { h.remove(id) }; continue }
-        h.peers[i].beats += 1
-        if h.peers[i].beats % PING_EVERY == 0 { http.ws_encode_frame_into(mut h.peers[i].line.tx, true, http.WS_OPCODE_PING, [], .None) }
-        if !h.peers[i].spoke && h.peers[i].room != 0 { push_message(mut h.peers[i].line, rooms.ToPage.Beat.save()) }
+        if now > h.peers[i].line.heard_at + QUIET_MS && !h.peers[i].quiet { h.hush(i, true) }
+        // Whoever has just sent something is there.
+        if now >= h.peers[i].line.heard_at + BEAT_MS / 2 { http.ws_encode_frame_into(mut h.peers[i].line.tx, true, http.WS_OPCODE_PING, [], .None) }
+        if !h.peers[i].spoke && h.peers[i].room != 0 { let beat = h.beat_for(h.peers[i].room, now); push_message(mut h.peers[i].line, beat) }
         h.peers[i].spoke = false
         h.beats.push_back(Due { at: now + BEAT_MS, id })
         h.push_out(id, now)
+    }
+    while h.clocks.front() is .Some(d) {
+        if d.at > now { break }
+        let room = d.id
+        let _ = h.clocks.pop_front()
+        let p = h.rooms.index_of_opt(room) ?? continue
+        let all = h.rooms.values_view_mut()
+        all[p].room.at_time(now)
+        all[p].room.wake()
+        all[p].ticks = all[p].room.is_timed()
+        if all[p].ticks { h.clocks.push_back(Due { at: now + CLOCK_MS, id: room }); h.touch(room) }
     }
     while h.rests.front() is .Some(d) {
         if d.at > now { break }
@@ -274,7 +298,7 @@ priv fn Hall.do_what_is_due(mut h: Hall, now: u64, lanes: Vec<std.sync.Channel<J
         let all = h.rooms.values_view_mut()
         let quiet = now - all[p].used_at
         if quiet >= h.limits.rest_after_ms && all[p].room.rest() { let _ = lanes[all[p].lane % lanes.len_linear()].send(Job { order: .Drop(room) }) }
-        if quiet >= h.limits.forget_after_ms && all[p].room.is_empty() && !all[p].room.is_busy() && !all[p].touched { let _ = h.rooms.remove(room); continue }
+        if quiet >= h.limits.forget_after_ms && all[p].room.is_empty() && !all[p].room.is_timed() && !all[p].room.is_busy() && !all[p].touched { let _ = h.rooms.remove(room); continue }
         h.rests.push_back(Due { at: now + h.limits.rest_after_ms, id: room })
     }
 }
@@ -298,8 +322,25 @@ priv fn Hall.leave_seat(mut h: Hall, i: u64) {
     h.peers[i].room = 0
     let p = h.rooms.index_of_opt(room) ?? return
     let all = h.rooms.values_view_mut()
+    all[p].room.at_time(h.now)
     all[p].room.leave(h.peers[i].seat, h.peers[i].id)
     h.touch(room)
+}
+/// Nothing comes from this connection any more, or something does again. Its room hears about it.
+priv fn Hall.hush(mut h: Hall, i: u64, quiet: bool) {
+    h.peers[i].quiet = quiet
+    let room = h.peers[i].room
+    let p = h.rooms.index_of_opt(room) ?? return
+    let all = h.rooms.values_view_mut()
+    all[p].room.at_time(h.now)
+    all[p].room.hush(h.peers[i].seat, h.peers[i].id, quiet)
+    h.touch(room)
+}
+priv fn Hall.beat_for(mut h: Hall, room: u64, now: u64) -> Vec<u8> {
+    let p = h.rooms.index_of_opt(room) ?? return rooms.ToPage.Beat.save()
+    let all = h.rooms.values_view_mut()
+    all[p].room.at_time(now)
+    all[p].room.beat()
 }
 
 priv fn Hall.remove(mut h: Hall, id: u64) needs { std.sys.Net, std.sys.Poll } {

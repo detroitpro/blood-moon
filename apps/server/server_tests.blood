@@ -1,0 +1,137 @@
+/// Accounts and rooms without HTTP: the codes for a forgotten password, and another game for the same two.
+namespace server
+
+bundle TestMachine = { std.sys.Host, std.tasks.PoolTasks, std.Log.Null }
+
+/// Cheap hashes, so that the tests are fast.
+fn test_config() -> oath.Config { oath.Config { origin: "http://localhost:1", confirm_path: "/", hash: oath.phc.Params { memory_kib: 64, iterations: 1, parallelism: 1 } } }
+
+fn token_in(link: str) -> str { let at = link.find("#token=") ?? return ""; link[at + 7..link.len()].clone() }
+/// An account with this password, and its session.
+fn join(email: str, password: str) -> oath.NewSession needs { oath.Auth, Letters } fails { oath.Error, sql.Error } {
+    oath.Auth.sign_up(email, password, .None, "http://localhost:1")?
+    let token = token_in(Letters.newest(email) ?? "")
+    oath.Auth.confirm(token, password, .None)?
+}
+fn can_sign_in(email: str, password: str) -> bool needs { oath.Auth } { (try { oath.Auth.sign_in(email, password, "", .None) catch { _ => fail NotFound {} } }) is .Ok(_) }
+fn recovers(email: str, code: str, password: str) -> bool needs { oath.Auth, Letters, sql.Db, std.sys.Clock } {
+    (try { use_code(duel.api.Recover { email: email.clone(), code: code.clone(), password: password.clone() }, "http://localhost:1") catch { _ => fail NotFound {} } }) is .Ok(_)
+}
+
+test "a code sets a new password once, ends every session, and the others stay good" {
+    provide { TestMachine, sql.sqlite.Memory } {
+        let _ = oath.migrate()?
+        let _ = sql.migrate(tables())?
+        provide { Letters.Terminal(true), oath.Github.None, oath.Hooks.None, oath.SecondStep.None, oath.Auth.With(test_config()) } {
+            let ada = join("ada@example.com", "the first password")?
+            let bob = join("bob@example.com", "another password")?
+            let id = ada.current.user.id.clone()
+            let session = ada.token.expose().to_owned()
+            // Whoever only has the session can't make codes.
+            let refused: Option<Vec<str>> = try new_codes(session, "not the password")
+            assert refused is .None && codes_left(id)? == 0
+            let codes = new_codes(session, "the first password")?
+            let theirs = new_codes(bob.token.expose().to_owned(), "another password")?
+            assert codes.len() == CODES && codes_left(id)? == 8 && codes[0].len() == 19
+            // Only their hashes are kept.
+            for c in codes { assert sql"SELECT count(*) FROM recovery_codes WHERE code_hash LIKE ${"%${tidy(c)}%"}".scalar<i64>()? == 0 }
+
+            // Nobody else's code, no made-up one, and no weak password. The last one doesn't use up the code.
+            assert !recovers("ada@example.com", theirs[0], "the second password") && !recovers("ada@example.com", "0000-0000-0000-0000", "the second password") && !recovers("eve@example.com", codes[0], "the second password")
+            assert !recovers("ada@example.com", codes[0], "short") && codes_left(id)? == 8 && codes_left(bob.current.user.id)? == 8
+            // Typed as people type.
+            assert recovers(" Ada@Example.com ", std.text.ascii_lower_str(codes[0]).replace("-", " "), "the second password")
+            assert codes_left(id)? == 7 && !can_sign_in("ada@example.com", "the first password") && can_sign_in("ada@example.com", "the second password")
+            assert oath.Auth.current(session)? is .None
+            // The letter with the link was for the server only.
+            assert !(Letters.newest("ada@example.com") ?? "").contains("/reset")
+            assert !recovers("ada@example.com", codes[0], "the third password") && recovers("ada@example.com", codes[7], "the third password")
+        }
+    }
+}
+test "new codes make the old ones useless" {
+    provide { TestMachine, sql.sqlite.Memory } {
+        let _ = oath.migrate()?
+        let _ = sql.migrate(tables())?
+        provide { Letters.Terminal(true), oath.Github.None, oath.Hooks.None, oath.SecondStep.None, oath.Auth.With(test_config()) } {
+            let ada = join("ada@example.com", "the first password")?
+            let session = ada.token.expose().to_owned()
+            let old = new_codes(session, "the first password")?
+            let new = new_codes(session, "the first password")?
+            assert !recovers("ada@example.com", old[0], "the second password") && recovers("ada@example.com", new[0], "the second password")
+        }
+    }
+}
+test "a code is ten bytes, and look-alikes in it don't matter" {
+    assert spelled([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == "0000-0000-0000-0000" && spelled(Vec.filled<u8>(10, 255)) == "ZZZZ-ZZZZ-ZZZZ-ZZZZ"
+    assert spelled([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) != spelled([1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
+    assert tidy(" o1il-abcd efgh-0OO0 ") == "0111ABCDEFGH0000"
+}
+
+fn made_up(name: str, kind: str, more: str) -> str { "\"${std.text.ascii_lower_str(name)}\":{\"name\":\"$name\",\"oracle_text\":\"\",\"mana_cost\":{\"type\":\"NoCost\"},\"card_type\":{\"supertypes\":[],\"core_types\":[\"$kind\"],\"subtypes\":[]},\"static_abilities\":[],\"keywords\":[],\"triggers\":[],\"abilities\":[]$more}" }
+/// Two people with a game that `lost` has lost.
+fn finished_game(lost: Vec<u32>) -> u64 needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let room = rooms.server.open_for(["ada", "bob"], .Some(rooms.Clock { each_ms: 60_000, turn_ms: 5_000 }))?
+    let p = (rooms.server.read_room(room)? ?? fail sql.Error.NotFound).progress
+    p.stage = .Over
+    p.lost = lost.clone()
+    provide { rooms.server.Store.Sql } { rooms.server.Store.keep([rooms.server.Change { room, progress: p }])? }
+    for i in 0..2i64 { let _ = sql"INSERT INTO lists(game, seat, cards) VALUES(${room.to_i64()}, $i, '60 Quiet Meadow')".exec()? }
+    room
+}
+fn note_of(room: u64) -> duel.api.Next needs { sql.Db } fails { sql.Error } {
+    let .Some(kept) = rooms.server.read_room(room)? else { fail .NotFound }
+    std.json.decode_bytes<duel.api.Next>(kept.note) catch { std.json.Bad { .. } => fail .Decode }
+}
+fn yes(begin: Option<bool>) -> duel.api.Again { duel.api.Again { yes: true, deck: .None, begin } }
+
+test "another game starts when both want it, with the same seats and clock, and the loser says who begins" {
+    let library = Library.read(std.bytes.of_str("{${made_up("Quiet Meadow", "Land", "")},${made_up("Loud Meadow", "Land", "")}}"))?
+    provide { TestMachine, sql.sqlite.Memory } {
+        let _ = oath.migrate()?
+        let _ = sql.migrate(tables())?
+        let server = rooms.server.open(2)?
+        defer server.close()
+        for (loser, begin, first) in [(0u32, true, 0u8), (0, false, 1), (1, true, 1), (1, false, 0)] {
+            let room = finished_game([loser])?
+            // The winner has a wish about that too, and it doesn't count.
+            assert wish_again(library, server, room, 1 - loser.to_i64(), yes(.Some(begin)), .None)?
+            let half = note_of(room)?
+            assert half.room is .None && half.wants[1 - loser.to_u64()] && !half.wants[loser.to_u64()]
+            // They change their mind, and then again.
+            let _ = wish_again(library, server, room, 1 - loser.to_i64(), duel.api.Again { yes: false, deck: .None, begin: .None }, .None)?
+            assert note_of(room)?.wants == [false, false]
+            let _ = wish_again(library, server, room, 1 - loser.to_i64(), yes(.None), .None)?
+            let _ = wish_again(library, server, room, loser.to_i64(), yes(.Some(begin)), .Some("60 Loud Meadow"))?
+            let .Some(name) = note_of(room)?.room else { assert false; return }
+            let next = std.num.parse_u64(name)?
+            // The note is for both, so it says nothing about the other deck.
+            let .Some(old) = rooms.server.read_room(room)? else { assert false; return }
+            assert !std.text.from_utf8_lossy(old.note).contains("Loud")
+            let .Some(kept) = rooms.server.read_room(next)? else { assert false; return }
+            assert kept.progress.stage == .Ready && kept.progress.clock == .Some(rooms.Clock { each_ms: 60_000, turn_ms: 5_000 }) && kept.note.is_empty()
+            let setup = duel.Setup.load(sql"SELECT setup FROM setups WHERE game = ${next.to_i64()}".scalar<Vec<u8>>()?)?
+            assert setup.first == first
+            assert [r.cards.clone() for r in sql"SELECT cards FROM lists WHERE game = ${next.to_i64()} ORDER BY seat".query_as<ListRow>()?][loser.to_u64()] == "60 Loud Meadow"
+            // Each gets their own seat, and asking once more makes no third game.
+            assert rooms.server.new_key(next, "ada")? is .Some(a) && a.seat == 0 && rooms.server.new_key(next, "bob")? is .Some(b) && b.seat == 1
+            let _ = wish_again(library, server, room, 0, yes(.None), .None)?
+            assert note_of(room)?.room == .Some(name)
+        }
+        assert sql"SELECT count(*) FROM nexts".scalar<i64>()? == 4 && sql"SELECT count(*) FROM games".scalar<i64>()? == 8
+    }
+}
+test "a wish for another game doesn't last for ever" {
+    let library = Library.read(std.bytes.of_str("{${made_up("Quiet Meadow", "Land", "")}}"))?
+    provide { TestMachine, sql.sqlite.Memory } {
+        let _ = oath.migrate()?
+        let _ = sql.migrate(tables())?
+        let server = rooms.server.open(2)?
+        defer server.close()
+        let room = finished_game([])?
+        let _ = wish_again(library, server, room, 0, yes(.None), .None)?
+        let _ = sql"UPDATE wishes SET at = at - ${WISH_LASTS + 1}".exec()?
+        let _ = wish_again(library, server, room, 1, yes(.None), .None)?
+        assert note_of(room)?.room is .None && note_of(room)?.wants == [false, true]
+    }
+}

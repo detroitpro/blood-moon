@@ -51,7 +51,7 @@ In a page the browser does the part of `host`. Call `listen` whenever the page h
 | `listen` | Takes what the socket brought |
 | `tick` | Once a second: notices silence, and tries again |
 | `act` | Sends what the player does. False when that isn't possible now |
-| `next` | What happened, oldest first: `Whole`, `News`, `Stage`, `Refused`, `Ended` |
+| `next` | What happened, oldest first: `Whole`, `News`, `Stage`, `Refused`, `Here`, `Times`, `Note`, `Ended` |
 
 What each of them promises is in the README of [`rooms`](../rooms#the-page).
 
