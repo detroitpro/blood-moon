@@ -41,6 +41,27 @@ From `lab stress`, which always plays the same boards, on a six-core desktop fro
 - **Cards: 34,776 are loaded, and 17,745 of them play completely.** The film says "loaded" or "all of Magic is in it", with 34,776. It never says or shows that all of them play. A small line with 17,745 is welcome.
 - 0.16 milliseconds is about a hundredth of a frame of a video (at 60 a second, a frame lasts 16.7). That is a gift: show it.
 
+### What to compare them with
+
+A time means nothing alone. Show what else fits into it.
+
+**Our own engine, on the same boards.** Between 12:26 and 14:15 on one day it was made faster. The old times are the fastest of two or three runs, the new ones the slowest of four.
+
+| | At noon | Less than two hours later | |
+| --- | ---: | ---: | ---: |
+| The step to 32,768 squirrels | 7.9 seconds | 7.4 milliseconds | 1,000 times faster |
+| The step to 8,192 | 0.51 seconds | 1.9 milliseconds | 270 times |
+| 400 attackers | 4.1 milliseconds | 0.16 milliseconds | 25 times |
+
+**Things everybody knows**, all worked out from the table above:
+
+- An eye needs at least a tenth of a second to blink. In that time, 400 creatures attack 600 times.
+- In 0.16 milliseconds light gets 48 kilometres far, and a rifle bullet (900 m/s) 14 centimetres.
+- Somebody who counts one squirrel a second needs 2 hours and 16 minutes for 8,192, and 9 hours for 32,768.
+- 32,768 cards on one pile (0.3 mm each) are 10 metres high: a house with three floors.
+- 24,000 games at 20 minutes each are 333 days at a table without sleep. The engine needs one second.
+- **If nobody stops her:** one squirrel doubled 33 times is 8.6 billion, more than there are people on Earth. That is arithmetic and not a measurement: our engine stops at about 65,000 objects, so the film has to make clear that this is "what if".
+
 ## The voice
 
 The narrator is **Rhysty**, the mascot of Rhystic Gaming, with the voice of that name at ElevenLabs. His plain voice was "none of them, they need to be deeper, darker, more blood", and a full monster was too much. The maintainer chose the half: "more like his normal voice", darker. Every line of the film goes through this:
@@ -59,13 +80,17 @@ A small round dragon: two short horns, big eyes, two fangs, a stand-up collar, a
 
 ## What a ten needs
 
-- **Something falls, breaks or explodes at every number.** The picture reacts to its own weight: the camera is thrown, letters crack, the floor gives way.
-- **Scale.** Letters that don't fit the screen. A thing so big that you only see its edge.
-- **Speed ramps and hard stops.** Long moves become a blur, then stand dead still for the punch line.
-- **It builds.** Shot length goes from three seconds to a third of a second before the biggest number.
-- **Depth.** Fly through things. Bloodshot has cameras, 3D type, debris and particles.
-- **Sound first.** Sub drops you feel, risers, tape stops, silence as a weapon. Lay the sound before you draw.
-- It stays a Blood film: black, one red, tall serif capitals, one joke per word ([STYLE.md](../../STYLE.md)).
+The maintainer on the first preview: "A six. It's really just a bunch of numbers hopping on the screen. More than just what feels like a PowerPoint presentation. I want to see things behind it. Billions of squirrels populating the screen. Comparisons in the metrics. It's pretty intense, but it's just red and loud. Don't make it look grainy at all. It needs to look production quality."
+
+- **Show the event, not its number.** 400 creatures really attack, and we are in the middle of them. The number is a thing in that place: carved, carried, crushed, spelled out by the crowd. A shot of only words or a number on a dark gradient is for the title and one or two punch lines.
+- **Places with depth.** Ground, sky, horizon, things that rush past close to the lens, crowds as far as you can see. The camera flies through it. A sheet of a thousand squirrels, tilted into the distance with `LayerEffect.corner_pin`, is a field of them; Bloodshot also has real 3D, debris and particles.
+- **Every number has a comparison**, as a picture and not as a sentence.
+- **It is funny.** A running joke with dry payoffs between the loud parts. "The squirrels are fine" was the best line of the first film.
+- **Clean.** No grain, no colour fringes, no film perforations, no dust: `grain: 0.0`, `ca_px: 0.0`. Sharp edges, deep black, glossy light. Nothing looks old.
+- **Something falls, breaks or explodes at the big moments,** and the picture reacts to its weight. Not at every one, or nobody feels it any more.
+- **Quiet before loud.** A whisper before a scream, dead silence before the boom. Measure it: the quiet parts are at least 10 dB under the loud ones.
+- **It builds.** Shot length goes from three seconds to a third of a second before the biggest moment, and each stress test is another world than the one before.
+- It stays a Blood film: black, one red, tall serif capitals ([STYLE.md](../../STYLE.md)).
 - At most two bright flashes a second over the whole screen.
 
 ## Rights
@@ -76,7 +101,7 @@ The words "Magic: The Gathering" and "Squirrel Girl" are said and written in our
 
 The maintainer judges the flow, the cadence and the words, and whether the beats hit. That takes no full render. Follow [steps 1 to 4 of the skill](../../SKILL.md) and stop at the gate:
 
-1. `previs.mp4`: the whole film with the final voice and the sound, small and fast, with the time and the name of the beat in a corner.
+1. `previs.mp4`: the whole film with the final voice and the sound, at 960x540 and 30 frames a second, `--crf 16`, with the time and the name of the beat in a corner. Smaller ones look grainy when they are enlarged.
 2. `beats.md`: second, words, what you see, what you hear, and which frame the hit is on.
 3. Three frames at full size that show how it will look.
 4. One paragraph: your idea, and what you are least sure about.
