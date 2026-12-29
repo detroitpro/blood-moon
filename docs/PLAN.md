@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 are built:** one person plays alone in the browser, or two over the server. A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 are built:** one person plays alone in the browser, or two over the server, on a flat table or in 3D ([audit 11](audit/11-table-3d.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -25,7 +25,7 @@ We are not trying to match phase. It is about 1.4 million lines of production co
 Browser page                                  Server (two players)
   table UI (blood-web)                          the same engine, one task per game
   card positions, as plain data                 rooms: seats, replay
-  HTML painter  |  3D painter                   accounts, decks, SQLite
+  HTML painter  |  3D painter, its own module   accounts, decks, SQLite
   engine, for games on one screen
         \______ packages/browser: WebSocket, IndexedDB, worker ______/
 ```
@@ -36,7 +36,7 @@ Browser page                                  Server (two players)
 | --- | --- | --- |
 | 1 | **HTML table first. 3D is a second painter, not a rewrite** | Phase draws all its cards in HTML; three.js only adds optional effects. Card text, scrolling, languages and screen readers come almost free |
 | 2 | **Card positions are data.** Blood code computes where each card is; a painter only draws | This is what makes 3D cheap to add. It also removes phase's worst client problem: 110 files that measure the page to find their cards |
-| 3 | **3D with our own renderer**, `card_stage` | ThreeBlood failed one of its two tests. Ours shows 400 cards in half a second, in 425 lines ([audit 08](audit/08-phase-0.md#test-4-the-card-table-in-3d)) |
+| 3 | **3D with our own renderer**, `card_stage` | ThreeBlood failed one of its two tests ([audit 08](audit/08-phase-0.md#test-4-the-card-table-in-3d)). Ours plays the whole game with 250 cards at 60 frames a second ([audit 11](audit/11-table-3d.md)) |
 | 4 | **Not the original three.js** | It works, but the whole scene would live in JavaScript |
 | 5 | **We build `browser`:** WebSocket, Web Worker, IndexedDB | Nobody has published one. All three work in our tests |
 | 6 | **`rooms` is our own code**, after a start with blood-realtime | blood-realtime can't go on from a position after a restart, and its messages end at 64 kB. What was left to use was 30 lines ([audit 10](audit/10-server.md)) |
@@ -86,7 +86,7 @@ The game lane decides the pace. The other two run beside it and never block it.
 ```
 Game      Phase 0 ──► 1 Engine ──────► 2 Browser play ──► 3 Two players ──► 4 Release ──► 5 Wider
 Packages  node_table, rand_compat ──► browser 0.1 ──► webdev ──► rooms ──► published docs
-3D        card_stage, with the whole table and foil ──► preview, glow ──► in the app
+3D        card_stage, with the whole table and foil ──► in the app, as a full alternative (built)
 ```
 
 ## Phase 0: prove the risky parts
@@ -203,7 +203,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 The table is from [audit 01](audit/01-rules-core.md). CI prints our own number on every change. Each batch of blocks is checked with recorded games that use those cards.
 
-Optional after that: the Oracle-text parser checked against phase's 36,409 published results, the 3D table as a full alternative.
+**The 3D table is built**, as a full alternative: [below](#the-3d-table). Optional after that: the Oracle-text parser checked against phase's 36,409 published results.
 
 ## The `browser` package
 
@@ -241,13 +241,18 @@ Host JavaScript stays under 10 kB, one file per feature, so an app ships only wh
 
 ## The 3D table
 
-We draw it with our own package, [`card_stage`](../packages/card_stage): 425 lines of Blood and one 160-line host file, on WebGL2. ThreeBlood failed one of its two tests: it can't work without changing Blood's standard library ([Phase 0 test 4](audit/08-phase-0.md#test-4-the-card-table-in-3d)).
+**Built:** a switch in the menu, or the D key, changes between the flat table and the one in 3D at any moment of a game. Everything about it is in [audit 11](audit/11-table-3d.md), and how it is put together in [`apps/table`](../apps/table/README.md#in-3d).
 
-It already does hover, drag, picking, tapped cards, fan, piles and foil, from the same positions as the HTML table. HTML stays on top for text and prompts. It draws nothing while nothing moves.
+We draw it with our own package, [`card_stage`](../packages/card_stage): 820 lines of Blood and one 290-line host file, on WebGL2. ThreeBlood failed one of its two tests: it can't work without changing Blood's standard library ([Phase 0 test 4](audit/08-phase-0.md#test-4-the-card-table-in-3d)).
 
-**Still to do, when Phase 2 needs it:** a large preview on hover, because small images look soft in the hand on dense screens; trying again when an image doesn't load; glow and dissolve. Dice and full 3D scenes would be new work.
+- **The rules of what can be clicked exist once**, in `table_ui`. The painter gets places and marks, and says which card was used.
+- **It is a WebAssembly module of its own**, 68 kB gzip with its host file, and loads only when somebody turns it on.
+- **HTML stays on top** for prompts, menus, lists, long texts and the large card, and for the keyboard and screen readers.
+- It draws nothing while nothing moves.
 
-The 3D table stays optional for players. The HTML table works without it.
+**Not here:** dissolve, dice and other shapes, and trying again when an image doesn't load. Touch, Safari and phones aren't tested.
+
+The 3D table stays optional for players. The HTML table works without it, and takes over when the graphics card is lost.
 
 ## What's missing
 
@@ -258,7 +263,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | **Built**, Phase 0 test 6 | Phase 0 |
 | 2 | `node_table` | Trees such as card effects in one flat block of numbers, read from serde-shaped JSON | **Built**, Phase 0 test 1 | Phase 0 |
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
-| 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
+| 4 | `card_stage` | Hundreds of cards in 3D with one draw call: a table that leans, cards that fly and turn over, picking, text without image files, a module of its own | **Built**, Phase 0 test 4 and [audit 11](audit/11-table-3d.md) | Phase 5 |
 | 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
 | 6 | `webdev` | Watch, build WASM, serve, show compiler errors | **Built**, without JavaScript. It doesn't reload a page that is fine | Phase 2 |
 | 7 | `rooms` | Seats, private views, lasting history | **Built**, with `rooms.server`, `rooms.client` and `browser.native` | Phase 3 |
@@ -274,6 +279,9 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 workspace.blood        one toolchain pin, members: apps/* engine/* examples/* packages/* spikes/*
 apps/
   table/               the web client
+  table_ui/            what is shown and what a click means; paints HTML and describes the scene for 3D
+  table_scene/         that scene, as plain data
+  table_stage/         paints it in 3D, in a WebAssembly module of its own
   server/              HTTP, WebSocket, accounts, decks, games
   lab/                 command line: replay recorded games, compare, benchmark
   work/                the jobs around the code: card file, recorder, replay, pages
@@ -302,7 +310,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | --- | --- | --- | --- |
 | Rules engine | Rust | `engine/*` | We write it |
 | Web framework | React | `blood-web` | Community |
-| Card table | HTML and SVG | The same, then 3D as an option | We write it |
+| Card table | HTML and SVG | The same, or 3D | We write it |
 | 3D | three.js, for effects | `card_stage` on WebGL2 | **Ours** |
 | API | axum | `http` with `@derive(http.Api)` | First-party |
 | WebSocket | axum, `WebSocket` | `rooms.server` on the server, `browser` on the page | **Ours** |

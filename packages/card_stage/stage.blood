@@ -1,13 +1,11 @@
-/// Cards in a shallow 3D space above a table. The caller says where each card should be, the stage eases it there,
+/// Cards in a shallow 3D space above a table. The caller says where each card should be, the stage moves it there,
 /// finds the card under a point, and writes one message per frame for `card-stage.js`.
 ///
-/// Units are the caller's. The table is a `width` by `height` rectangle with y downwards; a card with no lift and
-/// no tilt is drawn exactly where its numbers say. The eye looks straight down at the middle of the table.
+/// Units are the caller's. The table is a `width` by `height` rectangle with y downwards. Without a camera of your own
+/// the eye looks straight down at its middle, and a card with no lift and no tilt is drawn exactly where its numbers say.
 namespace card_stage
 
-/// How far the eye is above the table. A card lifted by a tenth of it looks a ninth larger.
-priv const EYE: f32 = 1600.0
-/// A card covers 63% of the way to its goal in this time.
+/// A card that eases covers 63% of the way to its goal in this time.
 priv const EASE_MS: f32 = 45.0
 /// Closer than this to its goal, in table units or degrees, a card is there.
 priv const NEAR: f32 = 0.05
@@ -27,9 +25,13 @@ pub struct Pose {
     pub rotation: f32 = 0.0
     /// Height above the table.
     pub lift: f32 = 0.0
-    /// Degrees around the card's own horizontal and vertical axis.
+    /// Degrees around the card's own horizontal and vertical axis. Turned by 180 around one of them, it shows its back.
     pub tilt_x: f32 = 0.0
     pub tilt_y: f32 = 0.0
+    /// Degrees that it stands up from the table, away from the player. With the camera's `lean` it faces the eye.
+    pub stand: f32 = 0.0
+    /// 0 is there, 1 can't be seen.
+    pub fade: f32 = 0.0
     /// Higher is in front.
     pub z: u32 = 0
 }
@@ -37,13 +39,21 @@ pub struct Pose {
 /// What a card looks like. Colours are `0xRRGGBBAA`.
 @derive(Copy, Eq, Show)
 pub struct Look {
-    /// From `Stage.image`. Without one, or until it has loaded, the card is plain `tint`.
+    /// From `Stage.image` or `Stage.draw`. Without one, or until it is there, the card is plain `tint`.
     pub image: Option<u32> = .None
+    /// The other side.
+    pub back: Option<u32> = .None
     pub tint: u32 = 0x8a8f98ff
     /// 0 for none, 1 for a full foil.
     pub foil: f32 = 0.0
     /// The colour of a line around the card, or 0.
     pub ring: u32 = 0
+    /// How far the ring shines on the table, in table units.
+    pub glow: f32 = 0.0
+    /// 0 is as it is, 1 is black.
+    pub dim: f32 = 0.0
+    /// How dark its shadow is. 0 for cards in a pile that lie on another one.
+    pub shadow: f32 = 1.0
 }
 
 @derive(Copy)
@@ -58,6 +68,18 @@ pub struct Options {
     pub max_images: u32
 }
 
+/// How a card travels. It starts slowly, ends slowly, and rises on the way.
+@derive(Copy, Eq, Show)
+pub struct Trip {
+    pub ms: f32
+    /// It starts after this time.
+    pub wait: f32 = 0.0
+    /// How high it rises above the straight line.
+    pub arch: f32 = 0.0
+    /// Its `z` while it travels, when that is more than the one it has.
+    pub over: u32 = 0
+}
+
 priv struct Card {
     now: Pose
     goal: Pose
@@ -66,18 +88,30 @@ priv struct Card {
     held: bool
     held_x: f32
     held_y: f32
+    from: Pose
+    /// A trip of no time is none.
+    trip: Trip
+    age: f32
 }
 
+priv struct Picture { source: str, drawn: bool, used: bool }
+
 pub struct Stage {
-    /// Cards jump instead of easing, for people who asked for less motion.
+    /// Cards jump instead of moving, for people who asked for less motion.
     pub still: bool
     priv options: Options
+    priv camera: Camera
+    /// GLSL for the table itself, or empty.
+    priv surface: str
+    /// 16 numbers for that code.
+    priv mood: [f32; 16]
     priv cards: Vec<Card>
     /// Card numbers from back to front.
     priv order: Vec<u32>
-    priv images: Map<str, u32>
-    /// Text the host has not seen yet: shaders and image addresses.
-    priv news: str
+    priv pictures: Vec<Picture>
+    priv known: Map<str, u32>
+    /// What the host has not seen yet: shaders, addresses of images and drawings.
+    priv news: std.bytes.Bytes
     priv scale: f32
     priv left: f32
     priv top: f32
@@ -85,24 +119,25 @@ pub struct Stage {
     priv moving: bool
     priv resort: bool
 }
+priv const NOWHERE: Pose = Pose { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+priv const NO_TRIP: Trip = Trip { ms: 0.0 }
 
-/// A stage with `count` cards, all of size zero until they are placed.
-pub fn Stage.new(count: u32, options: Options) -> Stage {
-    let nowhere = Pose { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
-    let blank = Card { now: nowhere, goal: nowhere, look: Look {}, held: false, held_x: 0.0, held_y: 0.0 }
-    Stage {
-        still: false,
-        news: setup_text(options),
-        options,
-        cards: Vec.filled<Card>(count.to_u64(), blank),
-        order: [i for i in 0..count],
-        images: Map.new(),
-        scale: 1.0,
-        left: 0.0,
-        top: 0.0,
-        changed: true,
-        moving: false,
-        resort: false,
+/// A stage with `count` cards, all of size zero until they are placed. A card without size isn't drawn.
+pub fn Stage.new(count: u32, options: Options, surface: str = "") -> Stage {
+    let s = Stage {
+        still: false, options, camera: Camera { x: options.width / 2.0, y: options.height / 2.0 }, surface: surface.clone(), mood: [0.0; 16],
+        cards: [], order: [], pictures: [], known: Map.new(), news: std.bytes.Bytes.new(), scale: 1.0, left: 0.0, top: 0.0, changed: true, moving: false, resort: false,
+    }
+    push_setup(mut s.news, options, surface)
+    s.grow(count)
+    s
+}
+/// Makes sure that there are at least `count` cards.
+pub fn Stage.grow(mut s: Stage, count: u32) {
+    while s.cards.len() < count.to_u64() {
+        s.order.push(s.cards.len().to_u32())
+        s.cards.push(Card { now: NOWHERE, goal: NOWHERE, look: Look {}, held: false, held_x: 0.0, held_y: 0.0, from: NOWHERE, trip: NO_TRIP, age: 0.0 })
+        s.resort = true
     }
 }
 
@@ -112,34 +147,60 @@ pub fn Stage.resize(mut s: Stage, width: f32, height: f32) {
     s.left = (width - s.options.width * s.scale) / 2.0
     s.top = (height - s.options.height * s.scale) / 2.0
 }
+/// Gives the table another size.
+pub fn Stage.set_size(mut s: Stage, width: f32, height: f32) {
+    if s.options.width == width && s.options.height == height { return }
+    s.options.width = width
+    s.options.height = height
+    s.changed = true
+}
+pub fn Stage.camera(s: Stage) -> Camera { s.camera }
+pub fn Stage.set_camera(mut s: Stage, camera: Camera) {
+    if s.camera == camera { return }
+    s.camera = camera
+    s.changed = true
+}
+/// The numbers that the table's own GLSL finds in `u_mood`.
+pub fn Stage.set_mood(mut s: Stage, mood: [f32; 16]) {
+    for i in 0..16u64 { if s.mood[i] != mood[i] { s.mood[i] = mood[i]; s.changed = true } }
+}
 
 /// CSS pixels per table unit. HTML over the canvas uses it to line up.
 pub fn Stage.scale(s: Stage) -> f32 { s.scale }
 
-/// Turns a point on the canvas, in CSS pixels, into a point on the table.
+/// Turns a point on the canvas, in CSS pixels, into table units.
 pub fn Stage.to_table(s: Stage, x: f32, y: f32) -> (f32, f32) { ((x - s.left) / s.scale, (y - s.top) / s.scale) }
 
 /// The number of the image at `url`, which the browser starts to load. The same address gives the same number.
 /// The server must allow other origins (CORS). `.None` when `max_images` are in use.
-pub fn Stage.image(mut s: Stage, url: str) -> Option<u32> {
-    if s.images.get_view(url) is .Some(known) { return .Some(known) }
-    let next = s.images.len().to_u32()
-    if next >= s.options.max_images { return .None }
-    s.images.insert(url.clone(), next)
-    s.news.push("\0")
-    s.news.push(url)
+pub fn Stage.image(mut s: Stage, url: str) -> Option<u32> { s.picture(url, false) }
+/// The number of an image that the browser draws: text and shapes, from a `Drawing`.
+pub fn Stage.draw(mut s: Stage, d: Drawing) -> Option<u32> { s.picture(d.lines, true) }
+priv fn Stage.picture(mut s: Stage, source: str, drawn: bool) -> Option<u32> {
+    if s.known.get_view(source) is .Some(known) { return .Some(known) }
+    let next = s.pictures.find_index({ p => !p.used }) ?? s.pictures.len()
+    if next >= s.options.max_images.to_u64() { return .None }
+    let p = Picture { source: source.clone(), drawn, used: true }
+    if next < s.pictures.len() { s.pictures[next] = p } else { s.pictures.push(p) }
+    s.known.insert(source.clone(), next.to_u32())
+    push_picture(mut s.news, next.to_u32(), source, drawn)
     s.changed = true
-    .Some(next)
+    .Some(next.to_u32())
+}
+/// Makes room for another image. No card may show this one any more.
+pub fn Stage.forget(mut s: Stage, image: u32) {
+    let i = image.to_u64()
+    if i >= s.pictures.len() || !s.pictures[i].used { return }
+    s.pictures[i].used = false
+    let _ = s.known.remove(s.pictures[i].source)
 }
 
 /// Says everything again in the next frame. Needed when the page has put a new canvas in place of the old one,
 /// not after a GPU loss: the host remembers what it was told.
 pub fn Stage.restart(mut s: Stage) {
-    s.news = setup_text(s.options)
-    for url in s.images.keys_view() {
-        s.news.push("\0")
-        s.news.push(url)
-    }
+    s.news.clear()
+    push_setup(mut s.news, s.options, s.surface)
+    for i in 0..s.pictures.len() { if s.pictures[i].used { push_picture(mut s.news, i.to_u32(), s.pictures[i].source, s.pictures[i].drawn) } }
     s.changed = true
 }
 
@@ -149,17 +210,35 @@ pub fn Stage.set_look(mut s: Stage, card: u32, look: Look) {
     s.changed = true
 }
 
-/// Lets go of a card if it was held, and eases it to `goal`.
+/// Where the card is now, and where it is going.
+pub fn Stage.pose(s: Stage, card: u32) -> Pose { s.cards[card.to_u64()].now }
+pub fn Stage.goal(s: Stage, card: u32) -> Pose { s.cards[card.to_u64()].goal }
+
+/// Lets go of a card if it was held, and eases it to `goal`. One that is on a trip there stays on it.
 pub fn Stage.move_to(mut s: Stage, card: u32, goal: Pose) { s.aim(card, goal, false) }
 
 /// Puts a card at `goal` at once.
 pub fn Stage.jump_to(mut s: Stage, card: u32, goal: Pose) {
     s.aim(card, goal, false)
     s.cards[card.to_u64()].now = goal
+    s.cards[card.to_u64()].trip = NO_TRIP
 }
 
 /// Keeps a card under the pointer: it is at `goal` at once, but its size, lift and turn still ease.
 pub fn Stage.hold(mut s: Stage, card: u32, goal: Pose) { s.aim(card, goal, true) }
+
+/// Lets a card travel to `goal`, so that everybody can follow it.
+pub fn Stage.send(mut s: Stage, card: u32, goal: Pose, trip: Trip) {
+    s.aim(card, goal, false)
+    let c = card.to_u64()
+    if s.still || trip.ms <= 0.0 { return }
+    s.cards[c].from = s.cards[c].now
+    s.cards[c].trip = trip
+    s.cards[c].age = -trip.wait
+    s.cards[c].now.z = std.num.max(s.cards[c].now.z, trip.over)
+    s.moving = true
+}
+pub fn Stage.is_travelling(s: Stage, card: u32) -> bool { s.cards[card.to_u64()].trip.ms > 0.0 }
 
 priv fn Stage.aim(mut s: Stage, card: u32, goal: Pose, held: bool) {
     let c = card.to_u64()
@@ -170,6 +249,7 @@ priv fn Stage.aim(mut s: Stage, card: u32, goal: Pose, held: bool) {
     }
     s.cards[c].held = held
     s.cards[c].goal = goal
+    s.cards[c].trip = NO_TRIP
     if held {
         s.cards[c].now.x = goal.x
         s.cards[c].now.y = goal.y
@@ -191,6 +271,12 @@ priv fn step(mut s: Stage, ms: f32) {
     let part = if s.still { 1.0 } else { 1.0 - std.f32.exp(-time / EASE_MS) }
     s.moving = false
     for c in mut s.cards {
+        if c.trip.ms > 0.0 && !s.still {
+            travel(mut c, time)
+            if c.trip.ms > 0.0 { s.moving = true } else { s.resort = true }
+            s.changed = true
+            continue
+        }
         let goal = c.goal
         if c.held && !s.still {
             goal.tilt_y = std.f32.clamp((c.now.x - c.held_x) / time * 9.0, -MAX_LEAN, MAX_LEAN)
@@ -208,6 +294,11 @@ priv fn step(mut s: Stage, ms: f32) {
         ease(mut c.now.lift, goal.lift, part, mut far)
         ease(mut c.now.tilt_x, goal.tilt_x, part, mut far)
         ease(mut c.now.tilt_y, goal.tilt_y, part, mut far)
+        ease(mut c.now.stand, goal.stand, part, mut far)
+        // This one goes from 0 to 1, so it needs a finer end.
+        let faded = c.now.fade * 100.0
+        ease(mut faded, goal.fade * 100.0, part, mut far)
+        c.now.fade = if faded == goal.fade * 100.0 { goal.fade } else { faded / 100.0 }
         if !far && c.now.z != goal.z {
             c.now.z = goal.z
             s.resort = true
@@ -215,6 +306,19 @@ priv fn step(mut s: Stage, ms: f32) {
         s.changed = true
         // A held card that has caught up still has to stand up again after its last movement.
         if far || (c.held && goal != c.goal) { s.moving = true }
+    }
+}
+/// One step of a trip. After the last one the card is at its goal and has no trip.
+priv fn travel(mut c: Card, time: f32) {
+    c.age += time
+    if c.age <= 0.0 { return }
+    if c.age >= c.trip.ms { c.now = c.goal; c.trip = NO_TRIP; return }
+    let t = c.age / c.trip.ms
+    let part = t * t * (3.0 - 2.0 * t)
+    let (a, b) = (c.from, c.goal)
+    c.now = Pose {
+        x: std.f32.lerp(a.x, b.x, part), y: std.f32.lerp(a.y, b.y, part), width: std.f32.lerp(a.width, b.width, part), height: std.f32.lerp(a.height, b.height, part), rotation: std.f32.lerp(a.rotation, b.rotation, part),
+        lift: std.f32.lerp(a.lift, b.lift, part) + c.trip.arch * 4.0 * part * (1.0 - part), tilt_x: std.f32.lerp(a.tilt_x, b.tilt_x, part), tilt_y: std.f32.lerp(a.tilt_y, b.tilt_y, part), stand: std.f32.lerp(a.stand, b.stand, part), fade: std.f32.lerp(a.fade, b.fade, part), z: c.now.z,
     }
 }
 
@@ -239,45 +343,17 @@ priv fn sort_order(mut s: Stage) {
     }
 }
 
-/// The card in front at a point on the table, as it is drawn now.
+/// The card in front at a point of the canvas, in table units, as it is drawn now.
 pub fn Stage.pick(mut s: Stage, x: f32, y: f32) -> Option<u32> {
     if s.resort { sort_order(mut s) }
     let i = s.order.len()
     while i > 0 {
         i -= 1
-        if hits(s.cards[s.order[i].to_u64()].now, s.options, x, y) { return .Some(s.order[i]) }
+        let p = s.cards[s.order[i].to_u64()].now
+        if p.width > 0.0 && p.fade < 0.5 && s.camera.hits(p, x, y) { return .Some(s.order[i]) }
     }
     .None
 }
 
-/// Whether a card with this pose covers a point on the table.
-pub fn Stage.covers(s: Stage, pose: Pose, x: f32, y: f32) -> bool { hits(pose, s.options, x, y) }
-
-/// Follows the line from the eye through the point to the plane of the card. The vertex shader does the reverse.
-priv fn hits(p: Pose, o: Options, x: f32, y: f32) -> bool {
-    let eye_x = o.width / 2.0
-    let eye_y = o.height / 2.0
-    // Most cards are nowhere near: compare with a circle around the card first.
-    let near = 1.0 - p.lift / EYE
-    let away_x = eye_x + (x - eye_x) * near - p.x
-    let away_y = eye_y + (y - eye_y) * near - p.y
-    let reach = p.width + p.height
-    if away_x * away_x + away_y * away_y > reach * reach { return false }
-    let (sin_x, cos_x) = std.f32.sin_cos(p.tilt_x * DEGREE)
-    let (sin_y, cos_y) = std.f32.sin_cos(p.tilt_y * DEGREE)
-    let (sin_z, cos_z) = std.f32.sin_cos(p.rotation * DEGREE)
-    // The card's right, down and outward directions.
-    let right = (cos_y * cos_z, cos_y * sin_z, -sin_y)
-    let down = (sin_x * sin_y * cos_z - cos_x * sin_z, sin_x * sin_y * sin_z + cos_x * cos_z, sin_x * cos_y)
-    let out = (cos_x * sin_y * cos_z + sin_x * sin_z, cos_x * sin_y * sin_z - sin_x * cos_z, cos_x * cos_y)
-    let ray = (x - eye_x, y - eye_y, -EYE)
-    let facing = dot(ray, out)
-    if std.f32.abs(facing) < 0.001 { return false }
-    let from_eye = (p.x - eye_x, p.y - eye_y, p.lift - EYE)
-    let t = dot(from_eye, out) / facing
-    let at = (ray.0 * t - from_eye.0, ray.1 * t - from_eye.1, ray.2 * t - from_eye.2)
-    std.f32.abs(dot(at, right)) <= p.width / 2.0 && std.f32.abs(dot(at, down)) <= p.height / 2.0
-}
-
-@inline
-priv fn dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 { a.0 * b.0 + a.1 * b.1 + a.2 * b.2 }
+/// Whether a card with this pose covers a point of the canvas.
+pub fn Stage.covers(s: Stage, pose: Pose, x: f32, y: f32) -> bool { s.camera.hits(pose, x, y) }
