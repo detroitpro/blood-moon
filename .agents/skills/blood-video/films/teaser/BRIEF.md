@@ -43,9 +43,15 @@ From `lab stress`, which always plays the same boards, on a six-core desktop fro
 
 ## The voice
 
-The narrator is **Rhysty**, the mascot of Rhystic Gaming, with the voice of that name at ElevenLabs. Amped up: `[shouting]`, `[excited]`, `[dramatic]`, `[whispers]`, stability 0. It starts too sure of itself and loses control as the numbers get worse. Contrast is what makes loud loud: a whisper before a scream, dead silence before the boom.
+The narrator is **Rhysty**, the mascot of Rhystic Gaming, with the voice of that name at ElevenLabs. His plain voice was "none of them, they need to be deeper, darker, more blood", and a full monster was too much. The maintainer chose the half: "more like his normal voice", darker. Every line of the film goes through this:
 
-At the end we find out who has been talking.
+```sh
+ffmpeg -i IN.mp3 -filter_complex "[0:a]aresample=48000,rubberband=pitch=0.812:formant=shifted,asplit=3[a][b][c];[b]rubberband=pitch=0.5:formant=shifted,lowpass=f=700,volume=-11dB[low];[c]highpass=f=250,volume=12dB,asoftclip=type=tanh,lowpass=f=3200,volume=-25dB[dirt];[a][low][dirt]amix=inputs=3:normalize=0,bass=g=3:f=100,aecho=0.9:0.4:43|71|113:0.08|0.06|0.04,loudnorm=I=-16:TP=-1.5" -ar 48000 -ac 1 OUT.wav
+```
+
+Direct it with `[menacing, slow]`, `[growling]`, `[whispers darkly]`, `[shouting]`, stability 0 or 0.5. It starts too sure of itself and loses control as the numbers get worse. Contrast is what makes loud loud: a whisper before a scream, dead silence before the boom.
+
+**The ending flips.** The dark voice tells the whole film. Then the smoke clears, and there stands small Rhysty and says the last line, "This was a side quest from the guy who's working on Rhystic Gaming", in **his normal voice, without the filter**. He doesn't act cute: he just talks, as if nothing had happened. For the voice, spell it "Ristic".
 
 ## Rhysty
 
