@@ -41,6 +41,12 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - `let found = for x in xs { if ... { break true } } else { false }` is what the linter wants.
 - Never put `Vec<Self>` into an enum. No `Vec` in anything that is `Copy`.
 
+## Tests from the official rules
+
+Use `bots.position` with `hand`, `field`, `grave` and `library` placements to start a small game with `Game.at`. Each placement gets an object number in order, with the first player before the second. Use `bots.cast`, `aim`, `attack`, `block` and `resolve` to answer game questions. Check the question before answering a choice that the rule gives a particular player. `bots.look` reads the current characteristics. For hidden information, use `seat.Eye` to check what that player can see.
+
+Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule number and outcome in the [example audit](audit/12-rule-examples.md).
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
