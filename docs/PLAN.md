@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 20,074 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 20,181 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -229,8 +229,8 @@ What is left after that is another kind of work:
 | Other formats: planes, schemes, vanguards, conspiracies, stickers | 534 |
 | Only in the digital game: conjure, seek, perpetual | 322 |
 
-- **Real cards count.** 33,517 of the names are allowed in Vintage, Commander or another paper format, and on the evening of 2026-12-29 we play 19,770 of those. The others are jokes, playtest cards and digital cards: the table above still has them.
-- **Part H works with written records.** Of the unread cards 1,876 are real, and each says something unusual. A grammar for sentences that occur once doesn't pay: the reader completed 31 faces in two rounds. So two models write the record of such a card, independently, and a program compares what both mean. Only where they agree the card gets in. The trial is the 120 most played ones.
+- **Real cards count.** 33,517 of the names are allowed in Vintage, Commander or another paper format, and on the evening of 2026-12-29 we play 19,877 of those. The others are jokes, playtest cards and digital cards: the table above still has them.
+- **Part H works with written records.** Of the unread cards 1,876 are real, and each says something unusual. A grammar for sentences that occur once doesn't pay: the reader completed 31 faces in two rounds. So two models write the record of such a card, independently, and a program compares what both mean. Only where they agree the card gets in ([how](../engine/reader/WRITING.md)). The trial with the 120 most played ones took 17 minutes. 47 of them say nothing new, only in a way that phase can't read: those get in as soon as the engine knows their parts. The other 73 are one of a kind, and each needs a rule of its own. So about 700 of the 1,876 can come this way.
 - **The order** is what unlocks the most, and A helps all the others. 2,151 of its cards have nothing new in them at all: only things we play, in a combination that the importer doesn't accept. There are 390 reasons for that, so it isn't one fix. It is why A means **one reader for each kind of word that works everywhere**, and not more accepted shapes.
 - **The tail is long.** About 1,000 of the 2,500 words are used by one or two cards each. They come last.
 - The most played cards still go first inside each part.
