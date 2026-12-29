@@ -39,7 +39,7 @@ From `lab stress`, which always plays the same boards, on a six-core desktop fro
 | Decisions in those games | 6.7 million a second |
 
 - **Cards: 34,776 are loaded, and 17,745 of them play completely.** The film says "loaded" or "all of Magic is in it", with 34,776. It never says or shows that all of them play. A small line with 17,745 is welcome.
-- 0.16 milliseconds is a sixtieth of a frame of a video. That is a gift: show it.
+- 0.16 milliseconds is about a hundredth of a frame of a video (at 60 a second, a frame lasts 16.7). That is a gift: show it.
 
 ## The voice
 
