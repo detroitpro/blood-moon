@@ -48,7 +48,11 @@ New in 1C: static abilities in layers, triggers, activated abilities, Auras, Equ
 
 Those four milestones ended with 8,017 cards, and 297 of 300 games with all of them agreed.
 
-## Since then: 17,430 cards
+## Since then
+
+**On the evening of 2026-12-29 we play 20,645 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
+
+Before that day:
 
 `ratchet.txt` has today's number, and `lab cards` prints what the other cards need first. New since milestone 1D: planeswalkers, cards with two faces, Sagas, copies, control of other players' permanents, damage that is divided or prevented, exile and playing from there, protection, ward, energy, convoke, improvise and delve, other ways to cast a card, delayed triggers, and choices that a card remembers, such as a colour or a creature type. The latest group is lands and spells that many decks play: 88 of 97 games with it agree, and the other nine are two mistakes of phase (White Orchid Phantom and Horn of Plenty). The group after it has twice as many tokens and counters, cheaper abilities and Rhystic Study. Its games showed two old mistakes of ours about discarding, which are fixed: a trigger for "one or more cards" happened once for each card, and "you may pay {1} and discard a card" was offered to an empty hand. When one card adds a counter and another doubles them, the player may choose the order. We always take the one that gives the most.
 

@@ -9,7 +9,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 | [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
 | [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
 | [`engine/reader`](../engine/reader) | Reads a card's own text where phase couldn't, and writes phase's kind of record. It has to understand the whole line, or it leaves it. `lab read CARDS.json` compares it with every part that phase did read |
-| [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it |
+| [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it. Which card an object is stays private in `identity.blood`, because of face-down cards: ask it, and never keep a card's number yourself |
 | [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |
 | [`engine/replay`](../engine/replay) | Plays phase's recorded games on our engine and compares the boards |
 | [`engine/bots`](../engine/bots) | Made-up cards and random players for tests |
@@ -26,6 +26,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - **Look first, write later.** Every `commit` throws away what was worked out about the board. A loop that looks and commits in turns took 21 seconds for 8,192 tokens. Collect everything, then commit.
 - **Never walk the whole board for each thing on the board.** Find the few permanents that matter once, as `givers` does.
 - **Keep what every card has small:** `Do`, `Object`, `Printed`, `Ability`. Rare facts go into `Rare`.
+- **Keep rules data within its native size budget.** An inline payload may use up to 36 bytes in `Effect`, 24 in `Amount`, and 16 in `Test` or `Condition`. The full values, with tags and padding, are capped at 40, 28, 20 and 20 bytes respectively. A `Do` may use up to 56 bytes. Store larger payloads in the book's node table and give the variant a typed ID, as with cast offers and token copies.
 - New code for a part goes into a file of its own in `engine/rules` too, and gets one line in the big `match`. That keeps merges easy.
 - Everything new that a player must not see is hidden in [`engine/seat`](../engine/seat), and has a test.
 - A new kind of question needs a widget: `blood check` shows every place in `apps/table_ui`, `apps/duel` and `engine` that has to know it. Reuse a question when one fits.
@@ -41,6 +42,12 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - `let found = for x in xs { if ... { break true } } else { false }` is what the linter wants.
 - Never put `Vec<Self>` into an enum. No `Vec` in anything that is `Copy`.
 
+## Tests from the official rules
+
+Use `bots.position` with `hand`, `field`, `grave` and `library` placements to start a small game with `Game.at`. Each placement gets an object number in order, with the first player before the second. Use `bots.cast`, `aim`, `attack`, `block` and `resolve` to answer game questions. Check the question before answering a choice that the rule gives a particular player. `bots.look` reads the current characteristics. For hidden information, use `seat.Eye` to check what that player can see.
+
+Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule number and outcome in the [example audit](audit/12-rule-examples.md).
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
@@ -49,6 +56,7 @@ On the workstation, outside this repository because it is Python and shell and h
 B=~/projects/reference/blood-moon-bench/bench
 $B setup NAME              # once
 $B map mana                # what the cards of a part still need, and the most played ones
+$B reasons -p mana 40      # why the importer refuses them: the most common reasons, with cards
 $B card "Cavern of Souls"  # text, rulings, and phase's record
 $B why "Cavern of Souls"   # why we refuse it
 $B build                   # after each change
@@ -63,7 +71,7 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 
 ## One group of cards, from start to end
 
-1. **Pick words** from `map`: what unlocks many cards first, and the most played ones. Read a few cards that use them, with their rulings.
+1. **Pick words** from `map` and `reasons`: what unlocks many cards first, and the most played ones. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
 2. **Write** the data, the importer and the rule, and a test for the rule with made-up cards. Name it as a sentence.
 3. **`record`** at least 100 games with the new cards. **Look at every difference.** Somebody is wrong: the rulings and the official rules decide who, not phase.
    - We are wrong: fix it, and test it.
@@ -78,5 +86,5 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 - **Every recorded game that disagrees has one of three names:** our mistake, phase's mistake (with the rule it breaks), or the replay's (the two engines were asked in another order, or paid with other mana). "Unresolved" isn't one of them. Fix ours, or refuse the card again. Phase's go into `oracle/recorder/phase-is-wrong.txt`, one line per card.
 - **An older mistake of ours that you meet is yours to fix,** also when the card isn't one of yours. If it is too big, say so on top of the report.
 - **Look for an idea before you add it.** Two parts once built "enters with counters" at the same time. `git log origin/main` and a search in `engine/cards` show what came in.
-- Your branch goes in as one commit. For the next piece, start a new branch from `origin/main` and don't go on with the old one.
+- Your branch is merged with its commits, so you can go on with it: `git fetch`, then `git merge origin/main` before the next piece.
 - Wait for your commands. A turn that ends while something still runs counts as a report.

@@ -22,6 +22,8 @@ pub struct Eye {
     pub about: state.Thing = .Nothing
     /// Controllers/owners of `about`, `other`, and target 0 for LKI (CR 608.2h).
     pub about_ctrl: state.Seat = NOBODY
+    pub defender: Option<state.Seat> = .None
+    pub chosen_opponent: Option<state.Seat> = .None
     pub other_seat: state.Seat = NOBODY
     pub other_owner: state.Seat = NOBODY
     pub target_ctrl: state.Seat = NOBODY
@@ -57,7 +59,7 @@ priv fn targets_up_to(t: cards.Book, s: state.State, slot: cards.Slot, e: Eye, e
     if players is .Some(side) {
         for n in 0..s.seats() {
             let seat = state.Seat { n }
-            if !s.player(seat).out && on_side(s, seat, side, e) && !(different && is_in(others, .Player(seat))) {
+            if player_target(t, s, seat, side, e) && !(different && is_in(others, .Player(seat))) {
                 out.push(.Player(seat))
                 if out.len() == limit { return out }
             }
@@ -163,22 +165,153 @@ priv fn is_target(t: cards.Book, s: state.State, wanted: cards.Target, o: state.
     // A spell can't aim at itself (CR 115.5).
     if o == e.spell { return false }
     let x = s.object(o)
-    if x.zone == state.Zone.Battlefield && ((!e.unaimed && (has(t, s, o, .Shroud) || (x.controller != e.you && has(t, s, o, .Hexproof)))) || is_protected(t, s, o, e.source)) { return false }
+    if x.zone == state.Zone.Battlefield {
+        let l = look(t, s, o)
+        if !e.unaimed && (l.keywords.has(.Shroud) || (x.controller != e.you && (l.keywords.has(.Hexproof) || (l.special_hex && is_hexproof_from(t, s, o, e.source))))) { return false }
+        if is_protected(t, s, o, e.source) { return false }
+    }
     match wanted {
         .Any | .AnyOther => is(t, s, o, .Creature) || is(t, s, o, .Planeswalker),
         // An ability on the stack isn't a spell.
-        .Spell(_) if x.token => false,
-        .PermanentOrSpell { permanent, spell } => if x.zone == state.Zone.Stack { !x.token && fits_filter(t, s, spell, o, e) } else { fits_filter(t, s, permanent, o, e) },
+
+        .PermanentOrSpell { permanent, spell } => if x.zone == state.Zone.Stack { fits_filter(t, s, spell, o, e) } else { fits_filter(t, s, permanent, o, e) },
         .PermanentOrGraveyard { permanent, graveyard } => if x.zone == state.Zone.Graveyard { fits_filter(t, s, graveyard, o, e) } else { fits_filter(t, s, permanent, o, e) },
         .Permanent(what) | .PermanentOrPlayer { what, .. } | .Spell(what) | .InGraveyard(what) | .InExile(what) | .InHand(what) => fits_filter(t, s, what, o, e),
         .Player(_) => false,
     }
 }
 
-/// Whether `o` has protection from a colour that `from` has (CR 702.16).
-priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj) -> bool {
-    let colours = (look(t, s, o).keywords.bits >> std.EnumTag.tag(cards.Keyword.FromWhite)) & 31
-    colours != 0 && from != state.NOTHING && look(t, s, from).colours.to_u64() & colours != 0
+/// Whether `o` has protection from `from` (CR 702.16). When `for_attach` is true, checks
+/// `protection_does_not_remove` (Source / Auras) so existing attachments stay on (CR 702.16c-d).
+priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, for_attach: bool = false) -> bool {
+    let l = look(t, s, o)
+    let shift = std.EnumTag.tag(cards.Keyword.FromWhite)
+    if !l.special_prot {
+        let colours = (l.keywords.bits >> shift) & 31
+        return colours != 0 && from != state.NOTHING && look(t, s, from).colours.to_u64() & colours != 0
+    }
+    if from == state.NOTHING { return false }
+    let from_col = look(t, s, from).colours.to_u64()
+    let from_aura = for_attach && is(t, s, from, .Enchantment) && printed(t, s, from).spell is .Some(_)
+    let prot = false
+    {
+        let p = printed(t, s, o)
+        let pc = (p.keywords.bits >> shift) & 31
+        if pc != 0 && (from_col & pc) != 0 { prot = true }
+        if p.rare != 0 {
+            let r = t.rare(p.rare)
+            let skip = for_attach && ((r.prot_keeps == 1 && from == o) || (r.prot_keeps == 2 && from_aura))
+            if !skip && r.protects != cards.NO_FILTER && fits_filter(t, s, r.protects, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { prot = true }
+        }
+    }
+    let boosts = s.boosts()
+    let next: u64 = 0
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        while next < boosts.len() && boosts[next].stamp < x.stamp {
+            if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+                loan_protects(t, s, o, from, from_col, from_aura, for_attach, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), shift, mut prot)
+            }
+            next += 1
+        }
+        let all = t.statics_of(s.card_of(source))
+        for i in all.first..all.first + all.count {
+            let a = t.static_of(i)
+            match a.change {
+                .Be(id) => {
+                    let loan = t.loan(id)
+                    let relevant = loan.silent || loan.protects != cards.NO_FILTER || loan.prot_keeps != 0 || ((loan.gains >> shift) & 31) != 0 || (loan.chosen & cards.PROTECTED) != 0
+                    if relevant && is_affected(t, s, a, source, x, o, false) {
+                        loan_protects(t, s, o, from, from_col, from_aura, for_attach, source, x.controller, chosen_for(s, loan, source), loan, shift, mut prot)
+                    }
+                }
+                .Gain(words) => {
+                    let gc = (words.bits >> shift) & 31
+                    if gc != 0 && (from_col & gc) != 0 && is_affected(t, s, a, source, x, o, false) { prot = true }
+                }
+                _ => {}
+            }
+        }
+    }
+    while next < boosts.len() {
+        if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+            loan_protects(t, s, o, from, from_col, from_aura, for_attach, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), shift, mut prot)
+        }
+        next += 1
+    }
+    for st in s.standing() {
+        let gc = (st.words >> shift) & 31
+        if gc != 0 && (from_col & gc) != 0 && fits_filter(t, s, st.what, o, Eye { you: st.seat, source: st.source, spell: st.source }) { prot = true }
+    }
+    prot
+}
+priv fn loan_protects(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, from_col: u64, from_aura: bool, for_attach: bool, source: state.Obj, ctrl: state.Seat, chosen: u32, loan: cards.Loan, shift: u64, mut prot: bool) {
+    if loan.silent { prot = false }
+    let skip = for_attach && ((loan.prot_keeps == 1 && source != state.NOTHING && from == source) || (loan.prot_keeps == 2 && from_aura))
+    if skip { return }
+    let gc = (loan.gains >> shift) & 31
+    if (loan.chosen & cards.PROTECTED) != 0 && chosen != cards.NOT_CHOSEN { gc = gc | (1u64 << chosen.to_u64()) }
+    if gc != 0 && (from_col & gc) != 0 { prot = true }
+    if loan.protects != cards.NO_FILTER {
+        let src = if source != state.NOTHING { source } else { o }
+        if fits_filter(t, s, loan.protects, from, Eye { you: ctrl, source: src, spell: src, on: o }) { prot = true }
+    }
+}
+
+/// Whether `o` has hexproof from `from` (CR 702.11d). Only called when `look(o).special_hex` is true.
+priv fn is_hexproof_from(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj) -> bool {
+    if from == state.NOTHING { return false }
+    let from_col = look(t, s, from).colours.to_u64()
+    let hex_bit = cards.Keywords.of([.Hexproof]).bits
+    let hex = false
+    {
+        let p = printed(t, s, o)
+        if p.rare != 0 {
+            let r = t.rare(p.rare)
+            if r.hexproof_from != cards.NO_FILTER && fits_filter(t, s, r.hexproof_from, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { hex = true }
+        }
+    }
+    let boosts = s.boosts()
+    let next: u64 = 0
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        while next < boosts.len() && boosts[next].stamp < x.stamp {
+            if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+                loan_hexproof(t, s, o, from, from_col, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), hex_bit, mut hex)
+            }
+            next += 1
+        }
+        let all = t.statics_of(s.card_of(source))
+        for i in all.first..all.first + all.count {
+            let a = t.static_of(i)
+            match a.change {
+                .Be(id) => {
+                    let loan = t.loan(id)
+                    let relevant = loan.silent || (loan.loses & hex_bit) != 0 || loan.hexproof_from != cards.NO_FILTER || (loan.chosen & cards.HEXPROOF_CHOSEN) != 0
+                    if relevant && is_affected(t, s, a, source, x, o, false) {
+                        loan_hexproof(t, s, o, from, from_col, source, x.controller, chosen_for(s, loan, source), loan, hex_bit, mut hex)
+                    }
+                }
+                .Lose(words) => { if (words.bits & hex_bit) != 0 && is_affected(t, s, a, source, x, o, false) { hex = false } }
+                _ => {}
+            }
+        }
+    }
+    while next < boosts.len() {
+        if boosts[next].on == o && boosts[next].loan != cards.NO_LOAN {
+            loan_hexproof(t, s, o, from, from_col, state.NOTHING, boosts[next].seat, boosts[next].chosen, t.loan(boosts[next].loan), hex_bit, mut hex)
+        }
+        next += 1
+    }
+    hex
+}
+priv fn loan_hexproof(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, from_col: u64, source: state.Obj, ctrl: state.Seat, chosen: u32, loan: cards.Loan, hex_bit: u64, mut hex: bool) {
+    if loan.silent || (loan.loses & hex_bit) != 0 { hex = false }
+    if (loan.chosen & cards.HEXPROOF_CHOSEN) != 0 && chosen != cards.NOT_CHOSEN && ((from_col >> chosen.to_u64()) & 1) == 1 { hex = true }
+    if loan.hexproof_from != cards.NO_FILTER {
+        let src = if source != state.NOTHING { source } else { o }
+        if fits_filter(t, s, loan.hexproof_from, from, Eye { you: ctrl, source: src, spell: src, on: o }) { hex = true }
+    }
 }
 /// The numbers in a filter are those of whoever asks.
 priv fn asking(s: state.State, e: Eye) -> Resolving {
@@ -199,7 +332,7 @@ pub fn still_legal(t: cards.Book, s: state.State, wanted: cards.Target, at: stat
         .Nothing => false,
         .Player(seat) => {
             let side: cards.Side = match wanted { .Player(side) | .PermanentOrPlayer { side, .. } => side, _ => .Anyone }
-            !s.player(seat).out && on_side(s, seat, side, e)
+            player_target(t, s, seat, side, e)
         }
         .Object { object, .. } => {
             let z = s.object(object).zone
@@ -221,11 +354,8 @@ priv fn on_side(s: state.State, seat: state.Seat, side: cards.Side, e: Eye) -> b
         .Anyone => true, .You => seat == e.you, .Opponent => seat != e.you,
         .Their => seat == e.their,
         .ThatPlayer => seat == e.who,
-        .Defender => {
-            for a in s.attackers() { if a.object == e.source { return a.defender == seat } }
-            // It may be gone. shortcut: with two players there is only one who can be attacked.
-            seat == s.after(s.turn().active)
-        }
+        .Defender => defending_seat(s, e) == .Some(seat),
+        .ChosenOpponent => chosen_opponent(s, e) == .Some(seat),
         .Target(n) => {
             if e.aim != NOBODY { return seat == e.aim }
             target_at(s, e.spell, n + e.aim_offset.to_u32(), e.first_target) == state.Thing.Player(seat)
@@ -290,11 +420,14 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
         .Token => s.object(o).token,
         .NotToken => !s.object(o).token,
         .Legendary => is_legendary(t, s, o),
+        .Commander => s.is_commander(o),
+        .Goaded => s.goaded().any({ g => g.object == o }) || host_goads(t, s).any({ g => g.object == o }),
+        .RingBearer => s.is_bearer(o),
         .Basic => p.basic,
         .NotBasic => !p.basic,
         .Itself => o == e.source,
         .Snow => p.snow,
-        .Named(name) => p.called == name,
+        .Named(name) => matches_name(t, s, o, p, name),
         .AimsAt(what) => {
             if e.hopeful && s.object(o).zone != state.Zone.Stack { return could_aim(t, s, o, what, e, state.Zone.Battlefield) }
             for a in s.aims() { if a.spell == o { if a.at is .Object { object, .. } { if s.thing(object) == a.at && s.object(object).zone == state.Zone.Battlefield && fits_filter(t, s, what, object, e) { return true } } } }
@@ -320,24 +453,26 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
         .HasNot(keyword) => (l.keywords.bits >> keyword) & 1 == 0,
         .Subtype(name) => has_type(t, s, o, p, name, e, false),
         .NotSubtype(name) => !has_type(t, s, o, p, name, e, false),
-        .Tribe(name) => l.keywords.has(.Changeling) || has_type(t, s, o, p, name, e, true),
-        .NotTribe(name) => !l.keywords.has(.Changeling) && !has_type(t, s, o, p, name, e, true),
+        .Tribe(name) => (l.kinds.has(.Creature) || l.kinds.has(.Kindred)) && (l.keywords.has(.Changeling) || has_type(t, s, o, p, name, e, true)),
+        .NotTribe(name) => !(l.kinds.has(.Creature) || l.kinds.has(.Kindred)) || (!l.keywords.has(.Changeling) && !has_type(t, s, o, p, name, e, true)),
         .Colours { than, n } => { let have: i32 = 0; for c in 0..5u8 { if (l.colours >> c) & 1 == 1 { have += 1 } }; compare(have, than, n) }
         .Counters { than, n, kind } => {
             let have: u32 = 0
             if kind is .Some(k) { have = s.counters(o, k) } else { have = s.object(o).plus.to_u32(); for c in s.other_counters() { if c.on == o { have += c.count } } }
             compare(have.to_i32(), than, n)
         }
-        .Historic => l.kinds.has(.Artifact) || p.legendary || is_subtype(t, p, t.saga()),
+        .Historic => l.kinds.has(.Artifact) || is_legendary(t, s, o) || has_type(t, s, o, p, t.saga(), e, false),
         .Not(what) => !fits_filter(t, s, what, o, e),
         .Fits(what) => fits_filter(t, s, what, o, e),
         .OfChosenColour => { let c = s.remembered(e.source, .Colour); c != cards.NOT_CHOSEN && (l.colours.to_u32() >> c) & 1 == 1 }
         .OfChosenTribe => { let n = s.remembered(e.source, .Tribe); n != cards.NOT_CHOSEN && (l.keywords.has(.Changeling) || has_type(t, s, o, p, t.tribe(n), e, true)) }
         .Owned(side) => on_side(s, s.object(o).owner, side, e),
         .Permanent => p.is_permanent(),
+        .Flag(flag) => (s.object(o).flags.to_u32() & flag) != 0,
+        .FaceDown => s.is_face_down(o),
         .NotLegendary => !is_legendary(t, s, o),
         .NotSnow => !p.snow,
-        .NotHistoric => !(l.kinds.has(.Artifact) || is_legendary(t, s, o) || is_subtype(t, p, t.saga())),
+        .NotHistoric => !(l.kinds.has(.Artifact) || is_legendary(t, s, o) || has_type(t, s, o, p, t.saga(), e, false)),
         .Modified => s.object(o).zone == state.Zone.Battlefield && is_modified(t, s, o, e),
         .HasAttachment { kinds, side, other } => s.object(o).zone == state.Zone.Battlefield && has_attachment(t, s, o, kinds, side, other, e),
         .AttachedToSource => s.object(o).zone == state.Zone.Battlefield && s.object(o).host == e.source && e.source != state.NOTHING,
@@ -380,6 +515,14 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
             false
         }
         .OtherThanTrigger => !(e.about is .Object { object, .. } && object == o && s.thing(o) == e.about),
+        .IsSpell => s.ability(o).is_none(),
+        .IsAbility(kind) => if s.ability(o) is .Some(a) { kind == 0 || (kind == 1 && !a.triggered) || (kind == 2 && a.triggered) } else { false },
+        .SingleTarget => {
+            let n: u32 = 0
+            for a in s.aims() { if a.spell == o && a.at != state.Thing.Nothing { n += 1 } }
+            n == 1
+        }
+        .SameName => e.source != state.NOTHING && same_name(t, s, o, e.source),
     }
 }
 /// The permanent the source is attached to, or was attached to before it left (CR 608.2h).
@@ -434,28 +577,86 @@ priv fn could_aim(t: cards.Book, s: state.State, spell: state.Obj, what: cards.F
     } }
     false
 }
+priv fn matches_name(t: cards.Book, s: state.State, o: state.Obj, p: cards.Printed, wanted: node_table.Text) -> bool {
+    let name = name_of(t, s, o)
+    if name == p.name { return !nameless(s, o, name) && p.called == wanted }
+    std.text.lower(t.text(name)) == t.text(wanted)
+}
+
+/// The name of `o` after layer-1 copy effects (CR 707.2, 707.9b).
+pub fn name_of(t: cards.Book, s: state.State, o: state.Obj) -> node_table.Text {
+    let out = printed(t, s, o).name
+    if s.has_copies() {
+        for c in s.copy_effects(o) {
+            if c.loan != cards.NO_LOAN {
+                let n = t.loan(c.loan).name
+                if n.n != 0 { out = n }
+            }
+        }
+    }
+    out
+}
+priv fn nameless(s: state.State, o: state.Obj, name: node_table.Text) -> bool {
+    name.n == 0 && cards.is_blank_card(s.card_of(o))
+}
+priv fn same_name(t: cards.Book, s: state.State, a: state.Obj, b: state.Obj) -> bool {
+    let name = name_of(t, s, a)
+    name_of(t, s, b) == name && !nameless(s, a, name) && !nameless(s, b, name)
+}
+pub fn display_name(t: cards.Book, s: state.State, o: state.Obj) -> str {
+    let name = name_of(t, s, o)
+    if nameless(s, o, name) { "" } else { t.text(name) }
+}
+
 priv fn is_legendary(t: cards.Book, s: state.State, o: state.Obj) -> bool {
-    if !printed(t, s, o).legendary { return false }
-    if s.object(o).token { for b in s.boosts() { if b.on == o && b.loan != cards.NO_LOAN && t.loan(b.loan).common { return false } } }
-    true
+    if s.is_bearer(o) { return true }
+    let out = printed(t, s, o).legendary
+    if s.has_copies() {
+        for c in s.copy_effects(o) {
+            if c.loan != cards.NO_LOAN {
+                let l = t.loan(c.loan)
+                if l.common { out = false }
+                if l.flags & cards.LOAN_LEGENDARY != 0 { out = true }
+            }
+        }
+    }
+    if out && s.object(o).token { for b in s.boosts() { if b.on == o && b.loan != cards.NO_LOAN && t.loan(b.loan).common { return false } } }
+    out
 }
 /// Its mana value now. A copy can be without a mana cost.
 priv fn value_of(t: cards.Book, s: state.State, o: state.Obj) -> i32 {
+    let copied = false
+    if s.has_copies() {
+        for c in s.copy_effects(o) {
+            copied = true
+            if c.loan != cards.NO_LOAN && t.loan(c.loan).no_cost { return 0 }
+        }
+    }
     if s.object(o).token { for b in s.boosts() { if b.on == o && b.loan != cards.NO_LOAN && t.loan(b.loan).no_cost { return 0 } } }
     let p = printed(t, s, o)
     // Everywhere but on the stack a split card is both of its halves (CR 709.4b).
     if p.shape is .Split && s.object(o).zone != state.Zone.Stack { return mana_value(p) + mana_value(t.card(p.other)) }
+    // A transforming card's back face uses its own front face's cost (CR 202.3b).
+    if p.shape is .Turns && p.is_back {
+        if copied { return 0 }
+        return mana_value(t.card(s.spell_front(o)))
+    }
     mana_value(p)
 }
 priv fn mana_value(p: cards.Printed) -> i32 { match p.cost { .Some(c) => c.value().to_i32(), .None => 0 } }
 priv fn compare(have: i32, than: cards.Than, n: i32) -> bool { match than { .AtLeast => have >= n, .AtMost => have <= n, .Exactly => have == n } }
 /// An Equipment that turned into something else holds on to nothing (CR 704.5p).
 priv fn attaches(t: cards.Book, p: cards.Printed) -> bool { p.spell is .Some(_) || is_subtype(t, p, t.equipment()) }
-/// Whether it has this subtype now. A creature type can be lost.
+/// Whether it has this subtype now. A creature type can be lost (CR 205.3m).
 priv fn has_type(t: cards.Book, s: state.State, o: state.Obj, p: cards.Printed, name: node_table.Text, e: Eye, is_tribe: bool) -> bool {
-    if e.plain || s.object(o).zone != state.Zone.Battlefield || !traits(t, s).changes_types { return is_subtype(t, p, name) }
+    if is_tribe && s.object(o).zone == state.Zone.Battlefield {
+        let kinds = if e.plain { s.seen(o).kinds } else { look(t, s, o).kinds }
+        if !kinds.has(.Creature) && !kinds.has(.Kindred) { return false }
+    }
+    let base = is_subtype(t, p, name)
+    if e.plain || s.object(o).zone != state.Zone.Battlefield || !traits(t, s).changes_types { return base }
     let (has, only) = added_types(t, s, o, name)
-    has || (!(only && is_tribe) && is_subtype(t, p, name))
+    has || (!(only && is_tribe) && base)
 }
 priv fn is_subtype(t: cards.Book, p: cards.Printed, name: node_table.Text) -> bool {
     for i in 0..p.subtypes.count { if t.subtype(p.subtypes, i) == name { return true } }
