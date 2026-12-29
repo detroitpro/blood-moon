@@ -19,14 +19,18 @@ pub struct Walk {
     priv put_back: Vec<(state.Seat, Vec<state.Obj>)>
     /// The tokens in `ours`. A new token can take the place of an old one, and is then another object.
     priv tokens: Vec<state.Thing>
-    /// The sources of the triggers they asked to order.
-    priv listed: Vec<u64>
+    /// The triggers they asked to order: the source, and which of its triggers.
+    priv listed: Vec<(u64, u64)>
+    /// An order they gave before we asked for it.
+    priv ordered: Vec<(u64, u64)>
     /// A player who passed before it was their turn to. When a player who isn't the active one chooses a
     /// trigger's target, phase gives that player priority. It should be the active player (CR 117.3b).
     priv passed: Option<state.Seat>
     /// What they asked last, and what a player gave up for a cost. Phase asks for that at another moment.
     priv asked: str
     priv given: Vec<state.Obj>
+    /// Targets they chose while we still ask about the kicker.
+    priv early: Vec<state.Thing>
     /// The same for a little longer: it may have been tapped for mana first.
     priv gone: Vec<state.Obj>
 }
@@ -73,7 +77,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
     let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [], tokens: [], listed: [], passed: .None, asked: "", given: [], gone: [] }
+    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: [], passed: .None, asked: "", given: [], early: [], gone: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -93,16 +97,36 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if kind == "SelectCards" && asked_before == "PayCost" {
         w.given = objects(w.ours, field(data, "cards"), false)
         w.gone = w.given.clone()
+        w.remember_order(line)
         let answers = w.catch_up(line, at)?
         w.meet_tokens(after)
         return answers
     }
     if kind == "CancelCast" {
+        w.early.clear()
         try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking a spell back is $why" } }
         return 0
     }
-    // Copies of one trigger: they ask, and we don't.
-    if kind == "OrderTriggers" && !(w.g.asking() is .Some(.Order { .. })) { return w.catch_up(line, at)? }
+    // Phase has everyone order their triggers before anyone aims. For us each player does both in turn, so
+    // this can be too early. For copies of one trigger we never ask.
+    if kind == "OrderTriggers" && !(w.g.asking() is .Some(q) && q is .Order { .. } && q.seat() == who) {
+        w.ordered.clear()
+        let order = field(data, "order")
+        for i in 0..size(order) { let k = number_at(order, i); if k < w.listed.len() { w.ordered.push(w.listed[k]) } }
+        w.remember_order(line)
+        let answers = w.catch_up(line, at)?
+        w.meet_tokens(after)
+        return answers
+    }
+    // The rules have the kicker before the targets (CR 601.2b and c). Phase asks for it after them.
+    if kind == "ChooseTarget" && w.g.asking() is .Some(.Kick { .. }) {
+        w.early.push(if field(data, "target").is_null() { .Nothing } else { thing(w, field(data, "target")) })
+        return w.catch_up(line, at)?
+    }
+    // We don't ask for none of the cards.
+    if kind == "SelectCards" && asked_before == "SearchChoice" && !(w.g.asking() is .Some(.Search { .. })) { return w.catch_up(line, at)? }
+    // We don't ask who can't pay.
+    if kind == "PayUnlessCost" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
     if kind == "PassPriority" && q is .Act { .. } && q.seat() != who { w.passed = .Some(who); return 0 }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
@@ -128,6 +152,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             for k in printed.first..printed.first + printed.count { if w.g.cards().ability(k).place.to_u64() == place { found = .Some(.Activate { source, ability: k }) } }
             .Play(found ?? fail Differs { step: at, what: "an ability we don't know" })
         }
+        "SelectModes" => { let all = field(data, "indices"); .Modes([number_at(all, i).to_u32() for i in 0..size(all)]) }
+        "ChooseX" => .Number(number(field(data, "value")).to_u32()),
+        "PayUnlessCost" => { if field(data, "pay").as_bool() ?? false { .Yes } else { .No } }
+        "DecideOptionalCost" => { if number(field(data, "index")) == 0 { .Yes } else { .No } }
         "DecideOptionalEffect" | "DecideOptionalEffectAndRemember" => { if (field(data, "accept").as_bool() ?? false) || text(field(field(data, "choice"), "type")) == "Accept" { .Yes } else { .No } }
         "OrderTriggers" => {
             let .Order { abilities, .. } = q else { fail Differs { step: at, what: "they order triggers, we ask $asked" } }
@@ -213,7 +241,7 @@ priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) 
     let listed: Vec<u32> = []
     for id in w.listed {
         let place: u32 = 0
-        for i in 0..ours.len() { if ours[i].source == (w.ours.lookup(id) ?? state.NOTHING) && !listed.contains(i.to_u32()) { place = i.to_u32(); break } }
+        for i in 0..ours.len() { if is_trigger(w, ours[i], id) && !listed.contains(i.to_u32()) { place = i.to_u32(); break } }
         listed.push(place)
     }
     let out: Vec<u32> = []
@@ -221,12 +249,30 @@ priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) 
     out
 }
 priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
+/// 99 for a recording that doesn't say which trigger it is.
+priv fn is_trigger(w: Walk, a: state.Ability, id: (u64, u64)) -> bool {
+    a.source == (w.ours.lookup(id.0) ?? state.NOTHING) && (id.1 == 99 || w.g.cards().trigger(a.text).place.to_u64() == id.1)
+}
+priv fn fits_order(w: Walk, ours: Vec<state.Ability>) -> bool {
+    if w.ordered.len() != ours.len() { return false }
+    for id in w.ordered { let found = false; for a in ours { if is_trigger(w, a, id) { found = true } }; if !found { return false } }
+    true
+}
+/// Our triggers in the order of these sources.
+priv fn in_order(w: Walk, ours: Vec<state.Ability>, sources: Vec<(u64, u64)>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in sources {
+        for k in 0..ours.len() { if is_trigger(w, ours[k], id) && !out.contains(k.to_u32()) { out.push(k.to_u32()); break } }
+    }
+    for k in 0..ours.len() { if !out.contains(k.to_u32()) { out.push(k.to_u32()) } }
+    out
+}
 /// Our triggers in the order in which theirs went on the stack. Those that aren't there yet come last.
 priv fn as_on_stack(w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in w.g.state().stack().len()..size(stack) {
-        let source = object(w.ours, item(item(stack, i), 0))
-        for k in 0..ours.len() { if ours[k].source == source && !out.contains(k.to_u32()) { out.push(k.to_u32()); break } }
+        let x = item(stack, i)
+        for k in 0..ours.len() { if is_trigger(w, ours[k], (number_at(x, 0), if size(x) > 3 { number_at(x, 3) } else { 99 })) && !out.contains(k.to_u32()) { out.push(k.to_u32()); break } }
     }
     for k in 0..ours.len() { if !out.contains(k.to_u32()) { out.push(k.to_u32()) } }
     out
@@ -237,7 +283,7 @@ priv fn Walk.remember_order(mut w: Walk, line: std.json.DocNode) {
     if text(field(asks, "type")) != "OrderTriggers" { return }
     w.listed.clear()
     let all = field(field(asks, "data"), "triggers")
-    for i in 0..size(all) { w.listed.push(number(field(item(all, i), "source_id"))) }
+    for i in 0..size(all) { w.listed.push((number(field(item(all, i), "source_id")), if item(all, i).get("place") is .Some(p) { number(p) } else { 99 })) }
 }
 
 /// Answers what phase decided without asking, until both wait for the same thing.
@@ -258,11 +304,14 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 else if from.len() == count.to_u64() && (theirs == "Priority" || theirs == "TriggerTargetSelection" || theirs == "OrderTriggers") { .Cards(from.clone()) } else { break }
             }
             // It doesn't matter to them, or they remember an earlier answer. Their stack says what they did.
-            .Order { abilities, .. } => { if theirs == "OrderTriggers" && number(field(field(field(line, "asks"), "data"), "player")) == seat.n.to_u64() { break }; .Order(as_on_stack(w, abilities, stack)) }
+            .Order { abilities, .. } => { if theirs == "OrderTriggers" && number(field(field(field(line, "asks"), "data"), "player")) == seat.n.to_u64() { break }; let places = if fits_order(w, abilities) { in_order(w, abilities, w.ordered) } else { as_on_stack(w, abilities, stack) }; w.ordered.clear(); .Order(places) }
+            .Kick { .. } => { if theirs == "TargetSelection" || theirs == "OptionalCostChoice" || theirs == "ChooseXValue" { break }; .No }
+            .Target { .. } if w.early.len() > 0 => { let x = w.early.remove_copy(0) ?? .Nothing; if x == state.Thing.Nothing { .Nothing } else { .Thing(x) } }
             // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
             .Target { slot, able, spell, .. } => {
                 let asks = field(field(line, "asks"), "data")
                 let trigger = if w.g.state().ability(spell) is .Some(a) { a.triggered } else { false }
+                if theirs == "ReturnAsAuraTarget" || (trigger && theirs == "OrderTriggers") { break }
                 if trigger { if theirs == "TriggerTargetSelection" && object(w.ours, field(asks, "source_id")) == source_of(w.g.state(), spell) { break } } else if theirs == "TargetSelection" { break }
                 let place = w.g.state().stack().len() - 1
                 let chosen = if place < size(stack) { item(item(stack, place), 2) } else { item(stack, place) }
@@ -283,7 +332,13 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 }
                 let taps = rules.suggest(cost, tapped)
                 if taps.len() == 0 {
+                    // It may be gone or untapped again by now.
+                    let s = w.g.state()
+                    let top = s.stack()[s.stack().len() - 1]
+                    let source = source_of(s, top)
+                    let aimed = [a.at for a in s.aims() if a.spell == top]
                     for one in sources { if w.gone.contains(one.source) { tapped.push(one) } }
+                    if rules.suggest(cost, tapped).len() == 0 { for one in sources { if one.source == source || aimed.contains(s.thing(one.source)) { tapped.push(one) } } }
                     taps = rules.suggest(cost, tapped)
                 }
                 // It sometimes taps more than it needs.

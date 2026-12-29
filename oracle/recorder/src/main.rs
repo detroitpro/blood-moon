@@ -152,6 +152,14 @@ fn ids(list: &im::Vector<ObjectId>) -> Vec<u64> {
     list.iter().map(|id| id.0).collect()
 }
 
+/// Which of an object's printed triggers this is. Keywords that are triggers, such as prowess, come after them.
+fn place_of(state: &GameState, source: ObjectId, description: &str) -> usize {
+    let all = state.objects.get(&source).map(|o| serde_json::to_value(o).unwrap()["base_trigger_definitions"].clone());
+    let all = all.as_ref().and_then(|v| v.as_array());
+    let printed = all.map_or(0, |v| v.iter().filter(|t| t["description"].as_str().is_some_and(|d| d.contains(' '))).count());
+    all.and_then(|v| v.iter().position(|t| t["description"] == description)).unwrap_or(printed)
+}
+
 /// What our engine must agree with. Everything is visible here: this never goes to a player.
 fn view(state: &GameState) -> Value {
     let combat = state.combat.as_ref();
@@ -209,7 +217,16 @@ fn view(state: &GameState) -> Value {
         }
         _ => json!([]),
     };
-    let stack: Vec<Value> = state.stack.iter().map(|e| json!([e.source_id.0, e.controller.0, targets(e)])).collect();
+    let stack: Vec<Value> = state
+        .stack
+        .iter()
+        .map(|e| match &e.kind {
+            StackEntryKind::TriggeredAbility { description: Some(d), .. } => {
+                json!([e.source_id.0, e.controller.0, targets(e), place_of(state, e.source_id, d)])
+            }
+            _ => json!([e.source_id.0, e.controller.0, targets(e)]),
+        })
+        .collect();
     json!({
         "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
         "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
@@ -250,6 +267,12 @@ fn asks(state: &GameState) -> Value {
     let mut asks = serde_json::to_value(&state.waiting_for).unwrap();
     if let Some(data) = asks["data"].as_object_mut() {
         data.remove("pending_cast");
+        if let Some(triggers) = data.get_mut("triggers").and_then(Value::as_array_mut) {
+            for t in triggers {
+                let source = ObjectId(t["source_id"].as_u64().unwrap());
+                t["place"] = json!(place_of(state, source, t["description"].as_str().unwrap()));
+            }
+        }
     }
     asks
 }
