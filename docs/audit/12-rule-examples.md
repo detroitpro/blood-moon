@@ -107,7 +107,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 84. **603.8** Engine gap. The engine has event triggers but no trigger for a state that can become temporarily true during resolution.
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
-87. **603.12** Engine error. A reflexive trigger loses the sacrificed creature's last-known power. Reproduced with a power-four sacrifice and zero damage (CR 603.12, 608.2h).
+87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
