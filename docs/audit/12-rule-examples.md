@@ -77,7 +77,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 ## Chapter 5
 
-60. **500.10** Engine error. Extra upkeep effects are ignored during combat because the implementation only adds them during upkeep (CR 500.10).
+60. **500.10** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 61. **508.1c** Engine gap. Attack requirements are available, but the engine cannot require a second attacker when declaring a particular attacker.
 62. **508.1d** Engine gap. The engine cannot limit the total number of legal attackers to one.
 63. **508.2a** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
@@ -107,7 +107,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 84. **603.8** Engine gap. The engine has event triggers but no trigger for a state that can become temporarily true during resolution.
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
-87. **603.12** Engine error. A reflexive trigger loses the sacrificed creature's last-known power. Reproduced with a power-four sacrifice and zero damage (CR 603.12, 608.2h).
+87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
@@ -115,7 +115,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
 94. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-95. **607.5a** Engine error. Mana from a copied linked ability uses any colour already remembered for the object, even one chosen by a different entry ability (CR 607.5a).
+95. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 96. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 97. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 98. **608.2d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
@@ -142,7 +142,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 119. **613.5** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 120. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 121. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
-122. **613.6** Engine error. The engine re-filters objects after animation and loses the base size from the same ability. Reproduced with a cross-layer static loan (CR 613.6). The effect must keep the set it affected in its first applicable layer.
+122. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 123. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 124. **613.7a** Engine gap. The engine does not track relative timestamps of several equipment abilities granted by attached sources.
 125. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
@@ -191,7 +191,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 165. **702.1c** Engine gap. No rule dynamically gathers and redistributes each distinct landwalk and protection ability.
 166. **702.14d** Engine gap. Basic landwalk exists, but snow-qualified landwalk is unavailable.
 167. **702.15e** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-168. **702.19b** Engine error. The trample question ignores damage assigned to that blocker by another attacker. Reproduced with one blocker shared by two attackers (CR 702.19b). The same combat code also deals a multi-blocker's full power to each attacker without asking the defending player to divide it (CR 510.1d).
+168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 170. **702.19c** Engine gap. The engine does not support trample over planeswalkers.
 171. **702.22h** Engine gap. Banding is unavailable.
@@ -230,7 +230,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 204. **707.9b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 205. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 206. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-207. **707.9e** Engine error. The entry code applies at most one copy replacement. Reproduced when a creature copying a plain double never gets the second optional choice (CR 707.9e).
+207. **707.9e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 208. **707.9f** Engine gap. A copy-as-entry effect can add counters conditionally by type but cannot conditionally grant changeling by the copied characteristics.
 209. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 210. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -309,10 +309,10 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 277. **903.5d** Format. Commander basic land restrictions.
 278. **903.5e** Format. Commander deck construction exceptions from commanders.
 
+## Additional findings
+
+A static loan that both animates and grants an activated ability can still lose its recipients when the engine lists the granted abilities (CR 613.6). The animation and size are applied to the original set. The granted-ability lookup uses the new types to evaluate the filter again. The example numbered 122 only needs the size change and passes.
+
 ## Card rulings
 
-Counted exact wording of Wizards rulings once per Oracle card in the workbench file. The first two groups, about paying kicker once and recognizing a kicked spell, each appeared on 243 cards. The same tests cover both. Two groups about entering without paying kicker and copying an already kicked permanent each appeared on 235 cards. A group that says flashback exiles a spell even if it is countered appeared on 220 cards, and a normal timing reminder for flashback appeared on 198. These cases share [rulings tests](../../engine/rulebook/rulings_tests.blood).
-
-The cost calculation reminder appeared on 240 cards, with a second wording on 200. The test pays a kicker after a cost reduction and checks the spell's mana value on the stack. [Rulings tests](../../engine/rulebook/rulings_tests.blood)
-
-A group on copying a kicked spell on the stack appeared on 236 cards. The upstream copy suite exercises kicker and X on the original and on the copy. [Engine copy tests](../../engine/rules/copies_tests.blood)
+The [card rulings audit](13-card-rulings.md) records the separate tests and findings from official rulings.
