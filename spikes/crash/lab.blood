@@ -1,0 +1,292 @@
+/// Measures each option. Build it with `--release`, then:
+///
+///     crash speed [libbox.so]   one answer: called directly, through a library, through a process
+///     crash memory WORKERS GAMES   what idle games cost, and what starting one costs
+///     crash recover             from a crash until the worker's other games can be played
+///     crash together            1,000 games on 4 workers while cards break; nothing may be lost
+///     crash inside libbox.so    every kind of crash through the library, until one ends the program
+namespace crash
+
+priv const SECOND: u64 = 1_000_000_000
+priv const DEADLINE: u64 = 100_000_000
+
+bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow, std.NotFound } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if is_worker() { serve()?; return 0 }
+        let args = std.os.args()
+        let library = args.get_cloned(1)
+        match args.get_view(0) ?? "" {
+            "memory" => { memory(std.num.parse_u64(args[1])?, std.num.parse_u64(args[2])?)?; 0 }
+            "recover" => { recover()?; 0 }
+            "together" => provide { std.tasks.PoolTasks } { together()? }
+            "speed" => {
+                speed()?
+                if library is .Some(path) { provide { std.Unsafe } { provide { Library, Boxed } { speed_of_library(load_library(path)?)? } } }
+                0
+            }
+            "inside" => { if library is .Some(path) { provide { std.Unsafe } { provide { Library, Boxed } { inside(load_library(path)?)? } } }; 0 }
+            _ => { std.sys.Stdio.eprintln("usage: crash speed [LIB] | memory WORKERS GAMES | recover | together | inside LIB"); 2 }
+        }
+    }
+}
+
+/// The median and 99th percentile of each round, so that the spread shows what else the machine did.
+priv struct Timing { name: str, medians: Vec<u64> = [], tails: Vec<u64> = [] }
+
+priv fn Timing.round(mut t: Timing, move ns: Vec<u64>) {
+    ns.sort()
+    t.medians.push(ns[ns.len() / 2])
+    t.tails.push(ns[ns.len() * 99 / 100])
+}
+priv fn micros(ns: u64) -> str { "${ns / 1000}.${ns / 100 % 10}" }
+/// The middle round, then the lowest and highest.
+priv fn spread(xs: Vec<u64>) -> str {
+    let sorted = xs.clone()
+    sorted.sort()
+    "${micros(sorted[sorted.len() / 2])} (${micros(sorted[0])} to ${micros(sorted[sorted.len() - 1])})"
+}
+priv fn Timing.print(t: Timing) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${t.name}: median ${spread(t.medians)} us, 99th percentile ${spread(t.tails)} us\n")?
+}
+
+priv fn pick(i: u64) -> Answer { Answer { card: (i * 7919 % CARDS).to_u32() } }
+
+/// Plays `n` answers round robin over the keeper's first `games` games.
+priv fn time_keeper(mut k: Keeper, games: u64, n: u64) -> Vec<u64> needs { std.sys.Process } fails { std.sys.IoError } {
+    let ns: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let t = std.perf.now_ns()
+        assert k.play((i % games).to_u32(), pick(i))? is .Seen
+        ns.push(std.perf.now_ns() - t)
+    }
+    ns
+}
+
+/// `n` answers called directly, round robin over `boards`.
+priv fn time_direct(mut boards: Vec<Board>, n: u64, budget: bool) -> Vec<u64> {
+    let ns: Vec<u64> = Vec.with_capacity(n)
+    let spare = Board.new(1)
+    let out = std.bytes.Bytes.new()
+    for i in 0..n {
+        let t = std.perf.now_ns()
+        let at = i % boards.len()
+        if budget { boards[at].answer_within(mut spare, pick(i)) } else { boards[at].answer(mut spare, pick(i)) }
+        out.clear()
+        boards[at].view_into(mut out)
+        ns.push(std.perf.now_ns() - t)
+    }
+    ns
+}
+
+priv fn close_all(move keepers: Vec<Keeper>) needs { std.sys.Process } { for k in move keepers { k.close() } }
+
+priv const ROUNDS: u64 = 9
+priv const ANSWERS: u64 = 2000
+
+priv fn speed() needs { Machine } fails { std.sys.IoError } {
+    let direct = Timing { name: "called directly, 1 game" }
+    let budget = Timing { name: "called directly, 1 game, with a step budget" }
+    let wide = Timing { name: "called directly, 100 games" }
+    let one = Timing { name: "worker process with 1 game" }
+    let pool = Timing { name: "worker process with 100 games" }
+    let each = Timing { name: "100 worker processes with 1 game each" }
+    let cold = Timing { name: "worker process, game loaded again for each answer" }
+
+    let lone = Keeper.new([], SECOND)?
+    defer lone.close()
+    let _ = lone.open(1)
+    let full = Keeper.new([], SECOND)?
+    defer full.close()
+    for i in 0..100u64 { let _ = full.open(i) }
+    let crowd: Vec<Keeper> = Vec.new_linear()
+    defer close_all(move crowd)
+    for i in 0..100u64 { crowd.push_linear(Keeper.new([], SECOND)?); let _ = crowd[i].open(i) }
+    let board: Vec<Board> = [Board.new(1)]
+    let boards = [Board.new(i) for i in 0..100u64]
+
+    // The first round only warms up.
+    for r in 0..ROUNDS + 1 {
+        let a = time_direct(mut board, ANSWERS, false)
+        let b = time_direct(mut board, ANSWERS, true)
+        let c = time_direct(mut boards, ANSWERS, false)
+        let d = time_keeper(mut lone, 1, ANSWERS)?
+        let e = time_keeper(mut full, 100, ANSWERS)?
+        let f: Vec<u64> = []
+        for i in 0..ANSWERS {
+            let t = std.perf.now_ns()
+            assert crowd[i % 100].play(0, pick(i))? is .Seen
+            f.push(std.perf.now_ns() - t)
+        }
+        let g: Vec<u64> = []
+        for i in 0..ANSWERS / 4 {
+            let game = (i % 100).to_u32()
+            assert full.rest(game)? is .None
+            let t = std.perf.now_ns()
+            assert full.play(game, pick(i))? is .Seen
+            g.push(std.perf.now_ns() - t)
+        }
+        if r > 0 { direct.round(a); budget.round(b); wide.round(c); one.round(d); pool.round(e); each.round(f); cold.round(g) }
+    }
+    for t in [move direct, move budget, move wide, move one, move pool, move each, move cold] { t.print()? }
+}
+
+priv fn speed_of_library(l: Loaded) needs { Machine, Boxed } fails { std.sys.IoError } {
+    let timing = Timing { name: "library in the same process, 1 game" }
+    let b = Board.new(1)
+    let spare = Board.new(1)
+    let seen: Vec<u8> = Vec.filled(VIEW_BYTES, 0)
+    for r in 0..ROUNDS + 1 {
+        let ns: Vec<u64> = Vec.with_capacity(ANSWERS)
+        for i in 0..ANSWERS {
+            let t = std.perf.now_ns()
+            assert l.answer(mut b, mut spare, mut seen, pick(i)) == 0
+            ns.push(std.perf.now_ns() - t)
+        }
+        if r > 0 { timing.round(ns) }
+    }
+    timing.print()?
+}
+
+priv fn inside(l: Loaded) needs { Machine, Boxed } fails { std.sys.IoError } {
+    let b = Board.new(1)
+    let spare = Board.new(1)
+    let seen: Vec<u8> = Vec.filled(VIEW_BYTES, 0)
+    assert l.answer(mut b, mut spare, mut seen, pick(1)) == 0
+    let before = b.clone()
+    let start = std.perf.rss_bytes() ?? 0
+    for i in 0..1000 {
+        for f in [Fault.OutOfBounds, .Assert, .Overflow] { assert l.answer(mut b, mut spare, mut seen, Answer { card: 3, broken: .Some(f) }) != 0 }
+    }
+    std.sys.Stdio.write_out("after 3,000 crashes the board is ${if b == before { "as it was" } else { "damaged" }}, and memory grew by ${((std.perf.rss_bytes() ?? 0) - start) / 1024} kB\n")?
+    for f in [Fault.OutOfBounds, .Assert, .Overflow, .Endless, .StackOverflow] {
+        std.sys.Stdio.write_out("$f: ")?
+        let t = std.perf.now_ns()
+        let trap = l.answer(mut b, mut spare, mut seen, Answer { card: 3, broken: .Some(f) })
+        let took = std.perf.now_ns() - t
+        assert l.answer(mut b, mut spare, mut seen, pick(2)) == 0
+        std.sys.Stdio.write_out("caught as trap $trap in ${micros(took)} us, and the next answer works\n")?
+    }
+}
+
+/// One line of what the system says about the memory of process `pid`, in kB. `Pss:` divides pages
+/// that several processes share among them; `Pss_Anon:` leaves out the program file.
+priv fn memory_of(pid: str, name: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, std.NotFound } {
+    for line in std.sys.Fs.read_text("/proc/$pid/smaps_rollup")?.lines() {
+        if line.starts_with(name) {
+            let words = line.split(" ")
+            return std.num.parse_u64(words[words.len() - 2])?
+        }
+    }
+    fail std.NotFound {}
+}
+
+/// Opens `games` games on `workers` workers, plays each up to its first save, and prints the memory.
+priv fn memory(workers: u64, games: u64) needs { Machine } fails { std.sys.IoError, std.Malformed, std.Overflow, std.NotFound } {
+    let before = memory_of("self", "Pss_Anon:")?
+    let keepers: Vec<Keeper> = Vec.new_linear()
+    defer close_all(move keepers)
+    let began = std.perf.now_ns()
+    for w in 0..workers { keepers.push_linear(Keeper.new([], SECOND)?) }
+    for g in 0..games {
+        let game = keepers[g % workers].open(g)
+        assert keepers[g % workers].play(game, pick(g))? is .Seen
+    }
+    let started = std.perf.now_ns() - began
+    for g in 0..games { for i in 1..SAVE_EVERY { assert keepers[g % workers].play((g / workers).to_u32(), pick(i))? is .Seen } }
+    let server = memory_of("self", "Pss_Anon:")? - before
+    let processes: u64 = 0
+    for k in keepers { processes += memory_of("${k.pid()}", "Pss:")? }
+    std.sys.Stdio.write_out("$games games on $workers workers: server ${server / games} kB + workers ${processes / games} kB for each game (${(server + processes) / 1024} MB in all); start to first view ${micros(started / games)} us for each game\n")?
+}
+
+/// Breaks a worker that holds `others` other games, many times for each kind of crash.
+priv fn recover_with(others: u64) needs { Machine } fails { std.sys.IoError } {
+    let k = Keeper.new([], DEADLINE)?
+    defer k.close()
+    for g in 0..others {
+        let game = k.open(g)
+        // Halfway between two saves, so the average game.
+        for i in 0..SAVE_EVERY * 3 / 2 { assert k.play(game, pick(i))? is .Seen }
+    }
+    for f in FAULTS {
+        let a: Vec<u64> = []
+        let b: Vec<u64> = []
+        for i in 0..15u64 {
+            let bad = k.open(1000 + i)
+            assert k.play(bad, pick(1))? is .Seen
+            let t = std.perf.now_ns()
+            assert k.play(bad, Answer { card: 3, broken: .Some(f) })? is .TakenBack(_)
+            assert k.play((i % others).to_u32(), pick(i))? is .Seen
+            a.push(std.perf.now_ns() - t)
+            for g in 0..others { assert k.load(g.to_u32())? is .None }
+            b.push(std.perf.now_ns() - t)
+        }
+        std.sys.Stdio.write_out("$f, $others other games: first one plays after ${spread(a)} us, all are back after ${spread(b)} us\n")?
+    }
+}
+priv fn recover() needs { Machine } fails { std.sys.IoError } {
+    recover_with(1)?
+    recover_with(100)?
+}
+
+/// What one keeper found out.
+priv struct Found { wrong: u64, reports: Vec<Report>, played: u64, ns: Vec<u64> }
+
+/// Plays 250 games at once and compares each with the same game called directly. With `breaks`, ten
+/// of them meet a broken card on the way.
+priv fn play_many(seed: u64, breaks: bool) -> Found needs { std.sys.Process } fails { std.sys.IoError } {
+    let k = Keeper.new([], DEADLINE)?
+    defer k.close()
+    let games = 250u64
+    let turns = 80u64
+    let found = Found { wrong: 0, reports: [], played: 0, ns: [] }
+    for g in 0..games { let _ = k.open(seed + g) }
+    for turn in 0..turns {
+        for g in 0..games {
+            if breaks && g % 25 == 3 && turn == 10 + g / 5 {
+                let bad = Answer { card: 3, broken: .Some(FAULTS[g / 25 % 5]) }
+                if move k.play(g.to_u32(), bad)? is .TakenBack(r) { found.reports.push(r) }
+            }
+            let t = std.perf.now_ns()
+            if k.play(g.to_u32(), pick(turn + g))? is .Seen { found.played += 1 }
+            found.ns.push(std.perf.now_ns() - t)
+            if turn + 1 == turns && k.seen() != direct_view(seed + g, g, turns) { found.wrong += 1 }
+        }
+    }
+    found
+}
+priv fn direct_view(seed: u64, g: u64, turns: u64) -> Vec<u8> {
+    let b = Board.new(seed)
+    let spare = Board.new(1)
+    for turn in 0..turns { b.answer(mut spare, pick(turn + g)) }
+    let out = std.bytes.Bytes.new()
+    b.view_into(mut out)
+    out.into_vec()
+}
+
+priv fn together() -> u8 needs { Machine, std.tasks.Tasks } fails { std.sys.IoError } {
+    let found = std.tasks.par_map([0u64, 1, 2, 3], { w => try play_many(w * 1000, w < 2) })
+    let wrong: u64 = 0
+    let crashes: u64 = 0
+    let played: u64 = 0
+    let same: u64 = 0
+    for w in 0..found.len() {
+        match found[w] {
+            .Ok(f) => {
+                wrong += f.wrong
+                crashes += f.reports.len()
+                played += f.played
+                for r in f.reports { if replay(r, [], DEADLINE)? is .Some(again) && again.reason() == r.death.reason() { same += 1 } }
+                if w == 0 { for r in f.reports { std.sys.Stdio.write_out("game ${r.game}, seed ${r.seed}, answer ${r.answers.len()}: ${r.death.reason()}\n")? } }
+                let t = Timing { name: "worker $w, ${f.reports.len()} crashes" }
+                t.round(f.ns.clone())
+                t.print()?
+            }
+            .Err(e) => { std.sys.Stdio.eprintln("worker $w: $e"); wrong += 250 }
+        }
+    }
+    std.sys.Stdio.write_out("1,000 games, $played answers, $crashes crashes: $wrong games differ from the same game called directly, $same crashes happen again from their report\n")?
+    if wrong == 0 && crashes == 20 && same == 20 && played == 80_000 { 0 } else { 1 }
+}

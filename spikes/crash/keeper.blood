@@ -1,0 +1,145 @@
+/// The server's side of one worker: a process, and the games in it.
+///
+/// The worker does one thing at a time, so the request without a reply is the one that broke it.
+namespace crash
+
+/// In the environment of a process that `start` started.
+priv const MARK: str = "CRASH_WORKER"
+
+/// Whether this process is a worker. Then `main` only calls `serve`.
+pub fn is_worker() -> bool needs { std.sys.Env } { std.sys.Env.var(MARK) is .Some(_) }
+
+/// Starts this same program as a worker, with `args` (`std.os.args()`: a test's name is in there).
+pub fn start(args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(std.sys.Process.self_path()?)
+    command.args = args.clone()
+    command.env = .Some(["$MARK=1"])
+    std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+}
+
+/// What came of an answer.
+pub enum Played {
+    /// It worked, and `Keeper.seen` is what the player sees now.
+    Seen
+    /// It broke the worker. The game is as it was before, and the player can choose again.
+    TakenBack(Report)
+    /// The game broke too often.
+    Closed
+}
+
+pub struct Keeper {
+    priv worker: std.sys.IoChild
+    /// By the number that `open` returned.
+    priv records: Vec<Record>
+    /// Games that the worker holds now.
+    priv loaded: Vec<bool>
+    /// How long one request may take before the worker is killed.
+    pub within_ns: u64
+    priv args: Vec<str>
+    priv inbox: std.bytes.Bytes
+    priv out: std.bytes.Bytes
+    pub deaths: u64
+}
+
+pub fn Keeper.new(args: Vec<str>, within_ns: u64) -> Keeper needs { std.sys.Process } fails { std.sys.IoError } {
+    Keeper {
+        worker: start(args)?, records: [], loaded: [], within_ns, args: args.clone(),
+        inbox: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), deaths: 0,
+    }
+}
+
+pub fn Keeper.close(move k: Keeper) needs { std.sys.Process } {
+    let Keeper { worker, .. } = move k
+    std.sys.IoChild.abort(move worker)
+}
+
+pub fn Keeper.pid(k: Keeper) -> u32 { std.sys.IoChild.pid(k.worker) }
+pub fn Keeper.record(k: Keeper, game: u32) -> view Record { k.records[game.to_u64()] }
+/// The view of the last answer that worked.
+pub fn Keeper.seen(k: Keeper) -> [u8] { k.inbox.view_range(4, 4 + VIEW_BYTES) }
+
+/// Only writes the game down. The worker gets it with the first answer.
+pub fn Keeper.open(mut k: Keeper, seed: u64) -> u32 {
+    k.records.push(Record.new(seed))
+    k.loaded.push(false)
+    (k.records.len() - 1).to_u32()
+}
+
+/// Applies one answer. A crash costs this game its answer, and the other games nothing.
+pub fn Keeper.play(mut k: Keeper, game: u32, a: Answer) -> Played needs { std.sys.Process } fails { std.sys.IoError } {
+    if k.records[game.to_u64()].is_closed() { return .Closed }
+    let death = k.load(game)?
+    if death is .None {
+        k.out.clear()
+        let save = k.records[game.to_u64()].wants_save()
+        Request.Play { game, answer: a, save }.push(mut k.out)
+        death = k.ask()?
+        if death is .None {
+            k.records[game.to_u64()].worked(a)
+            if save { k.records[game.to_u64()].keep(k.inbox.view_range(4 + VIEW_BYTES, k.inbox.len())) }
+            return .Seen
+        }
+    }
+    let .Some(why) = move death else { return .Closed }
+    .TakenBack(k.records[game.to_u64()].crashed(game, a, move why))
+}
+
+/// Makes sure the worker holds `game`. After a crash that is one more message for each game, when
+/// its next answer comes.
+pub fn Keeper.load(mut k: Keeper, game: u32) -> Option<Death> needs { std.sys.Process } fails { std.sys.IoError } {
+    if k.loaded[game.to_u64()] { return .None }
+    k.out.clear()
+    k.records[game.to_u64()].push_load(game, mut k.out)
+    let death = k.ask()?
+    if death is .None { k.loaded[game.to_u64()] = true }
+    move death
+}
+
+/// Drops an idle game's board from the worker. Its next answer loads it again.
+pub fn Keeper.rest(mut k: Keeper, game: u32) -> Option<Death> needs { std.sys.Process } fails { std.sys.IoError } {
+    k.out.clear()
+    Request.Forget { game }.push(mut k.out)
+    k.loaded[game.to_u64()] = false
+    k.ask()?
+}
+
+/// Sends `out` and waits for the whole reply. When the worker dies or is too slow, there is a new
+/// one, still empty, before this returns.
+priv fn Keeper.ask(mut k: Keeper) -> Option<Death> needs { std.sys.Process } fails { std.sys.IoError } {
+    let until = std.perf.now_ns() + k.within_ns
+    k.inbox.clear()
+    try { k.worker.write_all(k.out)? } catch { std.sys.IoError { .. } => return .Some(k.replace(false)?) }
+    while whole_message(k.inbox) is .None {
+        let left = until.saturating_sub(std.perf.now_ns())
+        let got: Result<u64, std.sys.IoError> = try k.worker.read_stdout_within(mut k.inbox, left)
+        match got {
+            .Ok(n) => { if n == 0 { return .Some(k.replace(false)?) } }
+            .Err(e) => { return .Some(k.replace(e.kind is .TimedOut)?) }
+        }
+    }
+    .None
+}
+
+/// Puts a new worker in the place of the old one, and says how the old one ended. A worker that is
+/// `late` is killed first.
+priv fn Keeper.replace(mut k: Keeper, late: bool) -> Death needs { std.sys.Process } fails { std.sys.IoError } {
+    let old = std.mem.replace(mut k.worker, start(k.args)?)
+    for held in mut k.loaded { held = false }
+    k.deaths += 1
+    if late { std.sys.Process.kill(std.sys.IoChild.pid(old).to_u64(), std.sys.SIGKILL) ?? () }
+    let end = std.sys.IoChild.close(move old)?
+    if late && end.stderr.is_empty() { return .TooSlow }
+    .Ended { exit: end.status, said: end.stderr.trim().clone() }
+}
+
+/// Plays a report again in a worker of its own, and says how that worker ended. `None` means that the crash
+/// did not happen again.
+pub fn replay(r: Report, args: Vec<str>, within_ns: u64) -> Option<Death> needs { std.sys.Process } fails { std.sys.IoError } {
+    let k = Keeper.new(args, within_ns)?
+    defer k.close()
+    let game = k.open(r.seed)
+    for a in r.answers {
+        if k.play(game, a)? is .TakenBack(again) { return .Some(again.death.clone()) }
+    }
+    .None
+}

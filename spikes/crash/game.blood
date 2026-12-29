@@ -1,0 +1,168 @@
+/// A stand-in for the rules engine: a board of the right size, and rules that break on purpose.
+namespace crash
+
+pub const CARDS: u64 = 400
+pub const VIEW_BYTES: u64 = 4096
+/// `Head` and the cards, as `Board.save` writes them.
+pub const SAVE_BYTES: u64 = 32 + CARDS * 152
+
+/// 152 bytes of plain numbers, so a board is about 60 kB.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Card {
+    owner: u32
+    zone: u32
+    power: u32
+    toughness: u32
+    counters: u32
+    rest: [u32; 33]
+}
+
+/// The part of a game that is not a card.
+@derive(Copy, Eq)
+@repr(C)
+pub struct Head { random: u64, turn: u64, life: [i64; 2] }
+
+@derive(Eq)
+pub struct Board { priv head: Head, priv cards: Vec<Card> }
+
+/// The ways a card's rule can be wrong.
+@derive(Copy, Eq, Show)
+pub enum Fault { OutOfBounds, Assert, Overflow, StackOverflow, Endless }
+
+pub const FAULTS: [Fault; 5] = [.OutOfBounds, .Assert, .Overflow, .StackOverflow, .Endless]
+
+/// A player picks a card. `broken` says that this card's rule is wrong, and how.
+@derive(Copy, Eq, Show)
+pub struct Answer { pub card: u32, pub broken: Option<Fault> = .None }
+
+pub fn Answer.code(a: Answer) -> u32 {
+    let .Some(fault) = a.broken else { return 0 }
+    match fault { .OutOfBounds => 1, .Assert => 2, .Overflow => 3, .StackOverflow => 4, .Endless => 5 }
+}
+pub fn Answer.of(card: u32, code: u32) -> Answer {
+    Answer { card, broken: if code == 0 || code > 5 { .None } else { .Some(FAULTS[code.to_u64() - 1]) } }
+}
+
+pub fn Board.new(seed: u64) -> Board {
+    let random = seed | 1
+    let cards: Vec<Card> = Vec.with_capacity(CARDS)
+    for i in 0..CARDS {
+        random = next_random(random)
+        let n = i.to_u32()
+        cards.push(Card { owner: n % 2, zone: (random % 4).to_u32(), power: 2, toughness: 2, counters: 0, rest: [n; 33] })
+    }
+    Board { head: Head { random, turn: 0, life: [20, 20] }, cards }
+}
+
+/// Applies one answer the way ADR 0001 does: copy the board, run the rules on the copy, keep the
+/// copy. `spare` holds the copy, so nothing is allocated.
+pub fn Board.answer(mut b: Board, mut spare: Board, a: Answer) {
+    spare.head = b.head
+    spare.cards.clear()
+    spare.cards.append_copy(b.cards)
+    play(mut spare.head, mut spare.cards, a)
+    std.mem.swap(mut b, mut spare)
+}
+
+/// `answer`, with a limit on the steps that the rules may take.
+pub fn Board.answer_within(mut b: Board, mut spare: Board, a: Answer) {
+    spare.head = b.head
+    spare.cards.clear()
+    spare.cards.append_copy(b.cards)
+    play_within(mut spare.head, mut spare.cards, a)
+    std.mem.swap(mut b, mut spare)
+}
+
+/// The rules. `cards` is already a copy.
+pub fn play(mut head: Head, mut cards: [Card], a: Answer) {
+    let at = a.card.to_u64() % cards.len()
+    if a.broken is .Some(fault) { head.random = head.random ^ break_down(fault, head, cards, at) }
+    head.turn += 1
+    head.random = next_random(head.random)
+    cards[at].zone = (cards[at].zone + 1 + (head.random % 3).to_u32()) % 4
+    cards[at].counters = (cards[at].counters + 1) % 100
+    // Six lasting effects over every card: about the 12 us that the ADR measured for its layers.
+    for i in 0..cards.len() { cards[i].power = 2 + cards[i].counters; cards[i].toughness = 2 + cards[i].counters }
+    for effect in 0..6u32 {
+        let (zone, owner, more) = (effect % 4, effect % 2, effect % 3)
+        for c in mut cards { if c.zone == zone && c.owner == owner { c.power += 1; c.toughness += more } }
+    }
+}
+
+/// What one player sees, always `VIEW_BYTES` long.
+pub fn Board.view_into(b: Board, mut out: std.bytes.Bytes) { show(b.head, b.cards, mut out) }
+
+pub fn show(head: Head, cards: [Card], mut out: std.bytes.Bytes) {
+    let start = out.len()
+    out.push_u64_le(head.turn)
+    for life in head.life { out.push_u64_le(life.to_u64()) }
+    for c in cards {
+        out.push_u16_le(c.zone.to_u16())
+        out.push_u32_le(c.power)
+        out.push_u32_le(c.toughness)
+    }
+    out.resize(start + VIEW_BYTES, 0)
+}
+
+pub fn Board.save_into(b: Board, mut out: std.bytes.Bytes) {
+    out.reserve(SAVE_BYTES)
+    out.push_u64_le(b.head.random)
+    out.push_u64_le(b.head.turn)
+    for life in b.head.life { out.push_u64_le(life.to_u64()) }
+    for c in b.cards {
+        for n in [c.owner, c.zone, c.power, c.toughness, c.counters] { out.push_u32_le(n) }
+        for n in c.rest { out.push_u32_le(n) }
+    }
+}
+
+/// `None` when `save` is not a whole board.
+pub fn Board.load(save: [u8]) -> Option<Board> {
+    if save.len() != SAVE_BYTES { return .None }
+    let r = std.bytes.Reader.new(save)
+    let head = Head { random: r.u64_le()?, turn: r.u64_le()?, life: [r.i64_le()?, r.i64_le()?] }
+    let cards: Vec<Card> = Vec.with_capacity(CARDS)
+    for _i in 0..CARDS {
+        let c = Card { owner: r.u32_le()?, zone: r.u32_le()?, power: r.u32_le()?, toughness: r.u32_le()?, counters: r.u32_le()?, rest: [0; 33] }
+        for k in 0..33 { c.rest[k] = r.u32_le()? }
+        cards.push(c)
+    }
+    .Some(Board { head, cards })
+}
+
+priv fn next_random(x: u64) -> u64 {
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 7)
+    b ^ (b << 17)
+}
+
+/// Runs one broken rule. Every arm ends the process, or never ends.
+@inline(never)
+priv fn break_down(fault: Fault, head: Head, cards: [Card], at: u64) -> u64 {
+    match fault {
+        .OutOfBounds => cards[at + cards.len()].power.to_u64(),
+        .Assert => { assert cards[at].zone > 3; 0 },
+        .Overflow => std.u64.MAX - 1 + cards[at].toughness.to_u64(),
+        .StackOverflow => triggers_itself(cards, at, 1),
+        .Endless => {
+            // This generator never reaches zero.
+            let x = head.random | 1
+            while x != 0 { x = next_random(x) }
+            x
+        },
+    }
+}
+
+/// Two cards that trigger each other for ever.
+@inline(never)
+priv fn triggers_itself(cards: [Card], at: u64, depth: u64) -> u64 {
+    let seen: [u64; 32] = [depth; 32]
+    let next = (at + depth) % cards.len()
+    let below = if cards[next].zone < 4 { triggers_itself(cards, next, depth + 1) } else { 0 }
+    seen[below % 32] ^ below
+}
+
+/// `play`, but a rule that never finishes traps too, and always at the same step. So a report says
+/// which rule it was, and that doesn't depend on how fast the machine is.
+@budget(max_steps: 20000000)
+pub fn play_within(mut head: Head, mut cards: [Card], a: Answer) { play(mut head, mut cards, a) }
