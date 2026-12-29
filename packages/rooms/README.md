@@ -123,7 +123,10 @@ fn serve() needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys
     let server = rooms.server.open(2)?
     defer server.close()
     provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
-        let _ = sql.migrate([sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }])?
+        let _ = sql.migrate([
+            sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }
+            sql.Migration { version: 2, name: "clocks", up: rooms.server.CLOCKS }
+        ])?
         provide { rooms.server.Store.Sql, Pages(server), rooms.server.Live(server), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
             scope {
                 let games = fork { let _ = server.run<Rps>() ?? () }
@@ -197,13 +200,32 @@ Stop a player and start it again, or kill the server with `kill -9` and start it
 
 ## Your game
 
-You write six functions: the trait [`rooms.Game`](game.blood).
+You write six functions of the trait [`rooms.Game`](game.blood), and three more if you want a clock.
 
 - `start` and `load` get the **setup**: whatever your app gave to `ready`. It never leaves the server, so the seed for shuffling belongs in it.
 - `act` comes from outside. Expect anything.
 - `view` is everything a seat may know. `news` is what the last act changed for that seat. Without `news`, each change sends the whole view, which is fine up to a few kB.
 - **What a view contains is all that a player can find out.** Look at numbers too: a card number that counts through both decks tells something about the other deck.
+- `waits` says whom the game waits for and whose turn it is, `time_up` what happens to a seat that has no time left, and `lost` who has lost at the end. They have defaults that do nothing.
 - `save` must hold everything. The game is dropped and loaded all the time: when it rests, when its worker breaks, and when the server restarts.
+
+## A clock
+
+```blood
+let made = rooms.server.open_room(2, .None, .Some(rooms.Clock { each_ms: 600_000, turn_ms: 10_000 }))?
+```
+
+Every seat starts with ten minutes, and gets ten seconds at the start of each turn of its own. The room counts, not the game.
+
+- Time runs only while the room waits for that seat. Once its act has arrived the clock stands, however long the server needs.
+- **Who isn't connected first uses up a grace**, `away_ms`, a minute for the whole game. Then their time runs as well. So a short drop costs nothing, and pulling the plug again and again gains nothing.
+- **A restart costs nobody anything.** What each seat has left is written down with every act, and what was used since then is given back. Everyone has a minute to come back before their grace starts.
+- A seat without time is given to `time_up`. A game with a clock ends, also when nobody ever comes back.
+- The page gets `Times` at least every two seconds, and can count for itself in between.
+
+## A note for everyone
+
+`put_note` writes some bytes of your app to a room, and after `ring` everyone in it gets them, now and whenever they join. The card game uses it after the end: who wants to play again, and the number of the next room, which `open_for` made for the same two. Everyone gets the same note, so it can hold nothing secret.
 
 ## The page
 
@@ -211,6 +233,7 @@ You write six functions: the trait [`rooms.Game`](game.blood).
 
 - **One act at a time.** `act` returns false while the last one has no answer (`is_waiting`), and right after a drop until the view is new again. So a player can't answer a question that is already gone.
 - `Refused` means that the act doesn't count. `Crashed` is one reason: the act broke the game, which went back to where it was.
+- `Here` says who is connected. A page that goes silent is reported after 6 to 8 seconds, but it keeps its connection for 25: it may only be slow.
 - `Ended` is final. `.Taken` means that the seat was opened in another tab. `start` takes it back.
 - Keep the ticket somewhere the browser doesn't send anywhere, such as behind the `#` of the address.
 
@@ -255,7 +278,8 @@ A page sees why its connection ended:
 - One loop handles all sockets and writes. With the Magic engine it does 17,000 to 26,000 acts a second.
 - A server that is started in the same millisecond as the old one was killed finds the port taken. What restarts it should try again.
 - Freed memory is used again, but Blood doesn't give it back to the system.
-- No spectators, no clocks for moves, and no way to leave a seat for good.
+- No spectators, and no way to leave a seat for good.
+- A clock is looked at twice a second, so a player can have up to half a second more than it says.
 - `rooms` took its ideas for ordered replay from [blood-realtime](https://github.com/kevinkliimask/blood-realtime), but uses none of its code: it can't go on from a position after a restart, and its messages end at 64 kB.
 
 ## Licence

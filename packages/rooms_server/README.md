@@ -19,7 +19,10 @@ This is the server of that game. `Rps` is the game, and `Pages` are your own pag
 let server = rooms.server.open(2)?
 defer server.close()
 provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
-    let _ = sql.migrate([sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }])?
+    let _ = sql.migrate([
+        sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }
+        sql.Migration { version: 2, name: "clocks", up: rooms.server.CLOCKS }
+    ])?
     provide { rooms.server.Store.Sql, Pages(server), rooms.server.Live(server), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
         scope {
             let games = fork { let _ = server.run<Rps>() ?? () }
@@ -36,10 +39,13 @@ provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
 | `open`, `Server.run`, `Server.stop`, `Server.close` | The life of the server. `run` needs a task of its own |
 | `is_worker`, `work` | The first thing in `main`: the server starts your program again to play games |
 | `open_room`, `take_seat`, `ready` | A room, a seat for whoever has the invitation, and the start of the game. Call `ring` after them |
+| `open_for` | A room whose seats are taken already, such as another game for the same people |
+| `look_in`, `read_room` | What an invitation leads to, and everything about a room, such as who lost |
+| `put_note` | Some bytes for everyone in the room, now and later. Call `ring` after it |
 | `new_key`, `open_games` | For accounts: the same seat on another device, and a list of someone's games |
 | `Live`, or `Server.upgrade` and `Server.arrive` | The WebSocket at `/live` |
 | `sweep` | Deletes rooms that are over |
-| `TABLES` | The SQL for `sql.migrate` |
+| `TABLES`, `CLOCKS` | The SQL for `sql.migrate`, in two steps |
 
 ## Limits
 

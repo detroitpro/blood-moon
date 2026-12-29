@@ -1,0 +1,119 @@
+/// A way back for someone who forgot their password. There is no mail here, so they get codes when they sign up, and see
+/// them only once.
+///
+/// These are two routes under `blood-oath`'s, so they have its check for other sites, its limits and its threads. A
+/// new password goes through its own reset: that ends every session, and nothing here touches a password.
+namespace server
+
+/// `code_hash` is made with the account's id, so equal codes of two people would look different. A code is 80 bits from
+/// the system's randomness: a fast hash is enough for something that nobody can guess.
+priv const RECOVERY: str = """
+CREATE TABLE recovery_codes(
+    code_hash TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+    made_at INTEGER NOT NULL
+);
+CREATE INDEX recovery_codes_of_account ON recovery_codes(account);
+"""
+pub const CODES: u64 = 8
+
+// Packages of blood-oath's authors use the blocks from the other end.
+priv const NEW_CODES: u32 = 0x4F4F_0001
+priv const USE_CODE: u32 = 0x4F4F_0002
+/// Wrong codes for one address. Nobody finds one by guessing, but nobody should keep the server busy either.
+priv const GUESSES: oath.limits.Limit = oath.limits.Limit { free: 5, first_wait_ms: 1_000, longest_wait_ms: 300_000, forget_ms: 3_600_000 }
+
+pub layer Recovery: oath.http.Routes needs { oath.http.Routes, oath.Auth, Letters, sql.Db, std.sys.Clock, std.sys.Random } {
+    fn list() -> Vec<oath.http.Route> {
+        let all = oath.http.Routes.list()
+        all.push(oath.http.Route.post("/recovery/codes", NEW_CODES))
+        all.push(oath.http.Route.post("/recovery/use", USE_CODE))
+        all
+    }
+    fn answer(id: u32, req: http.Request) -> http.Response fails { oath.Error, sql.Error, oath.http.Refusal } {
+        match id {
+            NEW_CODES => http.Response.json(200, duel.api.Codes { codes: new_codes(oath.http.session_token(req), oath.http.body<duel.api.Password>(req)?.password)? })
+            USE_CODE => { use_code(oath.http.body<duel.api.Recover>(req)?, oath.http.address(req))?; http.Response.no_content() }
+            _ => oath.http.Routes.answer(id, req)?
+        }
+    }
+}
+
+/// A new set of codes. The old ones open nothing any more. It takes the password: a stolen cookie must not be enough to get a
+/// way in that lasts.
+fn new_codes(session: str, password: str) -> Vec<str> needs { oath.Auth, sql.Db, std.sys.Clock, std.sys.Random } fails { oath.Error, sql.Error } {
+    let me = oath.Auth.signed_in_with_password(session, .Some(password.clone()))?.user
+    let codes: Vec<str> = []
+    for _ in 0..CODES { codes.push(spelled(std.sys.Random.bytes(10) catch { std.os.Errno { .. } => fail oath.Error.Internal })) }
+    let hashes = [code_hash(me.id, tidy(c)) for c in codes]
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> u64 {
+        let _ = tx.exec(sql"DELETE FROM recovery_codes WHERE account = ${me.id}")?
+        for h in hashes { let _ = tx.exec(sql"INSERT INTO recovery_codes(code_hash, account, made_at) VALUES($h, ${me.id}, $now)")? }
+        hashes.len()
+    })?
+    codes
+}
+
+/// Sets a new password for whoever has one of the codes. The code is gone after that.
+fn use_code(r: duel.api.Recover, address: str) needs { oath.Auth, Letters, sql.Db, std.sys.Clock } fails { oath.Error, sql.Error, oath.http.Refusal } {
+    let .Some(email) = oath.email.normalize(r.email) else { fail oath.Error.InvalidRequest }
+    // Before the code is used up for nothing.
+    let length: u64 = 0
+    for _c in r.password.chars() { length += 1 }
+    if length < oath.Auth.config().shortest_password || length > oath.phc.MAX_PASSWORD_CHARS { fail oath.Error.WeakPassword }
+    let now = std.sys.Clock.wall().ns
+    oath.limits.count(GUESSES, "recovery code", email, now / 1_000_000)?
+    let account = sql"SELECT id FROM oath_users WHERE email = $email".scalar_opt<str>()? ?? ""
+    let hashed = code_hash(account, tidy(r.code))
+    if sql"DELETE FROM recovery_codes WHERE code_hash = $hashed AND account = $account".exec()? == 0 {
+        fail oath.http.Refusal { status: 400, tag: "WrongCode", message: "This address and this code don't belong together, or the code was used before" }
+    }
+    // If the new password can't be set, nothing was changed, and the code can be used again.
+    errdefer { let _ = try sql"INSERT INTO recovery_codes(code_hash, account, made_at) VALUES($hashed, $account, ${now / 1_000_000_000})".exec() }
+    // Asks for a letter with a link as anyone could, and opens it for them.
+    Letters.hold(email)
+    oath.Auth.forgot_password(email, "", address)?
+    let link = Letters.take(email) ?? fail oath.Error.Internal
+    let at = link.find("#token=") ?? fail oath.Error.Internal
+    let token = link[at + 7..link.len()].clone()
+    let _ = oath.Auth.reset_password(token, r.password)?
+}
+
+/// How many codes this account has left.
+fn codes_left(account: str) -> u32 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM recovery_codes WHERE account = $account".scalar<i64>()?.to_u32() }
+
+priv fn code_hash(account: str, code: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("recovery code of $account: $code"))) }
+
+/// Without letters that look like a digit.
+priv const LETTERS_OF_CODES: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+/// Ten bytes as `XXXX-XXXX-XXXX-XXXX`.
+priv fn spelled(bytes: [u8]) -> str {
+    let out = ""
+    let bits: u64 = 0
+    let have: u64 = 0
+    let written: u64 = 0
+    for b in bytes {
+        bits = (bits << 8) | b.to_u64()
+        have += 8
+        while have >= 5 {
+            have -= 5
+            let k = (bits >> have) & 31
+            if written > 0 && written % 4 == 0 { out.push("-") }
+            out.push(LETTERS_OF_CODES[k..k + 1])
+            written += 1
+        }
+        bits = bits & 255
+    }
+    out
+}
+/// The code as it was meant: small letters, spaces and look-alikes don't matter.
+fn tidy(typed: str) -> str {
+    let out = ""
+    for i in 0..typed.len() {
+        let b = std.text.ascii_upper(typed.byte(i))
+        let c = match b { 'O' => '0', 'I' | 'L' => '1', _ => b }
+        if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') { out.push_byte(c) }
+    }
+    out
+}

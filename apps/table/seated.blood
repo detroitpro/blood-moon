@@ -18,6 +18,13 @@ pub struct Seated {
     priv gives_up: bool
     /// Why the connection is over for good.
     pub closed: str
+    /// The clocks as the server said last, and how many seconds ago that was. Empty without a clock.
+    priv left: Vec<rooms.Left>
+    priv runs: Vec<bool>
+    priv ago: u64
+    /// Who wants to play again, by seat, and the room of the next game when there is one.
+    priv wants_again: Vec<bool>
+    pub next: str
 }
 
 /// Sits down with what the server's API gave. `.None` when that isn't a seat.
@@ -27,12 +34,18 @@ pub fn Seated.open(at: duel.api.Seat, settings: table_ui.Settings, width: f32, h
     let names = [table_ui.Who { name: if n == me.n { "You" } else { "Opponent" }, is_you: n == me.n, within: if n == me.n { "" } else { "your opponent" } } for n in 0..2u8]
     net.start()
     let link = if at.link is .Some(x) { x.clone() } else { "" }
-    .Some(Seated { net, table: table_ui.Table.new([], names, settings, width, height, .Some(me)), room: at.room.clone(), link, stage: .Waiting, known: [], wants: .None, gives_up: false, closed: "" })
+    .Some(Seated { net, table: table_ui.Table.new([], names, settings, width, height, .Some(me)), room: at.room.clone(), link, stage: .Waiting, known: [], wants: .None, gives_up: false, closed: "", left: [], runs: [], ago: 0, wants_again: [], next: "" })
 }
 /// The game has begun, and there is something to see.
 pub fn Seated.is_open(s: Seated) -> bool { s.table.view().players().len() > 0 }
 
-pub fn Seated.tick(mut s: Seated) needs { browser.WebSocket } { s.net.tick() }
+/// Once a second. Returns whether the clocks look different now.
+pub fn Seated.tick(mut s: Seated) -> bool needs { browser.WebSocket } {
+    s.net.tick()
+    s.ago += 1
+    // Without a connection nobody knows what the clocks do.
+    s.net.is_online() && s.show_times()
+}
 /// False when the event belongs to another socket.
 pub fn Seated.hear(mut s: Seated, e: browser.SocketEvent) -> bool needs { browser.WebSocket } { s.net.hear(e) }
 
@@ -53,9 +66,11 @@ pub fn Seated.take_in(mut s: Seated) -> bool {
             }
             .Stage { stage, why } => {
                 s.stage = stage
-                if stage is .Over || stage is .Broken { s.gives_up = false; s.wants = .None; s.table.end(if stage is .Broken && why == "" { "This game broke too often and was closed." } else { why.clone() }) }
+                if stage is .Over || stage is .Broken { s.gives_up = false; s.wants = .None; s.show_again(); s.table.end(if stage is .Broken && why == "" { "This game broke too often and was closed." } else { why.clone() }) }
             }
-            .Here(here) => { let other = (1 - s.net.seat().n).to_u64(); s.table.away = other < here.len() && !here[other] }
+            .Here(here) => { let other = (1 - s.net.seat().n).to_u64(); s.table.away = other < here.len() && !here[other]; let _ = s.show_times() }
+            .Times { left, runs } => { s.left = left.clone(); s.runs = runs.clone(); s.ago = 0; let _ = s.show_times() }
+            .Next(n) => { s.wants_again = n.wants.clone(); s.next = if n.room is .Some(room) { room.clone() } else { "" }; s.show_again() }
             .Offline => { s.table.trouble = "The connection is gone. Trying again." }
             .Online => { s.table.trouble = "" }
             .Ended(why) => { s.closed = match why { .Taken => "This game was opened in another window or on another device.", .NoSeat => "This seat was opened on another device.", _ => "This page and the server don't understand each other. Load the page again." } }
@@ -64,6 +79,32 @@ pub fn Seated.take_in(mut s: Seated) -> bool {
     }
     changed
 }
+/// The clocks, a little later than the server said. While a player isn't connected, their grace is used up first.
+priv fn Seated.show_times(mut s: Seated) -> bool {
+    let now: Vec<table_ui.Time> = []
+    let meanwhile = ""
+    for i in 0..s.left.len() {
+        let passed: u64 = if i < s.runs.len() && s.runs[i] { s.ago * 1000 } else { 0 }
+        let is_away = s.table.away && i != s.net.seat().n.to_u64()
+        let waits = is_away && s.left[i].away_ms > passed
+        let ms = if waits { s.left[i].ms } else { s.left[i].ms.saturating_sub(if is_away { passed - s.left[i].away_ms } else { passed }) }
+        if waits && s.runs[i] { meanwhile = "They have ${clock_text(s.left[i].away_ms - passed)} to come back before their clock goes on." }
+        now.push(table_ui.Time { text: clock_text(ms), runs: s.runs[i] && !waits, low: ms < LOW_MS })
+    }
+    if now == s.table.times && meanwhile == s.table.meanwhile { return false }
+    s.table.times = now
+    s.table.meanwhile = meanwhile
+    true
+}
+priv fn Seated.has_said_yes(s: Seated, i: u64) -> bool { i < s.wants_again.len() && s.wants_again[i] }
+/// What another game needs: who has said yes, and who lost.
+priv fn Seated.show_again(mut s: Seated) {
+    if !(s.stage is .Over | .Broken) { return }
+    let me = s.net.seat().n.to_u64()
+    let players = s.net.view().players()
+    s.table.again = .Open { wanted: s.has_said_yes(1 - me), asked: s.has_said_yes(me), chooses: players.len() == 2 && players[me].out && !players[1 - me].out }
+}
+
 /// Shows the newest view. The faces of its cards come first: the server sends each card with the first view that has it.
 priv fn Seated.show(mut s: Seated) {
     let me = s.net.seat()
@@ -101,7 +142,8 @@ priv fn face_of(r: duel.Record) -> table_ui.Face {
 /// Sends what the player decided, as soon as that is possible.
 pub fn Seated.go_on(mut s: Seated) -> Next needs { browser.WebSocket } {
     if s.table.take_want() is .Some(w) {
-        if w is .Leave { return .Leave }
+        // These four aren't for the game.
+        match w { .Leave => { return .Leave }, .Again(begin) => { return .Again(begin) }, .NotAgain => { return .NotAgain }, .OtherDeck => { return .OtherDeck }, _ => {} }
         if w is .GiveUp { s.gives_up = true } else { s.wants = .Some(w) }
         s.table.sent = true
     }
@@ -110,3 +152,12 @@ pub fn Seated.go_on(mut s: Seated) -> Next needs { browser.WebSocket } {
     if sent { s.wants = .None }
     .Nothing
 }
+
+/// A minute is little for a turn of Magic.
+priv const LOW_MS: u64 = 60_000
+/// `12:04`, or `1:12:04`. A second that has begun still counts.
+fn clock_text(ms: u64) -> str {
+    let all = (ms + 999) / 1000
+    if all < 3600 { "${all / 60}:${two(all % 60)}" } else { "${all / 3600}:${two(all / 60 % 60)}:${two(all % 60)}" }
+}
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
