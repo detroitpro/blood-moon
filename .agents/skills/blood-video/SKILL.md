@@ -57,7 +57,7 @@ Impacts sit on the beat of the music. Move the line, not the beat. The music sto
 
 ## 4. Preview, and the gate
 
-Draw every scene rough and render the whole film small. A minute takes 35 seconds:
+Draw every scene rough and render the whole film small. A minute takes 35 seconds. For the maintainer use `--size 960x540 --fps 30 --crf 16`, which takes about two minutes: a smaller one looks grainy when it is enlarged.
 
 ```sh
 cp $FILM/*.blood src/examples/flagship/storm/ && ./scripts/bloodshot build storm
@@ -90,7 +90,7 @@ ffmpeg -f concat -safe 0 -i /tmp/parts -i /tmp/mix.wav -map 0:v -map 1:a -c:v co
 
 Only after the gate. In the background, one piece after the other: the graphics chip is the limit, so pieces at the same time are slower. A minute of film takes about 15 minutes on an Intel UHD 750. After a change, render only its piece again.
 
-Speed is decided by what runs once per motion blur sample. Keep the glow in `set_cinema_grade` (once per frame), scale pictures and words themselves instead of a layer, and leave `shutter_samples` alone: the engine then takes 1 to 16 samples as the motion needs. For the long fast moves `--shutter-range FROM..TO:6` halves the time, and nobody sees it (42 dB against 16 samples).
+Speed is decided by what runs once per motion blur sample. Keep the glow in `set_cinema_grade` (once per frame, with `grain: 0.0` and `ca_px: 0.0`: the picture has to be clean), scale pictures and words themselves instead of a layer, and leave `shutter_samples` alone: the engine then takes 1 to 16 samples as the motion needs. For the long fast moves `--shutter-range FROM..TO:6` halves the time, and nobody sees it (42 dB against 16 samples).
 
 Then look at a sheet of the finished file, not of the stills.
 
