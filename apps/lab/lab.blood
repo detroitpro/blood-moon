@@ -18,6 +18,10 @@
 /// `lab listen FOLDER FROM TO`: plays the games with these numbers as the server does, with real decks, and listens to
 /// everything both players are told. Says what one of them shouldn't have heard.
 ///
+/// `lab storm CARDS.json FROM TO [known]`: plays the games with these numbers with decks from **all** cards. Parts of a card
+/// that the engine doesn't know are left out, so this finds crashes, endless games and slow boards, and not wrong rules.
+/// With `known` only cards that it plays whole.
+///
 /// `lab play COUNT`: plays that many games with the simplest test players, for timing and profiling.
 namespace lab
 
@@ -26,6 +30,9 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() == 2 && args[0] == "play" { play_many(std.num.parse_u64(args[1]) ?? 1000); return 0 }
         if args.len() == 3 && args[0] == "card" { return show_card(args[1], args[2]) }
+        if (args.len() == 4 || args.len() == 5) && args[0] == "storm" {
+            return try { storm(args[1], std.num.parse_u64(args[2]) ?? 0, std.num.parse_u64(args[3]) ?? 0, args.len() == 5)?; 0u8 } catch { _ => { std.sys.Stdio.eprintln("${args[1]} can't be read"); 1u8 } }
+        }
         let at = args.len() == 5 && args[0] == "at"
         if args.len() == 4 && args[0] == "listen" {
             return try { if listen(args[1], std.num.parse_u64(args[2]) ?? 0, std.num.parse_u64(args[3]) ?? 0)? { 0 } else { 1 } } catch {
@@ -206,6 +213,125 @@ priv fn play_many(count: u64) needs { std.sys.Clock, std.sys.Stdio } {
     std.sys.Stdio.eprintln("$count games, $answers answers, ${time / answers} ns for each answer")
 }
 
+/// What is on top of the stack, and what was chosen for it.
+priv fn on_top(g: game.Game) -> str {
+    let s = g.state()
+    if s.stack().len() == 0 { return "Nothing on the stack" }
+    let o = s.stack()[s.stack().len() - 1]
+    let what = if s.ability(o) is .Some(a) { "An ability of ${g.cards().name(s.object(a.source).card)}" } else { g.cards().name(s.object(o).card).clone() }
+    "$what with ${s.chosen(o)}"
+}
+/// What a storm saw: the slowest answers, and the largest boards.
+@derive(Copy) priv struct Slow { ns: u64, game: u64, answer: u64, board: u64, stack: u64 }
+priv const LONGEST: u64 = 6000
+priv fn storm(cards_path: str, from: u64, to: u64, known: bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let bytes = std.sys.Fs.read(cards_path)?
+    let backs = import.Backs.read(bytes)?
+    let all = std.json.Cursor.new(bytes)
+    let doc = std.json.Doc.new()
+    let pool: Vec<Pooled> = []
+    let (whole, rough, parts): (u64, u64, u64) = (0, 0, 0)
+    let basics: Vec<str> = [ "" for _b in BASICS ]
+    let begun = std.sys.Clock.now()
+    while all.next_field()? is .Some(f) {
+        if import.is_back(f.value)? { continue }
+        let json = std.text.from_utf8_lossy(backs.whole(f.value)?)
+        doc.parse_into(json)?
+        let b = cards.Book.new()
+        let gaps: Vec<str> = []
+        let n = import.card_roughly(doc.root(), mut gaps, mut b) catch { import.Unsupported { .. } => continue }
+        let p = b.card(n)
+        let name = (doc.root().get("name") ?? continue).as_str() ?? continue
+        for i in 0..BASICS.len() { if name == BASICS[i] { basics[i] = json.clone() } }
+        if known && gaps.len() > 0 { continue }
+        if gaps.len() == 0 { whole += 1 } else { rough += 1; parts += gaps.len() }
+        if p.is(.Land) || p.cost is .None || (p.cost ?? cards.FREE).value() > 7 { continue }
+        pool.push(Pooled { name: name.clone(), colours: p.colours, hides: true, json })
+    }
+    let read = std.sys.Clock.now() - begun
+    std.sys.Stdio.eprintln("${whole + rough} cards: $whole whole, and $rough without $parts parts. ${pool.len()} can be in decks. Read in ${read / 1_000_000} ms")
+    let watch = to == from + 1
+    let refused: u64 = 0
+    let slow: Vec<Slow> = []
+    let (answers, time, ended, cut, most_board, most_stack, saves): (u64, u64, u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0, 0, 0)
+    for g in from..to {
+        let luck = std.rand.seeded(g)
+        let t = std.tape.fresh(g)
+        let book = cards.Book.new()
+        let decks_: Vec<Vec<u16>> = []
+        let used: Vec<str> = []
+        for _i in 0..2 {
+            let a = luck.below(5)
+            let b = (a + 1 + luck.below(4)) % 5
+            let mine = (1u8 << a.to_u8()) | (1u8 << b.to_u8())
+            let deck: Vec<u16> = []
+            let records: Vec<(str, u64)> = [(basics[a].clone(), 12), (basics[b].clone(), 12)]
+            while records.len() < 20 {
+                let x = pool[luck.below(pool.len())]
+                if (x.colours & ~mine) != 0 { continue }
+                used.push(x.name.clone())
+                records.push((x.json.clone(), 2))
+            }
+            for i in 0..records.len() {
+                let record = std.json.Doc.parse(records[i].0.clone())?
+                let gaps: Vec<str> = []
+                let n = import.card_roughly(record.root(), mut gaps, mut book) catch { import.Unsupported { .. } => continue }
+                for _c in 0..records[i].1 { deck.push(n) }
+            }
+            decks_.push(deck)
+        }
+        // If it stops here, this line says which game it was.
+        std.sys.Stdio.eprintln("game $g: ${std.text.join(used, ", ")}")
+        let game_ = game.Game.new(game.Setup { book, decks: decks_, first: state.Seat { n: 0 }, seed: g })
+        let n: u64 = 0
+        let turn = game_.state().turn().number
+        let plays: u64 = 0
+        let stuck: u64 = 0
+        let check_at = 50 + luck.below(400)
+        while game_.asking() is .Some(q) {
+            if n == LONGEST { break }
+            // Free abilities could go on for ever. That's legal, and shows nothing new.
+            let answer: rules.Answer = if q is .Act { .. } && (game_.state().stack().len() > 12 || plays > 40) { .Play(.Pass) } else { bots.pick(q, mut t) }
+            if game_.state().turn().number != turn { turn = game_.state().turn().number; plays = 0 }
+            if answer is .Play(p) && !(p is .Pass) { plays += 1 }
+            let said = if watch { "$answer" } else { "" }
+            let seat = q.seat()
+            let start = std.sys.Clock.now()
+            let asked = if watch { "$q" } else { "" }
+            // A spell that is only cheaper with another target can turn out too expensive. Then it is taken back (CR 730).
+            let back = q is .Pay { .. } && !rules.fits(q, answer)
+            let taken = try { if back { game_.take_back(seat)? } else { game_.answer(seat, answer)? }; true } catch { game.Refused.NotYourTurn | game.Refused.NotAllowed | game.Refused.GameOver => false }
+            let ns = std.sys.Clock.now() - start
+            time += ns
+            n += 1
+            // A question that can't be answered would stop a real game.
+            if !taken { refused += 1; stuck += 1; if stuck == 200 { std.sys.Stdio.eprintln("  WRONG: 200 answers to the same question were refused, at answer $n. ${on_top(game_)}. $said to $asked"); break } } else { stuck = 0 }
+            let (board, stack) = (game_.state().battlefield().len(), game_.state().stack().len())
+            most_board = std.num.max(most_board, board)
+            most_stack = std.num.max(most_stack, stack)
+            if watch && ns > 1_000_000 { std.sys.Stdio.eprintln("  ${ns / 1000} µs at answer $n, ${game_.state().battlefield().len()} permanents, ${game_.state().stack().len()} on the stack, ${on_top(game_)}: $said, and then ${if game_.asking() is .Some(next) { "$next" } else { "" }}") }
+            if ns > 1_000_000 { slow.push(Slow { ns, game: g, answer: n, board, stack }) }
+            if n == check_at {
+                // What is saved and loaded has to be the same game.
+                let save = game_.save()
+                let again = game.Game.load(save, game_.cards().to_owned()) catch { _ => { std.sys.Stdio.eprintln("  WRONG: its save can't be loaded at answer $n"); continue } }
+                saves += 1
+                if again.save() != save { std.sys.Stdio.eprintln("  WRONG: its save is another game at answer $n") }
+            }
+        }
+        answers += n
+        if n == LONGEST {
+            cut += 1
+            let s = game_.state()
+            let busy: Vec<str> = []
+            for a in s.abilities() { let who = game_.cards().name(s.object(a.source).card); if busy.len() < 5 && !busy.any({ x => x == who }) { busy.push(who.clone()) } }
+            std.sys.Stdio.eprintln("  not over after $n answers: turn ${s.turn().number}, ${s.battlefield().len()} permanents, ${s.stack().len()} on the stack: ${std.text.join(busy, ", ")}")
+        } else { ended += 1 }
+    }
+    slow.sort_by { a, b => std.Ord.cmp(b.ns, a.ns) }
+    std.sys.Stdio.eprintln("${to - from} games, $ended ended, $cut cut off. $answers answers, ${time / std.num.max(answers, 1u64)} ns each. $refused refused. $saves saves loaded. Largest board $most_board, highest stack $most_stack. ${slow.len()} answers took over 1 ms:")
+    for i in 0..std.num.min(slow.len(), 12) { let x = slow[i]; std.sys.Stdio.eprintln("  ${x.ns / 1000} µs: game ${x.game}, answer ${x.answer}, board ${x.board}, stack ${x.stack}") }
+}
 /// Every card in Magic, spread over small files.
 priv fn shelve(cards_path: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let bytes = std.sys.Fs.read(cards_path)?

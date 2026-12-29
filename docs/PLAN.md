@@ -204,18 +204,61 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 5: go wider
 
-**All the cards comes first here.** Every card already loads; what grows is how many the rules fully cover: **17,430** now. Phase itself fully covers 30,656 of 36,409 faces, so about 13,600 more are within reach with its data. They are a long tail. No single missing thing adds more than about 100 cards, so the way there is many small groups, each checked with recorded games.
+**The rules engine comes first.** This is research: how much of Magic can one engine in Blood play, how fast, and where does it break? The table and the server wait, except for what testing needs.
 
-| Building blocks | Faces fully covered |
-| ---: | ---: |
-| 60, simple ones (Phase 1) | 2,582 |
-| 200 | 10,614 |
-| 500 | 21,159 |
-| 1,200 | 30,131 |
+### The map: what every other card needs
 
-The table is from [audit 01](audit/01-rules-core.md). CI prints our own number on every change. Each batch of blocks is checked with recorded games that use those cards.
+Counted on 2026-12-29, on all 36,354 card names in phase's file. Not only the first thing the importer stops at, but everything a card has that no card we play has. A "word" is one such thing: an effect, a condition, a way to count.
 
-**The 3D table is built**, as a full alternative: [below](#the-3d-table). Optional after that: the Oracle-text parser checked against phase's 36,409 published results.
+| Part of the engine | Words to write | Words for 80% of the uses | Cards that work after it | All together |
+| --- | ---: | ---: | ---: | ---: |
+| Today | | | | 17,396 |
+| **A. The language of cards:** numbers, conditions, "which objects", "which player", in every place and not only where we met them | 1,137 | 332 | +4,096 | 21,492 |
+| **B. Cards that move:** casting from anywhere, searching, revealing, "the cards exiled this way" | 369 | 104 | +2,291 | 23,783 |
+| **C. Change and time:** replacement effects, prevention, extra turns and steps, what lasts how long, layers | 380 | 113 | +2,469 | 26,252 |
+| **D. Mechanics with rules of their own:** face-down cards, dice, Rooms, Classes, battles, Station, dungeons, emblems, day and night | 300 | 94 | +2,404 | 28,656 |
+| **E. Mana and costs:** mana for some things only, taxes, "can't", wards | 181 | 55 | +1,589 | 30,245 |
+| **F. Copies:** of spells, of permanents, Storm, new targets | 66 | 19 | +826 | 31,071 |
+| **G. More than two players and Commander:** votes, monarch, partners, "each opponent" | 70 | 20 | +944 | 32,015 |
+
+What is left after that is another kind of work:
+
+| | Cards |
+| --- | ---: |
+| **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules | 3,483 |
+| Other formats: planes, schemes, vanguards, conspiracies, stickers | 534 |
+| Only in the digital game: conjure, seek, perpetual | 322 |
+
+- **The order** is what unlocks the most, and A helps all the others. 2,151 of its cards have nothing new in them at all: only things we play, in a combination that the importer doesn't accept. There are 390 reasons for that, so it isn't one fix. It is why A means **one reader for each kind of word that works everywhere**, and not more accepted shapes.
+- **The tail is long.** About 1,000 of the 2,500 words are used by one or two cards each. They come last.
+- The most played cards still go first inside each part.
+
+### The storm: testing without phase
+
+Phase is wrong about more and more cards that we get right, and it can't play what it can't read. So there is a second test that needs nobody: `lab storm CARDS.json FROM TO` plays random games with decks from **all** of Magic. A part of a card that the engine doesn't know is left out, for this test only. It can't find wrong rules. It finds crashes, questions that nobody can answer, saves that load as another game, endless games and slow boards. With `known` it uses only the cards we play whole.
+
+Its first day, 34,776 cards and about 60,000 games:
+
+| Found | How bad | Now |
+| --- | --- | --- |
+| "Half that player's life" outside of a player | Ended the game (Heartless Hidetsugu) | Fixed |
+| A first target that leaves nothing for "another target" | Froze the game | Fixed: it isn't offered |
+| A spell that turns out to have nothing to aim at | Froze the game | Fixed: it goes back |
+| "Seven target creatures" were tried in every order | 25 ms for one answer | They are counted: under 1 ms |
+| 400 attackers on a board of 1,179 | 1.2 s for one answer | 36 ms |
+| 8,192 tokens at once | 21 s for one answer | 0.46 s |
+
+The last 20,000 games had no crash and no stuck question. An answer takes 2 to 6 µs on average.
+
+**Limits we know:** objects have 16-bit numbers, so a game holds about 65,000. And every change throws away what was worked out about the whole board.
+
+### Next to it, all the time
+
+1. **Storm and replay after each group.** Any crash or stuck question goes first.
+2. **Performance: a thousand of the same.** Work out again only what a change touched, and keep equal tokens as one group. Goal: 10,000 permanents, and no answer over 16 ms.
+3. **Who checks us?** The more we play, the less phase can. The official rulings and the examples in the official rules are the next judge.
+
+**The 3D table is built**, as a full alternative: [below](#the-3d-table).
 
 ## The `browser` package
 
@@ -378,11 +421,11 @@ Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://githu
 
 **Then**
 
-1. **More cards, the most played ones first.** Scryfall's public list has a rank for each card (`edhrec_rank`, from Commander decks). Of the 90 cards here that are in its top 100 we play 80, and 664 of the 1,007 in its top 1,000. The next groups: playing lands from the graveyard (Crucible of Worlds), mana that may only be spent on some things (Cavern of Souls), changing targets (Deflecting Swat), Overload (Cyclonic Rift), and doubled triggers (Panharmonicon). After each group: record games with the new cards, replay them, look at every difference.
+1. **Part A of [the map](#the-map-what-every-other-card-needs):** one reader for each kind of word. Then B to G. After each group: the storm, recorded games with the new cards, and a look at every difference. Of the 90 cards here that are in the top 100 of Scryfall's list we play 80, and 664 of the 1,007 in its top 1,000.
 2. **What the table misses:** touch, phones and Safari, spectators, more than two players.
 
 ## Decisions by Eric
 
-**2026-12-29:** this whole repository is public. `main` stays up to date: work goes there as soon as our own tests, the count and a replay pass. We don't wait for CI. The most played cards come first. Nothing goes to phase: its mistakes stay in [a note of our own](upstream/phase-rules-mistakes.md). The licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**2026-12-29:** the rules engine comes first, in big parts and not card by card. The goal is every card, to stress the engine, find what goes wrong and measure how far it can go. This whole repository is public. `main` stays up to date: work goes there as soon as our own tests, the count and a replay pass. We don't wait for CI. The most played cards come first. Nothing goes to phase: its mistakes stay in [a note of our own](upstream/phase-rules-mistakes.md). The licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
 **2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
