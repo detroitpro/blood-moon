@@ -1,0 +1,333 @@
+/// The services without a browser, for an app's own tests. Each `Memory` layer runs the same code as `Live`;
+/// only the page is made up. Its other end is the `TestControl` beside it.
+namespace browser
+
+// ---- WebSocket
+
+/// The server and the network behind `WebSocket.Memory`.
+pub service WebSocket.TestControl {
+    fn url_of(socket: Socket) -> str
+    fn delay_of(socket: Socket) -> u32
+    /// The connection opens.
+    fn accept(socket: Socket)
+    fn deliver_text(socket: Socket, text: str)
+    fn deliver(socket: Socket, data: [u8])
+    /// The connection breaks, or never opens.
+    fn drop_connection(socket: Socket, code: u32)
+    /// The network stops taking messages, until `drain`.
+    fn stall(socket: Socket)
+    fn drain(socket: Socket)
+    /// Every message the app has sent on this socket so far.
+    fn sent(socket: Socket) -> Vec<Vec<u8>>
+}
+
+priv struct FakeSocket { id: u32, url: str, delay_ms: u32, sent: Vec<Vec<u8>>, closed: bool }
+
+priv fn report(mail: u64, op: u8, id: u32, arg: u32, body: [u8]) {
+    let frame = std.bytes.Bytes.new()
+    push_frame(mut frame, op, id, arg, body)
+    Mailbox.receive(mail, frame.view_of())
+}
+
+priv fn page_of_sockets() -> u64 { let none: Vec<FakeSocket> = []; std.hot.box_new(move none) }
+priv fn forget_sockets(page: u64) { let _ = std.hot.try_box_drop<Vec<FakeSocket>>(page) }
+
+/// Runs the app's calls, as websocket.js would.
+priv fn settle_sockets(mail: u64, page: u64) {
+    let calls = Mailbox.take(mail)
+    let all: Vec<FakeSocket> = std.hot.box_take(page)
+    let at: u64 = 0
+    while next_frame(calls, mut at) is .Some(f) {
+        let Frame { op, id, arg, body } = move f
+        if op == CALL_OPEN {
+            all.push(FakeSocket { id, url: std.bytes.Bytes.into_str_lossy(move body), delay_ms: arg, sent: [], closed: false })
+            continue
+        }
+        let .Some(i) = all.find_index { s => s.id == id } else { continue }
+        if all[i].closed { continue }
+        match op {
+            CALL_TEXT | CALL_BINARY => all[i].sent.push(std.bytes.Bytes.into_vec(move body)),
+            CALL_CLOSE => { all[i].closed = true; report(mail, SOCKET_CLOSED, id, 1000, []) },
+            _ => {},
+        }
+    }
+    std.hot.box_put(page, move all)
+}
+
+/// Reports an event of a socket that is still there.
+priv fn report_socket(mail: u64, page: u64, op: u8, socket: Socket, arg: u32, body: [u8]) {
+    settle_sockets(mail, page)
+    let there = std.hot.with_box_mut(page, |mut all: Vec<FakeSocket>| -> bool {
+        let .Some(i) = all.find_index { s => s.id == socket.id && !s.closed } else { return false }
+        if op == SOCKET_CLOSED { all[i].closed = true }
+        true
+    })
+    if there { report(mail, op, socket.id, arg, body) }
+}
+
+/// A copy, for the test to look at. An unknown socket is an empty one.
+priv fn fake_socket(mail: u64, page: u64, socket: Socket) -> FakeSocket {
+    settle_sockets(mail, page)
+    let found = std.hot.with_box(page, |all: Vec<FakeSocket>| -> Option<FakeSocket> { all.find { s => s.id == socket.id } })
+    found.unwrap_or(FakeSocket { id: socket.id, url: "", delay_ms: 0, sent: [], closed: true })
+}
+
+pub layer WebSocket.Memory: WebSocket, WebSocket.TestControl {
+    let mail: u64 = Mailbox.open()
+    defer Mailbox.close(mail)
+    let page: u64 = page_of_sockets()
+    defer forget_sockets(page)
+
+    fn open(url: str, delay_ms: u32) -> Socket { Socket { id: request_page(mail, CALL_OPEN, delay_ms, std.bytes.of_str(url)) } }
+    fn send_text(socket: Socket, text: str) -> Sent { send_on(mail, CALL_TEXT, socket, std.bytes.of_str(text)) }
+    fn send(socket: Socket, data: [u8]) -> Sent { send_on(mail, CALL_BINARY, socket, data) }
+    fn close(socket: Socket) { close_on(mail, socket) }
+    fn next() -> Option<SocketEvent> { settle_sockets(mail, page); next_socket_event(mail) }
+
+    fn url_of(socket: Socket) -> str { fake_socket(mail, page, socket).url }
+    fn delay_of(socket: Socket) -> u32 { fake_socket(mail, page, socket).delay_ms }
+    fn accept(socket: Socket) { report_socket(mail, page, SOCKET_OPENED, socket, 0, []) }
+    fn deliver_text(socket: Socket, text: str) { report_socket(mail, page, SOCKET_TEXT, socket, 0, std.bytes.of_str(text)) }
+    fn deliver(socket: Socket, data: [u8]) { report_socket(mail, page, SOCKET_BINARY, socket, 0, data) }
+    fn drop_connection(socket: Socket, code: u32) { report_socket(mail, page, SOCKET_CLOSED, socket, code, []) }
+    fn stall(socket: Socket) { report_socket(mail, page, SOCKET_FULL, socket, 0, []) }
+    fn drain(socket: Socket) { report_socket(mail, page, SOCKET_DRAINED, socket, 0, []) }
+    fn sent(socket: Socket) -> Vec<Vec<u8>> { fake_socket(mail, page, socket).sent }
+}
+
+// ---- IndexedDb
+
+/// Other tabs and the disk, behind `IndexedDb.Memory`.
+pub service IndexedDb.TestControl {
+    /// The next request that is not yet answered, or the next one made, fails with this.
+    fn fail_next(move error: StoreError)
+    /// Another tab holds the old version open, so upgrades wait for `let_go`.
+    fn hold_old_version()
+    fn let_go()
+    /// Another tab opens the database with the next version. This tab loses it.
+    fn upgrade_elsewhere(name: str)
+}
+
+priv struct FakeDatabase { name: str, version: u32, tables: Vec<str>, rows: Map<str, Vec<u8>> }
+priv struct Waiting { id: u32, body: Vec<u8>, version: u32 }
+
+priv struct FakeDisk {
+    all: Vec<FakeDatabase>
+    /// Handle to the place in `all`.
+    open: Map<u32, u64>
+    outdated: Vec<u32>
+    fault: Option<StoreError>
+    held: bool
+    waiting: Vec<Waiting>
+}
+
+priv fn new_disk() -> u64 {
+    std.hot.box_new(FakeDisk { all: [], open: Map.new(), outdated: [], fault: .None, held: false, waiting: [] })
+}
+priv fn forget_disk(page: u64) { let _ = std.hot.try_box_drop<FakeDisk>(page) }
+
+priv fn next_part(body: [u8], mut at: u64) -> Vec<u8> {
+    let start = at + 4
+    let end = start + std.bytes.load_u32_le(body, at).to_u64()
+    let part = std.bytes.Bytes.new()
+    part.push_bytes(body[start..end])
+    at = end
+    std.bytes.Bytes.into_vec(move part)
+}
+
+priv fn next_word(body: [u8], mut at: u64) -> str { std.text.from_utf8_lossy(next_part(body, mut at)) }
+
+priv fn report_failure(mail: u64, id: u32, error: StoreError) {
+    match error {
+        .Unavailable { why } => report(mail, STORE_FAILED, id, 1, std.bytes.of_str(why)),
+        .QuotaExceeded => report(mail, STORE_FAILED, id, 2, []),
+        .Outdated => report(mail, STORE_FAILED, id, 3, []),
+        .Failed { why } => report(mail, STORE_FAILED, id, 4, std.bytes.of_str(why)),
+    }
+}
+
+priv fn FakeDisk.open_database(mut d: FakeDisk, mail: u64, id: u32, version: u32, body: [u8]) {
+    let at: u64 = 0
+    let name = next_word(body, mut at)
+    let found = d.all.find_index { x => x.name == name }
+    let i = found.unwrap_or(d.all.len())
+    if found is .Some(_) {
+        if version < d.all[i].version { report_failure(mail, id, .Outdated); return }
+        if version > d.all[i].version && d.held {
+            report(mail, STORE_BLOCKED, id, 0, [])
+            d.waiting.push(Waiting { id, body: body.to_vec(), version })
+            return
+        }
+    } else {
+        d.all.push(FakeDatabase { name, version: 0, tables: [], rows: Map.new() })
+    }
+    if version > d.all[i].version {
+        d.all[i].version = version
+        while at < body.len() {
+            let table = next_word(body, mut at)
+            if !d.all[i].tables.contains(table) { d.all[i].tables.push(move table) }
+        }
+    }
+    d.open.insert(id, i)
+    report(mail, STORE_OPENED, id, id, [])
+}
+
+/// The rows of an open database, or the error a request on it gets.
+priv fn FakeDisk.table_error(d: FakeDisk, db: u32, table: str) -> Option<StoreError> {
+    if d.outdated.contains(db) { return .Some(.Outdated) }
+    let .Some(i) = d.open.lookup(db) else { return .Some(.Failed { why: "the database is not open" }) }
+    if !d.all[i].tables.contains(table) { return .Some(.Failed { why: "there is no table $table" }) }
+    .None
+}
+
+priv fn FakeDisk.write_batch(mut d: FakeDisk, mail: u64, id: u32, db: u32, body: [u8]) {
+    // Every table is checked before anything changes: all of it or none of it.
+    for apply in [false, true] {
+        let at: u64 = 0
+        while at < body.len() {
+            let put = next_part(body, mut at).len() > 0
+            let table = next_word(body, mut at)
+            let key = next_word(body, mut at)
+            let value = next_part(body, mut at)
+            if !apply {
+                if d.table_error(db, table) is .Some(error) { report_failure(mail, id, error); return }
+                continue
+            }
+            let .Some(i) = d.open.lookup(db) else { return }
+            if put { d.all[i].rows.insert("$table/$key", move value) } else { let _ = d.all[i].rows.remove("$table/$key") }
+        }
+    }
+    report(mail, STORE_WRITTEN, id, 0, [])
+}
+
+/// Runs the app's calls, as indexeddb.js would.
+priv fn settle_disk(mail: u64, page: u64) {
+    let calls = Mailbox.take(mail)
+    let d: FakeDisk = std.hot.box_take(page)
+    let start: u64 = 0
+    while next_frame(calls, mut start) is .Some(f) {
+        if std.mem.take(mut d.fault) is .Some(error) { report_failure(mail, f.id, error); continue }
+        let body = f.body.view_of()
+        match f.op {
+            CALL_DB_OPEN => d.open_database(mail, f.id, f.arg, body),
+            CALL_GET => {
+                let at: u64 = 0
+                let table = next_word(body, mut at)
+                let key = next_word(body, mut at)
+                if d.table_error(f.arg, table) is .Some(error) { report_failure(mail, f.id, error); continue }
+                let .Some(i) = d.open.lookup(f.arg) else { continue }
+                if d.all[i].rows.lookup("$table/$key") is .Some(value) { report(mail, STORE_READ, f.id, 1, value) }
+                else { report(mail, STORE_READ, f.id, 0, []) }
+            },
+            _ => d.write_batch(mail, f.id, f.arg, body),
+        }
+    }
+    std.hot.box_put(page, move d)
+}
+
+pub layer IndexedDb.Memory: IndexedDb, IndexedDb.TestControl {
+    let mail: u64 = Mailbox.open()
+    defer Mailbox.close(mail)
+    let page: u64 = new_disk()
+    defer forget_disk(page)
+
+    fn open(name: str, version: u32, tables: [str]) -> Request { open_store(mail, name, version, tables) }
+    fn get(db: Database, table: str, key: str) -> Request { get_from(mail, db, table, key) }
+    fn write(db: Database, batch: [Write]) -> Request { write_to(mail, db, batch) }
+    fn next() -> Option<StoreEvent> { settle_disk(mail, page); next_store_event(mail) }
+
+    fn fail_next(move error: StoreError) {
+        let d: FakeDisk = std.hot.box_take(page)
+        d.fault = .Some(move error)
+        std.hot.box_put(page, move d)
+    }
+    fn hold_old_version() { std.hot.with_box_mut(page, |mut d: FakeDisk| { d.held = true }) }
+    fn let_go() {
+        settle_disk(mail, page)
+        let d: FakeDisk = std.hot.box_take(page)
+        d.held = false
+        for w in std.mem.take(mut d.waiting) { d.open_database(mail, w.id, w.version, w.body) }
+        std.hot.box_put(page, move d)
+    }
+    fn upgrade_elsewhere(name: str) {
+        settle_disk(mail, page)
+        let d: FakeDisk = std.hot.box_take(page)
+        if (d.all.find_index { x => x.name == name }) is .Some(i) {
+            d.all[i].version += 1
+            for db in d.open.keys() {
+                if d.open.lookup(db) != .Some(i) { continue }
+                let _ = d.open.remove(db)
+                d.outdated.push(db)
+                report(mail, STORE_LOST, db, 3, [])
+            }
+        }
+        std.hot.box_put(page, move d)
+    }
+}
+
+// ---- Workers
+
+pub service Workers.TestControl {
+    /// The worker crashes, as if its module trapped.
+    fn crash(worker: WorkerId, why: str)
+}
+
+priv fn page_of_workers() -> u64 { let none: Vec<u32> = []; std.hot.box_new(move none) }
+priv fn forget_workers(page: u64) { let _ = std.hot.try_box_drop<Vec<u32>>(page) }
+
+priv fn settle_workers(mail: u64, page: u64, answer: fn([u8]) -> Vec<u8>) {
+    let calls = Mailbox.take(mail)
+    let running: Vec<u32> = std.hot.box_take(page)
+    let at: u64 = 0
+    while next_frame(calls, mut at) is .Some(f) {
+        match f.op {
+            CALL_SPAWN => running.push(f.id),
+            CALL_POST => { if running.contains(f.id) { report(mail, WORKER_MESSAGE, f.id, 0, answer(f.body.view_of())) } },
+            _ => { running.retain { id => id != f.id }; silence(mail, WorkerId { id: f.id }) },
+        }
+    }
+    std.hot.box_put(page, move running)
+}
+
+/// Runs `answer` for each message, on the caller's thread, in place of a worker's module.
+pub layer Workers.Memory(answer: fn([u8]) -> Vec<u8>): Workers, Workers.TestControl {
+    let mail: u64 = Mailbox.open()
+    defer Mailbox.close(mail)
+    let page: u64 = page_of_workers()
+    defer forget_workers(page)
+
+    fn spawn(module_url: str) -> WorkerId { WorkerId { id: request_page(mail, CALL_SPAWN, 0, std.bytes.of_str(module_url)) } }
+    fn post(worker: WorkerId, data: [u8]) { call_page(mail, CALL_POST, worker.id, 0, data) }
+    fn terminate(worker: WorkerId) { terminate_on(mail, worker) }
+    fn next() -> Option<WorkerEvent> { settle_workers(mail, page, answer); next_worker_event(mail) }
+
+    fn crash(worker: WorkerId, why: str) {
+        settle_workers(mail, page, answer)
+        std.hot.with_box_mut(page, |mut running: Vec<u32>| { running.retain { id => id != worker.id } })
+        report(mail, WORKERS | REFUSED, worker.id, 0, std.bytes.of_str(why))
+    }
+}
+
+/// The page, behind `WorkerPort.Memory`.
+pub service WorkerPort.TestControl {
+    fn deliver(data: [u8])
+    /// What the worker has posted since the last call.
+    fn posted() -> Vec<Vec<u8>>
+}
+
+pub layer WorkerPort.Memory: WorkerPort, WorkerPort.TestControl {
+    let mail: u64 = Mailbox.open()
+    defer Mailbox.close(mail)
+
+    fn post(data: [u8]) { call_page(mail, CALL_REPLY, 0, 0, data) }
+    fn next() -> Option<Vec<u8>> { next_message(mail) }
+
+    fn deliver(data: [u8]) { report(mail, CALL_REPLY, 0, 0, data) }
+    fn posted() -> Vec<Vec<u8>> {
+        let calls = Mailbox.take(mail)
+        let out: Vec<Vec<u8>> = []
+        let at: u64 = 0
+        while next_frame(calls, mut at) is .Some(f) { out.push(std.bytes.Bytes.into_vec(move f.body)) }
+        out
+    }
+}

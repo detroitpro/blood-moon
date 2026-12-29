@@ -1,0 +1,257 @@
+namespace browser
+
+struct Chat { socket: Socket, online: bool, tries: u32, got: Vec<str> }
+
+fn on_socket(mut c: Chat, move e: SocketEvent) needs { WebSocket } {
+    match move e {
+        .Opened { .. } => { c.online = true; c.tries = 0; let _ = WebSocket.send_text(c.socket, "hello") },
+        .Text { text, .. } => c.got.push(move text),
+        .Closed { .. } => {
+            c.online = false
+            c.tries += 1
+            c.socket = WebSocket.open("/play", 100 * c.tries)
+        },
+        .Binary { .. } | .Full { .. } | .Drained { .. } => {},
+    }
+}
+
+fn pump(mut c: Chat) needs { WebSocket } {
+    while WebSocket.next() is .Some(e) { on_socket(mut c, move e) }
+}
+
+fn opened() -> Socket needs { WebSocket, WebSocket.TestControl } {
+    let s = WebSocket.open("/play", 0)
+    WebSocket.TestControl.accept(s)
+    assert WebSocket.next() == .Some(.Opened { socket: s })
+    s
+}
+
+test "a dropped connection is opened again and greets again" {
+    provide { WebSocket.Memory } {
+        let c = Chat { socket: WebSocket.open("/play", 0), online: false, tries: 0, got: [] }
+        let first = c.socket
+        WebSocket.TestControl.accept(first)
+        WebSocket.TestControl.deliver_text(first, "hi")
+        pump(mut c)
+        assert c.online && c.got == ["hi"]
+        assert WebSocket.TestControl.sent(first) == [std.bytes.of_str("hello")]
+        WebSocket.TestControl.drop_connection(first, 1006)
+        pump(mut c)
+        assert !c.online && c.socket != first
+        assert WebSocket.TestControl.delay_of(c.socket) == 100
+        assert WebSocket.TestControl.url_of(c.socket) == "/play"
+        WebSocket.TestControl.accept(c.socket)
+        pump(mut c)
+        assert WebSocket.TestControl.sent(c.socket).len() == 1
+    }
+}
+
+test "a socket takes messages only between opened and closed" {
+    provide { WebSocket.Memory } {
+        let s = WebSocket.open("/play", 0)
+        assert WebSocket.send_text(s, "early") == .NotOpen
+        WebSocket.TestControl.accept(s)
+        let _ = WebSocket.next()
+        assert WebSocket.send(s, [0, 255]) == .Queued
+        WebSocket.close(s)
+        assert WebSocket.send_text(s, "late") == .NotOpen
+        assert WebSocket.next() == .Some(.Closed { socket: s, code: 1000, reason: "" })
+        assert WebSocket.next() == .None
+        assert WebSocket.TestControl.sent(s) == [[0, 255]]
+    }
+}
+
+test "nothing arrives after closed" {
+    provide { WebSocket.Memory } {
+        let s = opened()
+        WebSocket.TestControl.drop_connection(s, 1006)
+        WebSocket.TestControl.deliver_text(s, "ghost")
+        WebSocket.TestControl.drop_connection(s, 1006)
+        assert WebSocket.next() is .Some(.Closed { code: 1006, .. })
+        assert WebSocket.next() == .None
+    }
+}
+
+test "a slow connection says full once, refuses messages, and says when it has drained" {
+    provide { WebSocket.Memory } {
+        let s = opened()
+        WebSocket.TestControl.stall(s)
+        assert WebSocket.next() == .Some(.Full { socket: s })
+        assert WebSocket.send_text(s, "late") == .Full
+        assert WebSocket.next() == .None
+        WebSocket.TestControl.drain(s)
+        assert WebSocket.next() == .Some(.Drained { socket: s })
+        assert WebSocket.send_text(s, "again") == .Queued
+    }
+}
+
+test "a flood in one turn stops at the limit before the page has seen any of it" {
+    provide { WebSocket.Memory } {
+        let s = opened()
+        let part = Vec.filled<u8>(400_000, 7)
+        assert WebSocket.send(s, part) == .Queued
+        assert WebSocket.send(s, part) == .Queued
+        assert WebSocket.send(s, part) == .Full
+        assert WebSocket.next() == .Some(.Full { socket: s })
+        assert WebSocket.TestControl.sent(s).len() == 2
+        assert WebSocket.send(s, part) == .Full
+        WebSocket.TestControl.drain(s)
+        assert WebSocket.next() == .Some(.Drained { socket: s })
+        assert WebSocket.send(s, part) == .Queued
+    }
+}
+
+test "one message over the limit still goes, alone" {
+    provide { WebSocket.Memory } {
+        let s = opened()
+        assert WebSocket.send(s, Vec.filled<u8>(3_000_000, 1)) == .Queued
+        assert WebSocket.send(s, [1]) == .Full
+    }
+}
+
+fn open_game() -> Database needs { IndexedDb } {
+    let request = IndexedDb.open("game", 1, ["decks", "saves"])
+    let .Some(.Opened { request: answered, db }) = IndexedDb.next() else { assert false; return Database { id: 0 } }
+    assert answered == request
+    db
+}
+
+test "a record written is read back and a failed batch stores nothing" {
+    provide { IndexedDb.Memory } {
+        let db = open_game()
+        let batch: Vec<Write> = [.Put { table: "decks", key: "a", value: [1, 2, 3] }]
+        IndexedDb.TestControl.fail_next(.QuotaExceeded)
+        let refused = IndexedDb.write(db, batch)
+        assert IndexedDb.next() == .Some(.Failed { request: refused, error: .QuotaExceeded })
+        let missing = IndexedDb.get(db, "decks", "a")
+        assert IndexedDb.next() == .Some(.Read { request: missing, value: .None })
+        let _ = IndexedDb.write(db, batch)
+        let read = IndexedDb.get(db, "decks", "a")
+        assert IndexedDb.next() is .Some(.Written { .. })
+        assert IndexedDb.next() == .Some(.Read { request: read, value: .Some([1, 2, 3]) })
+        let _ = IndexedDb.write(db, [.Delete { table: "decks", key: "a" }])
+        let gone = IndexedDb.get(db, "decks", "a")
+        assert IndexedDb.next() is .Some(.Written { .. })
+        assert IndexedDb.next() == .Some(.Read { request: gone, value: .None })
+    }
+}
+
+test "a batch that names an unknown table changes nothing" {
+    provide { IndexedDb.Memory } {
+        let db = open_game()
+        let batch: Vec<Write> = [.Put { table: "decks", key: "a", value: [1] }, .Put { table: "typo", key: "b", value: [2] }]
+        let _ = IndexedDb.write(db, batch)
+        assert IndexedDb.next() is .Some(.Failed { error: .Failed { .. }, .. })
+        let read = IndexedDb.get(db, "decks", "a")
+        assert IndexedDb.next() == .Some(.Read { request: read, value: .None })
+    }
+}
+
+test "an empty value is not a missing one" {
+    provide { IndexedDb.Memory } {
+        let db = open_game()
+        let _ = IndexedDb.write(db, [.Put { table: "saves", key: "", value: [] }])
+        let read = IndexedDb.get(db, "saves", "")
+        let _ = IndexedDb.next()
+        assert IndexedDb.next() == .Some(.Read { request: read, value: .Some([]) })
+    }
+}
+
+test "a blocked open says so and then opens once" {
+    provide { IndexedDb.Memory } {
+        let _ = open_game()
+        IndexedDb.TestControl.hold_old_version()
+        let request = IndexedDb.open("game", 2, ["decks", "saves", "stats"])
+        assert IndexedDb.next() == .Some(.Blocked { request })
+        assert IndexedDb.next() == .None
+        IndexedDb.TestControl.let_go()
+        assert IndexedDb.next() is .Some(.Opened { .. })
+        assert IndexedDb.next() == .None
+    }
+}
+
+test "a database that another tab upgraded is lost, and this version can't open it again" {
+    provide { IndexedDb.Memory } {
+        let db = open_game()
+        IndexedDb.TestControl.upgrade_elsewhere("game")
+        assert IndexedDb.next() == .Some(.Lost { db, error: .Outdated })
+        let late = IndexedDb.get(db, "decks", "a")
+        assert IndexedDb.next() == .Some(.Failed { request: late, error: .Outdated })
+        let again = IndexedDb.open("game", 1, ["decks", "saves"])
+        assert IndexedDb.next() == .Some(.Failed { request: again, error: .Outdated })
+    }
+}
+
+fn double(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in data { out.push(b * 2) }
+    out
+}
+
+test "a worker answers in memory without a browser" {
+    provide { Workers.Memory(double) } {
+        let w = Workers.spawn("/engine.wasm")
+        Workers.post(w, [1, 2])
+        assert Workers.next() == .Some(.Message { worker: w, data: [2, 4] })
+    }
+}
+
+test "a worker that crashed or was ended says nothing more" {
+    provide { Workers.Memory(double) } {
+        let first = Workers.spawn("/engine.wasm")
+        let second = Workers.spawn("/engine.wasm")
+        Workers.TestControl.crash(first, "trap")
+        Workers.post(first, [1])
+        Workers.post(second, [1])
+        Workers.terminate(second)
+        assert Workers.next() == .Some(.Failed { worker: first, why: "trap" })
+        assert Workers.next() == .None
+    }
+}
+
+test "the worker's side answers the page" {
+    provide { WorkerPort.Memory } {
+        WorkerPort.TestControl.deliver([3])
+        while WorkerPort.next() is .Some(data) { WorkerPort.post(double(data)) }
+        assert WorkerPort.TestControl.posted() == [[6]]
+    }
+}
+
+test "calls wait until the page has room for them" {
+    let mail = Mailbox.open()
+    provide { WebSocket.Live(mail) } {
+        let _ = WebSocket.open("/play", 0)
+        let small: [u8; 4] = [0; 4]
+        assert Mailbox.take_into(mail, mut small) == 18
+        let large: [u8; 64] = [0; 64]
+        assert Mailbox.take_into(mail, mut large) == 18
+        assert Mailbox.take_into(mail, mut large) == 0
+    }
+    Mailbox.close(mail)
+}
+
+test "a frame that is cut short is ignored" {
+    let mail = Mailbox.open()
+    provide { WebSocket.Live(mail) } {
+        Mailbox.receive(mail, [255, 255, 255, 255, 17, 1, 0, 0, 0, 0, 0, 0, 0])
+        Mailbox.receive(mail, [1])
+        assert WebSocket.next() == .None
+    }
+    Mailbox.close(mail)
+}
+
+test "a feature whose host file is missing fails instead of waiting for ever" {
+    let mail = Mailbox.open()
+    provide { WebSocket.Live(mail), IndexedDb.Live(mail), Workers.Live(mail) } {
+        let socket = WebSocket.open("/play", 0)
+        let request = IndexedDb.open("game", 1, ["decks"])
+        let worker = Workers.spawn("/engine.wasm")
+        report(mail, SOCKETS | REFUSED, socket.id, 0, [])
+        report(mail, STORES | REFUSED, request.id, 0, [])
+        report(mail, WORKERS | REFUSED, worker.id, 0, [])
+        assert WebSocket.next() == .Some(.Closed { socket, code: 1006, reason: "" })
+        assert IndexedDb.next() == .Some(.Failed { request, error: .Unavailable { why: "" } })
+        assert Workers.next() == .Some(.Failed { worker, why: "" })
+    }
+    Mailbox.close(mail)
+}
