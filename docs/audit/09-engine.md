@@ -48,9 +48,9 @@ New in 1C: static abilities in layers, triggers, activated abilities, Auras, Equ
 
 Those four milestones ended with 8,017 cards, and 297 of 300 games with all of them agreed.
 
-## Since then: 17,362 cards
+## Since then: 17,430 cards
 
-`ratchet.txt` has today's number, and `lab cards` prints what the other cards need first. New since milestone 1D: planeswalkers, cards with two faces, Sagas, copies, control of other players' permanents, damage that is divided or prevented, exile and playing from there, protection, ward, energy, convoke, improvise and delve, other ways to cast a card, delayed triggers, and choices that a card remembers, such as a colour or a creature type. The latest group is lands and spells that many decks play: 88 of 97 games with it agree, and the other nine are two mistakes of phase (White Orchid Phantom and Horn of Plenty).
+`ratchet.txt` has today's number, and `lab cards` prints what the other cards need first. New since milestone 1D: planeswalkers, cards with two faces, Sagas, copies, control of other players' permanents, damage that is divided or prevented, exile and playing from there, protection, ward, energy, convoke, improvise and delve, other ways to cast a card, delayed triggers, and choices that a card remembers, such as a colour or a creature type. The latest group is lands and spells that many decks play: 88 of 97 games with it agree, and the other nine are two mistakes of phase (White Orchid Phantom and Horn of Plenty). The group after it has twice as many tokens and counters, cheaper abilities and Rhystic Study. Its games showed two old mistakes of ours about discarding, which are fixed: a trigger for "one or more cards" happened once for each card, and "you may pay {1} and discard a card" was offered to an empty hand. When one card adds a counter and another doubles them, the player may choose the order. We always take the one that gives the most.
 
 After each group of new cards, long runs with random decks from all of them:
 
