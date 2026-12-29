@@ -77,7 +77,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 ## Chapter 5
 
-60. **500.10** Engine error. Extra upkeep effects are ignored during combat because the implementation only adds them during upkeep (CR 500.10).
+60. **500.10** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 61. **508.1c** Engine gap. Attack requirements are available, but the engine cannot require a second attacker when declaring a particular attacker.
 62. **508.1d** Engine gap. The engine cannot limit the total number of legal attackers to one.
 63. **508.2a** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
