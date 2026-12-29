@@ -19,6 +19,7 @@ blood pkg add github:OWNER/REPO@v0.1.0 --path packages/chores --caps Clock,Fs,Pr
 ```blood
 Package {
     name: "errands"
+    toolchain: "0.0.26"
     src: "."
     entry: "errands.main"
     deps: [Dep { name: "chores", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/chores" }, caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }]

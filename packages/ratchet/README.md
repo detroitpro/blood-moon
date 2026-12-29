@@ -17,6 +17,7 @@ blood pkg add github:OWNER/REPO@v0.1.0 --path packages/ratchet --caps Fs,Process
 ```blood
 Package {
     name: "todo_ratchet"
+    toolchain: "0.0.26"
     src: "."
     entry: "todo_ratchet.main"
     deps: [Dep { name: "ratchet", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/ratchet" }, caps: [.Fs, .Process, .Stdio] }]
@@ -46,7 +47,7 @@ pub fn main() -> u8 {
 }
 ```
 
-Run it in the root of a git repository, where `ratchet.txt` is:
+Run it in the root of a git repository (`git init` makes one). `ratchet.txt` will be there too:
 
 ```
 $ blood run todo_ratchet.main

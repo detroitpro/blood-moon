@@ -26,7 +26,7 @@ blood toolchain use 0.0.26
 
 Then name the packages in `package.blood`, as the example below does. Blood asks you to allow each package what it uses, and the lines there are complete. In your own project `blood pkg add github:OWNER/REPO@v0.1.0 --name rooms.server --path packages/rooms_server` prints what is still to add.
 
-You need Linux or macOS, and Clang 16 or newer like every Blood program.
+You need Clang 16 or newer, like every Blood program. Tested on Linux only.
 
 ## A whole game
 
@@ -37,6 +37,7 @@ Rock, paper, scissors for two, first to three. Nobody sees the other's choice be
 ```blood
 Package {
     name: "rps"
+    toolchain: "0.0.26"
     src: "."
     entry: "rps.main"
     deps: [
@@ -181,7 +182,7 @@ pub fn main() -> u8 {
 }
 ```
 
-Build it, start it, make a room, and let two players play:
+Build it, start it, make a room, and let two players play. The first build takes a minute or two.
 
 ```sh
 blood pkg lock
@@ -252,6 +253,7 @@ A page sees why its connection ended:
 
 - One server process. Rooms can't be spread over several machines.
 - One loop handles all sockets and writes. With the Magic engine it does 17,000 to 26,000 acts a second.
+- A server that is started in the same millisecond as the old one was killed finds the port taken. What restarts it should try again.
 - Freed memory is used again, but Blood doesn't give it back to the system.
 - No spectators, no clocks for moves, and no way to leave a seat for good.
 - `rooms` took its ideas for ordered replay from [blood-realtime](https://github.com/kevinkliimask/blood-realtime), but uses none of its code: it can't go on from a position after a restart, and its messages end at 64 kB.

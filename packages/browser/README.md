@@ -23,6 +23,7 @@ It counts how often you open it, and still knows that after you close the browse
 ```blood
 Package {
     name: "visits"
+    toolchain: "0.0.26"
     src: "."
     entry: "visits.root"
     deps: [Dep { name: "browser", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/browser" }, caps: [] }]
