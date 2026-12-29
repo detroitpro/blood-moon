@@ -12,6 +12,10 @@ priv struct Reading {
     repeats: bool = false
     /// A counted repetition is its own instruction.
     in_repeat: bool = false
+    /// A cost can supply the first instruction with the number of counters paid.
+    counter_cost: bool = false
+    /// The effects before this branch are available as context but cannot be rewritten.
+    branch_start: u64 = 0
     targets: Vec<cards.Slot> = []
     effects: Vec<cards.Do> = []
     /// Phase gives a chosen player a number, and later effects use that.
@@ -116,21 +120,23 @@ priv fn aims_as_said(description: str, slots: [cards.Slot]) fails { Unsupported 
     if said > 0 && count > said { fail Unsupported { what: "more targets than it says" } }
 }
 /// One step and the ones after it.
-priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book, independent: bool = false) fails { Unsupported } {
     if a.get("condition") is .Some(x) && tag(x) == "WhenYouDo" && !r.reflex { when_you_do(a, mut r, mut b)?; return }
     let first = r.on_permanent && r.effects.len() == 0
     // `activated` reads these fields of the first step.
     let more = if first && activated { "cost|cost_reduction|activation_restrictions|ability_tag|consumes_source|activation_zone|activation_mana_payment_restriction|" } else { "" }
     only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|optional|condition|player_scope|multi_target|unless_pay|target_choice_timing|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|repeat_for|repeat_timing|$more")?
     let kind = text(at(a, "kind")?)
-    if !(kind == "Activated" && first && (r.delayed || r.in_modes)) && kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
+    // Embedded instructions may keep the kind of the ability that supplied their text.
+    let embedded = independent || r.effects.len() > 0 || (first && (r.delayed || r.in_modes))
+    if !(embedded && kind == "Activated") && kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
     let link = text_in(a, "sub_link")
     if link != "" && link != "SequentialSibling" { fail Unsupported { what: "link $link" } }
     // The same condition once more: it was asked before the first of these steps changed anything.
     let repeats = std.mem.replace(mut r.repeats, false)
     // A step that goes on where the one before stopped has the same condition: "you may", "if you don't".
     let goes_on: cards.If = .Always
-    if r.effects.len() > 0 && link == "" { let x = r.effects[r.effects.len() - 1]; goes_on = if x.may { .Done } else if x.only == cards.If.Always { .Always } else { .AsBefore } }
+    if !independent && r.effects.len() > 0 && link == "" { let x = r.effects[r.effects.len() - 1]; goes_on = if x.may { .Done } else if x.only == cards.If.Always { .Always } else { .AsBefore } }
     r.scope = .None
     if a.get("player_scope") is .Some(x) { if !x.is_null() { r.scope = .Some(each(x)?) } }
     r.several = .None
@@ -172,8 +178,12 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if (r.only is .Done || r.only is .NotDone) && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Later { .. } && a.get("condition") is .Some(x) && !x.is_null() { fail Unsupported { what: "if you did it, later" } }
     let repeat = repetition(a, r, mut b)?
     r.in_repeat = repeat != cards.NO_AMOUNT
-    if a.get("else_ability") is .Some(x) { if !x.is_null() { otherwise(a, x, mut r, mut b)? } }
+    let floor = r.branch_start
+    let when = r.only
+    let moved = r.moved_itself
+    let other: Option<cards.Effects> = if a.get("else_ability") is .Some(x) && !x.is_null() { .Some(otherwise(a, x, mut r, mut b)?) } else { .None }
     let start = r.effects.len()
+    if other.is_some() { r.branch_start = start; r.only = .Always }
     let before = r.targets.len()
     let e = at(a, "effect")?
     let next = a.get("sub_ability")
@@ -181,12 +191,18 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         if next is .Some(x) && !x.is_null() { fail Unsupported { what: "a scoped life-loss condition with a following effect" } }
         r.scoped_condition = true
     }
+    if tag(e) == "ExileTop" && std.text.ascii_lower_str(text_in(a, "description")).contains("repeat this process") {
+        fail Unsupported { what: "repeating an exile until a player stops" }
+    }
     // A sacrifice followed by attaching the source, with a result conditional on doing both (CR 118.12).
     if tag(e) == "Attach" && r.later && r.only is .Always && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Sacrifice(_) {
         if next is .Some(then) && is_performed(then.get("condition") ?? then) { r.only = .Done }
     }
     if tag(e) == "PreventDamage" && next is .Some(then) && mentions(then, "EventContextAmount") { fail Unsupported { what: "as much as was prevented" } }
     if yes(a, "forward_result") && (tag(e) != "ChangeZone" || (next is .Some(then) && tag(then.get("effect") ?? then) == "Attach")) { fail Unsupported { what: "going on with what ${tag(e)} gives" } }
+    if text_in(a, "entry_onset") == "WithEntry" && r.branch_start > 0 && r.effects.len() == r.branch_start {
+        fail Unsupported { what: "an entry instruction across a conditional branch" }
+    }
     if entering_characteristics(a, e, mut r, mut b)? {
         // The previous move includes this change.
     } else if tag(e) == "RevealHand" {
@@ -204,6 +220,9 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         add_step(mut r, .AskToPay { who: .You, price: b.add_price(cards.Price { mana: cost(at(price, "cost")?)? ?? cards.FREE, extra }) })
         r.only = .Done
         next = more.get("sub_ability")
+    } else if tag(e.get("library_shuffle") ?? e) == "TerminalShuffle" {
+        let skip = terminal_shuffle(e, next, number_in(a, "declares_chosen_group"), mut r, mut b)?
+        for _i in 0..skip { if next is .Some(x) { next = x.get("sub_ability") } }
     } else if tag(e) == "SearchLibrary" && e.get("split") is .Some(how) && !how.is_null() {
         search_twice(e, how, mut r, mut b)?
     } else if tag(e) == "SearchLibrary" {
@@ -234,9 +253,23 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         add_step(mut r, .Repeat { count: repeat, steps })
     }
     if next is .Some(x) { if !x.is_null() {
-        r.repeats = text_in(x, "sub_link") == "" && (r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
+        if r.effects.len() > 0 && (mentions(x, "FilteredTrackedSetSize") || mentions(x, "TrackedSetSize") || mentions(x, "ZoneChangedThisWay")) {
+            let i = r.effects.len() - 1
+            if supported_move(r.effects[i].what) != "" && r.effects[i].count_moves == 0 { r.effects[i].count_moves = b.track_moves() }
+        }
+        r.repeats = text_in(x, "sub_link") == "" && (other.is_some() || r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
         chain(x, activated, mut r, mut b)?
     } }
+    if other is .Some(no) {
+        if r.effects.len() == start { fail Unsupported { what: "a conditional branch without an instruction" } }
+        if !r.on_permanent && r.moved_itself != moved { fail Unsupported { what: "a spell moving itself out of one branch" } }
+        let yes = b.effects(r.effects.slice(start, r.effects.len()))
+        r.effects.truncate(start)
+        r.branch_start = floor
+        r.only = .Always
+        r.may = false
+        r.effects.push(cards.always(.Branch { when, yes, no }))
+    }
 }
 /// A sequential repetition takes its count once and runs the same instruction each time (CR 608.2c, 608.2h).
 priv fn repetition(a: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
@@ -270,28 +303,30 @@ priv fn when_you_do(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fail
     r.only = .Done
     add_step(mut r, .Trigger(place.first))
 }
-/// "Otherwise": it comes first, for when the condition isn't true. Then the rest can't change the answer.
-priv fn otherwise(a: std.json.DocNode, x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
-    let .When(this) = r.only else { fail Unsupported { what: "otherwise, after doing something" } }
-    if r.may || r.several is .Some(_) || mentions(x, "condition") { fail Unsupported { what: "otherwise, with more conditions" } }
-    let then = r.only
-    let not = b.add_condition(.Not(this))
-    let targets = r.targets.len()
+/// Read an alternate instruction in the same context as the primary instruction (CR 608.2c).
+priv fn otherwise(a: std.json.DocNode, x: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effects fails { Unsupported } {
+    let c = at(a, "condition")?
+    if r.only is .Always || r.only is .Otherwise || tag(c) == "WhenYouDo" { fail Unsupported { what: "otherwise without a condition of its own" } }
+    if r.scope.is_some() && mentions(c, "ScopedPlayer") { fail Unsupported { what: "otherwise for each player separately" } }
+    if r.event == "spell" && r.last.is_some() && mentions(c, "TargetMatchesFilter") && mentions(x, "TriggeringSource") {
+        fail Unsupported { what: "otherwise with an ambiguous spell and target" }
+    }
+    if tag(c) == "TargetMatchesFilter" && r.may && yes(x, "optional") && r.last.is_none() && shows(r) {
+        fail Unsupported { what: "otherwise after a player may move the card just shown" }
+    }
     let start = r.effects.len()
-    only(x, "otherwise", "|kind|effect|description|sub_ability|sub_link|duration|")?
-    r.only = .When(not)
-    effect(at(x, "effect")?, duration_of(x), 0, mut r, mut b)?
-    if r.targets.len() > targets || size_in(x, "sub_ability") > 0 { fail Unsupported { what: "otherwise, with more than one step" } }
-    // What it says may make the condition true.
-    if r.effects.len() != start + 1 || !is_harmless(r.effects[start].what) || a.get("condition") is .None { fail Unsupported { what: "otherwise something big" } }
-    r.only = then
+    let alt = Reading { branch_start: start, ..r.clone() }
+    chain(x, false, mut alt, mut b, true)?
+    if alt.targets.len() != r.targets.len() || alt.divided != r.divided { fail Unsupported { what: "otherwise choosing different targets" } }
+    if !r.on_permanent && alt.moved_itself != r.moved_itself { fail Unsupported { what: "a spell moving itself out of one branch" } }
+    if alt.effects.len() == start { fail Unsupported { what: "otherwise without an instruction" } }
+    r.sided = r.sided || alt.sided
+    b.effects(alt.effects.slice(start, alt.effects.len()))
 }
-/// Whether doing this can't make a condition true that wasn't.
-priv fn is_harmless(e: cards.Effect) -> bool { e is .Damage { .. } || e is .Draw { .. } || e is .GainLife { .. } || e is .LoseLife { .. } || e is .Pump { .. } || e is .Scry(_) || e is .Lend { .. } }
 /// "If it was kicked, it does this instead": the step before is for when it wasn't.
 priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let last = r.effects.len()
-    if last == 0 || r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may { fail Unsupported { what: "instead of something with a condition" } }
+    if last == r.branch_start || r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may { fail Unsupported { what: "instead of something with a condition" } }
     // It is asked once. The first text may make it true: "threshold: instead ...".
     r.effects[last - 1].only = .When(b.add_condition(.Not(this)))
     r.only = .Otherwise
@@ -326,7 +361,7 @@ priv fn each(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
 }
 priv fn add_step(mut r: Reading, what: cards.Effect) {
     // "Destroy target artifact and target creature": at the same time.
-    if what is .Destroy { what: .Target(n), no_shield } && r.effects.len() > 0 && !r.may && !r.in_repeat {
+    if what is .Destroy { what: .Target(n), no_shield } && r.effects.len() > r.branch_start && !r.may && !r.in_repeat {
         let i = r.effects.len() - 1
         let x = r.effects[i]
         if !x.may && x.only == r.only && r.only == cards.If.Always {
@@ -502,14 +537,17 @@ priv fn moved_just_now(r: Reading) -> bool {
 }
 /// Whether "that card" is one that was revealed, or exiled from a library: then it is that, whatever came before.
 priv fn shows(r: Reading) -> bool {
+    shown_cards(r).is_some()
+}
+priv fn shown_cards(r: Reading) -> Option<cards.Effect> {
     for i in 0..r.effects.len() {
         match r.effects[r.effects.len() - 1 - i].what {
-            .ExileTop { .. } | .Reveal { .. } => return true,
+            e if e is .ExileTop { .. } || e is .Reveal { .. } => return .Some(e),
             .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } => {}
-            _ => return false,
+            _ => return .None,
         }
     }
-    false
+    .None
 }
 priv fn just_you(e: std.json.DocNode) fails { Unsupported } {
     let who = tag(at(e, "target")?)
