@@ -123,7 +123,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 100. **608.2f** Engine gap. The model cannot repeat a multi-step effect in a chosen order over arbitrary permanent and player targets.
 101. **608.2i** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 102. **608.2j** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-103. **608.2k** Partial in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The delayed-object test changes a type and then destroys the object at the end step. It does not model a mid-combat type removal followed by a bounce.
+103. **608.2k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 104. **608.3e** Engine gap. The baseline has no effect that forbids lands from entering the battlefield.
 105. **609.2** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
