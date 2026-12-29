@@ -17,9 +17,20 @@ Tested with Blood 0.0.26, Chrome 158 and Firefox 162.
 | `rooms.client` | `packages/rooms_client` | One seat, for a page. Uses [`browser`](../browser) |
 | `browser.native` | `packages/browser_native` | Runs `rooms.client` in a native program: for tests and bots |
 
+## Install
+
+```sh
+blood new rps && cd rps
+blood toolchain use 0.0.26
+```
+
+Then name the packages in `package.blood`, as the example below does. Blood asks you to allow each package what it uses, and the lines there are complete. In your own project `blood pkg add github:OWNER/REPO@v0.1.0 --name rooms.server --path packages/rooms_server` prints what is still to add.
+
+You need Linux or macOS, and Clang 16 or newer like every Blood program.
+
 ## A whole game
 
-Rock, paper, scissors for two, first to three. Nobody sees the other's choice before both have made one. Two files make the server and a player for the terminal. Put them in a folder of a workspace that has these packages as members.
+Rock, paper, scissors for two, first to three. Nobody sees the other's choice before both have made one. Two files make the server and a player for the terminal. Put them in the folder that `blood new` made, and delete its `main.blood`.
 
 `package.blood`
 
@@ -29,11 +40,11 @@ Package {
     src: "."
     entry: "rps.main"
     deps: [
-        Dep { name: "rooms", caps: [] }
-        Dep { name: "rooms.client", caps: [] }
-        Dep { name: "rooms.server", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "browser", caps: [] }
-        Dep { name: "browser.native", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "rooms", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/rooms" }, caps: [] }
+        Dep { name: "rooms.client", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/rooms_client" }, caps: [] }
+        Dep { name: "rooms.server", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/rooms_server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "browser", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/browser" }, caps: [] }
+        Dep { name: "browser.native", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/browser_native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
@@ -54,7 +65,7 @@ namespace rps
 
 // ---- The game: 0 is rock, 1 is paper, 2 is scissors.
 
-struct Rps { chosen: [u8; 2], wins: [u8; 2], last: [u8; 2] }
+@derive(Copy) struct Rps { chosen: [u8; 2], wins: [u8; 2], last: [u8; 2] }
 const NOTHING: u8 = 9
 
 impl rooms.Game for Rps {
@@ -92,7 +103,8 @@ layer Pages(server: view rooms.server.Server): http.Exchange needs { sql.Db, std
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/open", 1)? }
     fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
-        .Reply(http.Response.text(200, try { open_table(server)? } catch { _ => return .Reply(http.Response.status(500)) }))
+        let made: Option<str> = try open_table(server)
+        .Reply(if made is .Some(tickets) { http.Response.text(200, tickets) } else { http.Response.status(500) })
     }
 }
 
@@ -106,7 +118,7 @@ fn open_table(server: rooms.server.Server) -> str needs { sql.Db, std.sys.Clock,
     "${made.ticket.room} 0 ${std.enc.hex_str(made.ticket.key)}\n${second.room} 1 ${std.enc.hex_str(second.key)}\n"
 }
 
-fn serve() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+fn serve() needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
     let server = rooms.server.open(2)?
     defer server.close()
     provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
@@ -157,10 +169,14 @@ fn play(args: Vec<str>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sy
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
         // The server starts this same program again to play the games.
-        if rooms.server.is_worker() { return try { rooms.server.work<Rps>(2)?; 0 } catch { _ => 1 } }
+        if rooms.server.is_worker() { return try { rooms.server.work<Rps>(2)?; 0 } catch { std.sys.IoError { .. } => 1 } }
         let args = std.os.args()
-        if args.len() == 4 && args[0] == "play" { return try { play(args)?; 0 } catch { _ => 1 } }
-        try { serve()?; 0 } catch { _ => { std.sys.Stdio.eprintln("could not start"); 1 } }
+        if args.len() == 4 && args[0] == "play" { return try { play(args)?; 0 } catch {
+            std.sys.IoError { .. } | std.os.Errno { .. } => { std.sys.Stdio.eprintln("the server isn't there"); 1 }
+            std.Malformed { .. } | std.Overflow => { std.sys.Stdio.eprintln("rps play ROOM SEAT KEY"); 2 }
+        } }
+        let served: Option<()> = try serve()
+        if served is .Some(_) { 0 } else { std.sys.Stdio.eprintln("can't serve. Is port 8791 free, and can I write rps.db here?"); 1 }
     }
 }
 ```
@@ -230,7 +246,7 @@ A page sees why its connection ended:
 
 - `packages/rooms_client/world_tests.blood` runs the real client against the real room while connections drop, pages reload, the server restarts, workers crash and writes fail, all at random. 18,000 such worlds ran without a mistake.
 - `packages/rooms_server/server_tests.blood` does it over real sockets with real processes.
-- [`apps/server`](../../apps/server) has the numbers with a real game and two real browsers.
+- A real card game with two real browsers, Chrome against Firefox: 20 games with 65 broken connections, reloads, a killed server and frozen workers.
 
 ## Limits
 
@@ -239,3 +255,7 @@ A page sees why its connection ended:
 - Freed memory is used again, but Blood doesn't give it back to the system.
 - No spectators, no clocks for moves, and no way to leave a seat for good.
 - `rooms` took its ideas for ordered replay from [blood-realtime](https://github.com/kevinkliimask/blood-realtime), but uses none of its code: it can't go on from a position after a restart, and its messages end at 64 kB.
+
+## Licence
+
+To be decided.

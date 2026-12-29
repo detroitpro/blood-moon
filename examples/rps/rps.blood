@@ -1,0 +1,118 @@
+namespace rps
+
+// ---- The game: 0 is rock, 1 is paper, 2 is scissors.
+
+@derive(Copy) struct Rps { chosen: [u8; 2], wins: [u8; 2], last: [u8; 2] }
+const NOTHING: u8 = 9
+
+impl rooms.Game for Rps {
+    fn start(_setup: [u8]) -> Rps fails { rooms.Unplayable } { Rps { chosen: [NOTHING, NOTHING], wins: [0, 0], last: [NOTHING, NOTHING] } }
+
+    fn act(mut g: Rps, seat: u32, act: [u8]) -> rooms.Verdict {
+        let me = seat.to_u64()
+        if act.len() != 1 || act[0] > 2 || g.chosen[me] != NOTHING { return .Refused }
+        g.chosen[me] = act[0]
+        if g.chosen[1 - me] == NOTHING { return .Taken }
+        let (a, b) = (g.chosen[0], g.chosen[1])
+        g.last = g.chosen
+        g.chosen = [NOTHING, NOTHING]
+        if a != b { let winner: u64 = if (a + 3 - b) % 3 == 1 { 0 } else { 1 }; g.wins[winner] += 1 }
+        if g.wins[0] == 3 || g.wins[1] == 3 { .Over("first to three") } else { .Taken }
+    }
+
+    /// The score, the last round, what this seat has chosen, and only whether the other one has.
+    fn view(g: Rps, seat: u32) -> Vec<u8> {
+        let me = seat.to_u64()
+        [g.wins[me], g.wins[1 - me], g.last[me], g.last[1 - me], g.chosen[me], if g.chosen[1 - me] == NOTHING { 0 } else { 1 }]
+    }
+
+    fn save(g: Rps) -> Vec<u8> { [g.chosen[0], g.chosen[1], g.wins[0], g.wins[1], g.last[0], g.last[1]] }
+    fn load(_setup: [u8], save: [u8]) -> Rps fails { rooms.Unplayable } {
+        if save.len() != 6 { fail rooms.Unplayable { why: "a save of another version" } }
+        Rps { chosen: [save[0], save[1]], wins: [save[2], save[3]], last: [save[4], save[5]] }
+    }
+}
+
+// ---- The server: `rps serve`
+
+/// Your own pages and API go here. `/open` makes a room and answers with a ticket for each seat.
+layer Pages(server: view rooms.server.Server): http.Exchange needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/open", 1)? }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer) }
+        let made: Option<str> = try open_table(server)
+        .Reply(if made is .Some(tickets) { http.Response.text(200, tickets) } else { http.Response.status(500) })
+    }
+}
+
+/// In a real app the second player joins by a link with `made.invite`, and that request calls `take_seat`.
+fn open_table(server: rooms.server.Server) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let made = rooms.server.open_room(2, .None)?
+    let .Ok(second) = rooms.server.take_seat(made.ticket.room, made.invite, .None)? else { fail .NotFound }
+    // Everyone is here. This game needs no setup.
+    let _ = rooms.server.ready(made.ticket.room, [])?
+    server.ring(made.ticket.room)
+    "${made.ticket.room} 0 ${std.enc.hex_str(made.ticket.key)}\n${second.room} 1 ${std.enc.hex_str(second.key)}\n"
+}
+
+fn serve() needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, std.Log } fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+    let server = rooms.server.open(2)?
+    defer server.close()
+    provide { sql.sqlite.Open("rps.db", sql.sqlite.OpenOptions {}) } {
+        let _ = sql.migrate([sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }])?
+        provide { rooms.server.Store.Sql, Pages(server), rooms.server.Live(server), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+            scope {
+                let games = fork { let _ = server.run<Rps>() ?? () }
+                defer { server.stop(); games.join_ok() }
+                std.sys.Stdio.eprintln("http://localhost:8791/open")
+                http.serve_exchange(8791)?
+            }
+        }
+    }
+}
+
+// ---- A player: `rps play ROOM SEAT KEY`. A page does the same with the layer `browser.WebSocket.Live`.
+
+fn play(args: Vec<str>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.Overflow } {
+    let seat = std.num.parse_u64(args[2])?.to_u32()
+    let c = rooms.client.Client.new(rooms.client.Place { room: std.num.parse_u64(args[1])?, seat, key: std.enc.hex_decode_vec(args[3])? })
+    let mail = browser.Mailbox.open()
+    defer browser.Mailbox.close(mail)
+    let host = browser.native.open(8791)?
+    defer host.close()
+    let luck = std.rand.seeded(std.sys.Clock.now() + seat.to_u64())
+    let next_tick = std.sys.Clock.now() + 1_000_000_000
+    provide { browser.WebSocket.Live(mail) } {
+        c.start()
+        while true {
+            host.turn(mail, 1000)?
+            c.listen()
+            if std.sys.Clock.now() >= next_tick { next_tick += 1_000_000_000; c.tick() }
+            while c.next() is .Some(e) {
+                match e {
+                    .Whole { view: v } | .News(v) => {
+                        std.sys.Stdio.eprintln("I have ${v[0]}, they have ${v[1]}")
+                        if v[4] == NOTHING { let _ = c.act([luck.below(3).to_u8()]) }
+                    }
+                    .Stage { stage, why } => { if stage is .Over { std.sys.Stdio.eprintln("Over: $why"); return } }
+                    .Ended(why) => { std.sys.Stdio.eprintln("The connection is over: $why"); return }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null } {
+        // The server starts this same program again to play the games.
+        if rooms.server.is_worker() { return try { rooms.server.work<Rps>(2)?; 0 } catch { std.sys.IoError { .. } => 1 } }
+        let args = std.os.args()
+        if args.len() == 4 && args[0] == "play" { return try { play(args)?; 0 } catch {
+            std.sys.IoError { .. } | std.os.Errno { .. } => { std.sys.Stdio.eprintln("the server isn't there"); 1 }
+            std.Malformed { .. } | std.Overflow => { std.sys.Stdio.eprintln("rps play ROOM SEAT KEY"); 2 }
+        } }
+        let served: Option<()> = try serve()
+        if served is .Some(_) { 0 } else { std.sys.Stdio.eprintln("can't serve. Is port 8791 free, and can I write rps.db here?"); 1 }
+    }
+}
