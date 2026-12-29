@@ -26,6 +26,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - **Look first, write later.** Every `commit` throws away what was worked out about the board. A loop that looks and commits in turns took 21 seconds for 8,192 tokens. Collect everything, then commit.
 - **Never walk the whole board for each thing on the board.** Find the few permanents that matter once, as `givers` does.
 - **Keep what every card has small:** `Do`, `Object`, `Printed`, `Ability`. Rare facts go into `Rare`.
+- **Keep rules data within its native size budget.** An inline payload may use up to 36 bytes in `Effect`, 24 in `Amount`, and 16 in `Test` or `Condition`. The full values, with tags and padding, are capped at 40, 28, 20 and 20 bytes respectively. A `Do` may use up to 56 bytes. Store larger payloads in the book's node table and give the variant a typed ID, as with cast offers and token copies.
 - New code for a part goes into a file of its own in `engine/rules` too, and gets one line in the big `match`. That keeps merges easy.
 - Everything new that a player must not see is hidden in [`engine/seat`](../engine/seat), and has a test.
 - A new kind of question needs a widget: `blood check` shows every place in `apps/table_ui`, `apps/duel` and `engine` that has to know it. Reuse a question when one fits.
