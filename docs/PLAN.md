@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is under way:** milestone 1A agrees with phase, and 1B is being built ([audit 09](audit/09-engine.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 have started.** A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -333,9 +333,9 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 **Then**
 
-1. Finish milestone 1B: targets, the stack with spells on it, removal, tokens and counters.
-2. Milestone 1C: triggers, activated abilities and lasting effects, with the two designs both reviews asked for ([audit 09](audit/09-engine.md#the-performance-reviews)).
-3. Milestone 1D, then Phase 2: the table with the engine in the page.
+1. Phase 1 is finished when 5,000 games in a row agree. The engine has all four milestones and plays 8,017 cards ([audit 09](audit/09-engine.md)).
+2. Phases 2 and 3 are being built: the table in the browser, and rooms with a game server.
+3. Phase 5 runs beside them: more cards. `lab cards` says what blocks the most.
 
 ## Questions for Eric
 

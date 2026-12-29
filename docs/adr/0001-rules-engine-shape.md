@@ -121,3 +121,10 @@ oracle/       the Rust recorder
 | Phase's design, cleaned up: one stack of paused work | Works, and stays the fallback. Every effect that asks needs its own saved form and its own way back |
 | Pause the running function itself, using browser features | Corrupted memory with overlapping calls ([audit 07](../audit/07-3d-and-browser.md)), and a paused function can't be saved to disk |
 | Cards as Blood functions | At most 14 ns faster per card in [Phase 0](../audit/08-phase-0.md#how-should-cards-be-stored), slow to compile, and every card fix needs a release |
+
+## What changed while building it (2026-12-29)
+
+Both changes came out of the performance reviews ([audit 09](../audit/09-engine.md#the-performance-reviews)). The eight rules still stand.
+
+- **A rule takes the next answer instead of asking a question.** The service is `fn next() -> Option<Answer>`. A rule writes `Ask.next() ?? fail Paused { question: ... }`, so it works out the choices only when nobody has answered yet. A loaded save has its answers checked again, because rules trust them.
+- **Current values are remembered for each version of the board, outside the game.** Rule 3 still holds: they are never part of the game, a save or a comparison. The first question after the board changed works out every permanent, layer by layer, and later ones read. No rule can forget to refresh them. A test compares them with fresh ones during random games.

@@ -7,7 +7,8 @@ Blood 0.0.26, phase `2111541`, on the workstation. How often our engine and phas
 [`oracle/recorder`](../../oracle/recorder) plays games on phase's engine with random players and writes down each action and the board after it. [`engine/replay`](../../engine/replay) gives the same actions to our engine as answers, and compares the boards whenever both engines wait for the same thing: life, hands, libraries in order, graveyards, every permanent with its damage, power, tapping, summoning sickness and combat, and the stack.
 
 ```sh
-cd oracle/recorder && cargo run --release -- CARDS.json OUT FIRST_SEED COUNT
+blood run lab.main --release -- cards CARDS.json > NAMES
+cd oracle/recorder && cargo run --release -- CARDS.json OUT FIRST_SEED COUNT NAMES
 blood run lab.main --release -- replay CARDS.json OUT
 ```
 
@@ -30,11 +31,63 @@ Pool: 806 creatures with only printed numbers and combat keywords, Llanowar Elve
 
 Neither changes a game.
 
+## Milestone 1B: spells
+
+Pool: 1,836 cards. New: targets, the stack, removal, damage, counterspells, card draw, discard, scry, tokens, +1/+1 counters.
+
+| Compared | Result |
+| --- | --- |
+| 1,002 games, 733,924 boards, 1,795 different cards cast 31,848 times | **996 agree.** In the other 6, phase offered an illegal target |
+| Twelve planted mistakes on 250 games | 11 caught |
+
+From here on the comparison also covers how many spells, lands and abilities each engine allows at every decision, the legal targets, what every spell aims at, and what can be sacrificed, discarded or found.
+
+## Milestones 1C and 1D: permanents, triggers, choices
+
+New in 1C: static abilities in layers, triggers, activated abilities, Auras, Equipment, keywords until end of turn. New in 1D: "you may", "if you do", conditions, "up to two targets", modes, X, kicker, costs such as sacrificing and discarding, "unless they pay", searching a library, entering tapped or with counters, counters of any kind, spells that cost more or less, cycling, flashback.
+
+**The engine now plays 8,017 of the 36,409 card faces.** `lab cards` prints the number, and what the others need first.
+
+| Set | Cards it draws from | Agree |
+| --- | ---: | --- |
+| Permanents and triggers | 5,421 | 476 of 480 |
+| Choices and costs | 7,010 | 476 of 480 |
+| Modes, X, counters | 8,017 | 297 of 300 |
+
+<!-- campaign -->
+
+## Where phase is wrong
+
+A comparison shows mistakes on both sides. Ours were fixed. These are phase's, at `2111541`. The cards are in [`phase-is-wrong.txt`](../../oracle/recorder/phase-is-wrong.txt), and the recorder leaves them out of its decks.
+
+| What | Rule | Cards |
+| --- | --- | --- |
+| Some spells and abilities that hit "any target" also offer lands and artifacts | 115.4 | Master the Way, Lightning Cloud and six more |
+| "Another target card" can be the card itself, once it has died | 603.10 | Junk Diver, Myr Retriever and four more |
+| An Aura goes to the graveyard together with its creature instead of one check later | 704.3 | Ashiok's Reaper, Wicked Visitor |
+| "You may pay. If you do, it gains flying" does nothing | | Skyline Scout and two more |
+| "Sacrifice this artifact" after another effect never happens | | Goblin Cannon |
+| "Each other enchantment" counts the Aura itself | | Ancestral Mask |
+| A player who isn't the active one and chooses a trigger's target gets priority first | 117.3b | Translated in `replay` |
+| The kicker is asked for after the targets | 601.2b, c | Translated in `replay` |
+
+Phase also marks 383 supported-looking cards as not fully understood (`parse_warnings`). We refuse those.
+
+## What these games found in our engine
+
+Worth knowing, because each was a rule we had read and still got wrong:
+
+- When all attackers are gone, the block and damage steps still happen (CR 508.8).
+- A creature that loses first strike between the two damage steps doesn't hit again (CR 510.4).
+- "Creatures with power 3 or greater don't untap" looks at the finished board (CR 613.11).
+- "Enchanted creature gets +1/+1 for each other creature": other than the creature, not the Aura.
+- "If you don't, sacrifice it and it deals damage equal to its counters": the counters it had when it left.
+
 ## Speed
 
 | Two players, milestone 1A | |
 | --- | ---: |
-| One answer, with the re-run | 0.24 µs. It was 0.5 before the reviews |
+| One answer in a game of plain creatures, with the re-run | 0.4 µs. It was 0.5 before the reviews and 0.24 after them, with fewer rules |
 | Copying the game | 0.03 µs |
 | One player's view | 0.12 µs |
 | A save | 1.7 µs |
@@ -66,7 +119,8 @@ Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milesto
 
 ## What isn't covered
 
-- Anything but creatures: spells, triggers, lasting effects and replacement effects come in 1B to 1D.
+- The other 28,392 faces. The largest groups are two-faced cards (1,679), planeswalkers, effects chosen when they resolve, and things phase itself couldn't read (716).
 - More than two players.
+- One effect that changes what another applies to in the same layer (CR 613.8).
 - Players that do illegal things. `rules.fits` refuses those, and phase never sees them.
 - What a random player seldom does, such as floating mana.
