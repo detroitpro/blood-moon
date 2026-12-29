@@ -3,60 +3,181 @@ namespace rules
 
 priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
     let seat = s.turn().active
+    if s.player(seat).out { return }
+    let check_tax = traits(t, s).forbids
+    let targets = if check_tax { attack_targets(t, s, seat) } else { [] }
     let able: Vec<state.Obj> = []
+    let taxes: Vec<u8> = []
+    let has_tax = false
+    let has_phyrexian_tax = false
+    let srcs: Vec<Tap> = if check_tax { [x for x in mana_sources(t, s, seat) if tap_allows(t, s, seat, x, .Effect)] } else { [] }
+    let life = s.player(seat).life
     for o in s.battlefield() {
         let x = s.object(o)
-        if x.controller == seat && !x.tapped && is(t, s, o, .Creature) && is_ready(t, s, o) && !has(t, s, o, .Defender) && !has(t, s, o, .CantAttack) { able.push(o) }
+        if x.controller == seat && !x.tapped && is(t, s, o, .Creature) && is_ready(t, s, o) && (!has(t, s, o, .Defender) || has(t, s, o, .CanAttackWithDefender)) && !has(t, s, o, .CantAttack) {
+            if check_tax {
+                let .Some(best) = cheapest_attack(t, s, o, targets, srcs, life) else { continue }
+                let min_tax = tax_at(t, s, o, best)
+                if min_tax != cards.FREE {
+                    has_tax = true
+                    if min_tax.has_phyrexian() { has_phyrexian_tax = true }
+                }
+                taxes.push(std.num.min(min_tax.value(), 255u32).to_u8())
+            }
+            able.push(o)
+        }
     }
     if able.len() == 0 { return }
-    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Attack { seat, must: [o for o in able if has(t, s, o, .AttacksAnyway)], able } } else { return }
-    let defender = s.after(seat)
-    let aims: Vec<state.Obj> = Vec.filled<state.Obj>(chosen.len(), state.NOTHING)
-    let walkers = [o for o in s.battlefield() if s.object(o).controller == defender && is(t, s, o, .Planeswalker)]
-    if walkers.len() > 0 && chosen.len() > 0 {
-        let a = Ask.next() ?? {
-            let able: Vec<state.Thing> = [.Player(defender)]
-            for o in walkers { able.push(s.thing(o)) }
-            fail Paused { question: .Whom { seat, attackers: chosen, able } }
+    let must: Vec<state.Obj> = []
+    let attached_goads = host_goads(t, s)
+    for i in 0..able.len() {
+        let o = able[i]
+        // CR 508.1d: a player is never required to pay a cost to satisfy an attack requirement.
+        if (has(t, s, o, .AttacksAnyway) || s.goaded().any({ g => g.object == o }) || attached_goads.any({ g => g.object == o })) && (!has_tax || taxes[i] == 0) { must.push(o) }
+    }
+    let ask_taxes: Vec<u8> = if has_tax { taxes } else { [] }
+    let budget: u32 = if has_tax { tax_budget(t, s, seat, has_phyrexian_tax) } else { 0 }
+    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Attack { seat, must, able, taxes: ask_taxes, budget } } else { return }
+    if chosen.is_empty() { return }
+    if !check_tax { targets = attack_targets(t, s, seat) }
+    let aims = if s.goaded().is_empty() && attached_goads.is_empty() {
+        choose_attack_targets(seat, chosen, targets)?
+    } else {
+        let aims: Vec<state.Thing> = []
+        for attacker in chosen {
+            let able = goad_targets(t, s, attacker, targets, check_tax, attached_goads)
+            let one = choose_attack_targets(seat, [attacker], able)?
+            if one.len() == 0 { return }
+            aims.push(one[0])
         }
-        if a is .Things(things) { for i in 0..things.len() { if things[i] is .Object { object: o, .. } { aims[i] = o } } }
+        aims
+    }
+    if check_tax && chosen.len() > 0 {
+        let total_tax = total_attack_tax(t, s, chosen, aims)
+        if total_tax != cards.FREE && !can_afford(t, s, seat, total_tax, 0, srcs, life, .Effect) {
+            // shortcut: an unaffordable declaration is adjusted here instead of asking for a new declaration.
+            // If an attacker aimed at a taxed target when an untaxed target exists, redirect it first.
+            if targets.len() > 1 {
+                for i in 0..chosen.len() {
+                    let able = goad_targets(t, s, chosen[i], targets, true, attached_goads)
+                    let .Some(best) = cheapest_attack(t, s, chosen[i], able, srcs, life) else { continue }
+                    if tax_at(t, s, chosen[i], best).value() < tax_at(t, s, chosen[i], aims[i]).value() {
+                        aims[i] = best
+                        total_tax = total_attack_tax(t, s, chosen, aims)
+                        if can_afford(t, s, seat, total_tax, 0, srcs, life, .Effect) { break }
+                    }
+                }
+            }
+            // Drop taxed attackers that cannot be paid for so `pay` never asks an impossible cost (CR 508.1d).
+            while total_tax != cards.FREE && !can_afford(t, s, seat, total_tax, 0, srcs, life, .Effect) {
+                let drop = chosen.len()
+                let k = chosen.len()
+                while k > 0 {
+                    k -= 1
+                    if tax_at(t, s, chosen[k], aims[k]) != cards.FREE { drop = k; break }
+                }
+                if drop == chosen.len() { break }
+                let _ = chosen.remove_copy(drop) ?? state.NOTHING
+                let _ = aims.remove_copy(drop) ?? state.Thing.Nothing
+                total_tax = total_attack_tax(t, s, chosen, aims)
+            }
+        }
+        if total_tax != cards.FREE { let _ = pay(t, seat, total_tax, state.NOTHING, mut s)? }
     }
     let tired = [o for o in chosen if !has(t, s, o, .Vigilance)]
     tap_all(t, tired, mut s)
-    for i in 0..chosen.len() {
-        let object = chosen[i]
-        state.commit(mut s, .Attack { object, defender, at: aims[i] })
+    for i in 0..chosen.len() { attack_at(chosen[i], aims[i], mut s) }
+    // Optional attack-time exert (CR 701.43d).
+    for object in chosen {
+        if has(t, s, object, .CanExert) {
+            if (Ask.next() ?? fail Paused { question: .May { seat, spell: object } }) is .Yes {
+                exert_permanent(t, object, seat, true, mut s)
+            }
+        }
     }
     // Look at all of them before anything is written: each change makes the whole board be worked out again.
     let kinds = [look(t, s, object).kinds for object in chosen]
+    let decayed = [look(t, s, object).decayed for object in chosen]
     for i in 0..chosen.len() { state.commit(mut s, .Note { did: .Attacked, object: chosen[i], seat, kinds: kinds[i] }) }
-    let news = [News { on: .Attacks, object, who: seat } for object in chosen]
+    for i in 0..chosen.len() {
+        let object = chosen[i]
+        for _ in 0..decayed[i] {
+            wait_for(t, state.Ability { object: state.NOTHING, controller: seat, source: object, incarnation: s.object(object).incarnation, triggered: true, text: cards.DECAYED_ATTACK, about: s.thing(object), who: seat }, mut s)
+        }
+    }
+    let news = [attack_news(s, a, seat, .Attacks) for a in s.attackers() if chosen.contains(a.object)]
     if chosen.len() > 0 { news.push(News { on: .AttacksWith, object: state.NOTHING, who: seat, amount: chosen.len().to_u32() }) }
     tell_all(t, news, mut s)
+    for object in chosen { ring_event(object, seat, RING_LOOT, 2, s.thing(object), mut s) }
 }
 
-priv fn can_block(t: cards.Book, s: state.State, blocker: state.Obj, attacker: state.Obj) -> bool {
-    if has(t, s, attacker, .CantBeBlocked) || has(t, s, blocker, .CantBlock) { return false }
-    let (a, b) = (look(t, s, attacker), look(t, s, blocker))
-    if (a.keywords.bits & cards.Keywords.of([.Fear, .Intimidate, .Plainswalk, .Islandwalk, .Swampwalk, .Mountainwalk, .Forestwalk]).bits) != 0 {
+/// In Free-for-All, every opponent and their planeswalkers can be attacked (CR 802.2, 802.3).
+priv fn attack_targets(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<state.Thing> {
+    let first = s.after(seat)
+    let able: Vec<state.Thing> = [.Player(first)]
+    let other = s.after(first)
+    while other != seat { able.push(.Player(other)); other = s.after(other) }
+    for o in s.battlefield() {
+        let who = s.object(o).controller
+        if who != seat && !s.player(who).out && is(t, s, o, .Planeswalker) { able.push(s.thing(o)) }
+    }
+    able
+}
+
+priv fn choose_attack_targets(seat: state.Seat, attackers: [state.Obj], able: [state.Thing]) -> Vec<state.Thing> needs { Ask } fails { Paused } {
+    if able.len() == 1 { return Vec.filled<state.Thing>(attackers.len(), able[0]) }
+    let a = Ask.next() ?? fail Paused { question: .Whom { seat, attackers: [o for o in attackers], able: [x for x in able] } }
+    if a is .Things(things) { things } else { [] }
+}
+
+priv fn attack_at(object: state.Obj, aim: state.Thing, mut s: state.State, declared: bool = true) {
+    match aim {
+        .Player(defender) => state.commit(mut s, .Attack { object, defender, at: state.NOTHING, declared }),
+        .Object { object: at, .. } => state.commit(mut s, .Attack { object, defender: s.object(at).controller, at, declared }),
+        .Nothing => {},
+    }
+}
+
+priv fn attack_news(s: state.State, a: state.Attacker, who: state.Seat, on: cards.When) -> News {
+    let target: state.Thing = if a.target_gone || s.player(a.defender).out { .Nothing } else if a.at == state.NOTHING { .Player(a.defender) } else { s.thing(a.at) }
+    News { on, object: a.object, who, other: target, others_seat: a.defender }
+}
+
+@derive(Copy) priv struct Blockable {
+    object: state.Obj
+    look: state.Look
+    evades: cards.FilterId = cards.NO_FILTER
+    only_by: cards.FilterId = cards.NO_FILTER
+    /// The Ring-bearer can't be blocked by creatures with greater power (CR 701.54c).
+    most_power: i32 = std.i32.MAX
+}
+/// What `can_block` asks about an attacker, looked up once.
+priv fn blockable(t: cards.Book, s: state.State, object: state.Obj, l: state.Look) -> Blockable {
+    let r = t.rare(if l.silent { 0 } else { printed(t, s, object).rare })
+    Blockable { object, look: l, evades: r.evades, only_by: r.only_by, most_power: if s.is_bearer(object) { l.power } else { std.i32.MAX } }
+}
+
+@inline priv fn can_block(t: cards.Book, s: state.State, blocker: state.Obj, b: state.Look, blocks_only: cards.FilterId, attack: Blockable) -> bool {
+    let attacker = attack.object
+    let a = attack.look
+    // Skulk checks the two creatures' power when blockers are declared (CR 702.118).
+    if a.keywords.has(.Skulk) && b.power > a.power { return false }
+    if b.power > attack.most_power { return false }
+    if a.keywords.has(.Fear) || a.keywords.has(.Intimidate) {
         let artifact = b.kinds.has(.Artifact)
         if a.keywords.has(.Fear) && !artifact && b.colours & 4 == 0 { return false }
         if a.keywords.has(.Intimidate) && !artifact && b.colours & a.colours == 0 { return false }
-        if walks_past(t, s, a.keywords, s.object(blocker).controller) { return false }
     }
-    if a.keywords.has(.Shadow) != b.keywords.has(.Shadow) || (a.keywords.has(.Horsemanship) && !b.keywords.has(.Horsemanship)) || is_protected(t, s, attacker, blocker) { return false }
-    let (x, y) = (printed(t, s, attacker).rare, printed(t, s, blocker).rare)
-    // What lost its abilities has none of these.
-    if x != 0 && !a.silent {
-        let r = t.rare(x)
+    if a.keywords.has(.Shadow) != b.keywords.has(.Shadow) || (a.keywords.has(.Horsemanship) && !b.keywords.has(.Horsemanship)) { return false }
+    if a.special_prot {
+        if is_protected(t, s, attacker, blocker) { return false }
+    } else if (a.keywords.bits >> std.EnumTag.tag(cards.Keyword.FromWhite)) & 31 & b.colours.to_u64() != 0 { return false }
+    if attack.evades != cards.NO_FILTER || attack.only_by != cards.NO_FILTER {
         let e = Eye { you: s.object(attacker).controller, source: attacker, spell: state.NOTHING }
-        if (r.evades != cards.NO_FILTER && fits_filter(t, s, r.evades, blocker, e)) || (r.only_by != cards.NO_FILTER && !fits_filter(t, s, r.only_by, blocker, e)) { return false }
+        if (attack.evades != cards.NO_FILTER && fits_filter(t, s, attack.evades, blocker, e)) || (attack.only_by != cards.NO_FILTER && !fits_filter(t, s, attack.only_by, blocker, e)) { return false }
     }
-    if y != 0 && !b.silent {
-        let r = t.rare(y)
-        if r.blocks_only != cards.NO_FILTER && !fits_filter(t, s, r.blocks_only, attacker, Eye { you: s.object(blocker).controller, source: blocker, spell: state.NOTHING }) { return false }
-    }
-    !has(t, s, attacker, .Flying) || has(t, s, blocker, .Flying) || has(t, s, blocker, .Reach)
+    if blocks_only != cards.NO_FILTER && !fits_filter(t, s, blocks_only, attacker, Eye { you: s.object(blocker).controller, source: blocker, spell: state.NOTHING }) { return false }
+    !a.keywords.has(.Flying) || b.keywords.has(.Flying) || b.keywords.has(.Reach)
 }
 
 /// Landwalk: the player it attacks has such a land (CR 702.14).
@@ -70,27 +191,95 @@ priv fn walks_past(t: cards.Book, s: state.State, words: cards.Keywords, seat: s
 }
 
 priv fn declare_blockers(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
-    let seat = s.after(s.turn().active)
-    if possible_blocks(t, s, seat, true).len() == 0 { return }
-    let a = Ask.next() ?? fail Paused { question: .Block {
-        seat, able: possible_blocks(t, s, seat, false), pairs_only: [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .Menace)],
-    } }
-    let .Blocks(blocks) = a else { return }
-    for b in blocks { state.commit(mut s, .Block { blocker: b.blocker, attacker: b.attacker }) }
-    for i in 0..s.attackers().len() { let x = s.attackers()[i]; if x.blocked { tell(t, News { on: .BecomesBlocked, object: x.object, who: s.turn().active }, mut s) } }
-    for b in blocks {
-        tell(t, News { on: .Blocks, object: b.blocker, who: seat, other: s.thing(b.attacker) }, mut s)
-        tell(t, News { on: .BlockedBy, object: b.attacker, who: s.turn().active, other: s.thing(b.blocker) }, mut s)
+    // Each defender declares separately, in turn order. The blocks take effect together (CR 802.4).
+    let active = s.turn().active
+    let seat = s.after(active)
+    let blocks = if s.seats() == 2 { choose_blocks(t, s, seat)? } else {
+        let all: Vec<state.Block> = []
+        for _i in 0..s.still_in() {
+            if seat == active { break }
+            if s.attackers().any({ a => a.defender == seat }) {
+                for b in choose_blocks(t, s, seat)? { all.push(b) }
+            }
+            seat = s.after(seat)
+        }
+        all
     }
+    for b in blocks { state.commit(mut s, .Block { blocker: b.blocker, attacker: b.attacker }) }
+    for i in 0..s.attackers().len() { let x = s.attackers()[i]; if x.blocked { tell(t, News { on: .BecomesBlocked, object: x.object, who: active }, mut s) } }
+    for b in blocks {
+        let seat = s.object(b.blocker).controller
+        tell(t, News { on: .Blocks, object: b.blocker, who: seat, other: s.thing(b.attacker) }, mut s)
+        tell(t, News { on: .BlockedBy, object: b.attacker, who: active, other: s.thing(b.blocker) }, mut s)
+        ring_event(b.attacker, active, RING_BLOCKED, 3, s.thing(b.blocker), mut s)
+    }
+    if anyone_hears(t, s, cards.When.AttacksUnblocked.bit()) {
+        let unblocked = [attack_news(s, a, active, .AttacksUnblocked) for a in s.attackers() if a.declared && !a.blocked]
+        tell_all(t, unblocked, mut s)
+    }
+}
+
+priv fn choose_blocks(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<state.Block> needs { Ask } fails { Paused } {
+    if possible_blocks(t, s, seat, true).len() == 0 { return [] }
+    let a = Ask.next() ?? {
+        let able = possible_blocks(t, s, seat, false)
+        let pairs_only = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .Menace)]
+        let solo = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .SoloBlock)]
+        let must_be_blocked = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .MustBeBlocked)]
+        let lured = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .MustBeBlockedByAll)]
+        let limits: Vec<BlockLimit> = []
+        let must_block: Vec<state.Obj> = []
+        let last = state.NOTHING
+        for pair in able {
+            let blocker = pair.blocker
+            if blocker == last { continue }
+            last = blocker
+            let l = look(t, s, blocker)
+            let extra = l.extra_blocks
+            if extra > 0 {
+                let max = if extra == 255 { 255u8 } else { std.num.min(extra.to_u32() + 1, 254u32).to_u8() }
+                limits.push(BlockLimit { blocker, max })
+            }
+            if l.keywords.has(.MustBlock) { must_block.push(blocker) }
+        }
+        let exact: Vec<state.Block> = []
+        for f in s.forced() {
+            if f.attacker is .Object { object: atk, .. } && s.thing(atk) == f.attacker {
+                let p = state.Block { blocker: f.blocker, attacker: atk }
+                if able.contains(p) && !exact.contains(p) { exact.push(p) }
+            }
+        }
+        let best = best_blocks(able, pairs_only, solo, limits, must_block, must_be_blocked, lured, exact)
+        let need = block_score(best, must_block, must_be_blocked, lured, exact)
+        let extra = ExtraBlocking.new(BlockRules { solo, limits, must_block, must_be_blocked, lured, exact })
+        fail Paused { question: .Block { seat, able, pairs_only, extra, need } }
+    }
+    if a is .Blocks(blocks) { blocks } else { [] }
 }
 /// Every pair that is allowed, or with `just_one` the first that is.
 priv fn possible_blocks(t: cards.Book, s: state.State, seat: state.Seat, just_one: bool) -> Vec<state.Block> {
     let able: Vec<state.Block> = []
+    let rules = block_rules(t, s)
+    let attackers: Vec<Blockable> = []
+    let found_attackers = false
     for blocker in s.battlefield() {
         let x = s.object(blocker)
-        if x.controller != seat || x.tapped || !is(t, s, blocker, .Creature) { continue }
-        for a in s.attackers() {
-            if a.defender != seat || !can_block(t, s, blocker, a.object) { continue }
+        if x.controller != seat || x.tapped { continue }
+        let b = look(t, s, blocker)
+        if !b.kinds.has(.Creature) || b.keywords.has(.CantBlock) || b.keywords.has(.Decayed) { continue }
+        if !found_attackers {
+            for a in s.attackers() {
+                if a.defender != seat { continue }
+                let l = look(t, s, a.object)
+                if l.keywords.has(.CantBeBlocked) || walks_past(t, s, l.keywords, seat) { continue }
+                attackers.push(blockable(t, s, a.object, l))
+            }
+            if attackers.len() == 0 { return able }
+            found_attackers = true
+        }
+        let blocks_only = if b.silent { cards.NO_FILTER } else { t.rare(printed(t, s, blocker).rare).blocks_only }
+        for a in attackers {
+            if !can_block(t, s, blocker, b, blocks_only, a) || forbidden_block(t, s, rules, blocker, a.object) { continue }
             able.push(state.Block { blocker, attacker: a.object })
             if just_one { return able }
         }
@@ -115,54 +304,29 @@ priv fn strikes(t: cards.Book, s: state.State, o: state.Obj, first: bool) -> boo
 }
 
 @derive(Copy) priv struct Hit { from: state.Obj, amount: u32, on: Option<state.Obj>, player: state.Seat, at: state.Obj = state.NOTHING }
+@derive(Copy) priv struct PendingAttack { attacker: state.Attacker, after: u64 }
 
 /// Everyone assigns, then all the damage is dealt at once (CR 510.1 and 510.2).
 priv fn combat_damage(t: cards.Book, first: bool, mut s: state.State) needs { Ask } fails { Paused } {
     let hits: Vec<Hit> = []
     let seat = s.turn().active
-    for a in s.attackers() {
-        let damage = std.num.max(power(t, s, a.object), 0).to_u32()
-        // Damage to a player who has left isn't dealt (CR 800.4e).
-        if damage == 0 || s.player(a.defender).out || !strikes(t, s, a.object, first) { continue }
-        let trample = has(t, s, a.object, .Trample)
-        let blockers: Vec<Lethal> = []
-        for b in s.blocks() {
-            if b.attacker == a.object {
-                // Any damage from a source with deathtouch is lethal (CR 702.2c).
-                let enough = lethal(t, s, b.blocker)
-                blockers.push(Lethal { blocker: b.blocker, damage: if has(t, s, a.object, .Deathtouch) { std.num.min(enough, 1u32) } else { enough } })
-            }
-        }
-        if !a.blocked || (blockers.len() == 0 && trample) {
-            hits.push(Hit { from: a.object, amount: damage, on: .None, player: a.defender, at: a.at })
-        } else if blockers.len() == 1 && (!trample || blockers[0].damage >= damage) {
-            hits.push(Hit { from: a.object, amount: damage, on: .Some(blockers[0].blocker), player: a.defender })
-        } else if blockers.len() > 0 {
-            let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, attacker: a.object, damage, blockers, trample } } else { continue }
-            let left = damage
-            for i in 0..blockers.len() {
-                if amounts[i] > 0 { hits.push(Hit { from: a.object, amount: amounts[i], on: .Some(blockers[i].blocker), player: a.defender }) }
-                left -= amounts[i]
-            }
-            if left > 0 { hits.push(Hit { from: a.object, amount: left, on: .None, player: a.defender, at: a.at }) }
-        }
+    let blocks_per_creature: Map<state.Obj, u32> = Map.new()
+    if s.blocks().len() > 1 {
+        for b in s.blocks() { blocks_per_creature.insert(b.blocker, (blocks_per_creature.lookup(b.blocker) ?? 0) + 1) }
     }
-    for b in s.blocks() {
-        // It still counts as blocking when that attacker is gone, but there is nothing to hit (CR 510.1d).
-        if !attacks(s, b.attacker) { continue }
-        let damage = std.num.max(power(t, s, b.blocker), 0).to_u32()
-        if damage > 0 && strikes(t, s, b.blocker, first) { hits.push(Hit { from: b.blocker, amount: damage, on: .Some(b.attacker), player: seat }) }
-    }
+    attack_damage(t, s, first, blocks_per_creature, mut hits)?
+    block_damage(t, s, first, blocks_per_creature, mut hits)?
     if first {
         let quick = [a.object for a in s.attackers() if strikes(t, s, a.object, true)]
         for b in s.blocks() { if strikes(t, s, b.blocker, true) { quick.push(b.blocker) } }
         for object in quick { state.commit(mut s, .Struck { object }) }
     }
     let wounds: Vec<Wound> = []
+    let shielded = Set.new<state.Obj>()
     // Order simultaneous replacement decisions by the affected player (CR 616.1, 101.4).
     let ordered = if t.replaces() & cards.Proposed.Damage.bit() != 0 || s.guards().len() != 0 {
         let in_order: Vec<Hit> = []
-        let affected = seat
+        let affected = still(s, seat)
         for _i in 0..s.still_in() {
             for h in hits {
                 let who = if h.on is .Some(o) { s.object(o).controller } else if h.at != state.NOTHING { s.object(h.at).controller } else { h.player }
@@ -172,11 +336,130 @@ priv fn combat_damage(t: cards.Book, first: bool, mut s: state.State) needs { As
         }
         in_order
     } else { hits }
-    for h in ordered {
-        let source = as_dealer(t, s, h.from)
-        if h.on is .Some(object) { deal(t, source, h.amount, object, mut wounds, mut s, true)? } else if h.at == state.NOTHING { deal_player(t, source, h.amount, h.player, true, mut wounds, mut s)? }
+    let sources = [as_dealer(t, s, h.from) for h in ordered]
+    for i in 0..ordered.len() {
+        let h = ordered[i]
+        let source = sources[i]
+        if h.on is .Some(object) { deal(t, source, h.amount, object, mut wounds, mut shielded, mut s, true)? } else if h.at == state.NOTHING { deal_player(t, source, h.amount, h.player, true, mut wounds, mut s)? }
         // A planeswalker that is gone takes nothing, and neither does its player (CR 506.4c).
-        else if s.object(h.at).zone == state.Zone.Battlefield { deal(t, source, h.amount, h.at, mut wounds, mut s, true)? }
+        else if s.object(h.at).zone == state.Zone.Battlefield { deal(t, source, h.amount, h.at, mut wounds, mut shielded, mut s, true)? }
     }
     after_damage(t, wounds, mut s)?
+}
+/// Assignments from one side are all collected before any damage is dealt.
+priv fn attack_damage(t: cards.Book, s: state.State, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let splits: Vec<DamageSplit> = []
+    let pending: Vec<PendingAttack> = []
+    let coupled = false
+    for a in s.attackers() {
+        let damage = std.num.max(power(t, s, a.object), 0).to_u32()
+        // Damage to a player who has left isn't dealt (CR 800.4e).
+        if damage == 0 || s.player(a.defender).out || !strikes(t, s, a.object, first) { continue }
+        // What it attacks may be gone. Then nothing tramples over, and nobody else is hit (CR 506.4c).
+        let trample = !a.target_gone && has(t, s, a.object, .Trample)
+        let deathtouch = has(t, s, a.object, .Deathtouch)
+        let targets = [Lethal { object: b.blocker, damage: lethal(t, s, b.blocker) } for b in s.blocks() if b.attacker == a.object]
+        if !a.blocked || (targets.len() == 0 && trample) {
+            if !a.target_gone { hits.push(Hit { from: a.object, amount: damage, on: .None, player: a.defender, at: a.at }) }
+        } else if targets.len() > 0 {
+            let one = targets[0]
+            let only_lethal = if deathtouch { std.num.min(one.damage, 1u32) } else { one.damage }
+            let covered = trample && targets.any({ x => (blocks_per_creature.lookup(x.object) ?? 0) > 1 })
+            if targets.len() == 1 && (!trample || (!covered && only_lethal >= damage)) {
+                hits.push(Hit { from: a.object, amount: damage, on: .Some(one.object), player: a.defender })
+            } else {
+                coupled = coupled || covered
+                splits.push(DamageSplit { source: a.object, damage, targets, trample, deathtouch })
+                pending.push(PendingAttack { attacker: a, after: hits.len() })
+            }
+        }
+    }
+    if splits.len() == 0 { return }
+    let seat = s.turn().active
+    if coupled {
+        // Forced assignments are already known. Only the unassigned part of lethal is relevant.
+        let known: Map<state.Obj, AssignedDamage> = Map.new()
+        for hit in hits {
+            if hit.on is .Some(o) {
+                let all = known.lookup(o) ?? AssignedDamage {}
+                known.insert(o, AssignedDamage { amount: all.amount + hit.amount.to_u64(), deathtouch: all.deathtouch || has(t, s, hit.from, .Deathtouch) })
+            }
+        }
+        for split in mut splits {
+            if !split.trample { continue }
+            for target in mut split.targets {
+                let all = known.lookup(target.object) ?? AssignedDamage {}
+                target.damage = if all.deathtouch || all.amount >= target.damage.to_u64() { 0 } else { target.damage - all.amount.to_u32() }
+            }
+        }
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits } } else { return }
+        assigned_attacks(pending, splits, amounts, mut hits)
+    } else {
+        // Independent splits can be asked individually without affecting each other's legality.
+        let all: Vec<u32> = []
+        for row in splits {
+            let one: Vec<DamageSplit> = [row.clone()]
+            let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits: one } } else { return }
+            for amount in amounts { all.push(amount) }
+        }
+        assigned_attacks(pending, splits, all, mut hits)
+    }
+}
+
+priv fn assigned_attacks(pending: [PendingAttack], splits: [DamageSplit], amounts: [u32], mut hits: Vec<Hit>) {
+    // Keep the earlier ordering of simultaneous damage events for the trigger list and recorded games.
+    let forced = std.mem.replace(mut hits, [])
+    let next: u64 = 0
+    let offset: u64 = 0
+    for i in 0..splits.len() {
+        let plan = pending[i]
+        for j in next..plan.after { hits.push(forced[j]) }
+        next = plan.after
+        let a = plan.attacker
+        let split = splits[i]
+        let left = split.damage
+        for target in split.targets {
+            let n = amounts[offset]
+            if n > 0 { hits.push(Hit { from: a.object, amount: n, on: .Some(target.object), player: a.defender }) }
+            offset += 1
+            left -= n
+        }
+        if left > 0 { hits.push(Hit { from: a.object, amount: left, on: .None, player: a.defender, at: a.at }) }
+    }
+    for j in next..forced.len() { hits.push(forced[j]) }
+}
+
+/// The defending players divide the damage of their blockers in turn order (CR 802.5).
+priv fn block_damage(t: cards.Book, s: state.State, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let active = s.turn().active
+    let seat = s.after(active)
+    for _ in 1..s.still_in() {
+        block_damage_of(t, s, seat, first, blocks_per_creature, mut hits)?
+        seat = s.after(seat)
+    }
+}
+priv fn block_damage_of(t: cards.Book, s: state.State, seat: state.Seat, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let active = s.turn().active
+    let done: Set<state.Obj> = Set.new()
+    for b in s.blocks() {
+        if s.object(b.blocker).controller != seat { continue }
+        let damage = std.num.max(power(t, s, b.blocker), 0).to_u32()
+        if damage == 0 || !strikes(t, s, b.blocker, first) { continue }
+        if (blocks_per_creature.lookup(b.blocker) ?? 0) <= 1 {
+            if attacks(s, b.attacker) { hits.push(Hit { from: b.blocker, amount: damage, on: .Some(b.attacker), player: active }) }
+            continue
+        }
+        if !done.insert(b.blocker) { continue }
+        let targets = [Lethal { object: x.attacker, damage: lethal(t, s, x.attacker) } for x in s.blocks() if x.blocker == b.blocker && attacks(s, x.attacker)]
+        if targets.len() == 0 { continue }
+        if targets.len() == 1 {
+            hits.push(Hit { from: b.blocker, amount: damage, on: .Some(targets[0].object), player: active })
+            continue
+        }
+        let one: Vec<DamageSplit> = [DamageSplit { source: b.blocker, damage, targets, deathtouch: has(t, s, b.blocker, .Deathtouch) }]
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits: one } } else { continue }
+        for i in 0..one[0].targets.len() {
+            if amounts[i] > 0 { hits.push(Hit { from: b.blocker, amount: amounts[i], on: .Some(one[0].targets[i].object), player: active }) }
+        }
+    }
 }
