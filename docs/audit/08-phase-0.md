@@ -52,7 +52,7 @@ Eric asked whether everything could live in Blood itself, if that is faster. We 
 | --- | --- | --- |
 | Playing one card, 500 cards | 41 ns | 27 ns |
 | Playing one card, 2,000 cards | 54 ns | 49 ns |
-| Size of one card | 70 bytes | about 310 bytes of program |
+| Size of one card | 70 bytes | about 190 bytes of program |
 | `blood check` | doesn't change | 1.8 s for 2,000 cards, so about 30 s for all of Magic (estimated) |
 | Fixing one card | rebuild the table, about 1 s | compile and release again |
 
