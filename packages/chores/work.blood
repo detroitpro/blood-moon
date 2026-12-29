@@ -1,0 +1,212 @@
+/// Doing chores: which are due, several at once, and a log of each.
+namespace chores
+
+/// The `main` of a program with chores. `args` are chores to do, or nothing for a list of them.
+/// Gives the status to end with: 0 when all is well, 1 when a chore failed, 2 when it couldn't start.
+pub fn run(list: [Chore], args: [str]) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let wanted: Vec<str> = []
+    let again = false
+    let jobs: u64 = 3
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--again" { again = true }
+        else if args[i] == "--jobs" && i + 1 < args.len() && (std.num.parse_u64(args[i + 1]) ?? 0) > 0 { i += 1; jobs = std.num.parse_u64(args[i]) ?? 1 }
+        else if args[i].starts_with("-") { std.sys.Stdio.eprintln("I don't know ${args[i]}. There are --again and --jobs NUMBER"); return 2 }
+        else { wanted.push(args[i].clone()) }
+        i += 1
+    }
+    try {
+        if wanted.is_empty() { show(list)?; return 0 }
+        if work(list, order(list, wanted)?, wanted, again, jobs)? { 0 } else { 1 }
+    } catch {
+        Muddle { why } => { std.sys.Stdio.eprintln(why); 2 }
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("can't read or write $path"); 2 }
+    }
+}
+
+/// The list of chores.
+fn show(list: [Chore]) needs { std.sys.Stdio } fails { Muddle } {
+    let _ = order(list, [c.name.clone() for c in list])?
+    let wide: u64 = 0
+    for c in list { wide = std.num.max(wide, c.name.len()) }
+    for c in list { std.sys.Stdio.eprintln("${pad(c.name, wide)}  ${c.about}${if c.after.is_empty() { "" } else { " (after ${std.text.join(c.after, ", ")})" }}") }
+}
+fn pad(s: str, wide: u64) -> str { let out = s.clone(); while out.len() < wide { out.push(" ") }; out }
+
+@derive(Eq, Copy) enum State { Waiting, Busy, Done, Failed }
+/// A chore to do, and what the chores before it made.
+struct Order { at: u64, before: Vec<str>, again: bool }
+struct Outcome { at: u64, made: Option<str>, line: str }
+
+/// Does what is due, at most `jobs` at a time. False when a chore failed: those that need it are left, and what
+/// is running is finished.
+fn work(list: [Chore], due: [u64], wanted: [str], again: bool, jobs: u64) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(FOLDER)?
+    let lock = std.sys.Fs.open("$FOLDER/lock", .ReadWriteCreate)?
+    defer { std.sys.Fs.close(move lock) ?? () }
+    // Somebody else's run in the same folder ends first.
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let wide: u64 = 0
+    for i in due { wide = std.num.max(wide, list[i].name.len()) }
+    let state: Vec<State> = Vec.filled(list.len(), State.Waiting)
+    let made: Vec<str> = [("") for _ in list]
+    let well = true
+    let busy: u64 = 0
+    let left = due.len()
+    let orders: std.sync.Channel<Order> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move orders)
+    let done: std.sync.Channel<Outcome> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move done)
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        for _ in 0..std.num.min(jobs, due.len()) { tasks.push_linear(fork { serve(list, orders, done, wide) }) }
+        while busy > 0 || well && left > 0 {
+            for i in due {
+                if !well || busy == jobs { break }
+                if state[i] != .Waiting || !ready(list, state, list[i]) { continue }
+                state[i] = .Busy
+                busy += 1
+                left -= 1
+                let _ = orders.try_send(Order { at: i, before: [made[find(list, a)].clone() for a in list[i].after], again: again && is_in(wanted, list[i].name) })
+            }
+            let o = done.recv() catch { std.sync.ChannelClosed { .. } => break }
+            busy -= 1
+            std.sys.Stdio.eprintln(o.line)
+            if o.made is .Some(m) { made[o.at] = m.clone(); state[o.at] = .Done } else { state[o.at] = .Failed; well = false }
+        }
+        std.sync.Channel.close(orders)
+        Vec.drain_with(move tasks) { move t => t.join_ok() }
+    }
+    well
+}
+/// One of the pairs of hands: does what it's told until there is nothing more.
+fn serve(list: [Chore], orders: std.sync.Channel<Order>, done: std.sync.Channel<Outcome>, wide: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    while true {
+        let o = orders.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let _ = done.try_send(tend(list[o.at], o, wide))
+    }
+}
+fn find(list: [Chore], name: str) -> u64 { for i in 0..list.len() { if list[i].name == name { return i } }; 0 }
+fn is_in(names: [str], name: str) -> bool { for n in names { if n == name { return true } }; false }
+fn ready(list: [Chore], state: [State], c: Chore) -> bool {
+    for a in c.after { if state[find(list, a)] != .Done { return false } }
+    true
+}
+
+/// Does one chore when it's due, and says how it went.
+fn tend(c: Chore, o: Order, wide: u64) -> Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let name = pad(c.name, wide)
+    let log = "$FOLDER/${c.name}.log"
+    let start = std.sys.Clock.now()
+    let failed = try {
+        let key = key_of(c, o.before)?
+        let old = Stamp.read(c.name)
+        if !o.again && old is .Some(s) && s.key == key && still_there(c, s)? {
+            return Outcome { at: o.at, made: .Some(s.made.clone()), line: "  up to date  $name  ${note(c, log)}".trim_end() }
+        }
+        std.sys.Fs.write(log, [])?
+        make_room(c, old is .Some(_))?
+        std.sys.Stdio.eprintln("  started     $name  $log")
+        for s in c.steps { do_step(s, log)? }
+        let s = Stamp { key, made: contents(c.makes)?, glance: glance(c.makes)? }
+        s.write(c.name)?
+        return Outcome { at: o.at, made: .Some(s.made.clone()), line: "  done        $name  ${seconds(std.sys.Clock.now() - start)}  ${note(c, log)}".trim_end() }
+    } catch {
+        Broken { why } => why
+        std.sys.IoError { path, kind } => "can't read, write or start $path: ${std.text.show(kind)}"
+    }
+    let said = last_lines(log, 20)
+    Outcome { at: o.at, made: .None, line: "  FAILED      $name  $failed${if said == "" { "" } else { "\n$said\n  All of it is in $log" }}" }
+}
+
+/// A step didn't work.
+struct Broken { why: str }
+
+/// Everything that decides what a chore makes.
+fn key_of(c: Chore, before: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = std.hash.Blake3.new()
+    h.update(std.bytes.of_str("1\n${std.json.encode(c.steps)}\n${std.json.encode(c.makes)}\n${std.json.encode(before)}\n"))
+    h.update(std.bytes.of_str(contents(c.reads)?))
+    std.enc.hex_str(h.finish())
+}
+
+/// Whether what it made is there and unchanged. A file that was only touched is read once more.
+fn still_there(c: Chore, s: Stamp) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let now = glance(c.makes) catch { std.sys.IoError { .. } => return false }
+    if now == s.glance { return true }
+    if contents(c.makes)? != s.made { return false }
+    Stamp { key: s.key.clone(), made: s.made.clone(), glance: now }.write(c.name)?
+    true
+}
+
+/// Folders for what it makes. A folder of its own is emptied, but only when it was made here.
+fn make_room(c: Chore, known: bool) needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    for path in c.makes {
+        if !path.ends_with("/") {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+            continue
+        }
+        let folder = bare(path)
+        if std.sys.Fs.exists(folder)? && std.sys.Fs.list(folder)?.len() > 0 {
+            if !known { fail Broken { why: "$folder isn't empty, and I didn't make it. Move it away first" } }
+            std.sys.Fs.remove_tree(folder)?
+        }
+        std.sys.Fs.make_dir_all(folder)?
+    }
+}
+
+fn do_step(s: Step, log: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Broken } {
+    match s {
+        .Run(r) => run_program(r, log)?
+        .Copy(c) => {
+            let files: Vec<str> = []
+            files_at(c.file, mut files)?
+            for f in files {
+                let to = "${bare(c.to)}${f[bare(c.file).len()..f.len()]}"
+                std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+                std.sys.Fs.write(to, std.sys.Fs.read(f)?)?
+            }
+        }
+        .Fetch(f) => {
+            // It can be there already, from an earlier try or by hand.
+            if std.sys.Fs.exists(f.file)? && hash_of(f.file)? == f.sha256 { return }
+            let part = "${f.file}.part"
+            run_program(Run { program: "curl", args: ["-fsSL", "--proto", "=https", "--retry", "3", "-o", part.clone(), f.url.clone()] }, log)?
+            let got = hash_of(part)?
+            if got != f.sha256 {
+                std.sys.Fs.remove(part)?
+                fail Broken { why: "${f.url} has changed: its SHA-256 is $got, not ${f.sha256}" }
+            }
+            std.sys.Fs.rename(part, f.file)?
+        }
+    }
+}
+fn hash_of(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(file)?)) }
+
+fn run_program(r: Run, log: str) needs { std.sys.Process } fails { std.sys.IoError, Broken } {
+    let c = std.sys.command(r.program)
+    c.args = r.args.clone()
+    c.cwd = r.folder.clone()
+    c.stdout = .File { path: if r.into == "" { log.clone() } else { r.into.clone() }, append: r.into == "" }
+    c.stderr = .File { path: log.clone(), append: true }
+    let words = std.text.join(r.args, " ")
+    match std.sys.run_bytes(c, 0)?.status {
+        .Code(0) => {}
+        .Code(n) => fail Broken { why: "`${r.program} $words` ended with $n" }
+        .Signal(n) => fail Broken { why: "`${r.program} $words` was stopped by signal $n" }
+        .Unknown => fail Broken { why: "`${r.program} $words` ended, and nobody knows how" }
+    }
+}
+
+/// A check has nothing to show but what it said last.
+fn note(c: Chore, log: str) -> str needs { std.sys.Fs } { if c.makes.is_empty() { last_lines(log, 1).trim() } else { "" } }
+
+fn last_lines(log: str, count: u64) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(log) catch { std.sys.IoError { .. } => return "" }
+    let lines = [l.clone() for l in std.text.from_utf8_lossy(bytes).lines() if !l.trim().is_empty()]
+    let first = lines.len() - std.num.min(count, lines.len())
+    std.text.join(["    $l" for l in lines.view_of()[first..lines.len()]], "\n")
+}
+
+fn seconds(ns: u64) -> str { let tenths = ns / 100_000_000; "${tenths / 10}.${tenths % 10} s" }
