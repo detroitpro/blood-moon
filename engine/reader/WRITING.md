@@ -28,9 +28,10 @@ Use `fields` to revise those top-level rule fields when needed.
 ## Checking a draft
 
 Run `lab written CARDS.json FILE` to check anchors and see which cards are complete and
-which the importer accepts. If phase has no equivalent, give the missing operation or
-condition a descriptive type with structured arguments and add the term below. A complete
-record can still need engine support.
+which the importer accepts. Use labels that occur in phase's card data or that the importer reads. Combine
+existing effects, conditions, amounts, and references when they express the whole
+ability. If the representation is unclear or needs another rule, describe the gap
+in [needs.md](written/needs.md). A complete record can still need engine support.
 
 Have a second writer work from the same card list and source data independently.
 Run `lab written CARDS.json A B` to compare the compiled rules after normalizing the
@@ -38,35 +39,6 @@ order of independent filter predicates. A card must be complete and compile on b
 sides to agree. Resolve disagreements before copying entries to `written/accepted.json`,
 which lab, the count job, and the server use. Keep drafts in separate files.
 
-## Trial vocabulary
+## Batches
 
-These labels did not occur in the version of the phase data used for the trial.
-Some also exist in phase's AST. Counts are by card. `CreateReflexiveTrigger`,
-`DrawForDamageParticipants`, `ExileFirstMatchForEachPlayer`, and
-`ObjectsModifiedByPreviousEffect` each occur twice.
-
-<details>
-<summary>Labels appearing on one card each</summary>
-
-`ActivePlayer`, `AddAllNonbasicLandSubtypes`, `AdditionalActivationCost`, `AllowOwnWarpFromGraveyard`, `AssignBlocks`,
-`AtNextPhaseIfTrackedCardsInZone`, `AttackedAnyPoisonedPlayer`, `AurasYouControlledAttachedBeforeDeparture`, `BindResolutionValue`, `CantCastAboveObjectCount`,
-`CantCastFromZones`, `CantPreventDamageFrom`, `CastAlternativeSpellTypeFromGraveyard`, `ChangeCreatureTypeText`, `ChooseAndMoveTrackedCard`,
-`ChooseAndRemoveAllCounters`, `ChooseCreatureType`, `ChooseDieResult`, `ChooseLinkedPlayers`, `ChooseOnePermanentPerPlayer`,
-`ChoosePermanentAndReturnToOwnersHand`, `ChooseRandomNumber`, `ChosenDieResult`, `CommanderCastsFromCommandZone`, `ControlChangePerformed`,
-`ControllersOfMovedObjects`, `CopyCreatureAttackingEachOtherOpponent`, `CopyLinkedCreatureCharacteristics`, `CopyStackObject`, `CounterCountParity`,
-`CountersMoved`, `DamageDealtToOpponentsThisTurn`, `DeclaredAttackersTotalPower`, `DeclaredTargetPlayer`, `DestroyingSpellOrAbilityControlledBy`,
-`DigWithAlternateKeep`, `EnteringSpellWasCast`, `ExchangeTextBoxes`, `ExchangeWithGraveyard`, `FreeCastPerNonlandCardType`,
-`GreatestOtherPlayerProperty`, `IgnoreHexproofWhenTargeting`, `LandTappedForMana`, `LastUnattachedHost`, `LegalTargets`,
-`LifeBelowStartingTotal`, `LifeLostThisTurn`, `LimitChosenX`, `LinkedReanimatedCreature`, `MatchedExiledCard`,
-`ModifySpellEntry`, `NextAdaptIgnoresExistingCounters`, `NotChosenThisWay`, `ObjectsControlledByLegalTargets`, `OfferCastFromTrackedSet`,
-`OfferCastToPlayer`, `OfferEachPlayerTheirMatchedCard`, `OneOfEachKindAbsentFromDestination`, `OneOfLinkedPlayers`, `OneOfSourceColors`,
-`OpponentOfCreatingController`, `OpponentsWhoLostLifeThisTurn`, `OpponentsWithMoreCardsInHand`, `OtherAnyTarget`, `OtherInstantOrSorceryTypeThan`,
-`OtherLinkedPlayer`, `PlayFromGraveyardOncePerOwnTurn`, `PlayerDamagedBySource`, `PlayerProperty`, `PlayersWhoChose`,
-`PowerOfObjectExiledByEachPlayer`, `PreventAllBut`, `PreventAttacksAgainstHighestRollers`, `ProhibitCasting`, `ProhibitTargeting`,
-`ProtectSpellsFromCounters`, `PutCountersSimultaneously`, `PutFromHand`, `ReanimateAndLinkAura`, `RecipientBlocksOrIsBlockedBy`,
-`RepeatLibraryLook`, `RepeatOptionalEffect`, `ReplacementAffectedPlayer`, `ReturnOneDestroyedCard`, `RollAgain`,
-`RollDieForEachPlayer`, `SacrificeAll`, `SacrificeHighestPowerForEachPlayer`, `SacrificedObjectMatches`, `SecretChoiceWithOutcomes`,
-`ShufflePermanentsIntoOwnersLibraries`, `ShuffleTargetedPermanentsIntoOwnersLibraries`, `SimultaneousControlExchange`, `TapNotFromAttackDeclaration`, `TargetOnePermanentPerPlayer`,
-`ThisAbilityResolutionCountThisTurn`, `UnchosenDieResult`, `UntilNextTurnOfCreatingController`, `VoteWithTally`, `WarpWithCompositeCost`.
-
-</details>
+Keep each group of 150 names in its own candidate file, starting with `written/batch-02.json` for names 121 through 270. The file includes the names that have complete drafts. List the other names in `written/needs.md`. Use a companion Markdown file with the same batch number for test cases that a replay cannot cover.
