@@ -1,0 +1,191 @@
+/// Prohibitions, ability cost changes, and combat taxes (CR 101.2, 508.1d, 601.2f, 602.5b).
+namespace rules
+
+priv fn in_combat_step(step: state.Step) -> bool {
+    step == state.Step.BeginCombat || step == state.Step.DeclareAttackers || step == state.Step.DeclareBlockers || step == state.Step.FirstStrikeDamage || step == state.Step.CombatDamage || step == state.Step.EndCombat
+}
+
+priv fn when_matches(s: state.State, when: u8, owner: state.Seat, actor: state.Seat, slow: bool) -> bool {
+    match when {
+        0 => true,
+        1 => s.turn().active == owner,
+        2 => in_combat_step(s.turn().step),
+        3 => s.turn().active != actor,
+        4 => !slow,
+        5 => s.turn().active != owner,
+        _ => false,
+    }
+}
+
+/// Whether `seat` is prohibited from casting `object` right now (CR 101.2).
+priv fn cast_forbidden(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, slow: bool) -> bool {
+    let self_eye = Eye { you: seat, source: object, spell: object }
+    for b in s.bans() {
+        if b.seat == seat && (b.what == cards.NO_FILTER || fits_filter(t, s, b.what, object, self_eye)) { return true }
+    }
+    if !traits(t, s).forbids { return false }
+    let silences = traits(t, s).silences
+    for o in s.battlefield() {
+        let p = printed(t, s, o)
+        if !p.forbids || (silences && look(t, s, o).silent) { continue }
+        let x = s.object(o)
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .ForbidCast { what, side, when } {
+                if when_matches(s, when, x.controller, seat, slow) && on_side(s, seat, side, e) && (what == cards.NO_FILTER || fits_filter(t, s, what, object, e)) && holds(t, s, a.only, resolving_static(s, o, x)) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether `seat` is prohibited from activating an ability of `source` right now (CR 101.2, 602.5).
+priv fn activate_forbidden(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, is_mana: bool, is_loyalty: bool) -> bool {
+    if !traits(t, s).forbids { return false }
+    let turn = s.turn()
+    let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
+    let silences = traits(t, s).silences
+    for o in s.battlefield() {
+        let p = printed(t, s, o)
+        if !p.forbids || (silences && look(t, s, o).silent) { continue }
+        let x = s.object(o)
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .ForbidActivate { what, side, exempt_mana, loyalty_only, when } {
+                if (exempt_mana && is_mana) || (loyalty_only && !is_loyalty) { continue }
+                // CR 109.2: permanent-type filters ("creatures", "artifacts") apply only to permanents on the battlefield.
+                if what != cards.NO_FILTER && s.object(source).zone != state.Zone.Battlefield { continue }
+                if when_matches(s, when, x.controller, seat, slow) && on_side(s, seat, side, e) && (what == cards.NO_FILTER || fits_filter(t, s, what, source, e)) && holds(t, s, a.only, resolving_static(s, o, x)) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Applies static ability cost increases and reductions to `cost` (CR 601.2f, 118.7a).
+priv fn ability_cost_change(t: cards.Book, s: state.State, source: state.Obj, ab: cards.Ability, mut cost: cards.Cost) {
+    if !traits(t, s).changes_costs { return }
+    let silences = traits(t, s).silences
+    let is_mana = ab.adds.at != 0
+    let raises: i32 = 0
+    let reduces: Vec<(i32, u8)> = []
+    for o in s.battlefield() {
+        let p = printed(t, s, o)
+        if !p.changes_costs || (silences && look(t, s, o).silent) { continue }
+        let x = s.object(o)
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .AbilityCost { what, by, min_mana, kind, exempt_mana } {
+                if exempt_mana && is_mana { continue }
+                if (kind == 1 && !ab.equip) || (kind == 2 && !ab.cycles) { continue }
+                // CR 109.2: permanent-type filters ("creatures", "artifacts") apply only to permanents on the battlefield.
+                if kind != 2 && what != cards.NO_FILTER && s.object(source).zone != state.Zone.Battlefield { continue }
+                if what != cards.NO_FILTER && !fits_filter(t, s, what, source, e) { continue }
+                let r = resolving_static(s, o, x)
+                if !holds(t, s, a.only, r) { continue }
+                let delta = amount(t, s, by, r)
+                if delta > 0 { raises += delta } else if delta < 0 { reduces.push((0 - delta, min_mana)) }
+            }
+        }
+    }
+    if raises > 0 { cost.generic = std.num.min(cost.generic.to_i32() + raises, 255).to_u8() }
+    for (red, min_mana) in reduces {
+        if cost.generic == 0 { break }
+        let total = cost.value().to_i32()
+        let floor = if min_mana > 0 && total >= min_mana.to_i32() { min_mana.to_i32() } else { 0 }
+        let max_cut = std.num.max(total - floor, 0)
+        let cut = std.num.min(cost.generic.to_i32(), std.num.min(red, max_cut))
+        cost.generic -= cut.to_u8()
+    }
+}
+
+/// The mana cost required for `attacker` to attack `defender` (or a planeswalker if `at_walker`) (CR 508.1d).
+priv fn attack_tax_for(t: cards.Book, s: state.State, attacker: state.Obj, defender: state.Seat, at_walker: bool) -> cards.Cost {
+    let total = cards.FREE
+    if !traits(t, s).forbids { return total }
+    let silences = traits(t, s).silences
+    for o in s.battlefield() {
+        let p = printed(t, s, o)
+        if !p.forbids || (silences && look(t, s, o).silent) { continue }
+        let x = s.object(o)
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .AttackTax { what, cost, scale, defended } {
+                let def_ok = match defended {
+                    0 => true,
+                    1 => !at_walker && x.controller == defender,
+                    2 => x.controller == defender,
+                    3 => at_walker && x.controller == defender,
+                    _ => false,
+                }
+                if !def_ok { continue }
+                let fits = match a.whose {
+                    .Itself => attacker == o,
+                    .Host => x.host == attacker,
+                    .Fits(f) => fits_filter(t, s, f, attacker, e),
+                    .Anything => what == cards.NO_FILTER || fits_filter(t, s, what, attacker, e),
+                }
+                if !fits { continue }
+                let r = resolving_static(s, o, x)
+                if !holds(t, s, a.only, r) { continue }
+                let base = t.cost(cost)
+                if base.xs > 0 {
+                    let n = if scale != cards.NO_AMOUNT { count_of(t, s, scale, r) } else { 0 }
+                    total.generic = std.num.min(total.generic.to_u32() + n, 255u32).to_u8()
+                } else if scale != cards.NO_AMOUNT {
+                    let n = std.num.min(count_of(t, s, scale, r), 50u32)
+                    for _k in 0..n { total = total.plus(base) }
+                } else {
+                    total = total.plus(base)
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Total attack tax for `chosen` attacking `defender` (aiming at `aims`).
+priv fn total_attack_tax(t: cards.Book, s: state.State, defender: state.Seat, chosen: [state.Obj], aims: [state.Obj]) -> cards.Cost {
+    let total = cards.FREE
+    for i in 0..chosen.len() {
+        total = total.plus(attack_tax_for(t, s, chosen[i], defender, aims[i] != state.NOTHING))
+    }
+    total
+}
+
+/// Maximum mana units (plus Phyrexian life/2 if any Phyrexian tax applies) available to `seat` for combat taxes.
+priv fn tax_budget(t: cards.Book, s: state.State, seat: state.Seat, allow_life: bool) -> u32 {
+    let units = pool_for(t, s, seat, .Effect).total()
+    let last = state.NOTHING
+    for x in mana_sources(t, s, seat) {
+        if x.source != last && tap_allows(t, s, seat, x, .Effect) {
+            last = x.source
+            units += x.makes.to_u32() + x.also.total()
+        }
+    }
+    if allow_life && s.player(seat).life > 0 { units += (s.player(seat).life / 2).to_u32() }
+    units
+}
+
+/// Whether `seat` has hexproof from a battlefield static ability (CR 702.11c).
+priv fn player_hexproof(t: cards.Book, s: state.State, seat: state.Seat) -> bool {
+    if !traits(t, s).forbids { return false }
+    let silences = traits(t, s).silences
+    for o in s.battlefield() {
+        let p = printed(t, s, o)
+        if !p.forbids || (silences && look(t, s, o).silent) { continue }
+        let x = s.object(o)
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .PlayerHexproof(side) {
+                if on_side(s, seat, side, e) && holds(t, s, a.only, resolving_static(s, o, x)) { return true }
+            }
+        }
+    }
+    false
+}
