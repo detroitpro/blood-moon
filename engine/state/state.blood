@@ -52,6 +52,8 @@ pub struct Player {
     pub began: u16 = 0
     /// Tried to draw from an empty library since the last check (CR 704.5b).
     pub drew_from_empty: bool = false
+    /// Ten of these and the game is lost (CR 704.5c).
+    pub poison: u8 = 0
     pub out: bool = false
 }
 
@@ -70,8 +72,19 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, incarnation: u32 }
 /// What a spell on the stack aims at. A spell with more than one target has one of these for each, in the
 /// order of its text.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Aim { pub spell: Obj, pub at: Thing }
-/// Something on the battlefield is bigger or smaller, or has more keywords, until the turn ends.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Boost { pub on: Obj, pub power: i32, pub toughness: i32, pub keywords: cards.Keywords }
+/// Something on the battlefield is bigger or smaller, or is otherwise different, until the turn ends.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Boost {
+    pub on: Obj
+    pub power: i32 = 0
+    pub toughness: i32 = 0
+    pub keywords: cards.Keywords = cards.Keywords { bits: 0 }
+    pub loses: cards.Keywords = cards.Keywords { bits: 0 }
+    /// Its new colours, or `cards.SAME_COLOURS`.
+    pub colours: u8 = 64
+    /// Card types it has besides its own.
+    pub kinds: cards.Kinds = cards.Kinds { bits: 0 }
+}
 
 /// What its player chose while casting a spell or using an ability. A permanent keeps it from its spell.
 @derive(Copy, Eq, Show, bind.Pack)
@@ -83,7 +96,10 @@ pub struct Chosen {
     pub kicked: bool = false
     /// Cast from the graveyard: it is exiled when it leaves the stack.
     pub flashback: bool = false
+    pub paid: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0 }
 }
+/// The numbers of what was sacrificed for a spell or ability.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Paid { pub seen: bool, pub power: i32, pub toughness: i32, pub value: i32 }
 /// An ability that was used this turn, for those that can only be used once.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Used { pub source: Obj, pub text: u32 }
 /// Someone has a permanent until the turn ends, and then it goes back to `to`.
@@ -116,8 +132,8 @@ pub struct Ability {
     pub about_was: Was = NOT_SEEN
 }
 /// `kind` is one kind of counter besides +1/+1. A card seldom has more.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Was { pub seen: bool, pub power: i32, pub toughness: i32, pub plus: u32, pub kind: cards.Counter, pub count: u32, pub tapped: bool }
-pub const NOT_SEEN: Was = Was { seen: false, power: 0, toughness: 0, plus: 0, kind: cards.PLUS, count: 0, tapped: false }
+@derive(Copy, Eq, Show, bind.Pack) pub struct Was { pub seen: bool, pub power: i32, pub toughness: i32, pub plus: u32, pub kind: cards.Counter, pub count: u32, pub tapped: bool, pub controller: Seat, pub keywords: cards.Keywords }
+pub const NOT_SEEN: Was = Was { seen: false, power: 0, toughness: 0, plus: 0, kind: cards.PLUS, count: 0, tapped: false, controller: Seat { n: 0 }, keywords: cards.Keywords { bits: 0 } }
 pub fn Was.counters(w: Was, kind: cards.Counter) -> u32 { if kind == cards.PLUS { w.plus } else if kind == w.kind { w.count } else { 0 } }
 
 /// Where the game is. Together with the rest of the state it says exactly what happens next.
@@ -190,10 +206,11 @@ pub enum Change {
     ToBottom { object: Obj }
     Tap { object: Obj, tapped: bool }
     Life { seat: Seat, by: i32 }
+    Poison { seat: Seat, by: u32 }
     Damage { object: Obj, by: u32, deathtouch: bool }
     /// The end of a turn: damage and everything that lasts until then (CR 514.2).
     WearOff
-    Boost { object: Obj, power: i32, toughness: i32, keywords: cards.Keywords }
+    Boost { boost: Boost }
     /// Puts counters on it, or takes them off when `by` is negative. It never has less than none.
     Count { object: Obj, kind: cards.Counter, by: i32 }
     Choose { chosen: Chosen }
@@ -346,6 +363,7 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Tap { object, tapped } => { s.objects[object.n.to_u64()].tapped = tapped }
         .Life { seat, by } => { s.players[seat.n.to_u64()].life += by }
+        .Poison { seat, by } => { let p = s.players[seat.n.to_u64()].poison.to_u32(); s.players[seat.n.to_u64()].poison = std.num.min(p + std.num.min(by, 200u32), 200u32).to_u8() }
         .Damage { object, by, deathtouch } => {
             let i = object.n.to_u64()
             s.objects[i].damage = std.num.min(s.objects[i].damage.to_u32() + std.num.min(by, MOST), MOST).to_u16()
@@ -364,7 +382,7 @@ pub fn commit(mut s: State, change: Change) {
             // The last one who took it gives it back first.
             while (try s.borrowed.pop()) is .Ok(b) { give_to(mut s, b.on, b.to) }
         }
-        .Boost { object, power, toughness, keywords } => { s.boosts.push(Boost { on: object, power, toughness, keywords }) }
+        .Boost { boost } => { s.boosts.push(boost) }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
         .GiveTo { object, seat, until_end_of_turn } => {
             let i = object.n.to_u64()
@@ -433,11 +451,11 @@ priv fn count_on(mut s: State, object: Obj, kind: cards.Counter, by: i32) {
 }
 
 /// Whether the game may have to react to a change that doesn't matter to looks.
-priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .DrewFromEmpty { .. } }
+priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .DrewFromEmpty { .. } || change is .Poison { .. } }
 /// Whether a change can make a permanent look different. The rest is mana, damage, and who may act.
 priv fn matters(change: Change) -> bool {
     match change {
-        .Damage { .. } | .AddMana { .. } | .SpendMana { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. }
+        .Damage { .. } | .Poison { .. } | .AddMana { .. } | .SpendMana { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. }
         | .Aim { .. } | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. } | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
         _ => true,
     }
@@ -528,6 +546,22 @@ priv fn shuffle(mut s: State, seat: Seat) {
     r.shuffle(mut s.zones[library])
     s.zones[library].reverse()
     s.drawn = r.position()
+}
+
+/// Puts these in a random order, as phase does.
+pub fn mix(mut s: State, mut these: Vec<Obj>) {
+    let r = rand_compat.Rng.resume(s.seed, s.drawn)
+    r.shuffle(mut these)
+    s.drawn = r.position()
+    s.version += 1
+}
+/// A random number below `most`.
+pub fn random_below(mut s: State, most: u32) -> u32 requires most > 0 {
+    let r = rand_compat.Rng.resume(s.seed, s.drawn)
+    let n = r.below(most)
+    s.drawn = r.position()
+    s.version += 1
+    n
 }
 
 /// A second copy of the game, for `copy_into` to use.

@@ -7,19 +7,22 @@ namespace rules
 /// Adds every trigger on the battlefield that waits for this.
 priv fn listen(t: cards.Book, s: state.State, n: News, mut heard: Vec<state.Ability>) {
     let bit = n.on.bit()
-    // "When you cast this spell": the spell itself is on the stack (CR 603.6).
-    if n.on is .Casts { listen_to(t, s, n, bit, n.object, true, mut heard) }
+    // "When you cast this spell", "when you cycle this card": it isn't on the battlefield (CR 603.6).
+    if happens_to_a_card(n.on) { listen_to(t, s, n, bit, n.object, true, mut heard) }
+    if t.haunts() & bit != 0 { for k in 0..s.seats() { for o in s.own(state.Seat { n: k }, .Graveyard) { listen_to(t, s, n, bit, o, false, mut heard) } } }
     if traits(t, s).hears & bit == 0 { return }
     for o in s.battlefield() { listen_to(t, s, n, bit, o, false, mut heard) }
 }
-priv fn listen_to(t: cards.Book, s: state.State, n: News, bit: u32, o: state.Obj, is_spell: bool, mut heard: Vec<state.Ability>) {
+priv fn happens_to_a_card(on: cards.When) -> bool { on is .Casts || on is .Cycles || on is .Discards }
+priv fn listen_to(t: cards.Book, s: state.State, n: News, bit: u32, o: state.Obj, by_itself: bool, mut heard: Vec<state.Ability>) {
     if t.hears(s.object(o).card) & bit != 0 {
         let x = s.object(o)
         let p = t.card(x.card)
         for k in p.triggers.first..p.triggers.first + p.triggers.count {
             let g = t.trigger(k)
             // On a permanent, "when you cast this" speaks of the spell it was.
-            if g.on != n.on || g.step != n.step || (g.in_combat && !n.in_combat) || (n.on is .Casts && is_spell != (g.whose == cards.Whose.Itself)) { continue }
+            if g.on != n.on || g.step != n.step || (g.in_combat && !n.in_combat) || (happens_to_a_card(n.on) && by_itself != (g.whose == cards.Whose.Itself)) { continue }
+            if !by_itself && g.from_graveyard != (x.zone == state.Zone.Graveyard) { continue }
             let e = Eye { you: x.controller, source: o, spell: o }
             let fits = match g.whose {
                 .Itself => n.object == o,
@@ -36,7 +39,7 @@ priv fn listen_to(t: cards.Book, s: state.State, n: News, bit: u32, o: state.Obj
 }
 priv fn as_it_was(t: cards.Book, s: state.State, o: state.Obj) -> state.Was {
     let l = look(t, s, o)
-    let w = state.Was { seen: true, power: l.power, toughness: l.toughness, plus: s.object(o).plus.to_u32(), kind: cards.PLUS, count: 0, tapped: s.object(o).tapped }
+    let w = state.Was { seen: true, power: l.power, toughness: l.toughness, plus: s.object(o).plus.to_u32(), kind: cards.PLUS, count: 0, tapped: s.object(o).tapped, controller: s.object(o).controller, keywords: l.keywords }
     for c in s.other_counters() { if c.on == o { w.kind = c.kind; w.count = c.count } }
     w
 }
@@ -48,11 +51,12 @@ priv fn tell(t: cards.Book, n: News, mut s: state.State) {
 
 /// Moves objects at the same moment. What leaves the battlefield sees everything that leaves with it (CR
 /// 603.10a). For the battlefield there is `enter`.
-priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.State) {
+priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.State, sacrificed: bool = false) {
     let heard: Vec<state.Ability> = []
     for object in all {
         let x = s.object(object)
         if x.zone != state.Zone.Battlefield { continue }
+        if sacrificed { listen(t, s, News { on: .Sacrificed, object, who: x.controller }, mut heard) }
         listen(t, s, News { on: .Leaves, object, who: x.controller }, mut heard)
         if to == state.Zone.Graveyard { listen(t, s, News { on: .Dies, object, who: x.controller }, mut heard) }
     }
@@ -69,9 +73,18 @@ priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.S
         state.commit(mut s, .Wait { ability })
     }
 }
+/// Discards these cards of one player. With `cycled` it is the cost of cycling (CR 702.29c).
+priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.State) {
+    for object in all { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
+    for object in all {
+        let who = s.object(object).owner
+        if cycled { tell(t, News { on: .Cycles, object, who }, mut s) }
+        tell(t, News { on: .Discards, object, who }, mut s)
+    }
+}
 /// Puts objects onto the battlefield at the same moment, each the way its card says (CR 614.12). An Aura goes
-/// on `host`.
-priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State) needs { Ask } fails { Paused } {
+/// on `host`. They are their owners', or `under` someone's control.
+priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State, under: Option<state.Seat> = .None) needs { Ask } fails { Paused } {
     let sideways: Vec<bool> = []
     let hosts: Vec<state.Obj> = []
     for object in all {
@@ -79,7 +92,7 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         let on = host
         if on == state.NOTHING && p.is_permanent() && p.spell is .Some(id) {
             // An Aura that isn't cast: its player chooses, and it isn't aimed at anything (CR 303.4f).
-            let you = s.object(object).owner
+            let you = under ?? s.object(object).owner
             let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you, source: object, spell: object }, [], false)
             if able.len() > 0 {
                 let a = Ask.next() ?? fail Paused { question: .Target { seat: you, spell: object, slot: 0, able, optional: false } }
@@ -89,7 +102,7 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         hosts.push(on)
         let how = p.enters
         let down = tapped || (how.tapped && (how.unless == cards.ALWAYS || !holds(t, s, how.unless, resolving_static(s, object, s.object(object)))))
-        let seat = s.object(object).owner
+        let seat = under ?? s.object(object).owner
         if how.unless_life > 0 {
             down = true
             if s.player(seat).life >= how.unless_life.to_i32() {
@@ -105,6 +118,7 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
         let counters = printed(t, s, object).enters.counters
         if counters != cards.NO_AMOUNT { state.commit(mut s, .Count { object, kind: printed(t, s, object).enters.kind, by: count_of(t, s, counters, r).to_i32() }) }
         if hosts[i] != state.NOTHING { state.commit(mut s, .Attach { object, to: hosts[i] }) }
+        if under is .Some(seat) { state.commit(mut s, .GiveTo { object, seat, until_end_of_turn: false }) }
     }
     for object in all { arrived(t, object, mut s) }
 }
@@ -119,6 +133,12 @@ priv fn tap_down(t: cards.Book, object: state.Obj, mut s: state.State) {
     if s.object(object).tapped { return }
     state.commit(mut s, .Tap { object, tapped: true })
     tell(t, News { on: .BecomesTapped, object, who: s.object(object).controller }, mut s)
+}
+
+/// Untaps it, unless it has a stun counter to lose (CR 122.1d).
+priv fn stand_up(object: state.Obj, mut s: state.State) {
+    if !s.object(object).tapped { return }
+    if s.counters(object, cards.STUN) > 0 { state.commit(mut s, .Count { object, kind: cards.STUN, by: -1 }) } else { state.commit(mut s, .Tap { object, tapped: false }) }
 }
 
 /// Does everything that has to happen before a player gets priority (CR 117.5). Whether anything did.

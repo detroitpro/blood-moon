@@ -206,7 +206,7 @@ fn view(state: &GameState) -> Value {
         .iter()
         .map(|p| {
             json!({
-                "life": p.life, "hand": ids(&p.hand), "lib": ids(&p.library), "gy": ids(&p.graveyard),
+                "life": p.life, "poison": p.poison_counters, "hand": ids(&p.hand), "lib": ids(&p.library), "gy": ids(&p.graveyard),
                 "mana": serde_json::to_value(&p.mana_pool).unwrap(), "lands": p.lands_played_this_turn, "out": p.is_eliminated,
             })
         })
@@ -324,6 +324,10 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
         let mut legal = legal_for(&state, who);
         // "And do the same next time" would answer later questions out of sight.
         legal.retain(|a| tag(&serde_json::to_value(a).unwrap()) != "DecideOptionalEffectAndRemember");
+        // Taking back a crew ability starts the round of passing again there. It isn't an action (CR 117.4).
+        if matches!(state.waiting_for, WaitingFor::CrewVehicle { .. }) {
+            legal.retain(|a| tag(&serde_json::to_value(a).unwrap()) != "CancelCast");
+        }
         if legal.is_empty() {
             lines.push(json!({"stuck": serde_json::to_value(&state.waiting_for).unwrap()}).to_string());
             break;
