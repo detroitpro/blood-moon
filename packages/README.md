@@ -10,6 +10,7 @@ What we missed in the [Blood](https://github.com/anomalyco/blood) ecosystem whil
 | [`browser.native`](browser_native) | Runs the WebSockets of such a page outside a browser: for bots and tests |
 | [`card_layout`](card_layout) | Where cards go: rows that shrink to fit, fans and piles, as plain numbers |
 | [`card_stage`](card_stage) | Draws hundreds of flat cards in 3D with one draw call |
+| [`webdev`](webdev) | A development server: builds the page, serves it, builds again, and shows compiler errors on it |
 
 **For games with several players**
 

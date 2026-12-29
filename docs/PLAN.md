@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 have started.** A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is nearly done:** all four milestones agree with phase, with 8,017 cards ([audit 09](audit/09-engine.md)). **Phases 2 and 3 are built:** one person plays alone in the browser, or two over the server. A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -141,6 +141,8 @@ The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package chang
 
 ## Phase 2: play in the browser
 
+**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. All 23 kinds of questions have a widget, and nine ready-made decks use them. It grows with the engine: a new kind of question doesn't compile until someone has decided what it looks like, and a plain list always works.
+
 One person plays both seats on one screen. That tests the whole table without a second player or a computer opponent.
 
 | Part | What it is |
@@ -148,7 +150,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 | Engine | Called directly from the page, through its five functions. No JSON in between |
 | `card_layout` | The position module from Phase 0 as a package: rows that shrink to fit, fans, piles. Knows nothing about Magic |
 | HTML painter | Draws the positions, card text and an SVG layer for arrows |
-| Question widgets | One for each kind of question our engine asks: choose, order, split an amount and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
+| Question widgets | **11 widgets for the 23 kinds of questions** our engine asks: click things where they are, a list, a number, two sides and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
 | Card images | Small size on the table, large on hover. Always `crossorigin="anonymous"`; mana symbols and card backs from our own server ([why](audit/07-3d-and-browser.md#card-images)) |
 | Saved game | In IndexedDB, through `browser`. Closing the tab loses nothing |
 | `webdev` | Watch, build, reload, compiler errors on the page. Starts here because we will feel the need |
@@ -158,6 +160,10 @@ One person plays both seats on one screen. That tests the whole table without a 
 **Exit:** a person plays a full game from both seats, once by mouse and once by keyboard, and resumes it after closing the tab.
 
 ## Phase 3: two players, accounts, saved decks
+
+**Built:** two people play at the same table page over [`apps/server`](../apps/server/README.md). Sign in, choose a deck, send a link, play. In real browsers the games survive broken connections, reloads, a killed server and a frozen worker, and either player can give up. No player can find out anything about hidden cards from what they are sent, also not that a card that comes back is one they have seen.
+
+**Still open:** clocks, rematches, a new password for someone who forgot theirs, and giving up in games with more than two players.
 
 | Part | What it is |
 | --- | --- |
@@ -181,23 +187,6 @@ One person plays both seats on one screen. That tests the whole table without a 
 | The number of cards | `blood run work.main -- count`. It is in [`ratchet.txt`](../ratchet.txt) |
 | CI | [`check.yml`](../.github/workflows/check.yml): five commands. Each was run in a clean clone. It hasn't run on GitHub yet |
 | Packages | A README for each, with examples that are compiled, and whole programs in [`examples/`](../examples) |
-
-**When the table is merged,** `apps/work` gets two more chores. They were tried on that branch, and build the table from nothing in 15 s:
-
-```blood
-chores.Chore {
-    name: "shelves", about: "the card file spread over 256 small ones, for the table"
-    after: ["cards", "lab"], makes: ["dist/table/cards/"]
-    steps: [.Run(.{ program: LAB, args: ["shelve", CARDS, "dist/table/cards"] })]
-}
-chores.Chore {
-    name: "table", about: "the table for one browser, built small. `blood run table_dev.main` serves it"
-    after: ["shelves"], reads: ["apps", "engine", "package.lock", "packages", "vendor", "workspace.blood"]
-    steps: [blood(["run", "table_dev.main", "--", "build"])]
-}
-```
-
-`webdev` then needs the README parts Install, Limits and Licence, and its example in a file that is compiled: `house_rules` says so.
 
 **Exit:** a stranger can install `browser` and `rooms` from the README alone.
 
@@ -271,7 +260,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
 | 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
 | 5 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
-| 6 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
+| 6 | `webdev` | Watch, build WASM, serve, show compiler errors | **Built**, without JavaScript. It doesn't reload a page that is fine | Phase 2 |
 | 7 | `rooms` | Seats, private views, lasting history | **Built**, with `rooms.server`, `rooms.client` and `browser.native` | Phase 3 |
 | 8 | `chores` | Work that isn't Blood code, done once and again when something changed | **Built** | Phase 4 |
 | 9 | `ratchet` | Rules of your own, numbers that only get better, waivers with a reason | **Built** | Phase 4 |
@@ -346,6 +335,8 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
 | Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
 | Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Found in Phase 0 test 6. Look for a report first |
+| Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. Needs a small reproduction |
+| Chrome 158: after an element's class changes, a rule about its child (`.tapped .face`) sometimes keeps applying. `getComputedStyle` shows the old value too | Found in Phase 2, about once in a thousand cards, headless. We put each state on the element it styles. Not Blood's fault; needs a small reproduction |
 | `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
@@ -365,7 +356,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 **Then**
 
 1. Phase 1 is finished when 5,000 games in a row agree. The engine has all four milestones and plays 8,017 cards ([audit 09](audit/09-engine.md)).
-2. Phases 2 and 3 are being built: the table in the browser, and rooms with a game server.
+2. Phases 2 and 3 are built. What they still miss is written there and in the two READMEs.
 3. Phase 5 runs beside them: more cards. `lab cards` says what blocks the most.
 
 ## Questions for Eric

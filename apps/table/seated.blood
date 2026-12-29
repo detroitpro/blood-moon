@@ -1,0 +1,112 @@
+/// A game on the server, and the table it is played on. `playing.blood` does the same for an engine in the page.
+///
+/// This page never has the game. All it knows comes in views of its own seat.
+namespace table
+
+pub struct Seated {
+    priv net: duel.client.Table
+    pub table: table_ui.Table
+    /// The room's number, and the link that lets the other player in. The link is only known where the room was made.
+    pub room: str
+    pub link: str
+    pub stage: rooms.Stage
+    /// Cards that have a face already, by number.
+    priv known: Vec<bool>
+    /// What the player decided, until it could be sent. A newer view makes it void.
+    priv wants: Option<table_ui.Want>
+    /// Giving up holds, whatever happens in the meantime.
+    priv gives_up: bool
+    /// Why the connection is over for good.
+    pub closed: str
+}
+
+/// Sits down with what the server's API gave. `.None` when that isn't a seat.
+pub fn Seated.open(at: duel.api.Seat, settings: table_ui.Settings, width: f32, height: f32) -> Option<Seated> needs { browser.WebSocket } {
+    let .Some(net) = duel.client.Table.open(at.ticket) else { return .None }
+    let me = net.seat()
+    let names = [table_ui.Who { name: if n == me.n { "You" } else { "Opponent" }, is_you: n == me.n, within: if n == me.n { "" } else { "your opponent" } } for n in 0..2u8]
+    net.start()
+    let link = if at.link is .Some(x) { x.clone() } else { "" }
+    .Some(Seated { net, table: table_ui.Table.new([], names, settings, width, height, .Some(me)), room: at.room.clone(), link, stage: .Waiting, known: [], wants: .None, gives_up: false, closed: "" })
+}
+/// The game has begun, and there is something to see.
+pub fn Seated.is_open(s: Seated) -> bool { s.table.view().players().len() > 0 }
+
+pub fn Seated.tick(mut s: Seated) needs { browser.WebSocket } { s.net.tick() }
+/// False when the event belongs to another socket.
+pub fn Seated.hear(mut s: Seated, e: browser.SocketEvent) -> bool needs { browser.WebSocket } { s.net.hear(e) }
+
+pub fn Seated.leave(mut s: Seated) needs { browser.WebSocket } { s.net.stop() }
+
+/// Takes in everything that has come from the server, one change after the other. Returns whether there was anything.
+pub fn Seated.take_in(mut s: Seated) -> bool {
+    let changed = false
+    while s.net.next() is .Some(e) {
+        changed = true
+        match e {
+            .Changed => s.show(),
+            .Refused(why) => {
+                s.wants = .None
+                s.table.refused()
+                if why is .Crashed { s.table.problem = "The rules engine stopped at this. The game is as it was before." }
+                if why is .NotSaved { s.table.problem = "The server couldn't write this down. Try again." }
+            }
+            .Stage { stage, why } => {
+                s.stage = stage
+                if stage is .Over || stage is .Broken { s.gives_up = false; s.wants = .None; s.table.end(if stage is .Broken && why == "" { "This game broke too often and was closed." } else { why.clone() }) }
+            }
+            .Here(here) => { let other = (1 - s.net.seat().n).to_u64(); s.table.away = other < here.len() && !here[other] }
+            .Offline => { s.table.trouble = "The connection is gone. Trying again." }
+            .Online => { s.table.trouble = "" }
+            .Ended(why) => { s.closed = match why { .Taken => "This game was opened in another window or on another device.", .NoSeat => "This seat was opened on another device.", _ => "This page and the server don't understand each other. Load the page again." } }
+            .Confused => { s.closed = "This page and the server don't understand each other. Load the page again." }
+        }
+    }
+    changed
+}
+/// Shows the newest view. The faces of its cards come first: the server sends each card with the first view that has it.
+priv fn Seated.show(mut s: Seated) {
+    let me = s.net.seat()
+    for c in s.net.view().cards() {
+        let n = c.card.to_u64()
+        while s.known.len() <= n { s.known.push(false); s.table.faces.push(no_face()) }
+        if s.known[n] { continue }
+        if s.net.record(c.card) is .Some(r) { s.table.faces[n] = face_of(r); s.known[n] = true }
+    }
+    for c in s.net.view().counters() {
+        let kind = c.kind
+        if !s.table.counter_names.any({ x => x.kind == kind }) { s.table.counter_names.push(table_ui.CounterName { kind, name: s.net.counter_name(kind) }) }
+    }
+    s.wants = .None
+    s.table.views[me.n.to_u64()] = s.net.view().to_owned()
+    s.table.show(me)
+}
+priv fn no_face() -> table_ui.Face {
+    let b = cards.Book.new()
+    let n = b.add(cards.Printed { name: b.add_name("?"), kinds: cards.Kinds.of([]), keywords: cards.Keywords.of([]), cost: .None })
+    table_ui.face(b, n, "?", decks.NO_WORDS)
+}
+/// A card from the server's record of it. Abilities have the server's numbers.
+priv fn face_of(r: duel.Record) -> table_ui.Face {
+    try {
+        let doc = std.json.Doc.parse(r.json)?
+        let b = cards.Book.new()
+        let n = import.card(doc.root(), mut b)?
+        let f = table_ui.face(b, n, b.name(n), decks.words_of(doc.root(), b, n), r.token)
+        f.renumber(r.abilities, r.triggers)
+        f
+    } catch { std.json.Bad { .. } | import.Unsupported { .. } => no_face() }
+}
+
+/// Sends what the player decided, as soon as that is possible.
+pub fn Seated.go_on(mut s: Seated) -> Next needs { browser.WebSocket } {
+    if s.table.take_want() is .Some(w) {
+        if w is .Leave { return .Leave }
+        if w is .GiveUp { s.gives_up = true } else { s.wants = .Some(w) }
+        s.table.sent = true
+    }
+    if s.gives_up && s.net.give_up() { s.gives_up = false; s.wants = .None }
+    let sent = match s.wants { .Some(.Answer(a)) => s.net.answer(a), .Some(.TakeBack) => s.net.take_back(), _ => false }
+    if sent { s.wants = .None }
+    .Nothing
+}
