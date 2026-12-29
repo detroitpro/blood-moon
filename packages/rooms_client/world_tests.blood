@@ -13,9 +13,11 @@ impl rooms.Game for Chips {
         Chips { put, last: 0 }
     }
     fn save(g: Chips) -> Vec<u8> { let out = std.bytes.Bytes.new(); for (seat, n) in g.put { out.push_byte(seat.to_u8()); out.push_u32_le(n) }; std.bytes.Bytes.into_vec(out) }
-    /// 0 is not allowed.
+    /// 0 is not allowed. With a second number the act is an answer to what the page saw then: how many chips there
+    /// were. An answer to an old view is not allowed either.
     fn act(mut g: Chips, seat: u32, act: [u8]) -> rooms.Verdict {
-        if act.len() != 4 || std.bytes.load_u32_le(act, 0) == 0 { return .Refused }
+        if (act.len() != 4 && act.len() != 8) || std.bytes.load_u32_le(act, 0) == 0 { return .Refused }
+        if act.len() == 8 && std.bytes.load_u32_le(act, 4).to_u64() != g.put.len() { return .Refused }
         g.put.push((seat, std.bytes.load_u32_le(act, 0)))
         g.last = seat
         .Taken
@@ -59,13 +61,16 @@ struct World {
     room: rooms.Room, bench: rooms.Workbench<Chips>, kept: rooms.Kept, pages: Vec<Page>, lines: u64, luck: std.rand.Rng, faults: Faults
     /// Connections that the page has lost and the server hasn't noticed.
     ghosts: Vec<(u32, u64)>
+    /// The players take turns, as in most games. Then nothing they do may ever be refused.
+    turns: bool
+    stale: u32
 }
 @derive(Copy) struct Faults { drops: u32 = 0, restarts: u32 = 0, reloads: u32 = 0, crashes: u32 = 0, unsaved: u32 = 0, refused: u32 = 0 }
 
 const KEY: u8 = 9
 fn place(seat: u32) -> Place { Place { room: 5, seat, key: Vec.filled<u8>(rooms.KEY_BYTES, KEY + seat.to_u8()) } }
 
-fn World.new(seed: u64) -> World needs { browser.WebSocket } {
+fn World.new(seed: u64, turns: bool) -> World needs { browser.WebSocket } {
     let keys: Vec<Vec<u8>> = []
     let pages: Vec<Page> = []
     for seat in 0..2u32 {
@@ -77,7 +82,7 @@ fn World.new(seed: u64) -> World needs { browser.WebSocket } {
         pages.push(Page { seat, client, shown: [], line: 0, on: browser.Socket { id: 0 }, heard: 0, coming: std.VecDeque.new(), did: [], acts: 0, ended: false })
     }
     let kept = rooms.Kept { id: 5, progress: rooms.Progress { stage: .Ready, seats: [rooms.Count {}, rooms.Count {}] }, keys }
-    World { room: rooms.Room.open(kept.clone(), rooms.History { changes: 6 }), bench: rooms.Workbench.new<Chips>(2), kept, pages, lines: 0, luck: std.rand.seeded(seed), faults: Faults {}, ghosts: [] }
+    World { room: rooms.Room.open(kept.clone(), rooms.History { changes: 6 }), bench: rooms.Workbench.new<Chips>(2), kept, pages, lines: 0, luck: std.rand.seeded(seed), faults: Faults {}, ghosts: [], turns, stale: 0 }
 }
 
 /// The server does what the room wants, up to a point.
@@ -158,8 +163,15 @@ fn World.live(mut w: World, i: u64, calm: bool) needs { browser.WebSocket, brows
             // The player does something, sometimes what isn't allowed.
             if calm { return }
             w.pages[i].acts += 1
-            let chips = if w.luck.below(6) == 0 { 0u32 } else { w.pages[i].acts }
-            if w.pages[i].client.act(four(chips)) { w.pages[i].did.push(Did { chips, sure: true }) }
+            let chips = if !w.turns && w.luck.below(6) == 0 { 0u32 } else { w.pages[i].acts }
+            let act = four(chips)
+            if w.turns {
+                if w.pages[i].shown.len() < 4 { return }
+                let there = std.bytes.load_u32_le(w.pages[i].shown, 0) + (w.pages[i].shown.len() / 4 - 1).to_u32()
+                if there % 2 != seat { return }
+                act.push_bytes(four(there))
+            }
+            if w.pages[i].client.act(act) { w.pages[i].did.push(Did { chips, sure: true }) }
         }
         6 => {
             // The network breaks. What was on its way is lost.
@@ -198,7 +210,9 @@ fn World.look(mut w: World) needs { browser.WebSocket } {
                 .News(news) => {
                     if news.is_empty() { let more = four(std.bytes.load_u32_le(p.shown, 0) + 1); for k in 0..4 { p.shown[k] = more[k] } } else { p.shown.push_bytes(news) }
                 }
-                .Refused(_) => { w.faults.refused += 1; let _ = p.did.pop() ?? Did { chips: 0, sure: true } }
+                .Refused(why) => {
+                    if w.turns && why is .NotAllowed { w.stale += 1 }
+                    w.faults.refused += 1; let _ = p.did.pop() ?? Did { chips: 0, sure: true } }
                 .Ended(_) => p.ended = true,
                 _ => {}
             }
@@ -206,8 +220,8 @@ fn World.look(mut w: World) needs { browser.WebSocket } {
     }
 }
 
-fn play_world(seed: u64) -> (Faults, u64) needs { browser.WebSocket, browser.WebSocket.TestControl } {
-    let w = World.new(seed)
+fn play_world(seed: u64, turns: bool) -> (Faults, u64) needs { browser.WebSocket, browser.WebSocket.TestControl } {
+    let w = World.new(seed, turns)
     for i in 0..3_000u64 {
         let calm = i >= 2_600
         w.live(w.luck.below(2), calm)
@@ -223,6 +237,8 @@ fn play_world(seed: u64) -> (Faults, u64) needs { browser.WebSocket, browser.Web
         if !calm && w.luck.below(400) == 0 { w.restart() }
     }
     let game: Chips = rooms.Game.load([], w.kept.progress.save) catch { rooms.Unplayable { .. } => Chips { put: [], last: 0 } }
+    if w.stale > 0 { dbg("world $seed: ${w.stale} answers to an old view") }
+    assert w.stale == 0
     for p in w.pages {
         // It shows exactly the game, and knows that it does.
         assert p.client.is_caught_up() && !p.client.is_waiting() && !p.ended && p.client.behind == 0
@@ -237,12 +253,12 @@ fn play_world(seed: u64) -> (Faults, u64) needs { browser.WebSocket, browser.Web
 }
 
 /// How many of everything there was in these worlds.
-fn play_worlds(from: u64, to: u64) -> (Faults, u64) {
+fn play_worlds(from: u64, to: u64, turns: bool) -> (Faults, u64) {
     let all = Faults {}
     let acts: u64 = 0
     for seed in from..to {
         provide { browser.WebSocket.Memory } {
-            let (f, n) = play_world(seed)
+            let (f, n) = play_world(seed, turns)
             acts += n
             all = Faults { drops: all.drops + f.drops, restarts: all.restarts + f.restarts, reloads: all.reloads + f.reloads, crashes: all.crashes + f.crashes, unsaved: all.unsaved + f.unsaved, refused: all.refused + f.refused }
         }
@@ -251,6 +267,11 @@ fn play_worlds(from: u64, to: u64) -> (Faults, u64) {
 }
 
 test "whatever goes wrong, every act counts once and both pages end up with the right view" {
-    let (all, acts) = play_worlds(0, 150)
+    let (all, acts) = play_worlds(0, 150, false)
     assert acts > 4_000 && all.drops > 1_000 && all.restarts > 500 && all.reloads > 300 && all.crashes > 60 && all.unsaved > 60 && all.refused > 500
+}
+
+test "when players take turns, nobody ever answers an old view" {
+    let (all, acts) = play_worlds(0, 150, true)
+    assert acts > 2_000 && all.drops > 1_000 && all.restarts > 500 && all.reloads > 300 && all.crashes > 30
 }
