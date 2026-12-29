@@ -313,4 +313,6 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 Counted exact wording of Wizards rulings once per Oracle card in the workbench file. The first two groups, about paying kicker once and recognizing a kicked spell, each appeared on 243 cards. The same tests cover both. Two groups about entering without paying kicker and copying an already kicked permanent each appeared on 235 cards. A group that says flashback exiles a spell even if it is countered appeared on 220 cards, and a normal timing reminder for flashback appeared on 198. These cases share [rulings tests](../../engine/rulebook/rulings_tests.blood).
 
-The cost calculation reminder appeared on 240 cards, with a second wording on 200. The test pays a kicker after a cost reduction and checks the spell’s mana value on the stack. A group on copying a kicked spell on the stack appeared on 236 cards. The tested engine snapshot supports permanent token copies. Spell copies on the stack await a later change.
+The cost calculation reminder appeared on 240 cards, with a second wording on 200. The test pays a kicker after a cost reduction and checks the spell's mana value on the stack. [Rulings tests](../../engine/rulebook/rulings_tests.blood)
+
+A group on copying a kicked spell on the stack appeared on 236 cards. The upstream copy suite exercises kicker and X on the original and on the copy. [Engine copy tests](../../engine/rules/copies_tests.blood)
