@@ -304,39 +304,18 @@ priv fn strikes(t: cards.Book, s: state.State, o: state.Obj, first: bool) -> boo
 }
 
 @derive(Copy) priv struct Hit { from: state.Obj, amount: u32, on: Option<state.Obj>, player: state.Seat, at: state.Obj = state.NOTHING }
+@derive(Copy) priv struct PendingAttack { attacker: state.Attacker, after: u64 }
 
 /// Everyone assigns, then all the damage is dealt at once (CR 510.1 and 510.2).
 priv fn combat_damage(t: cards.Book, first: bool, mut s: state.State) needs { Ask } fails { Paused } {
     let hits: Vec<Hit> = []
     let seat = s.turn().active
-    for a in s.attackers() {
-        let damage = std.num.max(power(t, s, a.object), 0).to_u32()
-        // Damage to a player who has left isn't dealt (CR 800.4e).
-        if damage == 0 || s.player(a.defender).out || !strikes(t, s, a.object, first) { continue }
-        let trample = !a.target_gone && has(t, s, a.object, .Trample)
-        let blockers: Vec<Lethal> = []
-        for b in s.blocks() {
-            if b.attacker == a.object {
-                // Any damage from a source with deathtouch is lethal (CR 702.2c).
-                let enough = lethal(t, s, b.blocker)
-                blockers.push(Lethal { blocker: b.blocker, damage: if has(t, s, a.object, .Deathtouch) { std.num.min(enough, 1u32) } else { enough } })
-            }
-        }
-        if !a.blocked || (blockers.len() == 0 && trample) {
-            if !a.target_gone { hits.push(Hit { from: a.object, amount: damage, on: .None, player: a.defender, at: a.at }) }
-        } else if blockers.len() == 1 && (!trample || blockers[0].damage >= damage) {
-            hits.push(Hit { from: a.object, amount: damage, on: .Some(blockers[0].blocker), player: a.defender })
-        } else if blockers.len() > 0 {
-            let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, attacker: a.object, damage, blockers, trample } } else { continue }
-            let left = damage
-            for i in 0..blockers.len() {
-                if amounts[i] > 0 { hits.push(Hit { from: a.object, amount: amounts[i], on: .Some(blockers[i].blocker), player: a.defender }) }
-                left -= amounts[i]
-            }
-            if left > 0 { hits.push(Hit { from: a.object, amount: left, on: .None, player: a.defender, at: a.at }) }
-        }
+    let blocks_per_creature: Map<state.Obj, u32> = Map.new()
+    if s.blocks().len() > 1 {
+        for b in s.blocks() { blocks_per_creature.insert(b.blocker, (blocks_per_creature.lookup(b.blocker) ?? 0) + 1) }
     }
-    blockers_assign(t, s, seat, first, mut hits)?
+    attack_damage(t, s, first, blocks_per_creature, mut hits)?
+    block_damage(t, s, first, blocks_per_creature, mut hits)?
     if first {
         let quick = [a.object for a in s.attackers() if strikes(t, s, a.object, true)]
         for b in s.blocks() { if strikes(t, s, b.blocker, true) { quick.push(b.blocker) } }
@@ -367,32 +346,120 @@ priv fn combat_damage(t: cards.Book, first: bool, mut s: state.State) needs { As
     }
     after_damage(t, wounds, mut s)?
 }
+/// Assignments from one side are all collected before any damage is dealt.
+priv fn attack_damage(t: cards.Book, s: state.State, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let splits: Vec<DamageSplit> = []
+    let pending: Vec<PendingAttack> = []
+    let coupled = false
+    for a in s.attackers() {
+        let damage = std.num.max(power(t, s, a.object), 0).to_u32()
+        // Damage to a player who has left isn't dealt (CR 800.4e).
+        if damage == 0 || s.player(a.defender).out || !strikes(t, s, a.object, first) { continue }
+        // What it attacks may be gone. Then nothing tramples over, and nobody else is hit (CR 506.4c).
+        let trample = !a.target_gone && has(t, s, a.object, .Trample)
+        let deathtouch = has(t, s, a.object, .Deathtouch)
+        let targets = [Lethal { object: b.blocker, damage: lethal(t, s, b.blocker) } for b in s.blocks() if b.attacker == a.object]
+        if !a.blocked || (targets.len() == 0 && trample) {
+            if !a.target_gone { hits.push(Hit { from: a.object, amount: damage, on: .None, player: a.defender, at: a.at }) }
+        } else if targets.len() > 0 {
+            let one = targets[0]
+            let only_lethal = if deathtouch { std.num.min(one.damage, 1u32) } else { one.damage }
+            let covered = trample && targets.any({ x => (blocks_per_creature.lookup(x.object) ?? 0) > 1 })
+            if targets.len() == 1 && (!trample || (!covered && only_lethal >= damage)) {
+                hits.push(Hit { from: a.object, amount: damage, on: .Some(one.object), player: a.defender })
+            } else {
+                coupled = coupled || covered
+                splits.push(DamageSplit { source: a.object, damage, targets, trample, deathtouch })
+                pending.push(PendingAttack { attacker: a, after: hits.len() })
+            }
+        }
+    }
+    if splits.len() == 0 { return }
+    let seat = s.turn().active
+    if coupled {
+        // Forced assignments are already known. Only the unassigned part of lethal is relevant.
+        let known: Map<state.Obj, AssignedDamage> = Map.new()
+        for hit in hits {
+            if hit.on is .Some(o) {
+                let all = known.lookup(o) ?? AssignedDamage {}
+                known.insert(o, AssignedDamage { amount: all.amount + hit.amount.to_u64(), deathtouch: all.deathtouch || has(t, s, hit.from, .Deathtouch) })
+            }
+        }
+        for split in mut splits {
+            if !split.trample { continue }
+            for target in mut split.targets {
+                let all = known.lookup(target.object) ?? AssignedDamage {}
+                target.damage = if all.deathtouch || all.amount >= target.damage.to_u64() { 0 } else { target.damage - all.amount.to_u32() }
+            }
+        }
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits } } else { return }
+        assigned_attacks(pending, splits, amounts, mut hits)
+    } else {
+        // Independent splits can be asked individually without affecting each other's legality.
+        let all: Vec<u32> = []
+        for row in splits {
+            let one: Vec<DamageSplit> = [row.clone()]
+            let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits: one } } else { return }
+            for amount in amounts { all.push(amount) }
+        }
+        assigned_attacks(pending, splits, all, mut hits)
+    }
+}
 
-/// Each blocking creature divides its power among the attackers it still blocks (CR 510.1d, 802.5).
-priv fn blockers_assign(t: cards.Book, s: state.State, active: state.Seat, first: bool, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
-    if s.blocks().is_empty() { return }
+priv fn assigned_attacks(pending: [PendingAttack], splits: [DamageSplit], amounts: [u32], mut hits: Vec<Hit>) {
+    // Keep the earlier ordering of simultaneous damage events for the trigger list and recorded games.
+    let forced = std.mem.replace(mut hits, [])
+    let next: u64 = 0
+    let offset: u64 = 0
+    for i in 0..splits.len() {
+        let plan = pending[i]
+        for j in next..plan.after { hits.push(forced[j]) }
+        next = plan.after
+        let a = plan.attacker
+        let split = splits[i]
+        let left = split.damage
+        for target in split.targets {
+            let n = amounts[offset]
+            if n > 0 { hits.push(Hit { from: a.object, amount: n, on: .Some(target.object), player: a.defender }) }
+            offset += 1
+            left -= n
+        }
+        if left > 0 { hits.push(Hit { from: a.object, amount: left, on: .None, player: a.defender, at: a.at }) }
+    }
+    for j in next..forced.len() { hits.push(forced[j]) }
+}
+
+/// The defending players divide the damage of their blockers in turn order (CR 802.5).
+priv fn block_damage(t: cards.Book, s: state.State, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let active = s.turn().active
     let seat = s.after(active)
-    for _ in 0..s.still_in() {
-        if seat == active { break }
-        let blockers: Vec<state.Obj> = []
-        for b in s.blocks() {
-            if s.object(b.blocker).controller == seat && !blockers.contains(b.blocker) { blockers.push(b.blocker) }
-        }
-        for object in blockers {
-            let damage = std.num.max(power(t, s, object), 0).to_u32()
-            if damage == 0 || !strikes(t, s, object, first) { continue }
-            let able = [b.attacker for b in s.blocks() if b.blocker == object && attacks(s, b.attacker)]
-            if able.len() == 0 { continue }
-            if able.len() == 1 {
-                hits.push(Hit { from: object, amount: damage, on: .Some(able[0]), player: active })
-                continue
-            }
-            let blockers = [Lethal { blocker: a, damage: lethal(t, s, a) } for a in able]
-            let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, attacker: object, damage, blockers, trample: false } } else { continue }
-            for i in 0..able.len() {
-                if amounts[i] > 0 { hits.push(Hit { from: object, amount: amounts[i], on: .Some(able[i]), player: active }) }
-            }
-        }
+    for _ in 1..s.still_in() {
+        block_damage_of(t, s, seat, first, blocks_per_creature, mut hits)?
         seat = s.after(seat)
+    }
+}
+priv fn block_damage_of(t: cards.Book, s: state.State, seat: state.Seat, first: bool, blocks_per_creature: Map<state.Obj, u32>, mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
+    let active = s.turn().active
+    let done: Set<state.Obj> = Set.new()
+    for b in s.blocks() {
+        if s.object(b.blocker).controller != seat { continue }
+        let damage = std.num.max(power(t, s, b.blocker), 0).to_u32()
+        if damage == 0 || !strikes(t, s, b.blocker, first) { continue }
+        if (blocks_per_creature.lookup(b.blocker) ?? 0) <= 1 {
+            if attacks(s, b.attacker) { hits.push(Hit { from: b.blocker, amount: damage, on: .Some(b.attacker), player: active }) }
+            continue
+        }
+        if !done.insert(b.blocker) { continue }
+        let targets = [Lethal { object: x.attacker, damage: lethal(t, s, x.attacker) } for x in s.blocks() if x.blocker == b.blocker && attacks(s, x.attacker)]
+        if targets.len() == 0 { continue }
+        if targets.len() == 1 {
+            hits.push(Hit { from: b.blocker, amount: damage, on: .Some(targets[0].object), player: active })
+            continue
+        }
+        let one: Vec<DamageSplit> = [DamageSplit { source: b.blocker, damage, targets, deathtouch: has(t, s, b.blocker, .Deathtouch) }]
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits: one } } else { continue }
+        for i in 0..one[0].targets.len() {
+            if amounts[i] > 0 { hits.push(Hit { from: b.blocker, amount: amounts[i], on: .Some(one[0].targets[i].object), player: active }) }
+        }
     }
 }
