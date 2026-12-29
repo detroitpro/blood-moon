@@ -64,7 +64,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 53. **205.3e** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 54. **205.4b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 55. **208.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
-56. **208.3a** Engine gap. Crew is implemented, but the engine does not expose the creature-used-to-crew trigger in this example.
+56. **208.3a** Partial in [objects_tests.blood](../../engine/rulebook/objects_tests.blood). A size bonus resolves before crew and applies once the Vehicle is a creature. The trigger that would supply the bonus when a specific creature crews the Vehicle is unavailable.
 
 ## Chapter 3
 
