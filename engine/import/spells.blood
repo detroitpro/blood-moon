@@ -4,24 +4,31 @@
 /// is a target of the spell. Later effects point back at it ("its controller", "that player").
 namespace import
 
-/// A spell on its way into the book.
+/// A text on its way into the book.
 priv struct Reading {
-    targets: Vec<cards.Target>
-    effects: Vec<cards.Effect>
+    targets: Vec<cards.Slot> = []
+    effects: Vec<cards.Do> = []
     /// Phase gives a chosen player a number, and later effects use that.
-    groups: Vec<(u64, u32)>
-    /// The latest target.
-    last: Option<u32>
+    groups: Vec<(u64, u32)> = []
+    /// The latest target or group of targets: the first, and how many.
+    last: Option<(u32, u32)> = .None
     /// An ability of a permanent: it can speak of "this creature".
     on_permanent: bool = false
     /// A trigger about the permanent itself. Then "it" without a target is that permanent.
     about_itself: bool = false
     /// It is on an Aura or Equipment, so "enchanted creature" is the one it is attached to.
     attaches: bool = false
+    // About the step that is being read:
+    /// "Each opponent": who "you" is in it.
+    scope: Option<cards.Ref> = .None
+    /// "Up to two": the least and the most.
+    several: Option<(u32, u32)> = .None
+    may: bool = false
+    only: cards.If = .Always
 }
 
 priv fn spell(list: std.json.DocNode, mut b: cards.Book) -> Option<cards.SpellId> fails { Unsupported } {
-    let r = Reading { targets: [], effects: [], groups: [], last: .None }
+    let r = Reading {}
     for i in 0..list.len() {
         r.last = .None
         chain(item(list, i), false, mut r, mut b)?
@@ -32,19 +39,77 @@ priv fn spell(list: std.json.DocNode, mut b: cards.Book) -> Option<cards.SpellId
     .Some(b.spell(cards.Spell { targets, effects }))
 }
 
-/// One ability and the ones after it.
+/// One step and the ones after it.
 priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let first = r.on_permanent && r.effects.len() == 0
-    // `activated` and `trigger` read these fields of the first part.
-    let more = if !first { "" } else if activated { "cost|activation_restrictions|ability_tag|consumes_source|" } else { "optional|" }
-    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|$more")?
+    // `activated` reads these fields of the first step.
+    let more = if first && activated { "cost|activation_restrictions|ability_tag|consumes_source|" } else { "" }
+    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|optional|condition|player_scope|multi_target|$more")?
     let kind = text(at(a, "kind")?)
     if kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
     let link = text_in(a, "sub_link")
     if link != "" && link != "SequentialSibling" { fail Unsupported { what: "link $link" } }
-    effect(at(a, "effect")?, text_in(a, "duration"), number_in(a, "declares_chosen_group"), mut r, mut b)?
-    if a.get("sub_ability") is .Some(next) { if !next.is_null() { chain(next, activated, mut r, mut b)? } }
+    // A step that belongs to a "you may" is only done when that was.
+    let after_may = r.effects.len() > 0 && link == "" && (r.effects[r.effects.len() - 1].may || r.effects[r.effects.len() - 1].only == cards.If.Done)
+    if r.scope is .Some(_) && link == "" && a.get("player_scope") is .None { fail Unsupported { what: "a second step for each player" } }
+    r.scope = .None
+    if a.get("player_scope") is .Some(x) { if !x.is_null() { r.scope = .Some(each(x)?) } }
+    r.several = .None
+    if a.get("multi_target") is .Some(x) {
+        if !x.is_null() {
+            only(x, "multi_target", "|min|max|")?
+            let most = fixed(x, "max")?
+            if most < 1 || most > 9 { fail Unsupported { what: "$most targets" } }
+            r.several = .Some((number_in(x, "min").to_u32(), most.to_u32()))
+        }
+    }
+    r.may = yes(a, "optional")
+    r.only = if after_may { .Done } else { .Always }
+    if a.get("condition") is .Some(x) { if !x.is_null() { r.only = only_if(x, r, mut b)? } }
+    let e = at(a, "effect")?
+    let next = a.get("sub_ability")
+    if tag(e) == "SearchLibrary" {
+        let .Some(put) = next else { fail Unsupported { what: "SearchLibrary without a place" } }
+        search(e, put, mut r, mut b)?
+        next = put.get("sub_ability")
+    } else { effect(e, text_in(a, "duration"), number_in(a, "declares_chosen_group"), mut r, mut b)? }
+    if r.several is .Some(_) { fail Unsupported { what: "several of something that isn't a target" } }
+    if next is .Some(x) { if !x.is_null() { chain(x, activated, mut r, mut b)? } }
 }
+priv fn each(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
+    match tag(x) {
+        "All" => .EachPlayer, "Opponent" => .EachOpponent, "Controller" => .You, "TriggeringPlayer" => .ThatPlayer,
+        "AllExcept" => { if tag(at(x, "exclude")?) == "Controller" { .EachOpponent } else { fail Unsupported { what: "all players except some" } } }
+        other => fail Unsupported { what: "for each $other" },
+    }
+}
+priv fn add_step(mut r: Reading, what: cards.Effect) {
+    r.effects.push(cards.Do { what, may: r.may, only: r.only })
+    // If one step in the data is several of ours, the others follow the first.
+    if r.may { r.may = false; r.only = .Done }
+}
+priv fn you(r: Reading) -> cards.Ref { r.scope ?? .You }
+
+/// Phase finds the cards in one step and moves them in the next.
+priv fn search(e: std.json.DocNode, put: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "SearchLibrary", "|type|filter|count|reveal|")?
+    if r.scope is .Some(_) { fail Unsupported { what: "SearchLibrary by each player" } }
+    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|")?
+    let to = at(put, "effect")?
+    if tag(to) != "ChangeZone" || text_in(to, "origin") != "Library" || tag(at(to, "target")?) != "Any" { fail Unsupported { what: "SearchLibrary and then ${tag(to)}" } }
+    only(to, "a found card", "|type|origin|destination|target|enter_tapped|")?
+    let into: cards.Into = match text_in(to, "destination") {
+        "Hand" => .Hand, "Battlefield" => { if yes(to, "enter_tapped") { .FieldTapped } else { .Field } }
+        other => fail Unsupported { what: "a found card to $other" },
+    }
+    let place = Place.Library
+    let what = if tag(at(e, "filter")?) == "Any" { nothing_special(mut b) } else { filter(at(e, "filter")?, mut place, r, mut b)? }
+    if place != Place.Library { fail Unsupported { what: "SearchLibrary somewhere else" } }
+    let n = at(e, "count")?
+    let count = if tag(n) == "UpTo" { amount(at(n, "max")?, r, mut b)? } else { amount(n, r, mut b)? }
+    add_step(mut r, .Search { what: b.filter(what), count, to: into })
+}
+priv fn nothing_special(mut b: cards.Book) -> cards.Filter { let tests = b.tests([]); .Is { all_of: 0, none_of: 0, side: .Anyone, tests } }
 
 priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let kind = tag(e)
@@ -73,7 +138,7 @@ priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, m
         "Counter" => {
             only(e, kind, "|type|target|")?
             let what = about(at(e, "target")?, group, mut r, mut b)?
-            if !(what is .Target(n) && r.targets[n.to_u64()] is .Spell(_)) { fail Unsupported { what: "Counter of something else" } }
+            if !(what is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) { fail Unsupported { what: "Counter of something else" } }
             .Counter(what)
         }
         "Draw" => { only(e, kind, "|type|count|target|")?; let who = about(at(e, "target")?, group, mut r, mut b)?; .Draw { who, count: amount(at(e, "count")?, r, mut b)? } }
@@ -88,12 +153,12 @@ priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, m
         "Surveil" => { only(e, kind, "|type|count|target|")?; just_you(e)?; .Surveil(amount(at(e, "count")?, r, mut b)?) }
         "GainLife" => {
             only(e, kind, "|type|amount|player|")?
-            let who: cards.Ref = if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { .You }
+            let who: cards.Ref = if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { you(r) }
             .GainLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
         }
         "LoseLife" => {
             only(e, kind, "|type|amount|target|")?
-            let who: cards.Ref = if e.get("target") is .Some(p) { if p.is_null() { .You } else { about(p, group, mut r, mut b)? } } else { .You }
+            let who: cards.Ref = if e.get("target") is .Some(p) { if p.is_null() { you(r) } else { about(p, group, mut r, mut b)? } } else { you(r) }
             .LoseLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
         }
         "Pump" => {
@@ -130,14 +195,24 @@ priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, m
         "Attach" => { only(e, kind, "|type|target|selection|")?; .Attach(about(at(e, "target")?, group, mut r, mut b)?) }
         "Sacrifice" => {
             only(e, kind, "|type|target|count|")?
-            if tag(at(e, "target")?) != "SelfRef" || (e.get("count") is .Some(_) && fixed(e, "count")? != 1) { fail Unsupported { what: "Sacrifice of something else" } }
-            .Sacrifice(about(at(e, "target")?, group, mut r, mut b)?)
+            let what = at(e, "target")?
+            if tag(what) == "SelfRef" {
+                if e.get("count") is .Some(_) && fixed(e, "count")? != 1 { fail Unsupported { what: "Sacrifice of itself more than once" } }
+                .Sacrifice(about(what, group, mut r, mut b)?)
+            } else { .SacrificeSome { who: you(r), what: on_board(what, r, mut b)?, count: amount(at(e, "count")?, r, mut b)? } }
+        }
+        "Shuffle" => { only(e, kind, "|type|target|")?; .Shuffle(about(at(e, "target")?, group, mut r, mut b)?) }
+        "PayCost" => {
+            only(e, kind, "|type|cost|payer|")?
+            let price = at(e, "cost")?
+            if tag(price) != "Mana" || tag(at(e, "payer")?) != "Controller" { fail Unsupported { what: "PayCost ${tag(price)}" } }
+            .Pay(b.cost(cost(at(price, "cost")?)? ?? cards.FREE))
         }
         "ChangeZone" => change_zone(e, group, mut r, mut b)?,
         "Token" => token(e, mut r, mut b)?,
         other => fail Unsupported { what: "effect $other" },
     }
-    r.effects.push(done)
+    add_step(mut r, done)
 }
 
 priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
@@ -147,8 +222,8 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     let what = about(at(e, "target")?, group, mut r, mut b)?
     if what is .Itself && to == "Exile" && from == "" { return .Exile(what) }
     if what is .Itself && r.about_itself && to == "Hand" { return .Bounce(what) }
-    let .Target(n) = what else { fail Unsupported { what: "ChangeZone of something else" } }
-    match r.targets[n.to_u64()] {
+    let n = match what { .Target(n) | .Targets { first: n, .. } => n, _ => fail Unsupported { what: "ChangeZone of something else" } }
+    match r.targets[n.to_u64()].what {
         .Permanent(_) => { if to == "Exile" && from == "" { return .Exile(what) } }
         .InGraveyard(_) => {
             match to { "Exile" => { return .Exile(what) }, "Hand" => { return .ReturnFromGraveyard { what, to_hand: true } }, "Battlefield" => { return .ReturnFromGraveyard { what, to_hand: false } }, _ => {} }
@@ -196,14 +271,17 @@ priv fn player_filter(e: std.json.DocNode) -> str {
 priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, any_target: bool = false) -> cards.Ref fails { Unsupported } {
     let kind = tag(n)
     match kind {
-        "Controller" => { return .You }
+        "Controller" => { return you(r) }
+        "ScopedPlayer" => { if r.scope is .Some(x) { return x } }
         "SelfRef" => { if r.on_permanent { return .Itself } }
         "TriggeringSource" => { if r.on_permanent { return .It } }
         "TriggeringPlayer" => { if r.on_permanent { return .ThatPlayer } }
         "ParentTarget" | "ParentTargetController" | "ParentTargetOwner" => {
             if r.last is .None && r.about_itself && kind == "ParentTarget" { return .Itself }
             let .Some(k) = r.last else { fail Unsupported { what: "$kind without a target" } }
-            return match kind { "ParentTarget" => .Target(k), "ParentTargetController" => .TargetController(k), _ => .TargetOwner(k) }
+            if kind == "ParentTarget" { return if k.1 == 1 { .Target(k.0) } else { .Targets { first: k.0, count: k.1 } } }
+            if k.1 != 1 { fail Unsupported { what: "$kind of several targets" } }
+            return if kind == "ParentTargetController" { .TargetController(k.0) } else { .TargetOwner(k.0) }
         }
         "DeclaredPlayer" => {
             let wanted = number_in(n, "group")
@@ -215,15 +293,22 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     let wanted = target(n, r, mut b)?
     // Phase also writes "Any" when it couldn't read what the target is.
     if wanted == cards.Target.Any && !any_target { fail Unsupported { what: "an unclear target" } }
-    r.targets.push(wanted)
-    let k = (r.targets.len() - 1).to_u32()
-    r.last = .Some(k)
+    if r.scope is .Some(_) { fail Unsupported { what: "a target for each player" } }
+    let k = r.targets.len().to_u32()
     if group != 0 { r.groups.push((group, k)) }
+    if r.several is .Some(n) {
+        r.several = .None
+        for i in 0..n.1 { r.targets.push(cards.Slot { what: wanted, optional: i >= n.0, group: k + 1 }) }
+        r.last = .Some((k, n.1))
+        return if n.1 == 1 { .Target(k) } else { .Targets { first: k, count: n.1 } }
+    }
+    r.targets.push(cards.slot(wanted))
+    r.last = .Some((k, 1))
     .Target(k)
 }
 
 /// Where the objects are that a filter is about.
-@derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack }
+@derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack, Library }
 
 priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Target fails { Unsupported } {
     match tag(n) {
@@ -250,7 +335,7 @@ priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Targ
     let place = Place.Board
     let f = filter(n, mut place, r, mut b)?
     let what = b.filter(f)
-    match place { .Board => .Permanent(what), .Graveyard => .InGraveyard(what), .Stack => .Spell(what) }
+    match place { .Board => .Permanent(what), .Graveyard => .InGraveyard(what), .Stack => .Spell(what), .Library => fail Unsupported { what: "a target in a library" } }
 }
 /// "Target opponent": phase writes it as a filter that only says whose side.
 priv fn is_player(n: std.json.DocNode) -> bool { tag(n) == "Typed" && size_in(n, "type_filters") == 0 && size_in(n, "properties") == 0 }
@@ -396,19 +481,99 @@ priv fn worked_out(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
         "Ref" => {
             let q = at(n, "qty")?
             match tag(q) {
-                "ObjectCount" => { only(q, "ObjectCount", "|type|filter|")?; .Count { what: on_board(at(q, "filter")?, r, mut b)?, times: 1 } }
-                "HandSize" => { if tag(at(q, "player")?) == "Controller" { .HandOf(.You) } else { fail Unsupported { what: "HandSize of ${tag(at(q, "player")?)}" } } }
+                "ObjectCount" => {
+                    only(q, "ObjectCount", "|type|filter|")?
+                    let place = Place.Board
+                    let f = filter(at(q, "filter")?, mut place, r, mut b)?
+                    if place == Place.Board { .Count { what: b.filter(f), times: 1 } } else if place == Place.Graveyard { .CountInGraveyard { who: .EachPlayer, what: b.filter(f) } } else { fail Unsupported { what: "a number of cards somewhere else" } }
+                }
+                "HandSize" => .HandOf(counted_player(q, r)?),
+                "LifeTotal" => .LifeOf(counted_player(q, r)?),
+                "GraveyardSize" => { let all = nothing_special(mut b); .CountInGraveyard { who: counted_player(q, r)?, what: b.filter(all) } }
+                "Devotion" => {
+                    let of = at(q, "colors")?
+                    if tag(of) != "Fixed" { fail Unsupported { what: "Devotion to ${tag(of)}" } }
+                    .Devotion(colours(at(of, "value")?)?.to_u32())
+                }
+                "PreviousEffectAmount" => { only(q, "PreviousEffectAmount", "|type|")?; .Before }
+                "CountersOn" => { if text_in(q, "counter_type") != "P1P1" { fail Unsupported { what: "number of ${text_in(q, "counter_type")} counters" } }; .CountersOn(measured_thing(q, r)?) }
+                "Power" => .PowerOf(measured_thing(q, r)?),
+                "Toughness" => .ToughnessOf(measured_thing(q, r)?),
                 other => fail Unsupported { what: "amount $other" },
             }
+        }
+        "Offset" => {
+            let a = worked_out(at(n, "inner")?, r, mut b)?
+            let x = b.amount(a)
+            .Sum { a: x, b: b.amount(.Fixed((at(n, "offset")?.as_i64() ?? 0).to_i32())) }
         }
         "Multiply" => {
             let factor = (at(n, "factor")?.as_i64() ?? 0).to_i32()
             match worked_out(at(n, "inner")?, r, mut b)? {
                 .Fixed(v) => .Fixed(v * factor),
                 .Count { what, times } => .Count { what, times: times * factor },
-                _ => fail Unsupported { what: "amount Multiply" },
+                x => .Times { a: b.amount(x), by: factor },
             }
         }
         other => fail Unsupported { what: "amount $other" },
+    }
+}
+/// Whose hand, life or graveyard is counted.
+priv fn counted_player(q: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+    let kind = tag(at(q, "player")?)
+    // "Each opponent loses life equal to the cards in their hand" is another number for each of them.
+    if kind != "Controller" || r.scope is .Some(_) { fail Unsupported { what: "${tag(q)} of $kind" } }
+    .You
+}
+priv fn measured_thing(q: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+    let kind = tag(at(q, "scope")?)
+    if kind == "Source" && r.on_permanent { return .Itself }
+    if kind == "Target" { if r.last is .Some(k) { return .Target(k.0) } }
+    fail Unsupported { what: "${tag(q)} of $kind" }
+}
+
+/// "If you do", "if you don't", or a condition.
+priv fn only_if(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.If fails { Unsupported } {
+    if is_performed(x) { return .Done }
+    if tag(x) == "Not" { if is_performed(at(x, "condition")?) { return .NotDone } }
+    .When(condition(x, r, mut b)?)
+}
+priv fn is_performed(x: std.json.DocNode) -> bool { tag(x) == "EffectOutcome" && text_in(x, "signal") == "OptionalEffectPerformed" }
+
+priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.ConditionId fails { Unsupported } {
+    let kind = tag(x)
+    let c: cards.Condition = match kind {
+        "DuringYourTurn" => { only(x, kind, "|type|")?; .YourTurn }
+        "Not" => { only(x, kind, "|type|condition|")?; .Not(condition(at(x, "condition")?, r, mut b)?) }
+        "And" | "Or" => {
+            only(x, kind, "|type|conditions|")?
+            let all = at(x, "conditions")?
+            if all.len() < 2 { fail Unsupported { what: "$kind of one condition" } }
+            let a = condition(item(all, 0), r, mut b)?
+            for i in 1..all.len() { let c = condition(item(all, i), r, mut b)?; a = b.condition(if kind == "And" { .Both { a, b: c } } else { .AnyOf { a, b: c } }) }
+            return a
+        }
+        "QuantityComparison" | "QuantityCheck" => {
+            only(x, kind, "|type|lhs|rhs|comparator|")?
+            compared(amount(at(x, "lhs")?, r, mut b)?, text_in(x, "comparator"), amount(at(x, "rhs")?, r, mut b)?, mut b)?
+        }
+        "ControlsType" | "IsPresent" => {
+            only(x, kind, "|type|filter|")?
+            let what = on_board(at(x, "filter")?, r, mut b)?
+            .Compare { left: b.amount(.Count { what, times: 1 }), than: .AtLeast, right: b.amount(.Fixed(1)) }
+        }
+        "SourceIsTapped" => { only(x, kind, "|type|")?; let tests = b.tests([.Tapped]); .SourceIs(b.filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests })) }
+        "SourceMatchesFilter" => { only(x, kind, "|type|filter|")?; .SourceIs(on_board(at(x, "filter")?, r, mut b)?) }
+        other => fail Unsupported { what: "condition $other" },
+    }
+    b.condition(c)
+}
+priv fn compared(left: cards.AmountId, how: str, right: cards.AmountId, mut b: cards.Book) -> cards.Condition fails { Unsupported } {
+    match how {
+        "GE" => .Compare { left, than: .AtLeast, right }, "LE" => .Compare { left, than: .AtMost, right }, "EQ" => .Compare { left, than: .Exactly, right },
+        // More than n is at least n + 1.
+        "GT" => { let one = b.amount(.Fixed(1)); .Compare { left, than: .AtLeast, right: b.amount(.Sum { a: right, b: one }) } }
+        "LT" => { let one = b.amount(.Fixed(-1)); .Compare { left, than: .AtMost, right: b.amount(.Sum { a: right, b: one }) } }
+        other => fail Unsupported { what: "comparator $other" },
     }
 }
