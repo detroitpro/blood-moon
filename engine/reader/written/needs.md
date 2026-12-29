@@ -31,6 +31,20 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Iron Mastiff. reduce a die roll per attacked player to a single highest result while retaining the defensive context
 - Anax, Hardened in the Forge. branch on the departed creature's last known power and create the corresponding number of tokens
 - Feast of the Victorious Dead. use the death count as both the life gain and the shared counter budget
+- Razorfield Ripper. keep which of the Equipment and its host actually attacked for a later bonus
+- Commander Liara Portyr. count the players attacked and use the same value to limit exile and discount casting
+- Spry and Mighty. snapshot and compare the two chosen creatures' powers before applying the same nonnegative difference
+- Confounding Conundrum. count prior land entries for the entering land's controller, independent of the current board
+- Frenzied Saddlebrute. let all creatures ignore summoning sickness only against permitted defenders
+- Angel's Trumpet. count the creatures actually tapped by this effect and damage their controller
+- O-Kagachi, Vengeful Kami. consult the damaged player's attacks against the controller during that player's last turn
+- Adrestia. remember which creatures crewed the Vehicle this turn
+- Ever-Watching Threshold. test the defenders chosen for an opponent's attack as a group
+- Crown of Doom. apply a combat bonus only to creatures actually attacking the defended player or their planeswalker
+- Jason Bright, Glowing Prophet. compare last known power with last known base power at death
+- Geth's Summons. qualify each opponent at casting and associate each graveyard choice with that opponent
+- Sentinel Tower. count qualifying earlier cast events relative to the triggering spell, excluding copies
+- Hinata, Dawn-Crowned. charge or reduce for declared target slots on both sides of casting
 
 ## Choices, groups, and resolution order
 
@@ -95,6 +109,63 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Confusion in the Ranks. require a shared card type with one event object and make its controller choose the other
 - Eumidian Wastewaker. collect a choice from two specific players and count only lands that actually reached a graveyard
 - Obeka, Brute Chronologist. offer the active player an optional immediate end of turn
+- Kamiz, Obscura Oculus. after connive, choose a different attacker using the first attacker's updated power
+- Mana Clash. repeat paired random choices until both succeed in the same iteration
+- Círdan the Shipwright. secretly collect votes by player, then let players without votes make a different choice
+- Trap the Trespassers. keep a secret tally keyed by the selected creature and place the corresponding counters
+- Aurelia's Fury. tie tapping and casting restrictions to actual damage recipients, including prevention and partial damage
+- Officious Interrogation. derive cost from the number of target players and sum their current creature counts
+- Amzu, Swarm's Hunger. aggregate the mana value of all cards that left in the same event and retain the created token
+- Commander's Insight. count command-zone casts of the selected player, including multiple commanders
+- Ravenous Rotbelly. let a variable sacrifice choice create a reflexive trigger with the exact paid count
+- Matter Reshaper. branch from the identity of a looked-at card and distinguish permission declined from failed eligibility
+- Surveyor's Scope. count opponents meeting a land threshold relative to the controller for an optional search
+- Mordenkainen. exchange hand and library and grant an emblem that removes the hand-size limit
+- Rampaging Aetherhood. pay a chosen positive number of energy counters then read exactly that payment
+- Ebony Fly. use a die result as both base characteristics in an optional animation
+- Illusion of Choice. override every player's later vote choices for the turn
+- Wayta, Trainer Prodigy. the source-specific damage-trigger doubler also requires a target-dependent activation discount
+- Krydle of Baldur's Gate. declare one target for a triggered optional payment and bind the evasion to that target
+- Hierophant Bio-Titan. remove counters across multiple creatures as part of casting and read their paid total
+- Plasma Caster. resolve a coin outcome against the same blocker as the announced target
+- Revivify. read a battlefield-to-graveyard subset to modify a die roll and then move that same set
+- Localized Destruction. snapshot the optional energy amount for comparisons that precede a board wipe
+- Ertha Jo, Frontier Mentor. copy an activated ability only if at least one of its targets is a creature or player
+- Sigarda's Vanguard. choose a group whose members all have different power values
+- Grave Endeavor. choose one die for reanimation and use the other die for life changes
+- Tablet of the Guilds. retain two chosen colors, then count how many of them match the spell
+- Stick Together. each player chooses a party assignment and sacrifices the rest of their creatures
+- Extract Brain. an opponent selects an X-card subset of their hand for a private look and cast choice
+- Netherese Puzzle-Ward. remember both the die result and the die's own maximum for different triggers
+- Night Shift of the Living Dead. adjust a die result after rolling, with a once-per-turn budget and a signed choice
+- Model of Unity. compare each opponent's vote with every choice the controller voted for
+- Squee's Revenge. choose an iteration count and track whether every coin flip succeeded
+- Master of Predicaments. opponent guesses a predicate over a privately chosen card before a free cast choice
+- Six-Sided Die. a die result branches six ways, always maintaining the original target
+- Invoke Despair. repeat sacrifice, fallback loss and draw separately for successive permanent types
+- Urborg. choose one of two distinct keyword removals on the declared target
+- Niv-Mizzet Reborn. choose up to one exact match for each color pair from the same revealed group
+- Mysterious Stranger. distribute targets across populated graveyards, then offer a random copy of an exiled card
+- Archfiend of Spite. offer a damage-scaled sacrifice payment to the damaging source's controller
+- Vaevictis Asmadi, the Dire. each player contributes a target, then only those that made the matching sacrifice reveal
+- Convert to Slime. aggregate mana values of objects actually destroyed and apply delirium afterward
+- Ursine Monstrosity. choose an opponent randomly and bind the required attack to that player
+- Power Sink. if the controller declines payment, drain their mana and tap only mana-producing lands
+- Thieves' Auction. draft a shared exiled group one permanent at a time in turn order until empty
+- Gale's Redirection. add a particular exiled spell's mana value to a die roll before choosing a permission branch
+- Fateful Handoff. bind a specific permanent and then let the controller choose its new opponent controller
+- Denry Klin, Editor in Chief. choose a counter kind as an entry replacement and copy the source's whole counter map later
+- Elrond of the White Council. collect secret votes and transfer control of the chosen creatures before applying the tally
+- Khorvath's Fury. partition players into friend or foe and use per-player hand sizes for different outcomes
+- Baba Lysaga, Night Witch. count the distinct card types of the actual sacrificed group rather than all eligible permanents
+- Abstract Performance. use two fixed exiled piles with different visibility, then cast only from the retained pile
+- Anowon, the Ruin Thief. count creatures in the actual milling result after a combat-damage-scaled mill
+- Hoarder's Greed. repeat an entire life, draw, and clash sequence only when this player won
+- Mind Funeral. stop a reveal after the fourth land and move every revealed card to the correct graveyard
+- Sivriss, Nightmare Speaker. let each opponent pay to suppress return of the particular card milled for that opponent
+- Animal Friend. a granted trigger counts the original Aura's host's other attachments for the new token
+- Bronze Bombshell. distinguish the nonowner controller who actually sacrifices the object before it deals damage
+- Lucy MacLean, Positively Armed. choose a new token controller other than the original controller, then test who created the copy
 
 ## Exile, casting, and permanent identity
 
@@ -144,6 +215,37 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Divergent Transformations. preserve each creature's controller through exile and resolve a separate reveal loop for each
 - Intellect Devourer. link hand cards from multiple players and provide unrestricted timing permissions with a mana concession
 - Narset Transcendent. grant rebound to the next qualifying spell cast from hand and preserve its behavior through exile
+- Chiss-Goria, Forge Tyrant. attach affinity to an artifact spell cast through a one-turn tracked exile permission
+- Plague Reaver. schedule a return on the selected opponent's upkeep and under their control
+- Kassandra, Eagle Bearer. search a single named card across three zones for a linked artifact
+- March of Reckless Joy. choose at most two from the tracked exile group under a shared budget and a next-turn deadline
+- Brokkos, Apex of Forever. allow mutate specifically as a graveyard casting variant
+- Final-Word Phantom. a flash permission applies only during another player's end step
+- God-Eternal Kefnet. offer a copy of an optionally revealed first drawn card with a modifier to that copy's cost
+- Frontline Heroism. copy the original spell and bind its target to the specific token just made
+- Tarmogoyf Nest. grant a land an ability that creates a named token with a baked-in characteristic ability
+- Myth Unbound. discount only the specific commander by its own command-zone cast count
+- Scourge of Nel Toth. alternate graveyard casting pays both colored mana and a sacrifice cost
+- Yidris, Maelstrom Wielder. grant cascade only to spells cast from a specific zone during the turn
+- Ethereal Valkyrie. create foretell permission on the specific card exiled privately from hand and adjust its cost
+- Visions of Phyrexia. test whether the controller played any card from exile, including a land
+- The Ur-Sphinx. offer one free cast per milling player from that player's actual milled cards
+- Eater of Virtue. map each linked card's current abilities onto a recipient, including exact protection qualities
+- Dead Man's Chest. use the departed enchanted creature's power and owner's library, then grant a cast-only permission
+- Critical Hit. a natural highest die result returns the specific card from its graveyard
+- Disa the Restless. either recognize the predefined token or combine its mana cost, type, and characteristic powers
+- Savage Summoning. selectively modify the next applicable spell across timing, counterability, and its eventual entry
+- Aluren. compose timing and alternate cost permissions for each player using the same mana-value bound
+- Nethergoyf. paid escape selection checks distinct card types across the chosen subset
+- The Eleventh Doctor. exile from hand with counters based on the exiled card and grant suspend
+- Monk Class. attach a qualifying condition to a casting permission that outlives the Level 3 trigger
+- Dauntless Bodyguard. remember a creature chosen on entry so a later sacrifice ability can use it
+- Stalking Leonin. retain a secret player choice, then reveal it as a once-only activation cost
+- Watcher of Hours. a source in exile triggers on the specific controller removing its time counter
+- Rex, Cyber-Hound. grant all relevant activated abilities from cards currently bearing a chosen counter in exile
+- Forger's Foundry. bind a mana payment to exiling the paid-for spell as it resolves, then offer later free casts
+- Mistbind Clique. trigger when a qualifying card becomes this source's championed card
+- Radiant Scrollwielder. grant a free cast window and attach a replacement specifically to that spell's future movement
 
 ## Continuous effects, replacements, and delayed triggers
 
@@ -207,8 +309,39 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Kaito, Dancing Shadow. return one event contributor and increase the activation budget for this planeswalker
 - Kiora, the Crashing Wave. prevent both damage channels for the same selected permanent through the next-turn deadline
 - Repeated Reverberation. delayed trigger listens once across alternative spell-cast and ability-activation events
+- Symmetry Matrix. compare two characteristics of the same entering creature in a trigger filter
+- Neerdiv, Devious Diver. trigger on either a cast or an activation out of the controller's graveyard
+- Pirated Copy. copied creature needs a granted trigger matching the copy and other creatures with the same name
+- Dovin, Hand of Control. prevent damage both from and to the same opponent-controlled object until next turn
+- Overwhelming Splendor. prevent an enchanted player's activations with two distinct exemptions
+- Tom, Bert, and William. use the object's last known type at death and apply a type change to a returning permanent
+- Capricopian. bind activation and a defender change to the creature's current defending player
+- Azra Oddsmaker. choose a creature after paying and create a delayed damage trigger on that exact creature
+- Deification. replace lethal loyalty removal only for chosen planeswalker types and when a creature is controlled
+- Omarthis, Ghostfire Initiate. manifest a number based on all counters on the departed permanent, regardless of counter kind
+- Curse of Shaken Faith. count spells cast by the enchanted player separately from spell-copy events
+- Curie, Emergent Intelligence. copy a chosen artifact and preserve an ability which reads base power rather than adjusted power
+- Sen Triplets. bind simultaneous ability and casting restrictions, public information, and permission to use another hand
+- Pollywog Symbiote. test a spell's mutate capability both during costing and when triggered by the cast
+- Insatiable Hemophage. count the source's entire merged object's mutation history
+- Quakebringer. one upkeep trigger contextualizes two source zones and guards the graveyard case with a board condition
+- Archipelagore. retain the total mutation count and use it as an optional target cap for a timed untap restriction
+- Sivitri, Dragon Master. apply a per-attacker life payment on both the player and their planeswalkers until the next turn
+- Scion of Halaster. grant a commander creature a first-draw replacement that privately sorts and then draws
+- Ob Nixilis of the Black Oath. copy an activated ability onto an emblem and read the last known power of a creature paid as a cost
+- Candlekeep Inspiration. count an Adventure card as well as instants and sorceries across two owner-filtered zones
+- From Under the Floorboards. replace both token creation and life gain when a specific alternative cost was paid
+- Thrasta, Tempest's Roar. apply a self characteristic gate only for the turn this creature entered
+- Hammerheim. remove a family of landwalk abilities, regardless of the land type or quality
+- Daxos the Returned. a token's characteristic power and toughness both derive from its controller's experience counters
+- Chancellor of the Annex. opening-hand reveal schedules a first-spell tax for each opponent
+- Missy. preserve face-down reanimation characteristics and apply a separate villainous choice for each opponent
+- Kalamax, the Stormsire. distinguish spell-copy events from spell casts for an independent counter trigger
+- Ria Ivor, Bane of Bladehold. one prevention instance handles combat damage dealt to multiple players and counts the actual prevented total
+- Smoke Spirits' Aid. create an Aura token per legal recipient and bind its granted death trigger to its own attachment
 
 ## Review needed
 
 - Fractured Powerstone. planar die and Planechase special action are outside the paper formats handled here
 - Celebr-8000. die table distinguishes individual results from doubles and uses both in one resolution
+- Tax Collector. combine lasting opponent cost modifiers and detain in a modal triggered ability
