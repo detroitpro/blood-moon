@@ -16,6 +16,7 @@ use engine::ai_support::legal_actions;
 use engine::database::card_db::CardDatabase;
 use engine::database::combo_table::ComboTable;
 use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
+use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
 use engine::game::engine::{apply, start_game_with_starting_player};
 use engine::types::actions::GameAction;
@@ -163,6 +164,9 @@ fn view(state: &GameState) -> Value {
                 }
             };
             put("token", if o.is_token { json!(o.name) } else { json!(false) });
+            if let Some(AttachTarget::Object(host)) = o.attached_to {
+                put("on", json!(host.0));
+            }
             put("t", json!(o.tapped));
             put("dmg", json!(o.damage_marked(Reader::Outside)));
             put("sick", json!(o.summoning_sick));
@@ -189,7 +193,9 @@ fn view(state: &GameState) -> Value {
         })
         .collect();
     let targets = |e: &StackEntry| match &e.kind {
-        StackEntryKind::Spell { ability: Some(a), .. } => {
+        StackEntryKind::Spell { ability: Some(a), .. }
+        | StackEntryKind::ActivatedAbility { ability: a, .. }
+        | StackEntryKind::TriggeredAbility { ability: a, .. } => {
             // Each part of a spell keeps its own targets.
             let (mut all, mut part) = (Vec::new(), Some(a));
             while let Some(p) = part {

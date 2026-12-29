@@ -12,13 +12,17 @@ priv struct Reading {
     groups: Vec<(u64, u32)>
     /// The latest target.
     last: Option<u32>
+    /// An ability of a permanent: it can speak of "this creature".
+    on_permanent: bool = false
+    /// A trigger about the permanent itself. Then "it" without a target is that permanent.
+    about_itself: bool = false
 }
 
 priv fn spell(list: std.json.DocNode, mut b: cards.Book) -> Option<cards.SpellId> fails { Unsupported } {
     let r = Reading { targets: [], effects: [], groups: [], last: .None }
     for i in 0..list.len() {
         r.last = .None
-        chain(item(list, i), mut r, mut b)?
+        chain(item(list, i), false, mut r, mut b)?
     }
     if r.effects.len() == 0 { fail Unsupported { what: "a spell without an effect" } }
     let targets = b.targets(r.targets)
@@ -27,18 +31,26 @@ priv fn spell(list: std.json.DocNode, mut b: cards.Book) -> Option<cards.SpellId
 }
 
 /// One ability and the ones after it.
-priv fn chain(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
-    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|")?
+priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let first = r.on_permanent && r.effects.len() == 0
+    // `activated` and `trigger` read these fields of the first part.
+    let more = if !first { "" } else if activated { "cost|activation_restrictions|ability_tag|consumes_source|" } else { "optional|" }
+    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|$more")?
     let kind = text(at(a, "kind")?)
-    if kind != "Spell" { fail Unsupported { what: "ability $kind on a spell" } }
+    if kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
     let link = text_in(a, "sub_link")
     if link != "" && link != "SequentialSibling" { fail Unsupported { what: "link $link" } }
     effect(at(a, "effect")?, text_in(a, "duration"), number_in(a, "declares_chosen_group"), mut r, mut b)?
-    if a.get("sub_ability") is .Some(next) { if !next.is_null() { chain(next, mut r, mut b)? } }
+    if a.get("sub_ability") is .Some(next) { if !next.is_null() { chain(next, activated, mut r, mut b)? } }
 }
 
 priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let kind = tag(e)
+    if kind == "GenericEffect" {
+        if duration != "UntilEndOfTurn" { fail Unsupported { what: "$kind with duration $duration" } }
+        lend(e, group, mut r, mut b)?
+        return
+    }
     let lasts = kind == "Pump" || kind == "PumpAll"
     if lasts != (duration == "UntilEndOfTurn") || (!lasts && duration != "") { fail Unsupported { what: "$kind with duration $duration" } }
     let done: cards.Effect = match kind {
@@ -107,6 +119,18 @@ priv fn effect(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, m
                 other => fail Unsupported { what: "SetTapState for $other" },
             }
         }
+        "PutCounterAll" => {
+            only(e, kind, "|type|counter_type|count|target|")?
+            let sort = text_in(e, "counter_type")
+            if sort != "P1P1" { fail Unsupported { what: "counter $sort" } }
+            .PutCountersAll { what: on_board(at(e, "target")?, r, mut b)?, count: amount(at(e, "count")?, r, mut b)? }
+        }
+        "Attach" => { only(e, kind, "|type|target|selection|")?; .Attach(about(at(e, "target")?, group, mut r, mut b)?) }
+        "Sacrifice" => {
+            only(e, kind, "|type|target|count|")?
+            if tag(at(e, "target")?) != "SelfRef" || (e.get("count") is .Some(_) && fixed(e, "count")? != 1) { fail Unsupported { what: "Sacrifice of something else" } }
+            .Sacrifice(about(at(e, "target")?, group, mut r, mut b)?)
+        }
         "ChangeZone" => change_zone(e, group, mut r, mut b)?,
         "Token" => token(e, mut r, mut b)?,
         other => fail Unsupported { what: "effect $other" },
@@ -119,6 +143,8 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     let from = text_in(e, "origin")
     let to = text_in(e, "destination")
     let what = about(at(e, "target")?, group, mut r, mut b)?
+    if what is .Itself && to == "Exile" && from == "" { return .Exile(what) }
+    if what is .Itself && r.about_itself && to == "Hand" { return .Bounce(what) }
     let .Target(n) = what else { fail Unsupported { what: "ChangeZone of something else" } }
     match r.targets[n.to_u64()] {
         .Permanent(_) => { if to == "Exile" && from == "" { return .Exile(what) } }
@@ -168,7 +194,11 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     let kind = tag(n)
     match kind {
         "Controller" => { return .You }
+        "SelfRef" => { if r.on_permanent { return .Itself } }
+        "TriggeringSource" => { if r.on_permanent { return .It } }
+        "TriggeringPlayer" => { if r.on_permanent { return .ThatPlayer } }
         "ParentTarget" | "ParentTargetController" | "ParentTargetOwner" => {
+            if r.last is .None && r.about_itself && kind == "ParentTarget" { return .Itself }
             let .Some(k) = r.last else { fail Unsupported { what: "$kind without a target" } }
             return match kind { "ParentTarget" => .Target(k), "ParentTargetController" => .TargetController(k), _ => .TargetOwner(k) }
         }
@@ -249,7 +279,7 @@ priv fn filter(n: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.B
         }
         return .Either(b.filters(parts))
     }
-    let asked = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place: .Board }
+    let asked = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place }
     require(n, mut asked, r, mut b)?
     place = asked.place
     // "Any other target" loses the word "any" in phase's data. Without a kind of thing it could be that.
@@ -258,7 +288,7 @@ priv fn filter(n: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.B
 }
 
 priv fn names_a_kind(tests: Vec<cards.Test>) -> bool {
-    for x in tests { if x is .Permanent || x is .Subtype(_) || x is .Token { return true } }
+    for x in tests { if x is .Permanent || x is .Subtype(_) || x is .Token || x is .Host { return true } }
     false
 }
 
@@ -319,6 +349,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, mut b: cards.Book) fails { U
             match text_in(p, "zone") { "Graveyard" => { x.place = .Graveyard }, "Stack" => { x.place = .Stack }, "Battlefield" => {}, other => fail Unsupported { what: "a card in $other" } }
             return
         }
+        "EnchantedBy" | "EquippedBy" => .Host,
         "Attacking" => { only(p, kind, "|type|")?; .Attacking }
         "Blocking" => { only(p, kind, "|type|")?; .Blocking }
         "Tapped" => .Tapped, "Untapped" => .Untapped, "Token" => .Token, "NonToken" => .NotToken, "Another" => .Another,

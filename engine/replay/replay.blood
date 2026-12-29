@@ -19,6 +19,8 @@ pub struct Walk {
     priv put_back: Vec<(state.Seat, Vec<state.Obj>)>
     /// The tokens in `ours`. A new token can take the place of an old one, and is then another object.
     priv tokens: Vec<state.Thing>
+    /// The sources of the triggers they asked to order.
+    priv listed: Vec<u64>
 }
 
 /// The names of the cards in a recording, each once.
@@ -63,7 +65,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
     let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [], tokens: [] }
+    Walk { g, ours, put_back: [], tokens: [], listed: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -96,6 +98,19 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "PlayLand" => .Play(.Land(object(w.ours, field(data, "object_id")))),
         "CastSpell" => .Play(.Cast(object(w.ours, field(data, "object_id")))),
         "MulliganDecision" => { if text(field(field(data, "choice"), "type")) == "Keep" { .Keep } else { .Mulligan } }
+        "ActivateAbility" => {
+            let source = object(w.ours, field(data, "source_id"))
+            let place = number(field(data, "ability_index"))
+            let found: Option<rules.Play> = .None
+            let printed = if source.n == std.u16.MAX { cards.NONE } else { rules.printed(w.g.cards(), w.g.state(), source).abilities }
+            for k in printed.first..printed.first + printed.count { if w.g.cards().ability(k).place.to_u64() == place { found = .Some(.Activate { source, ability: k }) } }
+            .Play(found ?? fail Differs { step: at, what: "an ability we don't know" })
+        }
+        "DecideOptionalEffect" => { if field(data, "accept").as_bool() ?? false { .Yes } else { .No } }
+        "OrderTriggers" => {
+            let .Order { abilities, .. } = q else { fail Differs { step: at, what: "they order triggers, we ask $asked" } }
+            .Order(their_order(w, abilities, field(data, "order")))
+        }
         "ChooseTarget" => .Thing(thing(w, field(data, "target"))),
         "SelectCards" => {
             let chosen = objects(w.ours, field(data, "cards"), false)
@@ -132,11 +147,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     try { w.g.answer(who, a)? } catch { why => fail Differs { step: at, what: "$kind by seat ${who.n} is $why: we ask $asked" } }
     answers += 1
+    answers += w.order_alone(line, at)?
     // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
     let theirs = text(field(field(line, "asks"), "type"))
     let stack = field(after, "stack")
-    while w.g.asking() is .Some(.Target { seat, slot, able, .. }) && theirs != "TargetSelection" {
-        let chosen = item(item(stack, std.num.max(size(stack), 1) - 1), 2)
+    while w.g.asking() is .Some(.Target { seat, slot, able, .. }) && theirs != "TargetSelection" && theirs != "TriggerTargetSelection" {
+        // Several triggers can have gone on the stack. Ours are there from the bottom up to this one.
+        let place = w.g.state().stack().len() - 1
+        let chosen = if place < size(stack) { item(item(stack, place), 2) } else { item(stack, place) }
         if size(chosen) <= slot.to_u64() { fail Differs { step: at, what: "we ask for target $slot, they have ${size(chosen)}" } }
         if able.len() != 1 { fail Differs { step: at, what: "they had one choice for target $slot, we have ${able.len()}" } }
         let one = thing(w, item(chosen, slot.to_u64()))
@@ -190,7 +208,39 @@ priv fn name_of_question(q: rules.Question) -> str {
         .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers",
         .Block { .. } => "blockers", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
         .Target { slot, .. } => "target $slot", .Arrange { .. } => "a scry or surveil",
+        .May { .. } => "whether to do it", .Order { .. } => "the order of triggers",
     }
+}
+
+/// Their list of triggers can be in another order than ours. The source says which is which.
+priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) -> Vec<u32> {
+    let listed: Vec<u32> = []
+    for id in w.listed {
+        let place: u32 = 0
+        for i in 0..ours.len() { if ours[i].source == (w.ours.lookup(id) ?? state.NOTHING) && !listed.contains(i.to_u32()) { place = i.to_u32(); break } }
+        listed.push(place)
+    }
+    let out: Vec<u32> = []
+    for i in 0..size(order) { let k = number_at(order, i); if k < listed.len() { out.push(listed[k]) } }
+    out
+}
+/// Keeps the sources of the triggers they are about to order. When we ask and they don't, the order
+/// doesn't matter to them.
+priv fn Walk.order_alone(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+    let asks = field(line, "asks")
+    if text(field(asks, "type")) == "OrderTriggers" {
+        w.listed.clear()
+        let all = field(field(asks, "data"), "triggers")
+        for i in 0..size(all) { w.listed.push(number(field(item(all, i), "source_id"))) }
+        return 0
+    }
+    let answers: u64 = 0
+    while w.g.asking() is .Some(.Order { seat, abilities }) {
+        let same = [i.to_u32() for i in 0..abilities.len()]
+        give(mut w.g, seat, .Order(same), at)?
+        answers += 1
+    }
+    answers
 }
 
 /// `{"Player": 0}` or `{"Object": 12}`.

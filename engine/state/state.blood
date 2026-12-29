@@ -4,8 +4,9 @@
 /// (`copy_into`). That happens once for each answer a player gives.
 namespace state
 
-/// A card, token or spell in this game: an index into its objects.
+/// A card, token or ability on the stack: an index into this game's objects.
 @derive(Copy, Eq, Ord, Hash, Show, bind.Pack) pub struct Obj { pub n: u16 }
+pub const NOTHING: Obj = Obj { n: 65535 }
 @derive(Copy, Eq, Ord, Hash, Show, bind.Pack) pub struct Seat { pub n: u8 }
 
 /// A token that left the battlefield ends up in `Nowhere` (CR 704.5d). The next token takes its place in
@@ -26,12 +27,15 @@ pub struct Object {
     pub controller: Seat
     pub zone: Zone
     pub tapped: bool = false
+    /// Not a card: a token or an ability. It exists in one zone only.
     pub token: bool = false
     /// Dealt damage by a source with deathtouch since the last check (CR 704.5h).
     pub deathtouched: bool = false
     pub damage: u16 = 0
     /// How many +1/+1 counters it has.
     pub plus: u16 = 0
+    /// What this Aura or Equipment is attached to.
+    pub host: Obj = NOTHING
     /// The turn its controller got it. See `State.is_sick`.
     pub since: u16 = 0
     /// Counts up each time it changes zones, because it is then a new object (CR 400.7).
@@ -60,8 +64,24 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, incarnation: u32 }
 /// What a spell on the stack aims at. A spell with more than one target has one of these for each, in the
 /// order of its text.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Aim { pub spell: Obj, pub at: Thing }
-/// Something on the battlefield is bigger or smaller until the turn ends.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Boost { pub on: Obj, pub power: i32, pub toughness: i32 }
+/// Something on the battlefield is bigger or smaller, or has more keywords, until the turn ends.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Boost { pub on: Obj, pub power: i32, pub toughness: i32, pub keywords: cards.Keywords }
+
+/// An ability that triggered or was activated. It waits for its place on the stack, or is on it.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Ability {
+    /// The object that stands for it on the stack. `NOTHING` while it waits.
+    pub object: Obj
+    pub controller: Seat
+    /// The permanent it comes from, as it was then.
+    pub source: Obj
+    pub incarnation: u32
+    /// Its number in the book: a trigger, or an activated ability.
+    pub triggered: bool
+    pub text: u32
+    /// What happened, for a trigger.
+    pub about: Thing
+}
 
 /// Where the game is. Together with the rest of the state it says exactly what happens next.
 /// `Shuffling` and `Dealing` come before the first turn.
@@ -90,11 +110,18 @@ pub struct State {
     priv blocks: Vec<Block>
     priv aims: Vec<Aim>
     priv boosts: Vec<Boost>
+    /// On the stack, in no special order.
+    priv abilities: Vec<Ability>
+    /// Triggered, and not on the stack yet (CR 603.3).
+    priv waiting: Vec<Ability>
     /// Tokens that left the battlefield and are not gone yet.
     priv strays: u16
     priv turn: Turn
     /// Counts every change, so two copies of one game with the same version are equal.
     priv version: u64
+    /// The version in which something last changed that can matter to what a permanent looks like.
+    priv board: u64
+    priv looks: Looks
     priv seed: u64
     priv drawn: u64
 }
@@ -115,12 +142,21 @@ pub enum Change {
     Damage { object: Obj, by: u32, deathtouch: bool }
     /// The end of a turn: damage and everything that lasts until then (CR 514.2).
     WearOff
-    Boost { object: Obj, power: i32, toughness: i32 }
+    Boost { object: Obj, power: i32, toughness: i32, keywords: cards.Keywords }
     /// Puts +1/+1 counters on it.
     Plus { object: Obj, count: u32 }
     /// Makes a token. `card` is its place in the book.
     Make { card: u16, seat: Seat, tapped: bool }
     Aim { spell: Obj, at: Thing }
+    /// `to` can be `NOTHING`.
+    Attach { object: Obj, to: Obj }
+    /// Something triggered, and waits until a player would get priority.
+    Wait { ability: Ability }
+    /// The waiting ability with this number goes on the stack, or is forgotten.
+    PutOnStack { at: u32 }
+    Forget { at: u32 }
+    /// An activated ability goes on the stack at once.
+    Activate { ability: Ability }
     AddMana { seat: Seat, colour: cards.Colour }
     SpendMana { seat: Seat, mana: cards.Mana }
     EmptyPools
@@ -138,7 +174,7 @@ pub enum Change {
 /// A new game: each player's deck in the order it was given, nothing shuffled. `decks` holds indexes
 /// into the game's cards. `drawn` is how much of the seed's random numbers is used up.
 pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn: u64 = 0) -> State {
-    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], aims: [], boosts: [], strays: 0, turn: Turn { active: first, holder: first }, version: 0, seed, drawn }
+    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], aims: [], boosts: [], abilities: [], waiting: [], strays: 0, turn: Turn { active: first, holder: first }, version: 1, board: 1, looks: no_looks(), seed, drawn }
     for d in 0..decks.len() {
         let seat = Seat { n: d.to_u8() }
         let library: Vec<Obj> = Vec.with_capacity(decks[d].len())
@@ -152,6 +188,7 @@ pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn:
         s.players.push(Player { life })
     }
     for _i in 0..SHARED { s.zones.push(Vec.with_capacity(32)) }
+    make_room(mut s)
     s
 }
 
@@ -177,6 +214,12 @@ pub fn State.blocks(s: State) -> [Block] { s.blocks }
 @inline pub fn State.has_strays(s: State) -> bool { s.strays > 0 }
 pub fn State.aims(s: State) -> [Aim] { s.aims }
 @inline pub fn State.boosts(s: State) -> [Boost] { s.boosts }
+pub fn State.waiting(s: State) -> [Ability] { s.waiting }
+/// The ability that this object on the stack stands for, if it is one.
+pub fn State.ability(s: State, object: Obj) -> Option<Ability> {
+    for a in s.abilities { if a.object == object { return .Some(a) } }
+    .None
+}
 /// The object as a target: this one, and not what its card becomes in another zone.
 pub fn State.thing(s: State, object: Obj) -> Thing { .Object { object, incarnation: s.object(object).incarnation } }
 
@@ -204,6 +247,7 @@ pub fn State.still_in(s: State) -> u8 {
 /// The only way a game changes.
 pub fn commit(mut s: State, change: Change) {
     s.version += 1
+    if matters(change) { s.board = s.version }
     match change {
         .Move { object, to, tapped } => move_object(mut s, object, to, tapped),
         .ToBottom { object } => {
@@ -229,13 +273,18 @@ pub fn commit(mut s: State, change: Change) {
             }
             s.boosts.clear()
         }
-        .Boost { object, power, toughness } => { s.boosts.push(Boost { on: object, power, toughness }) }
+        .Boost { object, power, toughness, keywords } => { s.boosts.push(Boost { on: object, power, toughness, keywords }) }
         .Plus { object, count } => {
             let i = object.n.to_u64()
             s.objects[i].plus = std.num.min(s.objects[i].plus.to_u32() + std.num.min(count, MOST), MOST).to_u16()
         }
         .Make { card, seat, tapped } => make_token(mut s, card, seat, tapped),
         .Aim { spell, at } => { s.aims.push(Aim { spell, at }) }
+        .Attach { object, to } => { s.objects[object.n.to_u64()].host = to }
+        .Wait { ability } => { s.waiting.push(ability) }
+        .PutOnStack { at } => { if (try s.waiting.remove_copy(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
+        .Forget { at } => { let _ = try s.waiting.remove_copy(at.to_u64()) }
+        .Activate { ability } => put_ability(mut s, ability),
         .AddMana { seat, colour } => { s.players[seat.n.to_u64()].mana.of[std.EnumTag.tag(colour)] += 1 }
         .SpendMana { seat, mana } => { for c in 0..cards.COLOURS { s.players[seat.n.to_u64()].mana.of[c] -= mana.of[c] } }
         .EmptyPools => { for p in mut s.players { p.mana = cards.NO_MANA } }
@@ -251,6 +300,7 @@ pub fn commit(mut s: State, change: Change) {
         }
         .CombatOver => { s.attacked = false; s.attackers.clear(); s.blocks.clear() }
         .Now { turn } => {
+            if turn.active != s.turn.active { s.board = s.version }
             if turn.number != s.turn.number {
                 for p in mut s.players { p.lands_played = 0 }
                 s.players[turn.active.n.to_u64()].began = turn.number
@@ -260,13 +310,22 @@ pub fn commit(mut s: State, change: Change) {
     }
 }
 
+/// Whether a change can make a permanent look different. The rest is mana, damage, and who may act.
+priv fn matters(change: Change) -> bool {
+    match change {
+        .Life { .. } | .Damage { .. } | .AddMana { .. } | .SpendMana { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. }
+        | .Aim { .. } | .Wait { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
+        _ => true,
+    }
+}
+
 priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
     let i = object.n.to_u64()
     let was = s.objects[i]
     if was.token {
-        // Once it has left the battlefield it can only disappear (CR 111.8).
+        // Once it has left the battlefield it can only disappear (CR 111.8). An ability never goes anywhere else.
         if was.zone != Zone.Battlefield && to != Zone.Nowhere { return }
-        if was.zone == Zone.Battlefield && to != Zone.Nowhere { s.strays += 1 } else if was.zone != Zone.Battlefield { s.strays -= 1 }
+        if was.zone == Zone.Battlefield && to != Zone.Nowhere { s.strays += 1 } else if was.zone != Zone.Battlefield && was.zone != Zone.Stack { s.strays -= 1 }
     }
     let from = list_of(s, was.owner, was.zone)
     // Cards usually leave from the end: the top of a library, the last spell on the stack.
@@ -285,20 +344,37 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
         s.attackers.retain { a => a.object != object }
         s.blocks.retain { b => b.blocker != object }
         s.boosts.retain { b => b.on != object }
+        // What was attached to it isn't any more (CR 704.5m and n say what happens then).
+        for x in s.zones[s.players.len() * LISTS] { if s.objects[x.n.to_u64()].host == object { s.objects[x.n.to_u64()].host = NOTHING } }
     }
-    if was.zone == Zone.Stack { s.aims.retain { a => a.spell != object } }
+    if was.zone == Zone.Stack {
+        s.aims.retain { a => a.spell != object }
+        if was.token { s.abilities.retain { a => a.object != object } }
+    }
+}
+
+/// Gives a thing that isn't a card a place among the objects: that of one that is gone, or a new one.
+priv fn new_object(mut s: State, x: Object) -> Obj {
+    let nowhere = list_of(s, x.owner, .Nowhere)
+    let incarnation: u32 = 0
+    let object = if (try s.zones[nowhere].pop()) is .Ok(old) { incarnation = s.objects[old.n.to_u64()].incarnation + 1; old } else {
+        s.objects.push(x)
+        make_room(mut s)
+        Obj { n: (s.objects.len() - 1).to_u16() }
+    }
+    s.objects[object.n.to_u64()] = Object { incarnation, token: true, ..x }
+    let list = list_of(s, x.owner, x.zone)
+    s.zones[list].push(object)
+    object
+}
+priv fn put_ability(mut s: State, a: Ability) {
+    let card = s.objects[a.source.n.to_u64()].card
+    let object = new_object(mut s, Object { card, owner: a.controller, controller: a.controller, zone: .Stack })
+    s.abilities.push(Ability { object, ..a })
 }
 
 priv fn make_token(mut s: State, card: u16, seat: Seat, tapped: bool) {
-    let nowhere = list_of(s, seat, .Nowhere)
-    let incarnation: u32 = 0
-    let object = if (try s.zones[nowhere].pop()) is .Ok(old) { incarnation = s.objects[old.n.to_u64()].incarnation + 1; old } else {
-        s.objects.push(Object { card, owner: seat, controller: seat, zone: .Battlefield })
-        Obj { n: (s.objects.len() - 1).to_u16() }
-    }
-    s.objects[object.n.to_u64()] = Object { card, owner: seat, controller: seat, zone: .Battlefield, tapped, token: true, since: s.turn.number, incarnation }
-    let field = list_of(s, seat, .Battlefield)
-    s.zones[field].push(object)
+    let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Battlefield, tapped, since: s.turn.number })
 }
 
 /// Shuffles as phase does, so a game with the same seed deals the same hands.
@@ -312,7 +388,19 @@ priv fn shuffle(mut s: State, seat: Seat) {
     s.drawn = r.position()
 }
 
-/// Makes `to` the same game as `from`, in the memory `to` already has.
+/// A second copy of the game, for `copy_into` to use.
+pub fn State.twin(s: State) -> State {
+    let looks = no_looks()
+    while looks.of.len() < s.objects.len() { looks.of.push(std.cell.Cell.new(NO_LOOK)) }
+    State {
+        objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(),
+        aims: s.aims.clone(), boosts: s.boosts.clone(), abilities: s.abilities.clone(), waiting: s.waiting.clone(), strays: s.strays, turn: s.turn,
+        version: s.version, board: s.board, looks, seed: s.seed, drawn: s.drawn,
+    }
+}
+
+/// Makes `to` the same game as `from`, in the memory `to` already has. One of them must have started as a
+/// copy of the other: what `to` knows about a board they both had stays.
 pub fn copy_into(from: State, mut to: State) {
     to.objects.clear()
     to.objects.append_copy(from.objects)
@@ -331,6 +419,13 @@ pub fn copy_into(from: State, mut to: State) {
     to.aims.append_copy(from.aims)
     to.boosts.clear()
     to.boosts.append_copy(from.boosts)
+    to.abilities.clear()
+    to.abilities.append_copy(from.abilities)
+    to.waiting.clear()
+    to.waiting.append_copy(from.waiting)
+    to.board = from.board
+    if to.looks.at.get() > from.board { to.looks.at.set(0) }
+    make_room(mut to)
     to.strays = from.strays
     to.turn = from.turn
     to.version = from.version

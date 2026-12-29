@@ -1,42 +1,78 @@
-/// What happens when a spell resolves (CR 608).
+/// What happens when a spell or ability resolves (CR 608).
 namespace rules
 
 /// A target, with what was true of it when the spell began to resolve. Effects need that after the target
 /// is gone: "destroy target creature, its controller draws a card" (CR 608.2h).
 @derive(Copy) priv struct Aimed { at: state.Thing, legal: bool, controller: state.Seat, owner: state.Seat, power: i32, toughness: i32, value: i32 }
 
-/// A spell that is resolving.
-priv struct Resolving { spell: state.Obj, you: state.Seat, aimed: Vec<Aimed> }
+/// A spell or ability that is resolving.
+priv struct Resolving {
+    eye: Eye
+    /// Which object the source was then.
+    incarnation: u32
+    about: state.Thing
+    aimed: Vec<Aimed>
+}
+priv fn resolving_static(source: state.Obj, x: state.Object) -> Resolving {
+    Resolving { eye: Eye { you: x.controller, source, spell: source }, incarnation: x.incarnation, about: .Player(x.controller), aimed: [] }
+}
 
 priv fn resolve_top(t: cards.Cards, mut s: state.State) needs { Ask } fails { Paused } {
-    let stack = s.stack()
-    let object = stack[stack.len() - 1]
-    let p = printed(t, s, object)
-    if p.is_permanent() { state.commit(mut s, .Move { object, to: .Battlefield, tapped: false }); return }
-    if p.spell is .Some(id) {
-        let what = t.spell(id)
-        let r = Resolving { spell: object, you: s.object(object).controller, aimed: [] }
-        let any_legal = what.targets.count == 0
-        let slot: u32 = 0
-        for a in s.aims() {
-            if a.spell != object { continue }
-            let x = aimed(t, s, t.target(what.targets, slot), a.at, r)
-            r.aimed.push(x)
-            if x.legal { any_legal = true }
-            slot += 1
-        }
-        // With all its targets gone it does nothing at all (CR 608.2b).
-        if any_legal { for i in 0..what.effects.count { do_effect(t, t.effect(what.effects, i), r, mut s)? } }
+    let object = top_of_stack(s)
+    let you = s.object(object).controller
+    if s.ability(object) is .Some(a) {
+        let g: Option<cards.Trigger> = if a.triggered { .Some(t.trigger(a.text)) } else { .None }
+        let does = if g is .Some(x) { x.does } else { t.ability(a.text).does }
+        let r = Resolving { eye: Eye { you, source: a.source, spell: object }, incarnation: a.incarnation, about: a.about, aimed: [] }
+        follow(t, t.spell(does), r, g is .Some(x) && x.optional, mut s)?
+        state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
+        return
     }
-    state.commit(mut s, .Move { object, to: .Graveyard, tapped: false })
+    let p = printed(t, s, object)
+    let r = Resolving { eye: Eye { you, source: object, spell: object }, incarnation: s.object(object).incarnation, about: .Player(you), aimed: [] }
+    if !p.is_permanent() {
+        if p.spell is .Some(id) { let _ = follow(t, t.spell(id), r, false, mut s)? }
+        state.commit(mut s, .Move { object, to: .Graveyard, tapped: false })
+        return
+    }
+    let host = state.NOTHING
+    if p.spell is .Some(id) {
+        // An Aura (CR 608.3b).
+        if !aim(t, s, t.spell(id), mut r) { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }); return }
+        if r.aimed[0].at is .Object { object: on, .. } { host = on }
+    }
+    state.commit(mut s, .Move { object, to: .Battlefield, tapped: false })
+    if host != state.NOTHING { state.commit(mut s, .Attach { object, to: host }) }
+    arrived(t, object, mut s)
+}
+/// Looks at the targets once more. False when there were some and all are gone or no longer allowed: then
+/// nothing happens at all (CR 608.2b).
+priv fn aim(t: cards.Cards, s: state.State, what: cards.Spell, mut r: Resolving) -> bool {
+    let any_legal = what.targets.count == 0
+    let slot: u32 = 0
+    for a in s.aims() {
+        if a.spell != r.eye.spell { continue }
+        let x = aimed(t, s, t.target(what.targets, slot), a.at, r)
+        r.aimed.push(x)
+        if x.legal { any_legal = true }
+        slot += 1
+    }
+    any_legal
+}
+/// Does everything a text says, in order.
+priv fn follow(t: cards.Cards, what: cards.Spell, move r: Resolving, optional: bool, mut s: state.State) needs { Ask } fails { Paused } {
+    if !aim(t, s, what, mut r) { return }
+    if optional { if (Ask.next() ?? fail Paused { question: .May { seat: r.eye.you, spell: r.eye.spell } }) is .No { return } }
+    for i in 0..what.effects.count { do_effect(t, t.effect(what.effects, i), r, mut s)? }
 }
 priv fn aimed(t: cards.Cards, s: state.State, wanted: cards.Target, at: state.Thing, r: Resolving) -> Aimed {
-    let legal = still_legal(t, s, wanted, at, r.you, r.spell)
+    let legal = still_legal(t, s, wanted, at, r.eye)
     match at {
         .Player(seat) => Aimed { at, legal, controller: seat, owner: seat, power: 0, toughness: 0, value: 0 },
         .Object { object, .. } => {
             let x = s.object(object)
-            Aimed { at, legal, controller: x.controller, owner: x.owner, power: power(t, s, object), toughness: toughness(t, s, object), value: mana_value(printed(t, s, object)) }
+            let l = look(t, s, object)
+            Aimed { at, legal, controller: x.controller, owner: x.owner, power: l.power, toughness: l.toughness, value: mana_value(printed(t, s, object)) }
         }
     }
 }
@@ -44,13 +80,15 @@ priv fn aimed(t: cards.Cards, s: state.State, wanted: cards.Target, at: state.Th
 /// The players an effect is about. An illegal target is nobody.
 priv fn players(who: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Seat> {
     match who {
-        .You => [r.you],
+        .You => [r.eye.you],
+        .Itself | .It => [],
+        .ThatPlayer => match r.about { .Player(seat) => [seat], .Object { object, .. } => [s.object(object).controller] },
         .EachPlayer | .EachOpponent => {
             let out: Vec<state.Seat> = []
             // The active player goes first (CR 101.4).
             let seat = s.turn().active
             for _i in 0..s.still_in() {
-                if who == cards.Ref.EachPlayer || seat != r.you { out.push(seat) }
+                if who == cards.Ref.EachPlayer || seat != r.eye.you { out.push(seat) }
                 seat = s.after(seat)
             }
             out
@@ -63,21 +101,24 @@ priv fn players(who: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Seat>
 }
 /// The object an effect is about, if it is still the one that was chosen.
 priv fn object(what: cards.Ref, r: Resolving, s: state.State) -> Option<state.Obj> {
-    let .Target(n) = what else { return .None }
-    let a = r.aimed[n.to_u64()]
-    if !a.legal { return .None }
-    let .Object { object, .. } = a.at else { return .None }
-    if s.thing(object) == a.at { .Some(object) } else { .None }
+    let at: state.Thing = match what {
+        .Target(n) => { let a = r.aimed[n.to_u64()]; if !a.legal { return .None }; a.at }
+        .Itself => .Object { object: r.eye.source, incarnation: r.incarnation },
+        .It => r.about,
+        _ => { return .None }
+    }
+    let .Object { object, .. } = at else { return .None }
+    if s.thing(object) == at { .Some(object) } else { .None }
 }
 /// Every permanent that fits.
-priv fn every(t: cards.Cards, s: state.State, what: cards.FilterId, r: Resolving) -> Vec<state.Obj> {
-    [o for o in s.battlefield() if fits_filter(t, s, what, o, r.you, r.spell)]
+priv fn every(t: cards.Cards, s: state.State, what: cards.FilterId, e: Eye) -> Vec<state.Obj> {
+    [o for o in s.battlefield() if fits_filter(t, s, what, o, e)]
 }
 
 priv fn amount(t: cards.Cards, s: state.State, id: cards.AmountId, r: Resolving) -> i32 {
     match t.amount(id) {
         .Fixed(n) => n,
-        .Count { what, times } => every(t, s, what, r).len().to_i32() * times,
+        .Count { what, times } => every(t, s, what, r.eye).len().to_i32() * times,
         .HandOf(who) => { let n: i32 = 0; for seat in players(who, r, s) { n += s.own(seat, .Hand).len().to_i32() }; n }
         .PowerOf(what) => aimed_at(what, r).power,
         .ToughnessOf(what) => aimed_at(what, r).toughness,
@@ -94,51 +135,77 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, r: Resolving, mut s: state.St
     match e {
         .Damage { amount, to } => {
             let n = count_of(t, s, amount, r)
-            if object(to, r, s) is .Some(on) { deal(t, r.spell, n, on, mut s) } else if !aims_at_object(to, r) {
-                for seat in players(to, r, s) { deal_player(t, r.spell, n, seat, mut s) }
+            if object(to, r, s) is .Some(on) { deal(t, r.eye.source, n, on, mut s) } else if !aims_at_object(to, r) {
+                for seat in players(to, r, s) { deal_player(t, r.eye.source, n, seat, false, mut s) }
             }
         }
         .DamageAll { amount, what, players: who } => {
             let n = count_of(t, s, amount, r)
-            if who is .Some(ref_) { for seat in players(ref_, r, s) { deal_player(t, r.spell, n, seat, mut s) } }
-            for on in every(t, s, what, r) { deal(t, r.spell, n, on, mut s) }
+            if who is .Some(ref_) { for seat in players(ref_, r, s) { deal_player(t, r.eye.source, n, seat, false, mut s) } }
+            for on in every(t, s, what, r.eye) { deal(t, r.eye.source, n, on, mut s) }
         }
         .Destroy(what) => { if object(what, r, s) is .Some(o) { destroy(t, [o], mut s) } }
-        .DestroyAll(what) => destroy(t, every(t, s, what, r), mut s),
-        .Exile(what) => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Move { object: o, to: .Exile, tapped: false }) } }
-        .Bounce(what) => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Move { object: o, to: .Hand, tapped: false }) } }
-        .BounceAll(what) => { for o in every(t, s, what, r) { state.commit(mut s, .Move { object: o, to: .Hand, tapped: false }) } }
+        .DestroyAll(what) => destroy(t, every(t, s, what, r.eye), mut s),
+        .Exile(what) => { if object(what, r, s) is .Some(o) { move_all(t, [o], .Exile, mut s) } }
+        .Bounce(what) => { if object(what, r, s) is .Some(o) { move_all(t, [o], .Hand, mut s) } }
+        .BounceAll(what) => move_all(t, every(t, s, what, r.eye), .Hand, mut s),
         // It leaves the stack without resolving (CR 701.6a).
-        .Counter(what) => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Move { object: o, to: .Graveyard, tapped: false }) } }
-        .Draw { who, count } => { for seat in players(who, r, s) { draw(seat, count_of(t, s, count, r), mut s) } }
+        .Counter(what) => {
+            if object(what, r, s) is .Some(o) { if !has(t, s, o, .CantBeCountered) { state.commit(mut s, .Move { object: o, to: if s.object(o).token { .Nowhere } else { .Graveyard }, tapped: false }) } }
+        }
+        .Draw { who, count } => { for seat in players(who, r, s) { draw(t, seat, count_of(t, s, count, r), mut s) } }
         .Discard { who, count } => { for seat in players(who, r, s) { discard(seat, count_of(t, s, count, r), mut s)? } }
         .Mill { who, count } => {
             for seat in players(who, r, s) { for o in top_of(s, seat, count_of(t, s, count, r)) { state.commit(mut s, .Move { object: o, to: .Graveyard, tapped: false }) } }
         }
-        .Scry(count) => arrange(r.you, count_of(t, s, count, r), false, mut s)?,
-        .Surveil(count) => arrange(r.you, count_of(t, s, count, r), true, mut s)?,
-        .GainLife { who, amount } => { for seat in players(who, r, s) { state.commit(mut s, .Life { seat, by: count_of(t, s, amount, r).to_i32() }) } }
+        .Scry(count) => arrange(r.eye.you, count_of(t, s, count, r), false, mut s)?,
+        .Surveil(count) => arrange(r.eye.you, count_of(t, s, count, r), true, mut s)?,
+        .GainLife { who, amount } => { for seat in players(who, r, s) { gain_life(t, seat, count_of(t, s, amount, r), mut s) } }
         .LoseLife { who, amount } => { for seat in players(who, r, s) { state.commit(mut s, .Life { seat, by: 0 - count_of(t, s, amount, r).to_i32() }) } }
         .Pump { what, power, toughness } => {
-            if object(what, r, s) is .Some(o) { state.commit(mut s, .Boost { object: o, power: amount(t, s, power, r), toughness: amount(t, s, toughness, r) }) }
+            if object(what, r, s) is .Some(o) { state.commit(mut s, .Boost { object: o, power: amount(t, s, power, r), toughness: amount(t, s, toughness, r), keywords: NO_WORDS }) }
         }
         // Only what is there now: a creature that comes later isn't bigger (CR 611.2c).
         .PumpAll { what, power, toughness } => {
             let (p, q) = (amount(t, s, power, r), amount(t, s, toughness, r))
-            for o in every(t, s, what, r) { state.commit(mut s, .Boost { object: o, power: p, toughness: q }) }
+            for o in every(t, s, what, r.eye) { state.commit(mut s, .Boost { object: o, power: p, toughness: q, keywords: NO_WORDS }) }
         }
         .PutCounters { what, count } => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Plus { object: o, count: count_of(t, s, count, r) }) } }
-        .Tap(what) => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Tap { object: o, tapped: true }) } }
+        .Tap(what) => { if object(what, r, s) is .Some(o) { tap_down(t, o, mut s) } }
         .Untap(what) => { if object(what, r, s) is .Some(o) { state.commit(mut s, .Tap { object: o, tapped: false }) } }
-        .TapAll { what, tapped } => { for o in every(t, s, what, r) { state.commit(mut s, .Tap { object: o, tapped }) } }
+        .TapAll { what, tapped } => { for o in every(t, s, what, r.eye) { if tapped { tap_down(t, o, mut s) } else { state.commit(mut s, .Tap { object: o, tapped }) } } }
         .Token { who, card, count, tapped } => {
-            for seat in players(who, r, s) { for _i in 0..count_of(t, s, count, r) { state.commit(mut s, .Make { card: card.to_u16(), seat, tapped }) } }
+            for seat in players(who, r, s) {
+                let count = count_of(t, s, count, r)
+                for _i in 0..count { state.commit(mut s, .Make { card: card.to_u16(), seat, tapped }) }
+                // They all arrive at the same moment.
+                let field = s.battlefield()
+                let new = [field[i] for i in field.len() - count.to_u64()..field.len()]
+                for o in new { arrived(t, o, mut s) }
+            }
         }
         .ReturnFromGraveyard { what, to_hand } => {
-            if object(what, r, s) is .Some(o) { state.commit(mut s, .Move { object: o, to: if to_hand { .Hand } else { .Battlefield }, tapped: false }) }
+            if object(what, r, s) is .Some(o) { move_all(t, [o], if to_hand { .Hand } else { .Battlefield }, mut s) }
         }
+        .Lend { what, power, toughness, keywords } => {
+            if object(what, r, s) is .Some(o) { state.commit(mut s, .Boost { object: o, power, toughness, keywords: cards.Keywords { bits: keywords } }) }
+        }
+        .LendAll { what, power, toughness, keywords } => {
+            for o in every(t, s, what, r.eye) { state.commit(mut s, .Boost { object: o, power, toughness, keywords: cards.Keywords { bits: keywords } }) }
+        }
+        .Attach(to) => {
+            if object(to, r, s) is .Some(o) && object(.Itself, r, s) is .Some(me) {
+                if s.object(me).zone == state.Zone.Battlefield && s.object(me).host != o { state.commit(mut s, .Attach { object: me, to: o }) }
+            }
+        }
+        .PutCountersAll { what, count } => {
+            let n = count_of(t, s, count, r)
+            for o in every(t, s, what, r.eye) { state.commit(mut s, .Plus { object: o, count: n }) }
+        }
+        .Sacrifice(what) => { if object(what, r, s) is .Some(o) { if s.object(o).zone == state.Zone.Battlefield && s.object(o).controller == r.eye.you { move_all(t, [o], .Graveyard, mut s) } } }
     }
 }
+const NO_WORDS: cards.Keywords = cards.Keywords { bits: 0 }
 priv fn aims_at_object(what: cards.Ref, r: Resolving) -> bool { what is .Target(n) && r.aimed[n.to_u64()].at is .Object { .. } }
 
 /// Deals damage to a creature (CR 120.3).
@@ -147,19 +214,19 @@ priv fn deal(t: cards.Cards, from: state.Obj, amount: u32, on: state.Obj, mut s:
     state.commit(mut s, .Damage { object: on, by: amount, deathtouch: has(t, s, from, .Deathtouch) })
     gain_from(t, from, amount, mut s)
 }
-priv fn deal_player(t: cards.Cards, from: state.Obj, amount: u32, seat: state.Seat, mut s: state.State) {
+priv fn deal_player(t: cards.Cards, from: state.Obj, amount: u32, seat: state.Seat, in_combat: bool, mut s: state.State) {
     if amount == 0 { return }
     state.commit(mut s, .Life { seat, by: 0 - amount.to_i32() })
+    tell(t, News { on: .HitsPlayer, object: from, who: seat, in_combat }, mut s)
     gain_from(t, from, amount, mut s)
 }
 /// Lifelink (CR 702.15b).
 priv fn gain_from(t: cards.Cards, from: state.Obj, amount: u32, mut s: state.State) {
-    if has(t, s, from, .Lifelink) { state.commit(mut s, .Life { seat: s.object(from).controller, by: amount.to_i32() }) }
+    if has(t, s, from, .Lifelink) { gain_life(t, s.object(from).controller, amount, mut s) }
 }
 
 priv fn destroy(t: cards.Cards, all: [state.Obj], mut s: state.State) {
-    let dying = [o for o in all if !has(t, s, o, .Indestructible)]
-    for object in dying { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
+    move_all(t, [o for o in all if !has(t, s, o, .Indestructible)], .Graveyard, mut s)
 }
 
 /// The player chooses, unless everything has to go anyway (CR 701.9b).

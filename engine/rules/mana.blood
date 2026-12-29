@@ -1,15 +1,16 @@
 /// Mana: what can make it, and whether a cost can be paid (CR 106, 601.2f to h).
 namespace rules
 
-/// Everything `seat` could tap for mana now, one entry for each colour a source can make.
+/// Everything `seat` could tap for mana now, one entry for each colour a source can make. A source that
+/// makes more than one mana makes one colour only.
 pub fn mana_sources(t: cards.Cards, s: state.State, seat: state.Seat) -> Vec<Tap> {
     let out: Vec<Tap> = []
     for source in s.battlefield() {
         let o = s.object(source)
         if o.controller != seat || o.tapped { continue }
-        let makes = t.card(o.card).taps_for
-        if makes == 0 || !is_ready(t, s, source) { continue }
-        for c in 0..cards.COLOURS { if (makes >> c.to_u8()) & 1 == 1 { out.push(Tap { source, colour: cards.colour_at(c) }) } }
+        let p = t.card(o.card)
+        if p.taps_for == 0 || !is_ready(t, s, source) { continue }
+        for c in 0..cards.COLOURS { if (p.taps_for >> c.to_u8()) & 1 == 1 { out.push(Tap { source, colour: cards.colour_at(c), makes: p.makes }) } }
     }
     out
 }
@@ -32,7 +33,7 @@ pub fn use_pool(cost: cards.Cost, pool: cards.Mana) -> (cards.Cost, cards.Mana) 
     (left, given)
 }
 
-/// Whether `sources` can pay `cost`. Each source gives one mana.
+/// Whether `sources` can pay `cost`.
 ///
 /// Every set of the colours in the cost must have enough sources that make one of them (Hall's theorem),
 /// and there must be enough sources for everything together.
@@ -48,8 +49,8 @@ pub fn can_pay(cost: cards.Cost, sources: [Tap]) -> bool {
             makes = makes | (1u64 << std.EnumTag.tag(sources[i].colour))
             i += 1
         }
-        by_set[makes] += 1
-        count += 1
+        by_set[makes] += sources[i - 1].makes.to_u16()
+        count += sources[i - 1].makes.to_u32()
     }
     if count < cost.value() { return false }
     let owed: u64 = 0
@@ -67,31 +68,32 @@ pub fn can_pay(cost: cards.Cost, sources: [Tap]) -> bool {
     true
 }
 
-/// Whether `taps` pay exactly `cost`, using each source once.
-priv fn pays_exactly(cost: cards.Cost, taps: Vec<Tap>, sources: Vec<Tap>) -> bool {
-    if taps.len() != cost.value().to_u64() { return false }
+/// Whether `taps` make enough for `cost`, using each source once and none for nothing.
+priv fn pays(cost: cards.Cost, taps: Vec<Tap>, sources: Vec<Tap>) -> bool {
     let made = cards.NO_MANA
+    let least: u32 = 255
     for i in 0..taps.len() {
         if !sources.contains(taps[i]) { return false }
         for j in 0..i { if taps[i].source == taps[j].source { return false } }
-        made.of[std.EnumTag.tag(taps[i].colour)] += 1
+        made.of[std.EnumTag.tag(taps[i].colour)] += taps[i].makes
+        least = std.num.min(least, taps[i].makes.to_u32())
     }
     for c in 0..cards.COLOURS { if made.of[c] < cost.coloured.of[c] { return false } }
-    true
+    made.total() >= cost.value() && (taps.len() == 0 || made.total() - least < cost.value())
 }
 
-priv fn tap_for_mana(tap: Tap, mut s: state.State) {
-    let seat = s.object(tap.source).controller
-    state.commit(mut s, .Tap { object: tap.source, tapped: true })
-    state.commit(mut s, .AddMana { seat, colour: tap.colour })
+priv fn tap_for_mana(t: cards.Cards, from: Tap, mut s: state.State) {
+    let seat = s.object(from.source).controller
+    tap_down(t, from.source, mut s)
+    for _i in 0..from.makes { state.commit(mut s, .AddMana { seat, colour: from.colour }) }
 }
 
-/// Pays `cost`: the pool first, then the sources the player picks.
-priv fn pay(t: cards.Cards, seat: state.Seat, cost: cards.Cost, mut s: state.State) needs { Ask } fails { Paused } {
+/// Pays `cost`: the pool first, then the sources the player picks. `but` can't be one of them.
+priv fn pay(t: cards.Cards, seat: state.Seat, cost: cards.Cost, but: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
     let (left, _) = use_pool(cost, s.player(seat).mana)
     if left != cards.FREE {
-        if (Ask.next() ?? fail Paused { question: .Pay { seat, cost: left, sources: mana_sources(t, s, seat) } }) is .Taps(taps) {
-            for tap in taps { tap_for_mana(tap, mut s) }
+        if (Ask.next() ?? fail Paused { question: .Pay { seat, cost: left, sources: [x for x in mana_sources(t, s, seat) if x.source != but] } }) is .Taps(taps) {
+            for x in taps { tap_for_mana(t, x, mut s) }
         }
     }
     let (_, mana) = use_pool(cost, s.player(seat).mana)
@@ -109,18 +111,25 @@ pub fn suggest(cost: cards.Cost, sources: [Tap]) -> Vec<Tap> {
         // Coloured mana first. For generic mana any colour will do.
         let colour: Option<u64> = .None
         for c in 0..cards.COLOURS { if left.coloured.of[c] > 0 { colour = .Some(c); break } }
-        if colour is .Some(c) { left.coloured.of[c] -= 1 } else { left.generic -= 1 }
         let best: Option<Tap> = .None
         let fewest: u64 = 99
         for x in rest {
             if colour is .Some(c) { if std.EnumTag.tag(x.colour) != c { continue } }
             let makes = [y for y in rest if y.source == x.source].len()
             // Taking this one must leave enough for what is still owed.
-            if makes < fewest && can_pay(left, [y for y in rest if y.source != x.source]) { best = .Some(x); fewest = makes }
+            if makes < fewest && can_pay(less(left, x), [y for y in rest if y.source != x.source]) { best = .Some(x); fewest = makes }
         }
         let .Some(tap) = best else { return [] }
+        left = less(left, tap)
         out.push(tap)
         rest.retain { y => y.source != tap.source }
     }
     out
+}
+/// What is left of a cost after this tap.
+priv fn less(cost: cards.Cost, x: Tap) -> cards.Cost {
+    let pool = cards.NO_MANA
+    pool.of[std.EnumTag.tag(x.colour)] = x.makes
+    let (left, _) = use_pool(cost, pool)
+    left
 }
