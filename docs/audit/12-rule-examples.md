@@ -115,7 +115,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
 94. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-95. **607.5a** Engine error. Mana from a copied linked ability uses any colour already remembered for the object, even one chosen by a different entry ability (CR 607.5a).
+95. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 96. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 97. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 98. **608.2d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
