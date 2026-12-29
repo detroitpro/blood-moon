@@ -69,7 +69,7 @@ $B done                    # everything, before you report
 
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
 
-The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `lab replay CARDS.json GAMES all` reads these games and older recordings.
+The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
 
 ## One group of cards, from start to end
 

@@ -38,6 +38,12 @@ impl CommanderPool {
             .lines()
             .filter_map(|line| line.split_once(" | ").map(|pair| pair.0))
             .collect();
+        let mut identities = BTreeMap::new();
+        for record in records.values() {
+            if let (Some(id), Some(colours)) = (record["scryfall_oracle_id"].as_str(), identity(record)) {
+                *identities.entry(id).or_insert(0) |= colours;
+            }
+        }
         let mut unique = BTreeMap::new();
         for record in records.values() {
             let Some(name) = record["name"].as_str() else { continue };
@@ -47,7 +53,10 @@ impl CommanderPool {
                 excluded.contains(name) {
                 continue;
             }
-            let Some(identity) = identity(record) else { continue };
+            let Some(mut identity) = identity(record) else { continue };
+            if let Some(id) = record["scryfall_oracle_id"].as_str() {
+                identity |= identities.get(id).copied().unwrap_or(0);
+            }
             let Some(kinds) = record["card_type"]["core_types"].as_array() else { continue };
             let creature = kinds.iter().any(|kind| kind == "Creature");
             let land = kinds.iter().any(|kind| kind == "Land");

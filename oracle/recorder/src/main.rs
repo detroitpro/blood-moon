@@ -6,6 +6,7 @@
 //!
 //! A fifth argument is a file with card names, one per line (`lab cards` makes it).
 //! Add `--commander` for four-player games with legal singleton decks.
+//! Add `--turn-limit N` for a shorter recorded prefix of each game.
 mod commander;
 
 use std::collections::hash_map::DefaultHasher;
@@ -20,7 +21,7 @@ use engine::database::combo_table::ComboTable;
 use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
-use engine::game::engine::{apply, start_game_with_starting_player};
+use engine::game::engine::{apply, apply_for_simulation, start_game_with_starting_player};
 use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{GameState, StackEntry, StackEntryKind, WaitingFor};
@@ -335,7 +336,7 @@ enum DeckPool {
     Commander(commander::CommanderPool),
 }
 
-fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64) -> Played {
+fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> Played {
     // The game's own generator gets `seed`. Decks and choices use another one, so ours needs only the first.
     let mut rng = StdRng::seed_from_u64(seed ^ 0x9e37_79b9_7f4a_7c15);
     let is_commander = matches!(pool, DeckPool::Commander(_));
@@ -370,7 +371,7 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64) -> Played {
         header["commanders"] = json!(leaders);
     }
     let mut lines = vec![header.to_string()];
-    while lines.len() < MAX_STEPS && state.turn_number <= MAX_TURNS && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
+    while lines.len() < MAX_STEPS && state.turn_number <= turn_limit && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
         let who = next_to_act(&state);
         let mut legal = legal_for(&state, who);
         // "And do the same next time" would answer later questions out of sight.
@@ -388,7 +389,8 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64) -> Played {
         for a in &legal {
             *names.entry(tag(&serde_json::to_value(a).unwrap()).to_string()).or_default() += 1;
         }
-        let result = apply(&mut state, who, action.clone());
+        // The recorder reads rules state. Commander games never need a display mana sweep.
+        let result = if is_commander { apply_for_simulation(&mut state, who, action.clone()) } else { apply(&mut state, who, action.clone()) };
         let mut line = json!({
             "who": who.0, "do": serde_json::to_value(&action).unwrap(), "legal": names, "view": view(&state),
             "asks": asks(&state),
@@ -405,13 +407,25 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64) -> Played {
 
 fn run() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let turn_limit = if let Some(i) = args.iter().position(|word| word == "--turn-limit") {
+        args.remove(i);
+        let limit = args.get(i).and_then(|word| word.parse::<u32>().ok()).filter(|n| *n > 0);
+        let Some(limit) = limit else {
+            eprintln!("--turn-limit requires a positive number of turns");
+            std::process::exit(2);
+        };
+        args.remove(i);
+        limit
+    } else {
+        MAX_TURNS
+    };
     let is_commander = args.last().is_some_and(|arg| arg == "--commander");
     if is_commander { args.pop(); }
     let (cards, out, first, count, names) = match &args[..] {
         [a, b, c, d] => (a, b, c, d, None),
         [a, b, c, d, e] => (a, b, c, d, Some(e)),
         _ => {
-            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander]");
+            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander] [--turn-limit N]");
             std::process::exit(2);
         }
     };
@@ -435,7 +449,7 @@ fn run() {
     let start = std::time::Instant::now();
     let (mut steps, mut ended) = (0, 0);
     for seed in first..first + count {
-        let game = play(&db, &pool, seed);
+        let game = play(&db, &pool, seed, turn_limit);
         steps += game.lines.len() - 1;
         ended += usize::from(game.ended);
         let mut hash = DefaultHasher::new();
