@@ -1,0 +1,255 @@
+/// A game in progress, as numbers.
+///
+/// Every list is a flat run of small values, so copying a game is copying a few blocks of memory
+/// (`copy_into`). That happens once for each answer a player gives.
+namespace state
+
+/// A card, token or spell in this game: an index into its objects.
+@derive(Copy, Eq, Ord, Hash, Show) pub struct Obj { pub n: u16 }
+@derive(Copy, Eq, Ord, Hash, Show) pub struct Seat { pub n: u8 }
+
+@derive(Copy, Eq, Show, std.EnumTag) pub enum Zone { Library, Hand, Graveyard, Battlefield, Stack, Exile }
+
+/// The steps of a turn, in order (CR 500.1).
+@derive(Copy, Eq, Ord, Show, std.EnumTag)
+pub enum Step {
+    Untap, Upkeep, Draw, Main1, BeginCombat, DeclareAttackers, DeclareBlockers, FirstStrikeDamage, CombatDamage, EndCombat, Main2, End, Cleanup
+}
+
+@derive(Copy, Eq, Show)
+pub struct Object {
+    /// Which of the game's cards it is: an index into `State.printed`.
+    pub card: u16
+    pub owner: Seat
+    pub controller: Seat
+    pub zone: Zone
+    pub tapped: bool = false
+    /// Dealt damage by a source with deathtouch since the last check (CR 704.5h).
+    pub deathtouched: bool = false
+    pub damage: i16 = 0
+    /// The turn its controller got it. See `State.is_sick`.
+    pub since: u16 = 0
+    /// Counts up each time it changes zones, because it is then a new object (CR 400.7).
+    pub incarnation: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub struct Player {
+    pub life: i32 = 20
+    pub mana: cards.Mana = cards.NO_MANA
+    pub lands_played: u8 = 0
+    pub mulligans: u8 = 0
+    /// The number of this player's last turn. What arrived in it or later is still summoning sick.
+    pub began: u16 = 0
+    /// Tried to draw from an empty library since the last check (CR 704.5b).
+    pub drew_from_empty: bool = false
+    pub out: bool = false
+}
+
+@derive(Copy, Eq, Show) pub struct Attacker { pub object: Obj, pub defender: Seat, pub blocked: bool = false }
+@derive(Copy, Eq, Show) pub struct Block { pub blocker: Obj, pub attacker: Obj }
+
+/// Where the game is. Together with the rest of the state it says exactly what happens next.
+/// Before the first turn, during the game, or after it.
+@derive(Copy, Eq, Show) pub enum Stage { Dealing, Playing, Over }
+
+@derive(Copy, Eq, Show)
+pub struct Turn {
+    pub stage: Stage = .Dealing
+    pub number: u16 = 0
+    pub active: Seat
+    pub step: Step = .Untap
+    /// Who has priority, and how many players passed in a row (CR 117.4).
+    pub holder: Seat
+    pub passes: u8 = 0
+}
+
+pub struct State {
+    priv objects: Vec<Object>
+    priv players: Vec<Player>
+    /// `LISTS` for each player, then the shared ones: every zone in its order. Libraries have their top last.
+    priv zones: Vec<Vec<Obj>>
+    priv attackers: Vec<Attacker>
+    priv blocks: Vec<Block>
+    priv turn: Turn
+    priv seed: u64
+    priv drawn: u64
+}
+priv const LISTS: u64 = 3
+
+/// Everything that can happen to a game.
+@derive(Copy, Eq, Show)
+pub enum Change {
+    /// Puts it on top of a library, or last in another zone. It becomes a new object.
+    Move { object: Obj, to: Zone, tapped: bool }
+    /// Puts it under its owner's library.
+    ToBottom { object: Obj }
+    Tap { object: Obj, tapped: bool }
+    Life { seat: Seat, by: i32 }
+    Damage { object: Obj, by: i16, deathtouch: bool }
+    /// Damage wears off, and so does deathtouch.
+    Heal
+    AddMana { seat: Seat, colour: cards.Colour }
+    SpendMana { seat: Seat, mana: cards.Mana }
+    EmptyPools
+    PlayedLand { seat: Seat }
+    Mulligan { seat: Seat }
+    Shuffle { seat: Seat }
+    DrewFromEmpty { seat: Seat }
+    Lose { seat: Seat }
+    Attack { object: Obj, defender: Seat }
+    Block { blocker: Obj, attacker: Obj }
+    CombatOver
+    Now { turn: Turn }
+}
+
+/// A new game: each player's deck in the order it was given, nothing shuffled. `decks` holds indexes
+/// into the game's cards.
+pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64) -> State {
+    let s = State { objects: [], players: [], zones: [], attackers: [], blocks: [], turn: Turn { active: first, holder: first }, seed, drawn: 0 }
+    for d in 0..decks.len() {
+        let seat = Seat { n: d.to_u8() }
+        let library: Vec<Obj> = Vec.with_capacity(decks[d].len())
+        for card in decks[d] {
+            library.push(Obj { n: s.objects.len().to_u16() })
+            s.objects.push(Object { card, owner: seat, controller: seat, zone: .Library })
+        }
+        s.zones.push(library)
+        s.zones.push(Vec.with_capacity(16))
+        s.zones.push(Vec.with_capacity(16))
+        s.players.push(Player { life })
+    }
+    for _i in 0..3 { s.zones.push(Vec.with_capacity(32)) }
+    s
+}
+
+@inline pub fn State.object(s: State, o: Obj) -> Object { s.objects[o.n.to_u64()] }
+@inline pub fn State.player(s: State, seat: Seat) -> Player { s.players[seat.n.to_u64()] }
+@inline pub fn State.seats(s: State) -> u8 { s.players.len().to_u8() }
+@inline pub fn State.turn(s: State) -> Turn { s.turn }
+pub fn State.attackers(s: State) -> [Attacker] { s.attackers }
+pub fn State.blocks(s: State) -> [Block] { s.blocks }
+@inline priv fn list_of(s: State, seat: Seat, zone: Zone) -> u64 {
+    let z = std.EnumTag.tag(zone)
+    if z < LISTS { seat.n.to_u64() * LISTS + z } else { s.players.len() * LISTS + z - LISTS }
+}
+/// A player's library, hand or graveyard, in order.
+@inline pub fn State.own(s: State, seat: Seat, zone: Zone) -> [Obj] { s.zones[list_of(s, seat, zone)] }
+@inline pub fn State.battlefield(s: State) -> [Obj] { s.zones[s.players.len() * LISTS] }
+@inline pub fn State.stack(s: State) -> [Obj] { s.zones[s.players.len() * LISTS + 1] }
+@inline pub fn State.exile(s: State) -> [Obj] { s.zones[s.players.len() * LISTS + 2] }
+
+/// Whether its controller hasn't had it since their last turn began (CR 302.6).
+pub fn State.is_sick(s: State, o: Obj) -> bool {
+    let x = s.object(o)
+    x.since >= s.player(x.controller).began
+}
+
+/// The next player in turn order who is still in the game.
+pub fn State.after(s: State, seat: Seat) -> Seat {
+    let n = seat.n
+    for _i in 0..s.seats() {
+        n = (n + 1) % s.seats()
+        if !s.players[n.to_u64()].out { return Seat { n } }
+    }
+    seat
+}
+pub fn State.still_in(s: State) -> u8 {
+    let n: u8 = 0
+    for p in s.players { if !p.out { n += 1 } }
+    n
+}
+
+/// The only way a game changes.
+pub fn commit(mut s: State, change: Change) {
+    match change {
+        .Move { object, to, tapped } => move_object(mut s, object, to, tapped),
+        .ToBottom { object } => {
+            move_object(mut s, object, .Library, false)
+            let library = list_of(s, s.objects[object.n.to_u64()].owner, .Library)
+            let _ = s.zones[library].pop() ?? object
+            s.zones[library].insert_copy(0, object) ?? ()
+        }
+        .Tap { object, tapped } => { s.objects[object.n.to_u64()].tapped = tapped }
+        .Life { seat, by } => { s.players[seat.n.to_u64()].life += by }
+        .Damage { object, by, deathtouch } => {
+            let i = object.n.to_u64()
+            s.objects[i].damage += by
+            if deathtouch { s.objects[i].deathtouched = true }
+        }
+        .Heal => { for o in mut s.objects { o.damage = 0; o.deathtouched = false } }
+        .AddMana { seat, colour } => { s.players[seat.n.to_u64()].mana.of[std.EnumTag.tag(colour)] += 1 }
+        .SpendMana { seat, mana } => { for c in 0..cards.COLOURS { s.players[seat.n.to_u64()].mana.of[c] -= mana.of[c] } }
+        .EmptyPools => { for p in mut s.players { p.mana = cards.NO_MANA } }
+        .PlayedLand { seat } => { s.players[seat.n.to_u64()].lands_played += 1 }
+        .Mulligan { seat } => { s.players[seat.n.to_u64()].mulligans += 1 }
+        .Shuffle { seat } => shuffle(mut s, seat),
+        .DrewFromEmpty { seat } => { s.players[seat.n.to_u64()].drew_from_empty = true }
+        .Lose { seat } => { s.players[seat.n.to_u64()].out = true }
+        .Attack { object, defender } => { s.attackers.push(Attacker { object, defender }) }
+        .Block { blocker, attacker } => {
+            s.blocks.push(Block { blocker, attacker })
+            for a in mut s.attackers { if a.object == attacker { a.blocked = true } }
+        }
+        .CombatOver => { s.attackers.clear(); s.blocks.clear() }
+        .Now { turn } => {
+            if turn.number != s.turn.number {
+                for p in mut s.players { p.lands_played = 0 }
+                s.players[turn.active.n.to_u64()].began = turn.number
+            }
+            s.turn = turn
+        }
+    }
+}
+
+priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
+    let i = object.n.to_u64()
+    let was = s.objects[i]
+    let from = list_of(s, was.owner, was.zone)
+    // Cards usually leave from the end: the top of a library, the last spell on the stack.
+    let at = s.zones[from].len()
+    while at > 0 {
+        at -= 1
+        if s.zones[from][at] == object { s.zones[from].remove_copy(at) ?? object; break }
+    }
+    let into = list_of(s, was.owner, to)
+    s.zones[into].push(object)
+    // It is a new object: nothing it was before comes along, except its owner and its card.
+    s.objects[i] = Object {
+        card: was.card, owner: was.owner, controller: was.owner, zone: to, tapped, since: s.turn.number, incarnation: was.incarnation + 1,
+    }
+    if was.zone == Zone.Battlefield {
+        s.attackers.retain { a => a.object != object }
+        s.blocks.retain { b => b.blocker != object }
+    }
+}
+
+/// Shuffles as phase does, so a game with the same seed deals the same hands.
+priv fn shuffle(mut s: State, seat: Seat) {
+    let r = rand_compat.Rng.resume(s.seed, s.drawn)
+    let library = list_of(s, seat, .Library)
+    // Phase keeps the top first. Shuffling its order gives the same result.
+    s.zones[library].reverse()
+    r.shuffle(mut s.zones[library])
+    s.zones[library].reverse()
+    s.drawn = r.position()
+}
+
+/// Makes `to` the same game as `from`, in the memory `to` already has.
+pub fn copy_into(from: State, mut to: State) {
+    to.objects.clear()
+    to.objects.append_copy(from.objects)
+    to.players.clear()
+    to.players.append_copy(from.players)
+    for i in 0..from.zones.len() {
+        to.zones[i].clear()
+        to.zones[i].append_copy(from.zones[i])
+    }
+    to.attackers.clear()
+    to.attackers.append_copy(from.attackers)
+    to.blocks.clear()
+    to.blocks.append_copy(from.blocks)
+    to.turn = from.turn
+    to.seed = from.seed
+    to.drawn = from.drawn
+}

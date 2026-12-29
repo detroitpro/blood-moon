@@ -1,0 +1,169 @@
+/// The turn and priority (CR 500 to 514, 117).
+namespace rules
+
+const OPENING_HAND: u32 = 7
+const HAND_SIZE: u64 = 7
+
+/// Plays from one safe point to the next: until someone gets priority again, or the game is over.
+///
+/// The state says exactly where the game is, so this needs no memory of its own.
+pub fn go_on(t: [cards.Printed], mut s: state.State) needs { Ask } fails { Paused } {
+    match s.turn().stage {
+        .Dealing => {
+            deal_hands(mut s)?
+            state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, number: 1, step: .Untap, passes: 0, ..s.turn() } })
+            untap(mut s)
+            next_step(t, mut s)?
+        }
+        .Playing => act(t, mut s)?,
+        .Over => {}
+    }
+}
+
+/// Shuffles, deals, and lets each player mulligan in turn order (CR 103.5).
+priv fn deal_hands(mut s: state.State) needs { Ask } fails { Paused } {
+    for n in 0..s.seats() { state.commit(mut s, .Shuffle { seat: state.Seat { n } }) }
+    let first = s.turn().active
+    let seat = first
+    for _i in 0..s.seats() { draw(seat, OPENING_HAND, mut s); seat = s.after(seat) }
+    let deciding: Vec<state.Seat> = []
+    for _i in 0..s.seats() { deciding.push(seat); seat = s.after(seat) }
+    while deciding.len() > 0 {
+        let again: Vec<state.Seat> = []
+        for who in deciding { if Ask.ask(.KeepHand(who))? is .Mulligan { again.push(who) } }
+        for who in again {
+            state.commit(mut s, .Mulligan { seat: who })
+            let hand: Vec<state.Obj> = [o for o in s.own(who, .Hand)]
+            for object in hand { state.commit(mut s, .Move { object, to: .Library, tapped: false }) }
+            state.commit(mut s, .Shuffle { seat: who })
+            draw(who, OPENING_HAND, mut s)
+        }
+        deciding = [who for who in again if s.player(who).mulligans.to_u32() < OPENING_HAND]
+    }
+    for _i in 0..s.seats() {
+        let count = s.player(seat).mulligans.to_u32()
+        if count > 0 {
+            let hand: Vec<state.Obj> = [o for o in s.own(seat, .Hand)]
+            if Ask.ask(.Bottom { seat, hand, count })? is .Cards(chosen) { put_on_bottom(chosen, seat, mut s) }
+        }
+        seat = s.after(seat)
+    }
+}
+
+priv fn put_on_bottom(chosen: [state.Obj], seat: state.Seat, mut s: state.State) {
+    for object in chosen { state.commit(mut s, .ToBottom { object }) }
+}
+
+pub fn draw(seat: state.Seat, count: u32, mut s: state.State) {
+    for _i in 0..count {
+        let library = s.own(seat, .Library)
+        if library.len() == 0 { state.commit(mut s, .DrewFromEmpty { seat }); return }
+        let object = library[library.len() - 1]
+        state.commit(mut s, .Move { object, to: .Hand, tapped: false })
+    }
+}
+
+/// One decision of the player with priority, and everything that follows from it.
+priv fn act(t: [cards.Printed], mut s: state.State) needs { Ask } fails { Paused } {
+    let turn = s.turn()
+    let seat = turn.holder
+    let .Play(play) = Ask.ask(.Act { seat, plays: legal_plays(t, s, seat) })? else { return }
+    match play {
+        .Pass => {
+            if turn.passes + 1 < s.still_in() {
+                state.commit(mut s, .Now { turn: state.Turn { passes: turn.passes + 1, holder: s.after(seat), ..turn } })
+                return
+            }
+            if s.stack().len() == 0 { next_step(t, mut s)?; return }
+            resolve_top(t, mut s)
+            give_priority(t, turn.active, mut s)
+        }
+        .Land(object) => {
+            state.commit(mut s, .PlayedLand { seat })
+            state.commit(mut s, .Move { object, to: .Battlefield, tapped: false })
+            give_priority(t, seat, mut s)
+        }
+        .Cast(object) => {
+            cast(t, object, seat, mut s)?
+            give_priority(t, seat, mut s)
+        }
+        .Mana(tap) => {
+            tap_for_mana(tap, mut s)
+            give_priority(t, seat, mut s)
+        }
+    }
+}
+
+/// Checks the game first (CR 117.5). This is a safe point.
+priv fn give_priority(t: [cards.Printed], seat: state.Seat, mut s: state.State) {
+    check(t, mut s)
+    let turn = s.turn()
+    if turn.stage == state.Stage.Playing { state.commit(mut s, .Now { turn: state.Turn { holder: seat, passes: 0, ..turn } }) }
+}
+
+/// Ends this step and goes to the next one in which somebody gets priority.
+priv fn next_step(t: [cards.Printed], mut s: state.State) needs { Ask } fails { Paused } {
+    while true {
+        state.commit(mut s, .EmptyPools)
+        let turn = s.turn()
+        let active = turn.active
+        let to = following(t, s, turn.step)
+        if to == state.Step.Untap {
+            let next = s.after(active)
+            state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, ..turn } })
+            untap(mut s)
+            continue
+        }
+        state.commit(mut s, .Now { turn: state.Turn { step: to, ..turn } })
+        match to {
+            // The player who starts skips their first draw (CR 103.8a).
+            .Draw => { if turn.number > 1 || s.seats() > 2 { draw(active, 1, mut s) } }
+            .DeclareAttackers => declare_attackers(t, mut s)?,
+            .DeclareBlockers => declare_blockers(t, mut s)?,
+            .FirstStrikeDamage => combat_damage(t, true, mut s)?,
+            .CombatDamage => combat_damage(t, false, mut s)?,
+            .Cleanup => {
+                let hand = s.own(active, .Hand)
+                if hand.len() > HAND_SIZE {
+                    let count = (hand.len() - HAND_SIZE).to_u32()
+                    if Ask.ask(.Discard { seat: active, hand: [o for o in hand], count })? is .Cards(chosen) {
+                        for object in chosen { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
+                    }
+                }
+                state.commit(mut s, .Heal)
+                // Nobody gets priority here unless something happened (CR 514.3).
+                if !check(t, mut s) { continue }
+            }
+            _ => {}
+        }
+        give_priority(t, active, mut s)
+        return
+    }
+}
+
+/// The step after `step`. Combat steps without a use are left out.
+priv fn following(t: [cards.Printed], s: state.State, step: state.Step) -> state.Step {
+    let none = s.attackers().len() == 0
+    match step {
+        .Untap => .Upkeep,
+        .Upkeep => .Draw,
+        .Draw => .Main1,
+        .Main1 => .BeginCombat,
+        .BeginCombat => .DeclareAttackers,
+        // Without attackers there are no blocks and no damage (CR 508.8).
+        .DeclareAttackers => { if none { .EndCombat } else { .DeclareBlockers } }
+        .DeclareBlockers => { if anyone_strikes_first(t, s) { .FirstStrikeDamage } else { .CombatDamage } }
+        .FirstStrikeDamage => .CombatDamage,
+        .CombatDamage => .EndCombat,
+        .EndCombat => .Main2,
+        .Main2 => .End,
+        .End => .Cleanup,
+        .Cleanup => .Untap,
+    }
+}
+
+priv fn untap(mut s: state.State) {
+    let active = s.turn().active
+    let mine: Vec<state.Obj> = [o for o in s.battlefield() if s.object(o).controller == active && s.object(o).tapped]
+    for object in mine { state.commit(mut s, .Tap { object, tapped: false }) }
+}
