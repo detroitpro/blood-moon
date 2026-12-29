@@ -8,7 +8,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
     let sources = mana_sources(t, s, seat)
     let out: Vec<Play> = Vec.with_capacity(sources.len() + 4)
     out.push(.Pass)
-    let has_restricted = (tr.has_abilities || tr.gives) && sources.any({ x => x.is_restricted() })
+    let has_restricted = (tr.has_abilities || tr.gives) && sources.any({ x => x.is_restricted() || (x.is_pays() && x.hurts > 0) })
     let pool = s.player(seat).mana
     // "Any time you could cast a sorcery" (CR 307.5).
     let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
@@ -158,9 +158,42 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let .Some(id) = p.spell else { return true }
     can_aim_all(t, s, t.spell(id), cost, sources, eff_pool, e, avail_life)
 }
-/// Whether the mana can be paid (concrete cost fast path). What is tapped as a part of the cost can't be tapped for mana too.
-priv fn can_pay_beside(t: cards.Book, s: state.State, x: cards.Extra, cost: cards.Cost, sources: [Tap], e: Eye) -> bool {
-    if !can_pay_concrete(cost, sources) { return false }
+/// Groups mana-producing permanents in `others` by identical mana-source profile so subset search is exact
+/// without exponential blowup when many lands are identical.
+priv fn beside_groups(others: [state.Obj], sources: [Tap]) -> Vec<Vec<state.Obj>> {
+    let groups: Vec<Vec<state.Obj>> = []
+    let profiles: Vec<Vec<Tap>> = []
+    for o in others {
+        let prof = [Tap { source: state.NOTHING, ..y } for y in sources if y.source == o]
+        let at = for i in 0..profiles.len() { if profiles[i] == prof { break i } } else { profiles.len() }
+        if at == profiles.len() { profiles.push(prof); groups.push([o]) } else { groups[at].push(o) }
+    }
+    groups
+}
+/// Searches every subset of size `need` across `groups`, checking whether the remaining mana sources pay the cost.
+priv fn pick_beside(groups: [Vec<state.Obj>], at: u64, need: u64, mut gone: Vec<state.Obj>, t: cards.Book, s: state.State, seat: state.Seat, cost: cards.Cost, by: i32, sources: [Tap], life: i32, ctx: PayFor, any_mana: u8, concrete: bool) -> bool {
+    if need == 0 {
+        let left_srcs = [y for y in sources if !gone.any({ o => o == y.source })]
+        return if concrete { can_pay_concrete(cost, left_srcs) } else { can_afford(t, s, seat, cost, by, left_srcs, life, ctx, any_mana) }
+    }
+    if at >= groups.len() { return false }
+    let rem_cap: u64 = 0
+    for i in at + 1..groups.len() { rem_cap += groups[i].len() }
+    let min_k: u64 = if need > rem_cap { need - rem_cap } else { 0 }
+    let max_k = std.num.min(need, groups[at].len())
+    let base = gone.len()
+    for k in min_k..max_k + 1 {
+        for j in 0..k { gone.push(groups[at][j]) }
+        let ok = pick_beside(groups, at + 1, need - k, mut gone, t, s, seat, cost, by, sources, life, ctx, any_mana, concrete)
+        gone.truncate(base)
+        if ok { return true }
+    }
+    false
+}
+/// Whether the mana can be paid alongside any `.Tap` extra costs: finds any subset of tappable permanents
+/// that leaves enough mana sources to pay the cost.
+priv fn beside_ok(t: cards.Book, s: state.State, seat: state.Seat, x: cards.Extra, cost: cards.Cost, by: i32, sources: [Tap], life: i32, ctx: PayFor, e: Eye, any_mana: u8, concrete: bool) -> bool {
+    if !(if concrete { can_pay_concrete(cost, sources) } else { can_afford(t, s, seat, cost, by, sources, life, ctx, any_mana) }) { return false }
     for i in 0..x.count.to_u64() {
         let g = x.gives[i]
         if !(g.how is .Tap) || g.power > 0 || g.count == 0 { continue }
@@ -168,33 +201,22 @@ priv fn can_pay_beside(t: cards.Book, s: state.State, x: cards.Extra, cost: card
         let count = g.count.to_u64()
         let free = [o for o in able if !sources.any({ y => y.source == o })]
         if free.len() >= count { continue }
-        // Some of them make mana. Any that leave enough will do.
-        // shortcut: when it asks for several, only runs of neighbours are tried.
         let others = [o for o in able if !free.contains(o)]
         let need = count - free.len()
         if others.len() < need { return false }
-        let found = for k in 0..others.len() - need + 1 { let gone = others[k..k + need]; if can_pay_concrete(cost, [y for y in sources if !gone.any({ o => o == y.source })]) { break true } } else { false }
-        if !found { return false }
+        let groups = beside_groups(others, sources)
+        let gone: Vec<state.Obj> = []
+        if !pick_beside(groups, 0, need, mut gone, t, s, seat, cost, by, sources, life, ctx, any_mana, concrete) { return false }
     }
     true
 }
-/// General version of `can_pay_beside` supporting `{2/C}`, Phyrexian life, snow, special mana, and any-mana permissions.
+/// Whether the mana can be paid (concrete cost fast path). What is tapped as a part of the cost can't be tapped for mana too.
+priv fn can_pay_beside(t: cards.Book, s: state.State, x: cards.Extra, cost: cards.Cost, sources: [Tap], e: Eye) -> bool {
+    beside_ok(t, s, e.you, x, cost, 0, sources, 1000000, .Effect, e, 0, true)
+}
+/// General version of `can_pay_beside` supporting `{2/C}`, Phyrexian life, snow, special mana, life-paying sources, and any-mana permissions.
 priv fn can_afford_beside(t: cards.Book, s: state.State, seat: state.Seat, x: cards.Extra, cost: cards.Cost, by: i32, sources: [Tap], life: i32, ctx: PayFor, e: Eye, any_mana: u8 = 0) -> bool {
-    if !can_afford(t, s, seat, cost, by, sources, life, ctx, any_mana) { return false }
-    for i in 0..x.count.to_u64() {
-        let g = x.gives[i]
-        if !(g.how is .Tap) || g.power > 0 || g.count == 0 { continue }
-        let able = to_give_up(t, s, g, e, false)
-        let count = g.count.to_u64()
-        let free = [o for o in able if !sources.any({ y => y.source == o })]
-        if free.len() >= count { continue }
-        let others = [o for o in able if !free.contains(o)]
-        let need = count - free.len()
-        if others.len() < need { return false }
-        let found = for k in 0..others.len() - need + 1 { let gone = others[k..k + need]; if can_afford(t, s, seat, cost, by, [y for y in sources if !gone.any({ o => o == y.source })], life, ctx, any_mana) { break true } } else { false }
-        if !found { return false }
-    }
-    true
+    beside_ok(t, s, seat, x, cost, by, sources, life, ctx, e, any_mana, false)
 }
 /// Whether there is something for every target. {X} is chosen first, so any that can be paid will do.
 priv fn can_aim_all(t: cards.Book, s: state.State, text: cards.Spell, cost: cards.Cost, sources: [Tap], pool: cards.Mana, e: Eye, life: i32 = 0) -> bool {
