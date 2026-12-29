@@ -8,7 +8,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 1 Engine | **Done.** 5,048 of 5,120 recorded games in one run gave the same board at every step, and nearly all of the others are phase's mistakes ([audit 09](audit/09-engine.md)) |
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
-| 4 Tooling and release | **Built.** Publishing waits for Eric ([RELEASE.md](RELEASE.md)) |
+| 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
 | 5 Wider | **Under way.** 17,089 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
@@ -190,7 +190,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 4: tooling and release
 
-**Built on 2026-12-29.** What is left is Eric's: [docs/RELEASE.md](RELEASE.md).
+**Built and published on 2026-12-29:** [docs/RELEASE.md](RELEASE.md).
 
 | Part | What there is |
 | --- | --- |
@@ -347,7 +347,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## What to report upstream
 
-Nine reports are written, each with a test that proves it: one for Blood, one for blood-web, one for ThreeBlood and six for phase. They wait for Eric on a page outside this repository (`~/projects/reference/blood-moon-spikes/upstream/index.html`), because the tests for phase quote card text.
+Three reports are written, each with a test that proves it: one for Blood, one for blood-web and one for ThreeBlood. None is sent yet.
 
 | What | Verdict |
 | --- | --- |
@@ -359,7 +359,7 @@ Nine reports are written, each with a test that proves it: one for Blood, one fo
 | Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Already reported: [#7543](https://github.com/anomalyco/blood/issues/7543). It needs a layer that holds a `u64`, as ours does |
 | Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. We have no small reproduction, and a dozen reports of `UseUninit` are open, so we don't file it |
 | Chrome 158: after an element's class changes, a rule about its child (`.tapped .face`) sometimes keeps applying. `getComputedStyle` shows the old value too | Found in Phase 2, about once in a thousand cards, headless. We put each state on the element it styles. Not Blood's fault; needs a small reproduction |
-| `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
+| `blood-web`: hand commands it doesn't know to the page | A few lines, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). The page takes one command number at a time |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: the source rewriter mistypes `std.f64.from_bits` | A real bug, still there at `ebdc4bd`, with a one-line fix |
 | ThreeBlood: large images are scrambled when an output pass runs | They have replaced that code since `23c7011`. Nothing to report |
@@ -380,14 +380,9 @@ Nine reports are written, each with a test that proves it: one for Blood, one fo
 
 1. **More cards**, group by group. `lab cards` says what blocks the most. The next ones: copies of spells and Storm (about 130), casting a card while something resolves (110), looking for the first card that fits (80), cards that turn face up (230), dice and coins (140), mana with conditions (150). After each group: record games with the new cards, replay them, look at every difference.
 2. **What the table misses:** touch, phones and Safari, spectators, more than two players.
-3. **Publishing**, when Eric has answered the questions below.
 
-## Questions for Eric
+## Decisions by Eric
 
-**Answered on 2026-12-29:** the licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+**2026-12-29:** this whole repository is public. The most played cards come first. Nothing goes to phase: its mistakes stay in [a note of our own](upstream/phase-rules-mistakes.md). The licence is MIT. Reports and patches may go out from Eric's GitHub account, each one after they have reviewed it with its proof. A trimmed ThreeBlood, yes; if it has problems, we build our own renderer. Small JavaScript files, one per browser feature, yes. The engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
 
-**Answered on 2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
-
-| # | Question | Recommendation | What waits for it |
-| --- | --- | --- | --- |
-| 3 | Make this whole repository public? | Yes, once Eric has read [audit 05](audit/05-rhystic.md). It is the only thing here about another project of theirs: 53 lines on how Rhystic is built, without secrets. If it should stay private, we take it out of the history first | Publishing |
+**2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.

@@ -1639,9 +1639,12 @@ export async function mountWasm(srcOrBytes, root, { state = "", entry = "", resu
         runTextWords(reqId, td.decode(payload));
         return;
       }
-      default:
-        getCaps()?.other?.(kind, reqId, payload, notify, (f) => cleanups.push(f));
+      default: {
+        // The page takes the command numbers it wants: `__bw_caps.commands[200] = (root, reqId, payload, notify, onClose) => {}`.
+        const fn = getCaps()?.commands?.[kind];
+        if (typeof fn === "function") fn(root, reqId, payload, notify, (f) => cleanups.push(f));
         return;
+      }
     }
   }
 

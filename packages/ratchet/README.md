@@ -7,7 +7,7 @@ Rules of your own, and numbers that can only get better. You bring in a rule whi
 ```sh
 blood new todo_ratchet && cd todo_ratchet
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --path packages/ratchet --caps Fs,Process,Stdio
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/ratchet --caps Fs,Process,Stdio
 ```
 
 ## Example
@@ -20,7 +20,7 @@ Package {
     toolchain: "0.0.26"
     src: "."
     entry: "todo_ratchet.main"
-    deps: [Dep { name: "ratchet", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/ratchet" }, caps: [.Fs, .Process, .Stdio] }]
+    deps: [Dep { name: "ratchet", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/ratchet" }, caps: [.Fs, .Process, .Stdio] }]
     caps: [.Fs, .Process, .Stdio]
 }
 ```

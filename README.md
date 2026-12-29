@@ -1,6 +1,8 @@
 # Blood Moon
 
-Research: what it takes to rewrite [phase-rs/phase](https://github.com/phase-rs/phase), a Magic: The Gathering rules engine and game client in Rust, WASM and React, as a Blood-native project, and which packages [Blood](https://github.com/anomalyco/blood) is missing to do it.
+A Magic: The Gathering game written in [Blood](https://github.com/anomalyco/blood). Its rules engine is ported from [phase](https://github.com/phase-rs/phase), and everything around it is our own. It is also research: which packages does Blood lack for a project like this? We write those too, and [you can use them](packages).
+
+This is an unofficial fan project, not affiliated with Wizards of the Coast. It has no card text and no card images ([NOTICE.md](NOTICE.md)).
 
 Status: the engine plays more than 17,000 of 36,409 cards ([`ratchet.txt`](ratchet.txt) has the number), you can play it at [a table in the browser](apps/table/README.md), alone or online, flat or in 3D, and [12 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
 
@@ -19,8 +21,16 @@ blood run --release server.main -- dist/data.db dist/cards.json dist/table lette
 
 ## Read
 
-- [docs/PLAN.md](docs/PLAN.md): goal, stack, what's missing in Blood, phases, next steps and open questions
+- [docs/PLAN.md](docs/PLAN.md): goal, stack, what's missing in Blood, phases, next steps and decisions
 - [docs/audit/](docs/audit/): the evidence. phase's [rules core](docs/audit/01-rules-core.md), [client](docs/audit/02-client.md) and [server](docs/audit/03-server-platform.md); the [Blood ecosystem](docs/audit/04-blood-ecosystem.md); [how we build Rhystic](docs/audit/05-rhystic.md); [Blood tested by hand](docs/audit/06-blood-hands-on.md)
 - [docs/adr/](docs/adr/): decisions. [docs/RELEASE.md](docs/RELEASE.md): how the packages get published
 - [AGENTS.md](AGENTS.md): commands and rules, for people and agents
 - [NOTICE.md](NOTICE.md): credit and rights
+
+## Limits
+
+This is research. Blood is pre-alpha and changes almost daily. Its cryptography hasn't been audited, so don't run the server for real accounts. We haven't tested Windows, macOS, Safari or phones.
+
+## Licence
+
+MIT, in [LICENSE](LICENSE).

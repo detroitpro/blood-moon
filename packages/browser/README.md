@@ -9,7 +9,7 @@ Tested with Blood 0.0.26 in Chrome 158 and Firefox 162.
 ```sh
 blood new visits && cd visits
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --path packages/browser
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/browser
 ```
 
 The package has a small JavaScript file for each browser feature. After `blood pkg add`, `blood pkg info browser` says after `cached:` where they are, in the folder `host`.
@@ -26,7 +26,7 @@ Package {
     toolchain: "0.0.26"
     src: "."
     entry: "visits.root"
-    deps: [Dep { name: "browser", source: .Git { url: "https://github.com/OWNER/REPO", tag: "v0.1.0", path: "packages/browser" }, caps: [] }]
+    deps: [Dep { name: "browser", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/browser" }, caps: [] }]
     caps: []
     ffi: Ffi { symbols: ["app_*"] }
 }
@@ -196,10 +196,11 @@ test "the app connects again after a drop" {
 
 [`examples/browser_island`](../../examples/browser_island/browser_island.blood) is a complete island with a socket, a database and a worker. It needs three things.
 
-1. blood-web's `blood-dom.js` drops commands that it doesn't know, without an error. Add this line to the `default:` case of `onCmd`, tested with blood-web at `49f7dca595`:
+1. blood-web's `blood-dom.js` drops commands that it doesn't know, without an error. Put these lines in the `default:` case of `onCmd`, tested with blood-web at `49f7dca595`. They pass on only the command numbers that the page took:
 
    ```js
-   getCaps()?.other?.(kind, reqId, payload, notify, (f) => cleanups.push(f));
+   const fn = getCaps()?.commands?.[kind];
+   if (typeof fn === "function") fn(root, reqId, payload, notify, (f) => cleanups.push(f));
    ```
 
 2. Load the host files before `blood-dom.js`. With `#plug` they need no script of your own:
@@ -217,11 +218,13 @@ test "the app connects again after a drop" {
 
 Each island has its own connections, and closing it closes them.
 
+**Every island on the page can use what you plug in.** An island is code you trust, like any script: blood-web lets it put raw HTML on the page and fetch from your server. Don't load one from somebody you wouldn't take a script from.
+
 ## Size
 
 | Host file | Bytes | gzip |
 | --- | ---: | ---: |
-| `browser.js`, always | 3,989 | 1,752 |
+| `browser.js`, always | 3,916 | 1,747 |
 | `websocket.js` | 1,748 | 814 |
 | `indexeddb.js` | 2,695 | 1,216 |
 | `workers.js` | 1,269 | 646 |
@@ -231,7 +234,7 @@ The example above is 39 kB of WASM, 17 kB gzip.
 ## Limits
 
 - One mailbox belongs to one thread.
-- `blood build` refuses a slice of a `str` as an argument of any service call, though `blood check` accepts it. Pass `line[2..5].clone()`.
+- `blood build` refuses a slice of a `str` as an argument of these calls, though `blood check` accepts it ([#7543](https://github.com/anomalyco/blood/issues/7543)). Pass `line[2..5].clone()`.
 - After a crash in your module the page stays up, but the module gets no more events.
 - A worker has WebAssembly's usual stack of about 1 MiB. For more, set `BLOOD_WASM_LD` to a program that runs `wasm-ld` with `-z stack-size=16777216` added.
 - Not here: service workers, cursors and indexes, shared workers, typed messages, timers, and choosing a WebSocket subprotocol.

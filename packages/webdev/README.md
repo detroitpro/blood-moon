@@ -6,7 +6,7 @@ A development server for web apps in Blood: it builds the WebAssembly, serves th
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --path packages/webdev --caps Clock,Env,Fs,Net,Process,Random,Scheduler,Stdio --allow-ffi
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/webdev --caps Clock,Env,Fs,Net,Process,Random,Scheduler,Stdio --allow-ffi
 ```
 
 The file watcher calls the system directly. So your package needs `ffi: Ffi {}` and the same capabilities, as in [this example](../../examples/app_dev/package.blood).

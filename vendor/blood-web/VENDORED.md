@@ -10,11 +10,14 @@ Only this file is copied. The Blood package `web` is used unchanged from git.
 
 ## Changes
 
-1. In `onCmd`, the `default` case hands commands that blood-web doesn't know to the page. Before, they were dropped.
+1. In `onCmd`, the `default` case hands a command that blood-web doesn't know to the page, if the page took its number. Before, it was dropped.
 
    ```js
-   getCaps()?.other?.(kind, reqId, payload, notify, (f) => cleanups.push(f));
+   const fn = getCaps()?.commands?.[kind];
+   if (typeof fn === "function") fn(root, reqId, payload, notify, (f) => cleanups.push(f));
    ```
+
+   A page takes one number at a time, so nothing else gets through. The check is there because injected HTML can put an element where a function should be.
 
    `plug` in `packages/browser/host/browser.js` uses it. `cleanups` runs when the island closes, so its sockets close with it.
 

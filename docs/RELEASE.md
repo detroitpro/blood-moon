@@ -1,6 +1,6 @@
 # Releasing the packages
 
-Everything short of publishing is done. Nothing has been published.
+How the packages get to other people.
 
 ## How it works in Blood 0.0.26
 
@@ -8,15 +8,13 @@ There is no registry, no `blood pkg publish` and no dry run. A release is a publ
 
 `blood run work.main -- release` makes that repository in `dist/release`: `packages/`, `examples/`, a workspace file, a lock file and a README. It has nothing from `engine/`, `apps/`, `docs/` or `vendor/`, and `blood check` passes in it.
 
-## For Eric
+## The first release
 
-1. The licence is MIT, and it is in every package.
-2. **Decide which repository goes public.** Then replace `OWNER/REPO` in all READMEs of `packages/`.
-   - **This one, whole.** A package installs straight from it: 0.5 s and 20 MB, tried on 2026-12-29. Its history has no passwords, keys, card text or pictures. The one thing to read first is [audit 05](audit/05-rhystic.md), about how Rhystic is built. If that should stay private, take it out of the history before the push.
-   - **A second one with only the packages.** `blood run work.main -- release` makes it.
-3. For this one: push, and `git tag v0.1.0` with it. For a second one, in `dist/release`: `git init`, commit, tag, push.
-4. From another folder, follow the README of `browser` once more. It's the only step that hasn't been tried with a real address.
-5. Decide whether to tell people. The directory blood.so finds projects on GitHub. We don't know how to ask for a place there.
+This repository is public as a whole, under MIT, since 2026-12-29. The packages install straight from it, so there is no second one. `blood run work.main -- release` still makes a repository with only the packages, should we ever want that.
+
+1. Push `main`, and wait until the `check` workflow has passed.
+2. `git tag v0.1.0` on that commit, and push the tag.
+3. From an empty folder, follow the README of `browser` with the real address.
 
 ## Names
 
@@ -34,4 +32,4 @@ In empty folders outside this repository, with a local git clone of `dist/releas
 
 ## Each release after that
 
-One version for all packages. Raise `version` in each `package.blood` and the tag in the READMEs, write "Tested with Blood X" when that changed, and do steps 3 and 4.
+One version for all packages. Raise `version` in each `package.blood` and the tag in the READMEs, write "Tested with Blood X" when that changed, and do the three steps again.

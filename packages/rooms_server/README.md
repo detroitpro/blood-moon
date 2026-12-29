@@ -6,7 +6,7 @@ The server's half of [`rooms`](../rooms): WebSockets, games in worker processes,
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --name rooms.server --path packages/rooms_server
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --name rooms.server --path packages/rooms_server
 ```
 
 Blood answers with the capabilities to allow, because this package uses the network, files and processes. The `package.blood` in the README of [`rooms`](../rooms) has them all.

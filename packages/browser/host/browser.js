@@ -73,9 +73,8 @@ export const start = async (url, features = [], arg = '') => {
 const plugged = []
 export const plug = (features) => {
   if (plugged.push(...features) > features.length) return
-  const caps = globalThis.__bw_caps ??= {}, next = caps.other, islands = new WeakMap()
-  caps.other = (kind, id, payload, notify, onClose) => {
-    if (kind !== 200) return next?.(kind, id, payload, notify, onClose)
+  const caps = globalThis.__bw_caps ??= {}, islands = new WeakMap()
+  ;(caps.commands ??= {})[200] = (root, id, payload, notify, onClose) => {
     let page = islands.get(notify)
     if (!page) {
       islands.set(notify, page = connect(plugged, (frame) => notify(1000, 0, frame)))

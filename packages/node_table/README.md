@@ -8,7 +8,7 @@ A node holds the places of its children, not the children. So every type is smal
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --path packages/node_table
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/node_table
 ```
 
 ## Example

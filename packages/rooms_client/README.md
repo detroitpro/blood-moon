@@ -6,8 +6,8 @@ The page's half of [`rooms`](../rooms): it keeps one seat's view right while the
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:OWNER/REPO@v0.1.0 --name rooms.client --path packages/rooms_client
-blood pkg add github:OWNER/REPO@v0.1.0 --path packages/browser
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --name rooms.client --path packages/rooms_client
+blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/browser
 ```
 
 ## Example
