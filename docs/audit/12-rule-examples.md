@@ -22,14 +22,14 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 14. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 15. **111.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 16. **111.11** Engine gap. Creating tokens by name from the Oracle card catalogue is unavailable.
-17. **111.12** Open. An unfulfilled linked reference creates no copy token.
+17. **111.12** Engine gap. Linked exile does not preserve a card association for copying the exiled card later.
 18. **112.4** Engine gap. The engine does not carry a colour change from a spell to the permanent it becomes.
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
 20. **113.6k** Engine gap. Haunt and triggers linked to a card in exile are unavailable.
 21. **113.6m** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 22. **113.12** Engine gap. The filter model cannot select creatures with no abilities.
 23. **115.1a** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-24. **115.7e** Engine gap. Retargeting an existing spell is unavailable in the baseline.
+24. **115.7e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 25. **118.11** Engine gap. Cumulative upkeep and skipping a draw as replacement for a cost are unavailable.
 26. **118.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 27. **118.12** Engine gap. Entry replacement does not redirect a creature to a different controller.
@@ -48,19 +48,19 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 37. **201.5a** Engine gap. A token's ability cannot refer to a specific saved source of its creation.
 38. **201.5b** Engine gap. Copying all activated abilities of another permanent and rebinding their sources is unavailable.
 39. **201.5b** Engine gap. Splice is unavailable.
-40. **201.5b** Engine gap. Copying the creature sacrificed to pay for an activated ability and retaining that ability requires the new copy mechanics.
+40. **201.5b** Engine gap. A copy effect cannot use the sacrificed-cost reference. The engine preserves only numbers for that reference.
 41. **202.2a** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 42. **202.3** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 43. **202.3b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
-44. **202.3b** Engine gap. An ordinary card entering as a copy of a permanent is unavailable in the tested snapshot.
-45. **202.3b** Engine gap. Copying in place onto a physical transforming card is unavailable in the tested snapshot.
+44. **202.3b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+45. **202.3b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 46. **202.3f** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 47. **202.3f** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 48. **202.3g** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 49. **205.1b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 50. **205.1b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 51. **205.3b** Illustration. Illustrates type-line syntax. The engine receives separate type and subtype data.
-52. **205.3c** Open. One card with a land subtype and a creature subtype.
+52. **205.3c** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 53. **205.3e** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 54. **205.4b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 55. **208.2a** Engine gap. Choosing an opponent on entry and binding a characteristic-defining ability to that choice are unavailable.
@@ -107,32 +107,32 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 84. **603.8** Engine gap. The engine has event triggers but no trigger for a state that can become temporarily true during resolution.
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
-87. **603.12** Open. A reflexive sacrifice trigger uses last known power from its own sacrifice only.
+87. **603.12** Engine error. A reflexive trigger loses the sacrificed creature's last-known power. Reproduced with a power-four sacrifice and zero damage (CR 603.12, 608.2h).
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
 91. **607.2i** Engine gap. The engine has one kicker selection. It lacks independently linked multikicker-like costs.
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
-94. **607.5a** Engine gap. Copying in place is unavailable in the tested snapshot.
-95. **607.5a** Engine gap. Copying in place is unavailable in the tested snapshot.
+94. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+95. **607.5a** Engine error. Mana from a copied linked ability uses any colour already remembered for the object, even one chosen by a different entry ability (CR 607.5a).
 96. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 97. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 98. **608.2d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-99. **608.2f** Open. Multiplayer is available. An exercise with two opposing targets still needs a fixture that checks simultaneity.
+99. **608.2f** Partial in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood). The test verifies both changes occur at the same resolution boundary. It does not observe simultaneous control-change events.
 100. **608.2f** Engine gap. The model cannot repeat a multi-step effect in a chosen order over arbitrary permanent and player targets.
-101. **608.2i** Open. Attack-based cost reduction counts the earlier declaration after a type change.
+101. **608.2i** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 102. **608.2j** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-103. **608.2k** Open. Delayed bounce follows the object after it stops being a creature.
+103. **608.2k** Partial in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The delayed-object test changes a type and then destroys the object at the end step. It does not model a mid-combat type removal followed by a bounce.
 104. **608.3e** Engine gap. The baseline has no effect that forbids lands from entering the battlefield.
 105. **609.2** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 107. **609.4a** Engine gap. The engine has no permission to use an opponent's graveyard as if it were your own.
 108. **610.3d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-109. **611.2b** Open. Host-dependent loans are available. The example still needs a response that changes control before the trigger resolves.
+109. **611.2b** Engine gap. The engine has host-dependent loans but cannot give a control change that depends on retaining control of the source.
 110. **611.2c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
-111. **611.2c** Open. A lasting prevention rule sees later creatures.
-112. **611.2e** Open. An entry loan adds a type before triggers are evaluated.
+111. **611.2c** Partial in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The test adds a creature after a combat prevention effect starts. A rule that distinguishes creature-source damage outside combat is unavailable.
+112. **611.2e** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 113. **611.3b** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 114. **611.3c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 115. **613.4d** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
@@ -143,7 +143,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 120. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 121. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 122. **613.6** Engine error. The engine re-filters objects after animation and loses the base size from the same ability. Reproduced with a cross-layer static loan (CR 613.6). The effect must keep the set it affected in its first applicable layer.
-123. **613.6** Open. A dynamic base size can replace another base size and later be replaced in turn.
+123. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 124. **613.7a** Engine gap. The engine does not track relative timestamps of several equipment abilities granted by attached sources.
 125. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 126. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
@@ -159,7 +159,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 137. **615.11** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 138. **616.1f** Engine gap. Shared move replacement supports exile but lacks a choice of shuffle into the library instead.
-139. **616.1f** Engine gap. Copy-as-entry replacement is unavailable in the tested snapshot.
+139. **616.1f** Engine gap. Copy-as-entry exists for the entering card. A different permanent cannot supply a continuous copy-as-entry replacement.
 140. **616.1g** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 141. **616.2** Engine gap. The engine lacks both cross-event replacements used here, changing life gain into draws and draws into graveyard returns.
 
@@ -180,8 +180,8 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 154. **701.24d** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 155. **701.24g** Engine gap. The engine lacks competing intrinsic graveyard replacements for top placement and shuffling.
 156. **701.27c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-157. **701.27d** Engine gap. An ordinary card entering as a copy of a permanent is unavailable in the tested snapshot.
-158. **701.27d** Engine gap. Copying in place while preserving underlying transform status is unavailable in the tested snapshot.
+157. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+158. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 159. **701.27j** Engine gap. A chain of daybound, copy as entry and a nonpermanent back face needs support for the combined replacements.
 160. **701.42c** Engine gap. Meld is unavailable.
 161. **701.67b** Engine gap. Waterbend is unavailable.
@@ -200,7 +200,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 174. **702.24b** Engine gap. Cumulative upkeep is unavailable.
 175. **702.26b** Engine gap. Phasing is unavailable.
 176. **702.26b** Engine gap. Phasing is unavailable.
-177. **702.44c** Open. Entry counters measured by mana colours and a death trigger reading those counters.
+177. **702.44c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 178. **702.47a** Engine gap. Splice is unavailable.
 179. **702.47c** Engine gap. Splice is unavailable.
 180. **702.51b** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
@@ -215,28 +215,28 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 189. **704.7** Engine gap. The engine has no replacement for simultaneous losses due to life and an empty library.
 190. **704.8** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 191. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-192. **707.2** Engine error. A token copy uses the actual printed characteristics of a face-down source, producing a 7/7 with its printed abilities in the reproduction instead of an anonymous 2/2 (CR 707.2).
-193. **707.3** Engine gap. Copy-as-entry replacement with retained abilities is unavailable in the tested snapshot.
+192. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+193. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 194. **707.3** Engine gap. Flip status and flip cards are unavailable.
-195. **707.3** Engine gap. Copying in place onto the concealed face of a permanent is unavailable in the tested snapshot.
-196. **707.3** Engine gap. Copying in place onto the concealed face of a permanent is unavailable in the tested snapshot.
-197. **707.4** Engine gap. Copying in place is unavailable in the tested snapshot.
+195. **707.3** Engine error. Turning a face-down copy face up looks at the underlying card's ability and costs instead of the copied characteristics (CR 707.3).
+196. **707.3** Engine error. The same underlying-card lookup can offer a turn-face-up action after the face-down object copied a creature with no morph (CR 707.3).
+197. **707.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 198. **707.5** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 199. **707.5** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 200. **707.6** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 201. **707.8a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-202. **707.8a** Engine gap. Copy-as-entry replacement into a double-faced permanent is unavailable in the tested snapshot.
-203. **707.9a** Engine gap. Copying in place and copying the altered result are unavailable in the tested snapshot.
-204. **707.9b** Engine gap. Copy-as-entry replacement is unavailable in the tested snapshot.
-205. **707.9d** Engine gap. Copy-as-entry replacement is unavailable in the tested snapshot.
-206. **707.9d** Engine gap. Copy-as-entry replacement is unavailable in the tested snapshot.
-207. **707.9e** Engine gap. Chained copy-as-entry replacement is unavailable in the tested snapshot.
-208. **707.9f** Engine gap. Conditional copy-as-entry replacement is unavailable in the tested snapshot.
-209. **707.10** Engine gap. Copying a spell on the stack is unavailable in the tested snapshot.
-210. **707.10** Engine gap. Copying a spell on the stack is unavailable in the tested snapshot.
-211. **707.10** Engine gap. Copying a spell on the stack is unavailable in the tested snapshot.
-212. **707.10e** Engine gap. Copying a spell on the stack is unavailable in the tested snapshot.
-213. **707.11** Engine gap. Copying in place is unavailable in the tested snapshot.
+202. **707.8a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+203. **707.9a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+204. **707.9b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+205. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+206. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+207. **707.9e** Engine error. The entry code applies at most one copy replacement. Reproduced when a creature copying a plain double never gets the second optional choice (CR 707.9e).
+208. **707.9f** Engine gap. A copy-as-entry effect can add counters conditionally by type but cannot conditionally grant changeling by the copied characteristics.
+209. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+210. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+211. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
+212. **707.10e** Engine gap. Spell copying cannot force a separate choice from the set of tokens just created.
+213. **707.11** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 214. **709.4b** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 215. **709.4b** Engine gap. The engine's cost representation counts generic mana but does not keep separate generic mana symbols.
 216. **710.2** Engine gap. Flip cards are unavailable.
@@ -265,7 +265,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 236. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 237. **800.4a** Engine error. A permanent that entered under the departing player's control returns to its owner. The rule requires exile when no continuing control effect accounts for that controller. Reproduced in a three-seat game (CR 800.4a).
 238. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
-239. **800.4d** Open. Multiplayer is available. The example still needs a delayed-return fixture whose controller leaves.
+239. **800.4d** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 240. **801.2a** Format. Limited range of influence.
 241. **801.2a** Format. Limited range of influence.
 242. **801.2c** Format. Limited range of influence and seating.
