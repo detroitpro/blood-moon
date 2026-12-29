@@ -99,6 +99,7 @@ priv struct ControlTime { object: Obj, when: u32 }
     /// The planeswalker it attacks, or `NOTHING` when it attacks the player.
     pub at: Obj = NOTHING
     pub blocked: bool = false
+    pub target_gone: bool = false
 }
 @derive(Copy, Eq, Show, bind.Pack) pub struct Block { pub blocker: Obj, pub attacker: Obj }
 
@@ -194,7 +195,8 @@ pub const NOT_THERE: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0
 /// A player can't cast spells matching `what` (or any when `NO_FILTER`) until end of turn.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Ban { pub seat: Seat, pub what: cards.FilterId }
 /// Someone has a permanent until the turn ends, and then it goes back to `to`.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Borrowed { pub on: Obj, pub to: Seat }
+@derive(Copy, Eq, Show, bind.Pack) pub struct Borrowed { pub on: Obj, pub to: Seat, pub by: Seat }
+@derive(Copy, Eq, Show, bind.Pack) priv struct EntryControl { on: Obj, seat: Seat }
 /// A permanent that an Aura gives to the player who controls the Aura, and whose it was.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Taken { pub on: Obj, pub seat: Seat, pub to: Seat, pub aura: Thing }
 /// An exiled card that comes back when `host` leaves the battlefield (CR 610.3).
@@ -283,6 +285,7 @@ pub struct State {
     priv used_ever: Vec<Used>
     priv bans: Vec<Ban>
     priv borrowed: Vec<Borrowed>
+    priv entry_control: Vec<EntryControl>
     priv held: Vec<Held>
     priv taken: Vec<Taken>
     priv control_times: Vec<ControlTime>
@@ -428,7 +431,10 @@ pub enum Change {
     Shuffle { seat: Seat }
     DrewFromEmpty { seat: Seat }
     Lose { seat: Seat }
+    EnterUnder { object: Obj, seat: Seat }
+    EndBorrowing { seat: Seat }
     Attack { object: Obj, defender: Seat, at: Obj }
+    RemoveAttackTarget { object: Obj }
     Block { blocker: Obj, attacker: Obj }
     Struck { object: Obj }
     /// The state-based actions found nothing to do.
@@ -440,7 +446,7 @@ pub enum Change {
 /// A new game: each player's deck in the order it was given, nothing shuffled. `decks` holds indexes
 /// into the game's cards. `drawn` is how much of the seed's random numbers is used up.
 pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn: u64 = 0) -> State {
-    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], struck: [], aims: [], boosts: [], chosen: [], counters: [], class_levels: [], used: [], used_ever: [], bans: [], borrowed: [], held: [], taken: [], control_times: [], turned: [], permits: [], remembered: [], standing: [], forced: [], guards: [], shields: [], happened: [], delayed: [], tied: [], special_mana: [], riders: [], groups: 0, abilities: [], waiting: [], restamped: false, strays: 0, day_night: 0, turn: Turn { active: first, holder: first }, extra_turns: [], phases: [], version: 1, board: 1, touched: 1, checked: 0, looks: no_looks(), seed, drawn }
+    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], struck: [], aims: [], boosts: [], chosen: [], counters: [], class_levels: [], used: [], used_ever: [], bans: [], borrowed: [], entry_control: [], held: [], taken: [], control_times: [], turned: [], permits: [], remembered: [], standing: [], forced: [], guards: [], shields: [], happened: [], delayed: [], tied: [], special_mana: [], riders: [], groups: 0, abilities: [], waiting: [], restamped: false, strays: 0, day_night: 0, turn: Turn { active: first, holder: first }, extra_turns: [], phases: [], version: 1, board: 1, touched: 1, checked: 0, looks: no_looks(), seed, drawn }
     for d in 0..decks.len() {
         let seat = Seat { n: d.to_u8() }
         let library: Vec<Obj> = Vec.with_capacity(decks[d].len())
@@ -500,6 +506,10 @@ pub fn State.counters(s: State, o: Obj, kind: cards.Counter) -> u32 {
 }
 pub fn State.other_counters(s: State) -> [Counters] { s.counters }
 pub fn State.taken(s: State) -> [Taken] { s.taken }
+pub fn State.default_controller(s: State, object: Obj) -> Seat {
+    for e in s.entry_control { if e.on == object { return e.seat } }
+    s.object(object).owner
+}
 pub fn State.permits(s: State) -> [Permit] { s.permits }
 pub fn State.guards(s: State) -> [Guard] { s.guards }
 /// The card it is in every other zone.
@@ -691,16 +701,24 @@ pub fn commit(mut s: State, change: Change) {
             // "When it dies this turn."
             s.delayed.retain { d => d.at != cards.Moment.Dies }
             // The last one who took it gives it back first.
-            while (try s.borrowed.pop()) is .Ok(b) { give_to(mut s, b.on, b.to) }
+            while (try s.borrowed.pop()) is .Ok(b) {
+                // shortcut: when the default controller left, this cleanup exile does not fire leave triggers.
+                if s.player(b.to).out { move_object(mut s, b.on, .Exile, false) } else { give_to(mut s, b.on, b.to) }
+            }
         }
         .Boost { boost } => { s.boosts.push(Boost { stamp: stamp(s), ..boost }) }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
         .GiveTo { object, seat, until_end_of_turn } => {
             let i = object.n.to_u64()
-            if s.objects[i].controller == seat { return }
-            if until_end_of_turn { s.borrowed.push(Borrowed { on: object, to: s.objects[i].controller }) }
+            if s.objects[i].controller == seat || s.player(seat).out { return }
+            if until_end_of_turn { s.borrowed.push(Borrowed { on: object, to: s.objects[i].controller, by: seat }) }
             give_to(mut s, object, seat)
         }
+        .EnterUnder { object, seat } => {
+            if s.object(object).owner != seat { s.entry_control.push(EntryControl { on: object, seat }) }
+            give_to(mut s, object, seat)
+        }
+        .EndBorrowing { seat } => end_borrowing(mut s, seat),
         .Hold { held } => { s.held.push(held) }
         .LetGo { card } => { s.held.retain { h => h.card != card } }
         .Shield { object } => { s.shields.push(object) }
@@ -774,6 +792,7 @@ pub fn commit(mut s: State, change: Change) {
         .DrewFromEmpty { seat } => { s.players[seat.n.to_u64()].drew_from_empty = true }
         .Lose { seat } => { s.players[seat.n.to_u64()].out = true }
         .Attack { object, defender, at } => { s.attackers.push(Attacker { object, defender, at }); s.attacked = true }
+        .RemoveAttackTarget { object } => remove_attack_target(mut s, object),
         .Block { blocker, attacker } => {
             s.blocks.push(Block { blocker, attacker })
             for a in mut s.attackers { if a.object == attacker { a.blocked = true } }
@@ -855,9 +874,11 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
     }
     if s.counters.len() > 0 { s.counters.retain { c => c.on != object } }
     if was.zone == Zone.Battlefield {
+        remove_attack_target(mut s, object)
         leave_combat(mut s, object)
         s.shields.retain { x => x != object }
         s.borrowed.retain { b => b.on != object }
+        if s.entry_control.len() > 0 { s.entry_control.retain { e => e.on != object } }
         s.taken.retain { b => b.on != object }
         if s.control_times.len() > 0 { s.control_times.retain { x => x.object != object } }
         s.boosts.retain { b => b.on != object && !(b.source == object && b.until.needs_host()) }
@@ -896,6 +917,9 @@ priv fn leave_combat(mut s: State, object: Obj) {
     s.blocks.retain { b => b.blocker != object }
     s.struck.retain { x => x != object }
 }
+priv fn remove_attack_target(mut s: State, object: Obj) {
+    for a in mut s.attackers { if a.at == object { a.target_gone = true } }
+}
 /// It can't attack in the same turn, and it leaves combat (CR 302.6, 506.4).
 priv fn give_to(mut s: State, object: Obj, seat: Seat) {
     let i = object.n.to_u64()
@@ -905,7 +929,26 @@ priv fn give_to(mut s: State, object: Obj, seat: Seat) {
     control_at(mut s, object, stamp(s))
     if s.boosts.len() != 0 { s.boosts.retain { b => b.source != object || b.until != cards.Until.WhileControllingHost || b.seat == seat } }
     if s.standing.len() != 0 { s.standing.retain { b => b.source != object || b.until != cards.Until.WhileControllingHost || b.seat == seat } }
+    remove_attack_target(mut s, object)
     leave_combat(mut s, object)
+}
+
+/// End temporary control effects that give control to a player who left (CR 800.4a).
+priv fn end_borrowing(mut s: State, seat: Seat) {
+    let ending = [b for b in s.borrowed if b.by == seat]
+    for b in ending {
+        // A later effect may have taken it from this player. Skip them when that effect ends.
+        for later in mut s.borrowed {
+            if later.on == b.on && later.to == seat && later.by != seat { later.to = b.to }
+        }
+    }
+    s.borrowed.retain { b => b.by != seat }
+    let i = ending.len()
+    while i > 0 {
+        i -= 1
+        let b = ending[i]
+        if s.object(b.on).controller == seat && !s.player(b.to).out { give_to(mut s, b.on, b.to) }
+    }
 }
 
 /// Gives a thing that isn't a card a place among the objects: that of one that is gone, or a new one.
@@ -986,7 +1029,7 @@ pub fn State.twin(s: State) -> State {
     let looks = no_looks()
     let out = State {
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(), struck: s.struck.clone(),
-        aims: s.aims.clone(), boosts: s.boosts.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), borrowed: s.borrowed.clone(), held: s.held.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), turned: s.turned.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), phases: s.phases.clone(),
+        aims: s.aims.clone(), boosts: s.boosts.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), borrowed: s.borrowed.clone(), entry_control: s.entry_control.clone(), held: s.held.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), turned: s.turned.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), phases: s.phases.clone(),
         version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn,
     }
     make_room(mut out)
@@ -1014,6 +1057,7 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.used_ever, mut to.used_ever)
     copy_list(from.bans, mut to.bans)
     copy_list(from.borrowed, mut to.borrowed)
+    copy_list(from.entry_control, mut to.entry_control)
     copy_list(from.held, mut to.held)
     copy_list(from.taken, mut to.taken)
     copy_list(from.control_times, mut to.control_times)
