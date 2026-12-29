@@ -12,51 +12,59 @@ priv struct Resolving {
     incarnation: u32
     about: state.Thing
     who: state.Seat
+    /// X, kicked, and so on: of this spell or ability, or of the spell the permanent was.
+    chosen: state.Chosen
     aimed: Vec<Aimed>
     /// Whether the latest "you may" was accepted and paid.
     done: bool = true
     /// What the latest effect came to: life lost, cards discarded.
     before: i32 = 0
 }
-priv fn resolving_static(source: state.Obj, x: state.Object) -> Resolving {
-    Resolving { eye: Eye { you: x.controller, source, spell: source }, incarnation: x.incarnation, about: .Player(x.controller), who: x.controller, aimed: [] }
+priv fn resolving_static(s: state.State, source: state.Obj, x: state.Object) -> Resolving {
+    Resolving { eye: Eye { you: x.controller, source, spell: source }, incarnation: x.incarnation, about: .Player(x.controller), who: x.controller, chosen: s.chosen(source), aimed: [] }
 }
 
 priv fn resolve_top(t: cards.Cards, mut s: state.State) needs { Ask } fails { Paused } {
     let object = top_of_stack(s)
     let you = s.object(object).controller
     if s.ability(object) is .Some(a) {
-        let r = Resolving { eye: Eye { you, source: a.source, spell: object }, incarnation: a.incarnation, about: a.about, who: a.who, aimed: [] }
+        let r = Resolving { eye: Eye { you, source: a.source, spell: object }, incarnation: a.incarnation, about: a.about, who: a.who, chosen: s.chosen(if a.triggered { a.source } else { object }), aimed: [] }
         let does = if a.triggered { t.trigger(a.text).does } else { t.ability(a.text).does }
         // "Whenever ..., if ...": it has to be true again (CR 603.4).
-        if !a.triggered || holds(t, s, t.trigger(a.text).only, r) { follow(t, t.spell(does), r, mut s)? }
+        if !a.triggered || holds(t, s, t.trigger(a.text).only, r) { follow(t, [t.spell(does)], r, mut s)? }
         state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
         return
     }
     let p = printed(t, s, object)
-    let r = Resolving { eye: Eye { you, source: object, spell: object }, incarnation: s.object(object).incarnation, about: .Player(you), who: you, aimed: [] }
+    let r = Resolving { eye: Eye { you, source: object, spell: object }, incarnation: s.object(object).incarnation, about: .Player(you), who: you, chosen: s.chosen(object), aimed: [] }
     if !p.is_permanent() {
-        if p.spell is .Some(id) { follow(t, t.spell(id), r, mut s)? }
-        state.commit(mut s, .Move { object, to: .Graveyard, tapped: false })
+        follow(t, texts(t, p, r.chosen.modes), r, mut s)?
+        state.commit(mut s, .Move { object, to: off_the_stack(s, object), tapped: false })
         return
     }
     let host = state.NOTHING
     if p.spell is .Some(id) {
         // An Aura (CR 608.3b).
-        if !aim(t, s, t.spell(id), mut r) { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }); return }
+        if !aim(t, s, [t.spell(id)], mut r) { state.commit(mut s, .Move { object, to: off_the_stack(s, object), tapped: false }); return }
         if r.aimed[0].at is .Object { object: on, .. } { host = on }
     }
     enter(t, [object], host, false, mut s)?
 }
+/// Where a card goes that leaves the stack without becoming a permanent (CR 702.34a, 608.2n).
+priv fn off_the_stack(s: state.State, object: state.Obj) -> state.Zone {
+    if s.object(object).token { .Nowhere } else if s.chosen(object).flashback { .Exile } else { .Graveyard }
+}
 /// Looks at the targets once more. False when there were some and all are gone or no longer allowed: then
 /// nothing happens at all (CR 608.2b).
-priv fn aim(t: cards.Cards, s: state.State, what: cards.Spell, mut r: Resolving) -> bool {
+priv fn aim(t: cards.Cards, s: state.State, texts: Vec<cards.Spell>, mut r: Resolving) -> bool {
+    let wanted: Vec<cards.Slot> = []
+    for text in texts { for i in 0..text.targets.count { wanted.push(t.target(text.targets, i)) } }
     let any_legal = false
     let chosen: u32 = 0
-    let slot: u32 = 0
+    let slot: u64 = 0
     for a in s.aims() {
         if a.spell != r.eye.spell { continue }
-        let x = aimed(t, s, t.target(what.targets, slot).what, a.at, r)
+        let x = aimed(t, s, wanted[slot].what, a.at, r)
         r.aimed.push(x)
         if x.legal { any_legal = true }
         if a.at != state.Thing.Nothing { chosen += 1 }
@@ -64,21 +72,29 @@ priv fn aim(t: cards.Cards, s: state.State, what: cards.Spell, mut r: Resolving)
     }
     any_legal || chosen == 0
 }
-/// Does everything a text says, in order.
-priv fn follow(t: cards.Cards, what: cards.Spell, move r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    if !aim(t, s, what, mut r) { return }
-    for i in 0..what.effects.count {
-        let step = t.effect(what.effects, i)
-        let now = match step.only { .Always => true, .Done => r.done, .NotDone => !r.done, .When(id) => holds(t, s, id, r) }
-        if !now { if step.may { r.done = false }; continue }
-        // Nobody is asked to do what they can't (CR 608.2d).
-        if (step.may || step.what is .Pay(_)) && !is_possible(t, s, step.what, r) { r.done = false; continue }
-        if step.may {
-            r.done = (Ask.next() ?? fail Paused { question: .May { seat: r.eye.you, spell: r.eye.spell } }) is .Yes
-            if !r.done { continue }
-        }
-        do_effect(t, step.what, mut r, mut s)?
+/// Does everything a spell says, in order.
+priv fn follow(t: cards.Cards, texts: Vec<cards.Spell>, move r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    if !aim(t, s, texts, mut r) { return }
+    let all = std.mem.replace(mut r.aimed, [])
+    let first: u64 = 0
+    for text in texts {
+        // Each mode only knows its own targets.
+        r.aimed = [all[i] for i in first..first + text.targets.count.to_u64()]
+        first += text.targets.count.to_u64()
+        r.done = true
+        for i in 0..text.effects.count { do_step(t, t.effect(text.effects, i), mut r, mut s)? }
     }
+}
+priv fn do_step(t: cards.Cards, step: cards.Do, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let now = match step.only { .Always => true, .Done => r.done, .NotDone => !r.done, .When(id) => holds(t, s, id, r) }
+    if !now { if step.may { r.done = false }; return }
+    // Nobody is asked to do what they can't (CR 608.2d).
+    if (step.may || step.what is .Pay(_)) && !is_possible(t, s, step.what, r) { r.done = false; return }
+    if step.may {
+        r.done = (Ask.next() ?? fail Paused { question: .May { seat: r.eye.you, spell: r.eye.spell } }) is .Yes
+        if !r.done { return }
+    }
+    do_effect(t, step.what, mut r, mut s)?
 }
 priv fn aimed(t: cards.Cards, s: state.State, wanted: cards.Target, at: state.Thing, r: Resolving) -> Aimed {
     let legal = still_legal(t, s, wanted, at, r.eye)
@@ -167,11 +183,13 @@ priv fn amount(t: cards.Cards, s: state.State, id: cards.AmountId, r: Resolving)
         .PowerOf(what) => measured(t, s, what, r).power,
         .ToughnessOf(what) => measured(t, s, what, r).toughness,
         .ValueOf(what) => measured(t, s, what, r).value,
-        .CountersOn(what) => { let n: i32 = 0; for o in objects(what, r, s) { n += s.object(o).plus.to_i32() }; n }
+        .CountersOn { what, kind } => { let n: i32 = 0; for o in objects(what, r, s) { n += s.counters(o, kind).to_i32() }; n }
         .Before => r.before,
         .Sum { a, b } => amount(t, s, a, r) + amount(t, s, b, r),
         .Times { a, by } => amount(t, s, a, r) * by,
-        .X => 0,
+        .Half { a, up } => { let n = amount(t, s, a, r); (n + (if up { 1 } else { 0 })) / 2 }
+        .AtLeast { a, least } => std.num.max(amount(t, s, a, r), least),
+        .X => r.chosen.x.to_i32(),
     }
 }
 /// The numbers of one object. A target is measured as it was when the spell began to resolve.
@@ -191,6 +209,7 @@ priv fn holds(t: cards.Cards, s: state.State, id: cards.ConditionId, r: Resolvin
     match t.condition(id) {
         .Compare { left, than, right } => compare(amount(t, s, left, r), than, amount(t, s, right, r)),
         .YourTurn => s.turn().active == r.eye.you,
+        .Kicked => r.chosen.kicked,
         .SourceIs(what) => { if itself(r, s) is .Some(o) { fits_filter(t, s, what, o, r.eye) } else { false } }
         .Not(what) => !holds(t, s, what, r),
         .Both { a, b } => holds(t, s, a, r) && holds(t, s, b, r),
@@ -217,7 +236,7 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
         .BounceAll(what) => move_all(t, every(t, s, what, r.eye), .Hand, mut s),
         // It leaves the stack without resolving (CR 701.6a).
         .Counter(what) => {
-            for o in objects(what, r, s) { if !has(t, s, o, .CantBeCountered) { state.commit(mut s, .Move { object: o, to: if s.object(o).token { .Nowhere } else { .Graveyard }, tapped: false }) } }
+            for o in objects(what, r, s) { if !has(t, s, o, .CantBeCountered) { state.commit(mut s, .Move { object: o, to: off_the_stack(s, o), tapped: false }) } }
         }
         .Draw { who, count } => { for seat in players(who, r, s) { draw(t, seat, count_of(t, s, count, r), mut s) } }
         .Discard { who, count } => {
@@ -248,7 +267,8 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
             let (p, q) = (amount(t, s, power, r), amount(t, s, toughness, r))
             for o in every(t, s, what, r.eye) { state.commit(mut s, .Boost { object: o, power: p, toughness: q, keywords: NO_WORDS }) }
         }
-        .PutCounters { what, count } => { let n = count_of(t, s, count, r); for o in objects(what, r, s) { state.commit(mut s, .Plus { object: o, count: n }) } }
+        .PutCounters { what, count, kind } => { let n = count_of(t, s, count, r).to_i32(); for o in objects(what, r, s) { state.commit(mut s, .Count { object: o, kind, by: n }) } }
+        .TakeCounters { what, count, kind } => { let n = count_of(t, s, count, r).to_i32(); for o in objects(what, r, s) { state.commit(mut s, .Count { object: o, kind, by: 0 - n }) } }
         .Tap(what) => { for o in objects(what, r, s) { tap_down(t, o, mut s) } }
         .Untap(what) => { for o in objects(what, r, s) { state.commit(mut s, .Tap { object: o, tapped: false }) } }
         .TapAll { what, tapped } => { for o in every(t, s, what, r.eye) { if tapped { tap_down(t, o, mut s) } else { state.commit(mut s, .Tap { object: o, tapped }) } } }
@@ -276,9 +296,9 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
             let .Some(me) = itself(r, s) else { return }
             for o in objects(to, r, s) { if s.object(me).zone == state.Zone.Battlefield && s.object(me).host != o { state.commit(mut s, .Attach { object: me, to: o }) } }
         }
-        .PutCountersAll { what, count } => {
-            let n = count_of(t, s, count, r)
-            for o in every(t, s, what, r.eye) { state.commit(mut s, .Plus { object: o, count: n }) }
+        .PutCountersAll { what, count, kind } => {
+            let n = count_of(t, s, count, r).to_i32()
+            for o in every(t, s, what, r.eye) { state.commit(mut s, .Count { object: o, kind, by: n }) }
         }
         .Sacrifice(what) => {
             let mine = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield && s.object(o).controller == r.eye.you]
@@ -313,6 +333,13 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
         .Pay(cost) => {
             pay(t, r.eye.you, t.cost(cost), state.NOTHING, mut s)?
             r.done = true
+        }
+        .AskToPay { who, cost } => {
+            r.done = false
+            for seat in players(who, r, s) {
+                if !can_pay_now(t, s, seat, t.cost(cost)) { continue }
+                if (Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes { pay(t, seat, t.cost(cost), state.NOTHING, mut s)?; r.done = true }
+            }
         }
     }
 }

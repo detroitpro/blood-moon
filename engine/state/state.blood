@@ -67,6 +67,20 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, incarnation: u32 }
 /// Something on the battlefield is bigger or smaller, or has more keywords, until the turn ends.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Boost { pub on: Obj, pub power: i32, pub toughness: i32, pub keywords: cards.Keywords }
 
+/// What its player chose while casting a spell or using an ability. A permanent keeps it from its spell.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Chosen {
+    pub on: Obj
+    /// One bit for each mode.
+    pub modes: u32 = 0
+    pub x: u32 = 0
+    pub kicked: bool = false
+    /// Cast from the graveyard: it is exiled when it leaves the stack.
+    pub flashback: bool = false
+}
+/// Counters that aren't +1/+1.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Counters { pub on: Obj, pub kind: cards.Counter, pub count: u32 }
+
 /// An ability that triggered or was activated. It waits for its place on the stack, or is on it.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Ability {
@@ -111,6 +125,8 @@ pub struct State {
     priv blocks: Vec<Block>
     priv aims: Vec<Aim>
     priv boosts: Vec<Boost>
+    priv chosen: Vec<Chosen>
+    priv counters: Vec<Counters>
     /// On the stack, in no special order.
     priv abilities: Vec<Ability>
     /// Triggered, and not on the stack yet (CR 603.3).
@@ -144,8 +160,9 @@ pub enum Change {
     /// The end of a turn: damage and everything that lasts until then (CR 514.2).
     WearOff
     Boost { object: Obj, power: i32, toughness: i32, keywords: cards.Keywords }
-    /// Puts +1/+1 counters on it.
-    Plus { object: Obj, count: u32 }
+    /// Puts counters on it, or takes them off when `by` is negative. It never has less than none.
+    Count { object: Obj, kind: cards.Counter, by: i32 }
+    Choose { chosen: Chosen }
     /// Makes a token. `card` is its place in the book.
     Make { card: u16, seat: Seat, tapped: bool }
     Aim { spell: Obj, at: Thing }
@@ -175,7 +192,7 @@ pub enum Change {
 /// A new game: each player's deck in the order it was given, nothing shuffled. `decks` holds indexes
 /// into the game's cards. `drawn` is how much of the seed's random numbers is used up.
 pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn: u64 = 0) -> State {
-    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], aims: [], boosts: [], abilities: [], waiting: [], strays: 0, turn: Turn { active: first, holder: first }, version: 1, board: 1, looks: no_looks(), seed, drawn }
+    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], aims: [], boosts: [], chosen: [], counters: [], abilities: [], waiting: [], strays: 0, turn: Turn { active: first, holder: first }, version: 1, board: 1, looks: no_looks(), seed, drawn }
     for d in 0..decks.len() {
         let seat = Seat { n: d.to_u8() }
         let library: Vec<Obj> = Vec.with_capacity(decks[d].len())
@@ -215,6 +232,17 @@ pub fn State.blocks(s: State) -> [Block] { s.blocks }
 @inline pub fn State.has_strays(s: State) -> bool { s.strays > 0 }
 pub fn State.aims(s: State) -> [Aim] { s.aims }
 @inline pub fn State.boosts(s: State) -> [Boost] { s.boosts }
+/// How many counters of this kind it has.
+pub fn State.counters(s: State, o: Obj, kind: cards.Counter) -> u32 {
+    if kind == cards.PLUS { return s.object(o).plus.to_u32() }
+    for c in s.counters { if c.on == o && c.kind == kind { return c.count } }
+    0
+}
+pub fn State.other_counters(s: State) -> [Counters] { s.counters }
+pub fn State.chosen(s: State, o: Obj) -> Chosen {
+    for c in s.chosen { if c.on == o { return c } }
+    Chosen { on: o }
+}
 pub fn State.waiting(s: State) -> [Ability] { s.waiting }
 /// The ability that this object on the stack stands for, if it is one.
 pub fn State.ability(s: State, object: Obj) -> Option<Ability> {
@@ -275,10 +303,8 @@ pub fn commit(mut s: State, change: Change) {
             s.boosts.clear()
         }
         .Boost { object, power, toughness, keywords } => { s.boosts.push(Boost { on: object, power, toughness, keywords }) }
-        .Plus { object, count } => {
-            let i = object.n.to_u64()
-            s.objects[i].plus = std.num.min(s.objects[i].plus.to_u32() + std.num.min(count, MOST), MOST).to_u16()
-        }
+        .Count { object, kind, by } => count_on(mut s, object, kind, by),
+        .Choose { chosen } => { s.chosen.retain { c => c.on != chosen.on }; s.chosen.push(chosen) }
         .Make { card, seat, tapped } => make_token(mut s, card, seat, tapped),
         .Aim { spell, at } => { s.aims.push(Aim { spell, at }) }
         .Attach { object, to } => { s.objects[object.n.to_u64()].host = to }
@@ -311,11 +337,18 @@ pub fn commit(mut s: State, change: Change) {
     }
 }
 
+priv fn count_on(mut s: State, object: Obj, kind: cards.Counter, by: i32) {
+    let now = std.num.clamp(s.counters(object, kind).to_i64() + by.to_i64(), 0i64, MOST.to_i64()).to_u32()
+    if kind == cards.PLUS { s.objects[object.n.to_u64()].plus = now.to_u16(); return }
+    s.counters.retain { c => !(c.on == object && c.kind == kind) }
+    if now > 0 { s.counters.push(Counters { on: object, kind, count: now }) }
+}
+
 /// Whether a change can make a permanent look different. The rest is mana, damage, and who may act.
 priv fn matters(change: Change) -> bool {
     match change {
         .Life { .. } | .Damage { .. } | .AddMana { .. } | .SpendMana { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. }
-        | .Aim { .. } | .Wait { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
+        | .Aim { .. } | .Choose { .. } | .Wait { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
         _ => true,
     }
 }
@@ -345,9 +378,12 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
         s.attackers.retain { a => a.object != object }
         s.blocks.retain { b => b.blocker != object }
         s.boosts.retain { b => b.on != object }
+        s.counters.retain { c => c.on != object }
         // What was attached to it isn't any more (CR 704.5m and n say what happens then).
         for x in s.zones[s.players.len() * LISTS] { if s.objects[x.n.to_u64()].host == object { s.objects[x.n.to_u64()].host = NOTHING } }
     }
+    // A permanent remembers how its spell was cast (CR 400.7d).
+    if s.chosen.len() > 0 && !(was.zone == Zone.Stack && to == Zone.Battlefield) { s.chosen.retain { c => c.on != object } }
     if was.zone == Zone.Stack {
         s.aims.retain { a => a.spell != object }
         if was.token { s.abilities.retain { a => a.object != object } }
@@ -395,7 +431,7 @@ pub fn State.twin(s: State) -> State {
     while looks.of.len() < s.objects.len() { looks.of.push(std.cell.Cell.new(NO_LOOK)) }
     State {
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(),
-        aims: s.aims.clone(), boosts: s.boosts.clone(), abilities: s.abilities.clone(), waiting: s.waiting.clone(), strays: s.strays, turn: s.turn,
+        aims: s.aims.clone(), boosts: s.boosts.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), abilities: s.abilities.clone(), waiting: s.waiting.clone(), strays: s.strays, turn: s.turn,
         version: s.version, board: s.board, looks, seed: s.seed, drawn: s.drawn,
     }
 }
@@ -420,6 +456,10 @@ pub fn copy_into(from: State, mut to: State) {
     to.aims.append_copy(from.aims)
     to.boosts.clear()
     to.boosts.append_copy(from.boosts)
+    to.chosen.clear()
+    to.chosen.append_copy(from.chosen)
+    to.counters.clear()
+    to.counters.append_copy(from.counters)
     to.abilities.clear()
     to.abilities.append_copy(from.abilities)
     to.waiting.clear()
