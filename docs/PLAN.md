@@ -325,6 +325,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 8 | `chores` | Work that isn't Blood code, done once and again when something changed | **Built** | Phase 4 |
 | 9 | `ratchet` | Rules of your own, numbers that only get better, waivers with a reason | **Built** | Phase 4 |
 | 10 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
+| 11 | `voice` | Reads a text aloud, and says when each word starts | Nothing. The [video skill](../.agents/skills/blood-video/SKILL.md) uses two command line tools from outside, kokoro-tts and Whisper | Films, no phase waits for it |
 
 **Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them.
 
