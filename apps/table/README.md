@@ -78,7 +78,6 @@ blood test apps/table         # saves, loading cards, and two pages over a room 
 ## Limits
 
 - Two players.
-- "Take one of these" doesn't say where the other cards go, because the question doesn't.
 - A trigger that another one starts ("when you do") shows the whole text of its card.
 - A card number in a view means something only with the same decks read in the same order.
 - The page says that a player who loses the network isn't connected only after 25 seconds, when the server gives up on them. When a connection breaks, it says so at once.

@@ -197,7 +197,7 @@ With 1,000 games on 4 workers, 80,000 answers and 20 crashes, every other game m
 - **Each worker does one thing at a time.** The request without a reply is the one that crashed.
 - **The crashed game goes back one answer,** and its player chooses again. The bad answer is not retried. After three crashes the game closes.
 - **Every crash makes a report** with the seed and all answers. All 20 crashes happened again from their reports.
-- **Endless loops** are stopped by a step limit, `@budget(max_steps: …)`, which had no measurable cost. A time limit is the second guard.
+- **Endless loops** are stopped by a time limit: the server ends a worker that takes too long. *Corrected in Phase 5:* the step limit `@budget(max_steps: …)`, which had no measurable cost in this small test, makes everything it can reach count its steps. With the real engine an answer took 3,700 ns instead of 560. So we don't use it.
 - Start the server with core dumps off (`prlimit --core=1:1`), or Ubuntu's crash reporter adds about 75 ms after a stack overflow.
 
 **Not verified:** the real engine, saves in SQLite, and a worker killed from outside. Workers can share one card table: see test 1.

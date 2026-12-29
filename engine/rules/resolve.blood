@@ -191,7 +191,8 @@ priv fn objects(what: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Obj>
         .Itself => found(.Object { object: r.eye.source, incarnation: r.incarnation }, s, mut out),
         .It => found(r.about, s, mut out),
         .Picked => { for x in r.picked { found(x, s, mut out) } }
-        .Host => { if itself(r, s) is .Some(o) { if s.object(o).host != state.NOTHING { out.push(s.object(o).host) } } }
+        // What is gone is still known by what it was attached to last (CR 608.2h).
+        .Host => { if itself(r, s) is .Some(o) && s.object(o).zone == state.Zone.Battlefield { if s.object(o).host != state.NOTHING { out.push(s.object(o).host) } } else { found(r.source_was.host, s, mut out) } }
         .Kept => { for x in s.tied(r.group) { found(x, s, mut out) } }
         .Other => found(r.other, s, mut out),
         .Created => { for x in r.created { found(x, s, mut out) } }
@@ -282,8 +283,21 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
 }
 /// Whether what happened was about something like this. A land that was a creature for a while died as a creature.
 priv fn it_was(t: cards.Book, s: state.State, h: state.Happened, what: cards.FilterId, e: Eye) -> bool {
-    if t.filter(what) is .Is { all_of, none_of, tests, .. } && tests.count == 0 { return h.kinds.bits & all_of == all_of && h.kinds.bits & none_of == 0 }
-    s.object(h.object).card == h.card && fits_filter(t, s, what, h.object, e)
+    // Only a token leaves nothing behind, and then something else can take its place.
+    let gone = s.object(h.object).card != h.card || s.object(h.object).zone == state.Zone.Nowhere
+    if t.filter(what) is .Is { all_of, none_of, tests, .. } {
+        let plain = h.kinds.bits & all_of == all_of && h.kinds.bits & none_of == 0
+        for i in 0..tests.count {
+            match t.test(tests, i) {
+                .Permanent => {}
+                .Token => { if !gone && !s.object(h.object).token { plain = false } }
+                .NotToken => { if gone || s.object(h.object).token { plain = false } }
+                _ => return !gone && fits_filter(t, s, what, h.object, e),
+            }
+        }
+        return plain
+    }
+    !gone && fits_filter(t, s, what, h.object, e)
 }
 priv fn quality(t: cards.Book, s: state.State, o: state.Obj, of: cards.Quality) -> i32 {
     match of { .Name => printed(t, s, o).name.n.to_i32(), .Power => power(t, s, o), .Toughness => toughness(t, s, o), .ManaValue => value_of(t, s, o) }
@@ -454,6 +468,10 @@ priv fn do_effect(t: cards.Book, e: cards.Effect, mut r: Resolving, mut s: state
             r.each = each
         }
         .Pump { what, power, toughness } => {
+            // "It gets +1/+1 for each other creature": other than it.
+            let was = r.eye.on
+            if what is .It { if r.about is .Object { object, .. } { r.eye.on = object } }
+            defer { r.eye.on = was }
             let boost = state.Boost { on: state.NOTHING, power: amount(t, s, power, r), toughness: amount(t, s, toughness, r) }
             for on in objects(what, r, s) { state.commit(mut s, .Boost { boost: state.Boost { on, ..boost } }) }
         }
@@ -524,6 +542,12 @@ priv fn do_effect(t: cards.Book, e: cards.Effect, mut r: Resolving, mut s: state
             r.gone = numbers_of(t, s, mine)
             move_all(t, mine, .Graveyard, mut s, true)
         }
+        .TheirSacrifice(what) => {
+            let all = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield]
+            r.done = all.len() > 0
+            r.gone = numbers_of(t, s, all)
+            move_all(t, all, .Graveyard, mut s, true)
+        }
         // They all choose first, and then everything goes at once (CR 101.4).
         .SacrificeSome { who, what, count } => {
             let going: Vec<state.Obj> = []
@@ -584,7 +608,7 @@ priv fn do_effect(t: cards.Book, e: cards.Effect, mut r: Resolving, mut s: state
             r.done = false
             if cards.len() == 0 { return }
             let n = std.num.min(most, able.len().to_u32())
-            let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Take { seat, cards, able, least: std.num.min(least, n), most: n } } else { return }
+            let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Take { seat, cards, able, least: std.num.min(least, n), most: n, to, others: .Some(others) } } else { return }
             r.done = top.len() > 0
             put_into(t, top, to, mut s)?
             if others is .BottomAtRandom { state.mix(mut s, mut rest) }
@@ -675,8 +699,9 @@ priv fn do_effect(t: cards.Book, e: cards.Effect, mut r: Resolving, mut s: state
                 .Target(n) => { let a = r.aimed[n.to_u64()]; if a.legal { if a.at is .Object { object, .. } { [object] } else { [] } } else { [] } }
                 _ => objects(of, r, s),
             }
-            // A token can take the place of one that is gone.
             let cards_ = [(o, s.object(o).card) for o in originals]
+            // A token that is gone is remembered by the trigger that saw it go.
+            if r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card)] }
             r.created = []
             for seat in players(who, r, s) {
                 let new: Vec<state.Obj> = []
@@ -710,7 +735,7 @@ priv fn do_effect(t: cards.Book, e: cards.Effect, mut r: Resolving, mut s: state
                 let able = [o for o in hand if fits_filter(t, s, what, o, r.eye)]
                 let n = std.num.min(most, able.len().to_u32())
                 if hand.len() == 0 || n == 0 { continue }
-                let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat: r.eye.you, cards: hand, able, least: std.num.min(least, n), most: n } } else { return }
+                let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat: r.eye.you, cards: hand, able, least: std.num.min(least, n), most: n, to, others: .None } } else { return }
                 r.done = top.len() > 0
                 if to is .Graveyard { discard(t, top, false, mut s) } else { put_into(t, top, to, mut s)? }
                 for o in top { r.picked.push(s.thing(o)) }
