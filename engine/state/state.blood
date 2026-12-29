@@ -40,6 +40,8 @@ pub struct Object {
     pub since: u16 = 0
     /// Counts up each time it changes zones, because it is then a new object (CR 400.7).
     pub incarnation: u32 = 0
+    /// When it arrived, for effects that have to be in order (CR 613.7).
+    pub stamp: u32 = 0
 }
 
 @derive(Copy, Eq, Show, bind.Pack)
@@ -54,6 +56,10 @@ pub struct Player {
     pub drew_from_empty: bool = false
     /// Ten of these and the game is lost (CR 704.5c).
     pub poison: u8 = 0
+    /// Life gained and lost, and cards drawn, this turn.
+    pub gained: u32 = 0
+    pub lost: u32 = 0
+    pub drawn: u16 = 0
     pub out: bool = false
 }
 
@@ -72,19 +78,25 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, incarnation: u32 }
 /// What a spell on the stack aims at. A spell with more than one target has one of these for each, in the
 /// order of its text.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Aim { pub spell: Obj, pub at: Thing }
-/// Something on the battlefield is bigger or smaller, or is otherwise different, until the turn ends.
+/// Something on the battlefield is bigger or smaller, or is otherwise different, for a while.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Boost {
     pub on: Obj
     pub power: i32 = 0
     pub toughness: i32 = 0
-    pub keywords: cards.Keywords = cards.Keywords { bits: 0 }
-    pub loses: cards.Keywords = cards.Keywords { bits: 0 }
-    /// Its new colours, or `cards.SAME_COLOURS`.
-    pub colours: u8 = 64
-    /// Card types it has besides its own.
-    pub kinds: cards.Kinds = cards.Kinds { bits: 0 }
+    /// Everything else about it is in the book.
+    pub loan: cards.LoanId = cards.NO_LOAN
+    pub until: cards.Until = .EndOfTurn
+    /// Whose turn or untap step ends it.
+    pub seat: Seat = Seat { n: 0 }
+    pub stamp: u32 = 0
 }
+/// Something that happened this turn. `card` tells whether `object` is still that thing.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Happened { pub did: cards.Did, pub object: Obj, pub card: u16, pub seat: Seat, pub kinds: cards.Kinds }
+/// A trigger that waits for its moment (CR 603.7).
+@derive(Copy, Eq, Show, bind.Pack) pub struct Delayed { pub at: cards.Moment, pub ability: Ability }
+/// What a delayed trigger is about. `group` is `Ability.group`.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Tied { pub group: u32, pub thing: Thing }
 
 /// What its player chose while casting a spell or using an ability. A permanent keeps it from its spell.
 @derive(Copy, Eq, Show, bind.Pack)
@@ -130,11 +142,13 @@ pub struct Ability {
     /// look up any more (CR 603.10a, 608.2h).
     pub source_was: Was = NOT_SEEN
     pub about_was: Was = NOT_SEEN
+    /// For a delayed trigger: which things it keeps, see `Tied`.
+    pub group: u32 = 0
 }
-/// `kind` is one kind of counter besides +1/+1. A card seldom has more.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Was { pub seen: bool, pub power: i32, pub toughness: i32, pub plus: u32, pub kind: cards.Counter, pub count: u32, pub tapped: bool, pub controller: Seat, pub keywords: cards.Keywords }
-pub const NOT_SEEN: Was = Was { seen: false, power: 0, toughness: 0, plus: 0, kind: cards.PLUS, count: 0, tapped: false, controller: Seat { n: 0 }, keywords: cards.Keywords { bits: 0 } }
-pub fn Was.counters(w: Was, kind: cards.Counter) -> u32 { if kind == cards.PLUS { w.plus } else if kind == w.kind { w.count } else { 0 } }
+/// `kind` and `other` are kinds of counters besides +1/+1. A card seldom has more.
+@derive(Copy, Eq, Show, bind.Pack) pub struct Was { pub seen: bool, pub power: i32, pub toughness: i32, pub plus: u32, pub kind: cards.Counter, pub count: u32, pub other: cards.Counter, pub others: u32, pub tapped: bool, pub controller: Seat, pub keywords: cards.Keywords }
+pub const NOT_SEEN: Was = Was { seen: false, power: 0, toughness: 0, plus: 0, kind: cards.PLUS, count: 0, other: cards.PLUS, others: 0, tapped: false, controller: Seat { n: 0 }, keywords: cards.Keywords { bits: 0 } }
+pub fn Was.counters(w: Was, kind: cards.Counter) -> u32 { if kind == cards.PLUS { w.plus } else if kind == w.kind { w.count } else if kind == w.other { w.others } else { 0 } }
 
 /// Where the game is. Together with the rest of the state it says exactly what happens next.
 /// `Shuffling` and `Dealing` come before the first turn.
@@ -173,10 +187,16 @@ pub struct State {
     priv held: Vec<Held>
     /// Regeneration shields: an object is in here once for each.
     priv shields: Vec<Obj>
+    priv happened: Vec<Happened>
+    priv delayed: Vec<Delayed>
+    priv tied: Vec<Tied>
+    priv groups: u32
     /// On the stack, in no special order.
     priv abilities: Vec<Ability>
     /// Triggered, and not on the stack yet (CR 603.3).
     priv waiting: Vec<Ability>
+    /// Whether something on the battlefield is newer than its place says, because it was attached again.
+    priv restamped: bool
     /// Tokens that left the battlefield and are not gone yet.
     priv strays: u16
     priv turn: Turn
@@ -220,6 +240,16 @@ pub enum Change {
     /// It isn't held any more: it has come back, or will never.
     LetGo { card: Thing }
     Shield { object: Obj }
+    /// `kinds` is what it was at that moment.
+    Note { did: cards.Did, object: Obj, seat: Seat, kinds: cards.Kinds }
+    Drew { seat: Seat }
+    /// A new delayed trigger, and what it is about. Each `Tie` belongs to the one that comes next.
+    Tie { thing: Thing }
+    Delay { delayed: Delayed }
+    /// The delayed trigger with this number stops waiting.
+    Undelay { at: u32 }
+    /// Boosts that end now.
+    Expire { until: cards.Until, seat: Seat }
     /// Uses up one shield: it is tapped, unhurt, and out of combat (CR 701.19a).
     Regenerate { object: Obj }
     /// Makes a token. `card` is its place in the book.
@@ -256,7 +286,7 @@ pub enum Change {
 /// A new game: each player's deck in the order it was given, nothing shuffled. `decks` holds indexes
 /// into the game's cards. `drawn` is how much of the seed's random numbers is used up.
 pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn: u64 = 0) -> State {
-    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], struck: [], aims: [], boosts: [], chosen: [], counters: [], used: [], borrowed: [], held: [], shields: [], abilities: [], waiting: [], strays: 0, turn: Turn { active: first, holder: first }, version: 1, board: 1, touched: 1, checked: 0, looks: no_looks(), seed, drawn }
+    let s = State { objects: [], players: [], zones: [], attackers: [], attacked: false, blocks: [], struck: [], aims: [], boosts: [], chosen: [], counters: [], used: [], borrowed: [], held: [], shields: [], happened: [], delayed: [], tied: [], groups: 0, abilities: [], waiting: [], restamped: false, strays: 0, turn: Turn { active: first, holder: first }, version: 1, board: 1, touched: 1, checked: 0, looks: no_looks(), seed, drawn }
     for d in 0..decks.len() {
         let seat = Seat { n: d.to_u8() }
         let library: Vec<Obj> = Vec.with_capacity(decks[d].len())
@@ -307,6 +337,15 @@ pub fn State.counters(s: State, o: Obj, kind: cards.Counter) -> u32 {
 }
 pub fn State.other_counters(s: State) -> [Counters] { s.counters }
 pub fn State.held(s: State) -> [Held] { s.held }
+pub fn State.happened(s: State) -> [Happened] { s.happened }
+pub fn State.delayed(s: State) -> [Delayed] { s.delayed }
+pub fn State.tied(s: State, group: u32) -> Vec<Thing> { [t.thing for t in s.tied if t.group == group] }
+/// Everything on the battlefield, the oldest first.
+pub fn State.by_age(s: State) -> Vec<Obj> {
+    let out: Vec<Obj> = [o for o in s.battlefield()]
+    if s.restamped { out.sort_by { a, b => std.Ord.cmp(s.object(a).stamp, s.object(b).stamp) } }
+    out
+}
 pub fn State.has_shield(s: State, o: Obj) -> bool { s.shields.contains(o) }
 pub fn State.has_used(s: State, source: Obj, text: u32) -> bool { s.used.contains(Used { source, text }) }
 pub fn State.chosen(s: State, o: Obj) -> Chosen {
@@ -362,7 +401,17 @@ pub fn commit(mut s: State, change: Change) {
             s.zones[library].insert_copy(0, object) ?? ()
         }
         .Tap { object, tapped } => { s.objects[object.n.to_u64()].tapped = tapped }
-        .Life { seat, by } => { s.players[seat.n.to_u64()].life += by }
+        .Life { seat, by } => {
+            let i = seat.n.to_u64()
+            s.players[i].life += by
+            if by > 0 { s.players[i].gained += by.to_u32() } else { s.players[i].lost += (0 - by).to_u32() }
+        }
+        .Drew { seat } => { s.players[seat.n.to_u64()].drawn += 1 }
+        .Note { did, object, seat, kinds } => { s.happened.push(Happened { did, object, card: s.objects[object.n.to_u64()].card, seat, kinds }) }
+        .Tie { thing } => { s.tied.push(Tied { group: s.groups + 1, thing }) }
+        .Delay { delayed } => { s.groups += 1; s.delayed.push(Delayed { ability: Ability { group: s.groups, ..delayed.ability }, ..delayed }) }
+        .Undelay { at } => { let _ = try s.delayed.remove_copy(at.to_u64()) }
+        .Expire { until, seat } => { s.boosts.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) } }
         .Poison { seat, by } => { let p = s.players[seat.n.to_u64()].poison.to_u32(); s.players[seat.n.to_u64()].poison = std.num.min(p + std.num.min(by, 200u32), 200u32).to_u8() }
         .Damage { object, by, deathtouch } => {
             let i = object.n.to_u64()
@@ -377,12 +426,14 @@ pub fn commit(mut s: State, change: Change) {
                 s.objects[o].damage = 0
                 s.objects[o].deathtouched = false
             }
-            s.boosts.clear()
+            s.boosts.retain { b => b.until != cards.Until.EndOfTurn && b.until != cards.Until.EndOfCombat }
             s.shields.clear()
+            // "When it dies this turn."
+            s.delayed.retain { d => d.at != cards.Moment.Dies }
             // The last one who took it gives it back first.
             while (try s.borrowed.pop()) is .Ok(b) { give_to(mut s, b.on, b.to) }
         }
-        .Boost { boost } => { s.boosts.push(boost) }
+        .Boost { boost } => { s.boosts.push(Boost { stamp: stamp(s), ..boost }) }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
         .GiveTo { object, seat, until_end_of_turn } => {
             let i = object.n.to_u64()
@@ -405,7 +456,12 @@ pub fn commit(mut s: State, change: Change) {
         .Choose { chosen } => { s.chosen.retain { c => c.on != chosen.on }; s.chosen.push(chosen) }
         .Make { card, seat, tapped } => make_token(mut s, card, seat, tapped),
         .Aim { spell, at } => { s.aims.push(Aim { spell, at }) }
-        .Attach { object, to } => { s.objects[object.n.to_u64()].host = to }
+        .Attach { object, to } => {
+            s.objects[object.n.to_u64()].host = to
+            // It counts as new from now on (CR 613.7e).
+            let field = s.players.len() * LISTS
+            if to != NOTHING { s.objects[object.n.to_u64()].stamp = stamp(s); if s.zones[field].len() > 0 && s.zones[field][s.zones[field].len() - 1] != object { s.restamped = true } }
+        }
         .Wait { ability } => { s.waiting.push(ability) }
         .LastSeen { source, was } => {
             let n = s.objects[source.n.to_u64()].incarnation
@@ -434,8 +490,10 @@ pub fn commit(mut s: State, change: Change) {
         .Now { turn } => {
             if turn.active != s.turn.active { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
-                for p in mut s.players { p.lands_played = 0 }
+                for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0 }
                 s.used.clear()
+                s.happened.clear()
+                s.boosts.retain { b => b.until != cards.Until.YourTurn || b.seat != turn.active }
                 s.players[turn.active.n.to_u64()].began = turn.number
             }
             s.turn = turn
@@ -456,7 +514,7 @@ priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .D
 priv fn matters(change: Change) -> bool {
     match change {
         .Damage { .. } | .Poison { .. } | .AddMana { .. } | .SpendMana { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. }
-        | .Aim { .. } | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. } | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
+        | .Tie { .. } | .Delay { .. } | .Undelay { .. } | .Aim { .. } | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. } | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } => false,
         _ => true,
     }
 }
@@ -480,7 +538,7 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
     s.zones[into].push(object)
     // It is a new object: nothing it was before comes along, except its owner and its card.
     s.objects[i] = Object {
-        card: was.card, owner: was.owner, controller: was.owner, zone: to, tapped, token: was.token, since: s.turn.number, incarnation: was.incarnation + 1,
+        card: was.card, owner: was.owner, controller: was.owner, zone: to, tapped, token: was.token, since: s.turn.number, incarnation: was.incarnation + 1, stamp: stamp(s),
     }
     if was.zone == Zone.Battlefield {
         leave_combat(mut s, object)
@@ -496,10 +554,15 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool) {
     if s.chosen.len() > 0 && !(was.zone == Zone.Stack && to == Zone.Battlefield) { s.chosen.retain { c => c.on != object } }
     if was.zone == Zone.Stack {
         s.aims.retain { a => a.spell != object }
-        if was.token { s.abilities.retain { a => a.object != object } }
+        if was.token {
+            if s.tied.len() > 0 { for a in s.abilities { if a.object == object && a.group != 0 { s.tied.retain { t => t.group != a.group } } } }
+            s.abilities.retain { a => a.object != object }
+        }
     }
 }
 
+/// Later things have a higher one.
+priv fn stamp(s: State) -> u32 { (s.version & 0xffff_ffff).to_u32() }
 priv fn leave_combat(mut s: State, object: Obj) {
     s.attackers.retain { a => a.object != object }
     s.blocks.retain { b => b.blocker != object }
@@ -522,7 +585,7 @@ priv fn new_object(mut s: State, x: Object) -> Obj {
         make_room(mut s)
         Obj { n: (s.objects.len() - 1).to_u16() }
     }
-    s.objects[object.n.to_u64()] = Object { incarnation, token: true, ..x }
+    s.objects[object.n.to_u64()] = Object { incarnation, token: true, stamp: stamp(s), ..x }
     let list = list_of(s, x.owner, x.zone)
     s.zones[list].push(object)
     object
@@ -575,7 +638,7 @@ pub fn State.twin(s: State) -> State {
     while looks.of.len() < s.objects.len() { looks.of.push(std.cell.Cell.new(NO_LOOK)) }
     State {
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(), struck: s.struck.clone(),
-        aims: s.aims.clone(), boosts: s.boosts.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), used: s.used.clone(), borrowed: s.borrowed.clone(), held: s.held.clone(), shields: s.shields.clone(), abilities: s.abilities.clone(), waiting: s.waiting.clone(), strays: s.strays, turn: s.turn,
+        aims: s.aims.clone(), boosts: s.boosts.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), used: s.used.clone(), borrowed: s.borrowed.clone(), held: s.held.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, turn: s.turn,
         version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn,
     }
 }
@@ -600,6 +663,10 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.borrowed, mut to.borrowed)
     copy_list(from.held, mut to.held)
     copy_list(from.shields, mut to.shields)
+    copy_list(from.happened, mut to.happened)
+    copy_list(from.delayed, mut to.delayed)
+    copy_list(from.tied, mut to.tied)
+    to.groups = from.groups
     copy_list(from.abilities, mut to.abilities)
     copy_list(from.waiting, mut to.waiting)
     to.board = from.board
@@ -607,6 +674,7 @@ pub fn copy_into(from: State, mut to: State) {
     to.checked = from.checked
     if to.looks.at.get() > from.board { to.looks.at.set(0) }
     make_room(mut to)
+    to.restamped = from.restamped
     to.strays = from.strays
     to.turn = from.turn
     to.version = from.version

@@ -130,6 +130,12 @@ fn choose(state: &GameState, legal: &[GameAction], rng: &mut StdRng) -> GameActi
             }
         }
     }
+    // It needs a mana ability that asks for more than a tap. Ours are used before the spell.
+    if matches!(state.waiting_for, WaitingFor::ManaPayment { .. } | WaitingFor::ManaSourceSelection { .. }) {
+        if let Some(a) = named.iter().find(|n| n.0 == "CancelCast") {
+            return a.1.clone();
+        }
+    }
     if named.iter().any(|n| n.0 == "MulliganDecision") && rng.random_range(0..10) < 7 {
         let keep = legal.iter().find(|a| serde_json::to_value(a).unwrap()["data"]["choice"]["type"] == "Keep");
         if let Some(keep) = keep {
@@ -145,6 +151,10 @@ fn choose(state: &GameState, legal: &[GameAction], rng: &mut StdRng) -> GameActi
         let cast = of(&["CastSpell"]);
         if !cast.is_empty() && rng.random_range(0..10) < 8 {
             return (*cast.choose(rng).unwrap()).clone();
+        }
+        let usable = of(&["ActivateAbility", "CrewVehicle"]);
+        if !usable.is_empty() && rng.random_range(0..100) < 15 {
+            return (*usable.choose(rng).unwrap()).clone();
         }
         // Tapping for mana with nothing to spend it on is legal and rare.
         if rng.random_range(0..50) > 0 {

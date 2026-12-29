@@ -37,6 +37,8 @@ pub struct Walk {
     priv tapped: Vec<state.Obj>
 }
 
+/// The place that the importer writes for abilities that one thing gives another.
+const GIVEN: u8 = 250
 /// The names of the cards in a recording, each once.
 pub fn card_names(header: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []
@@ -97,6 +99,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     w.given.clear()
     let asked_before = std.mem.replace(mut w.asked, "${text(field(field(line, "asks"), "type"))}${if text(field(field(field(field(line, "asks"), "data"), "kind"), "type")) == "TapCreatures" { "Taps" } else { "" }}")
     if kind == "CastSpell" || kind == "ActivateAbility" { w.tapped.clear() }
+    if kind != "PassPriority" { w.passed = .None }
     let taps = asked_before == "PayCostTaps"
     if taps { asked_before = "PayCost" }
     // Paying in several steps, when something could be sacrificed for mana. Afterwards we see what was used.
@@ -137,6 +140,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     // Nor when it has to be all of them.
     if kind == "SelectCards" && asked_before == "EffectZoneChoice" && w.g.asking() is .Some(.Act { .. }) { return w.catch_up(line, at)? }
+    // They ask who attacks when a creature is there that can't.
+    if kind == "DeclareAttackers" && !(w.g.asking() is .Some(.Attack { .. })) && size(field(data, "attacks")) == 0 { let n = w.catch_up(line, at)?; return n + pass_without_attackers(mut w.g, at)? }
     // We don't ask for none of the cards.
     if kind == "SelectCards" && asked_before == "SearchChoice" && !(w.g.asking() is .Some(.Search { .. })) { return w.catch_up(line, at)? }
     // We don't ask about something that can't be done.
@@ -150,9 +155,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         let legal = field(line, "legal")
         let casts = [p for p in plays if p is .Cast(_)]
         let lands = [p for p in plays if p is .Land(_)]
-        if casts.len() != number_in(legal, "CastSpell") { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}:${play_names(w.g, casts)}" } }
-        // Phase counts crewing apart.
-        let uses = [p for p in plays if p is .Activate { source, ability } && w.g.cards().ability(ability).place < 200]
+        // It counts mana from abilities that ask for more than a tap. For us those are used before the spell.
+        let by_hand = plays.any({ p => p is .Activate { ability, .. } && w.g.cards().ability(ability).adds.at != 0 })
+        if casts.len() != number_in(legal, "CastSpell") && !(by_hand && casts.len() < number_in(legal, "CastSpell")) { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}:${play_names(w.g, casts)}" } }
+        // Phase counts crewing apart, and of several things that were given and do the same it lists one.
+        let uses = [p for p in plays if p is .Activate { source, ability } && w.g.cards().ability(ability).place != 200 && w.g.cards().ability(ability).place != GIVEN && w.g.cards().ability(ability).adds.at == 0]
         if uses.len() > number_in(legal, "ActivateAbility") { fail Differs { step: at, what: "${uses.len()} abilities can be used, theirs ${number_in(legal, "ActivateAbility")}:${play_names(w.g, uses)}" } }
         if lands.len() != number_in(legal, "PlayLand") { fail Differs { step: at, what: "${lands.len()} lands can be played, theirs ${number_in(legal, "PlayLand")}" } }
     }
@@ -167,6 +174,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             let found: Option<rules.Play> = .None
             let printed = if source.n == std.u16.MAX { cards.NONE } else { rules.printed(w.g.cards(), w.g.state(), source).abilities }
             for k in printed.first..printed.first + printed.count { if w.g.cards().ability(k).place.to_u64() == place { found = .Some(.Activate { source, ability: k }) } }
+            // One that lost its own abilities only has what it was given.
+            let silent = source.n != std.u16.MAX && rules.look(w.g.cards(), w.g.state(), source).silent
+            if silent { found = .None }
+            // One that something else gives it comes after its own.
+            if found is .None && q is .Act { plays, .. } {
+                let mine = [p for p in plays if p is .Activate { source: o, ability } && o == source && w.g.cards().ability(ability).place == GIVEN]
+                let given = rules.given_to(w.g.cards(), w.g.state(), source)
+                let own = if silent { 0 } else { rules.printed(w.g.cards(), w.g.state(), source).said.to_u64() }
+                for p in mine { if p is .Activate { ability, .. } { if place >= own && place - own < given.len() && given[place - own] == ability { found = .Some(p) } } }
+                if found is .None && mine.len() > 0 { found = .Some(mine[0]) }
+            }
             .Play(found ?? fail Differs { step: at, what: "an ability we don't know" })
         }
         "CrewVehicle" => {
@@ -177,6 +195,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
                 if q is .Act { plays, .. } { for p in plays { if p is .Activate { source: o, ability } { if o == source && w.g.cards().ability(ability).place == 200 { found = .Some(p) } } } }
                 .Play(found ?? fail Differs { step: at, what: "a vehicle we can't crew" })
             }
+        }
+        "ChooseManaColor" => {
+            // `{"SingleColor": "Red"}` or `{"Combination": ["Red", "Green"]}`.
+            let .Colour { count, .. } = q else { fail Differs { step: at, what: "they choose mana, we ask $asked" } }
+            let choice = field(field(data, "choice"), "data")
+            let mana = cards.NO_MANA
+            if choice.as_str() is .Some(one) { if colour_place(one) is .Some(c) { mana.of[c] = count.to_u8() } } else { for i in 0..size(choice) { if colour_place(text(item(choice, i))) is .Some(c) { mana.of[c] += 1 } } }
+            .Mana(mana)
         }
         "SelectTargets" => { let all = field(data, "targets"); .Things([thing(w, item(all, i)) for i in 0..size(all)]) }
         "SelectModes" => { let all = field(data, "indices"); .Modes([number_at(all, i).to_u32() for i in 0..size(all)]) }
@@ -246,6 +272,7 @@ priv fn give(mut g: game.Game, seat: state.Seat, move a: rules.Answer, at: u64) 
     try { g.answer(seat, a)? } catch { why => fail Differs { step: at, what: "our own answer is $why" } }
 }
 
+priv fn colour_place(name: str) -> Option<u64> { match name { "White" => .Some(0), "Blue" => .Some(1), "Black" => .Some(2), "Red" => .Some(3), "Green" => .Some(4), "Colorless" => .Some(5), _ => .None } }
 priv fn play_names(g: game.Game, plays: Vec<rules.Play>) -> str {
     let out = ""
     for p in plays {
@@ -259,7 +286,7 @@ priv fn name_of_question(q: rules.Question) -> str {
         .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers", .Whom { .. } => "whom to attack", .Pick { .. } => "a choice",
         .Block { .. } => "blockers", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
         .Target { slot, .. } => "target $slot", .Arrange { .. } => "a scry or surveil",
-        .May { .. } => "whether to do it", .Modes { .. } => "modes", .Number { .. } => "X", .Kick { .. } => "a kicker", .Sacrifice { .. } => "a sacrifice", .GiveUp { .. } => "something to give up", .Crew { .. } => "creatures to tap", .Search { .. } => "a card from the library", .Take { .. } => "which of the top cards to take", .Order { .. } => "the order of triggers",
+        .May { .. } => "whether to do it", .Modes { .. } => "modes", .Number { .. } => "X", .Kick { .. } => "a kicker", .Sacrifice { .. } => "a sacrifice", .GiveUp { .. } => "something to give up", .Crew { .. } => "creatures to tap", .Colour { .. } => "a colour of mana", .Search { .. } => "a card from the library", .Take { .. } => "which of the top cards to take", .Order { .. } => "the order of triggers",
     }
 }
 
@@ -365,12 +392,14 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     let x = item(board, i)
                     if field(x, "t").as_bool() ?? false {
                         let o = object(w.ours, field(x, "id"))
-                        for one in sources { if one.source == o && !w.tapped.contains(o) { tapped.push(one) } }
+                        for one in sources { if one.source == o && !one.gone && !w.tapped.contains(o) { tapped.push(one) } }
                     }
                 }
                 // What was sacrificed for mana isn't there any more.
                 for one in sources { if one.gone && !w.gone.contains(one.source) && !is_there(w, one.source, board) { tapped.push(one) } }
-                let taps = rules.suggest(cost, tapped)
+                // It takes damage for mana only when it has to.
+                let taps = rules.suggest(cost, [x for x in tapped if x.hurts == 0])
+                if taps.len() == 0 { taps = rules.suggest(cost, tapped) }
                 if taps.len() == 0 {
                     // It may be gone or untapped again by now.
                     let s = w.g.state()
