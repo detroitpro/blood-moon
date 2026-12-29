@@ -58,6 +58,8 @@ pub struct Walk {
     priv tapped: Vec<state.Obj>
     /// The maximum life to use for the recorded choice of Phyrexian symbols.
     priv phyrexian_life: Option<i32> = .None
+    /// Ordinary mana left in the recording after the previous action.
+    priv recorded_mana: Vec<(state.Seat, cards.Mana)> = []
 }
 
 /// The place that the importer writes for abilities that one thing gives another.
@@ -120,6 +122,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let data = field(action, "data")
     let who = state.Seat { n: number(field(line, "who")).to_u8() }
     let after = field(line, "view")
+    let before_mana = std.mem.replace(mut w.recorded_mana, recorded_mana(after))
     let answers: u64 = 0
     if kind == "SelectCards" && w.g.state().turn().stage == state.Stage.Dealing && !(w.g.asking() is .Some(.Bottom { .. })) {
         w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
@@ -377,6 +380,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
     if q is .Act { plays, during: false, .. } && !kind.starts_with("Choose") {
         let legal = field(line, "legal")
+        let plays = if q.seat() == who { plays_for_recorded_pool(w, who, before_mana) ?? plays } else { plays }
         // A card that can be played in several ways counts once.
         let casts: Vec<rules.Play> = []
         let lands: Vec<rules.Play> = []
@@ -499,7 +503,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             // Two delayed triggers of one card look the same in their list. Their stack says what each is about.
             let order = read_order(w, who, field(data, "order"))
             let places: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) { .None } else { their_order(mut w, abilities, order) }
-            .Order(places ?? as_on_stack(w, abilities, field(after, "stack"), field(after, "next")))
+            .Order(places ?? as_on_stack(mut w, abilities, field(after, "stack"), field(after, "next")))
         }
         "ChooseTarget" => if q is .Pick { .. } { .Things([thing(w, field(data, "target"))]) } else if field(data, "target").is_null() { .Nothing } else { .Thing(thing(w, field(data, "target"))) },
         "SelectCards" => {
@@ -606,6 +610,42 @@ priv fn give(mut g: game.Game, seat: state.Seat, move a: rules.Answer, at: u64) 
 }
 
 priv fn colour_place(name: str) -> Option<u64> { match name { "White" => .Some(0), "Blue" => .Some(1), "Black" => .Some(2), "Red" => .Some(3), "Green" => .Some(4), "Colorless" => .Some(5), _ => .None } }
+
+priv fn ordinary_mana(pool: std.json.DocNode) -> Option<cards.Mana> {
+    if size(pool) == 0 { return .None }
+    let recorded = cards.NO_MANA
+    for i in 0..size(pool) {
+        let pip = item(pool, i)
+        if size(field(pip, "restrictions")) != 0 || (field(pip, "snow").as_bool() ?? false) { return .None }
+        let .Some(colour) = colour_place(text(field(pip, "color"))) else { return .None }
+        if recorded.of[colour] == std.u8.MAX { return .None }
+        recorded.of[colour] += 1
+    }
+    .Some(recorded)
+}
+
+priv fn recorded_mana(view: std.json.DocNode) -> Vec<(state.Seat, cards.Mana)> {
+    let players = field(view, "players")
+    let out: Vec<(state.Seat, cards.Mana)> = []
+    for i in 0..size(players) {
+        let pool = field(field(item(players, i), "mana"), "mana")
+        if ordinary_mana(pool) is .Some(mana) { out.push((state.Seat { n: i.to_u8() }, mana)) }
+    }
+    out
+}
+
+/// Automatic payments can leave different colors after spending generic mana.
+priv fn plays_for_recorded_pool(w: Walk, who: state.Seat, before: [(state.Seat, cards.Mana)]) -> Option<Vec<rules.Play>> {
+    let s = w.g.state()
+    let ours = s.player(who).mana
+    if ours == cards.NO_MANA || s.special_mana().any({ m => m.seat == who }) { return .None }
+    let recorded = for (seat, mana) in before { if seat == who { break mana } } else { cards.NO_MANA }
+    if recorded == ours || recorded.total() != ours.total() { return .None }
+    let same = s.twin()
+    state.commit(mut same, .SpendMana { seat: who, mana: ours })
+    for c in 0..cards.COLOURS { for _ in 0..recorded.of[c] { state.commit(mut same, .AddMana { seat: who, colour: cards.colour_at(c) }) } }
+    .Some(rules.legal_plays(w.g.cards(), same, who))
+}
 priv fn play_names(g: game.Game, plays: Vec<rules.Play>) -> str {
     let out = ""
     for p in plays {
@@ -678,13 +718,26 @@ priv fn keeps(w: Walk, a: state.Ability, targets: std.json.DocNode) -> bool {
     size(targets) > 0 && kept.len() > 0 && kept[0] == thing(w, item(targets, 0))
 }
 /// Our triggers in the order in which theirs went on the stack, and those that `next` says will.
-priv fn as_on_stack(w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode, next: std.json.DocNode) -> Vec<u32> {
+priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode, next: std.json.DocNode) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in w.g.state().stack().len()..size(stack) {
         let x = item(stack, i)
         let id = (number_at(x, 0), if size(x) > 3 { number_at(x, 3) } else { 99 })
         let found: Option<u32> = .None
         for k in 0..ours.len() { if is_trigger(w, ours[k], id) && !out.contains(k.to_u32()) { if found is .None || keeps(w, ours[k], item(x, 2)) { found = .Some(k.to_u32()) } } }
+        if found is .None && id.1 != 99 {
+            let from = object(w.ours, item(x, 0))
+            let same = [k for k in 0..ours.len() if ours[k].source == from && !out.contains(k.to_u32())]
+            // A trigger from a copied or transformed face may be numbered from the record's other face.
+            if same.len() == 1 {
+                let a = ours[same[0]]
+                if a.source_was.seen && a.source_was.card != w.g.state().card_of(from) {
+                    found = .Some(same[0].to_u32())
+                    let alias = (from, a.text, id.1)
+                    if !w.trigger_aliases.contains(alias) { w.trigger_aliases.push(alias) }
+                }
+            }
+        }
         if found is .Some(k) { out.push(k) }
     }
     for i in 0..size(next) {
@@ -825,7 +878,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     w.ordered = .None
                     matched
                 } else { .None }
-                .Order(places ?? as_on_stack(w, abilities, stack, field(after, "next")))
+                .Order(places ?? as_on_stack(mut w, abilities, stack, field(after, "next")))
             }
             .Kick { .. } => { if theirs == "TargetSelection" || theirs == "OptionalCostChoice" || theirs == "ChooseXValue" { break }; .No }
             .Target { .. } if w.early.len() > 0 => { let x = w.early.remove_copy(0) ?? .Nothing; if x == state.Thing.Nothing { .Nothing } else { .Thing(x) } }
