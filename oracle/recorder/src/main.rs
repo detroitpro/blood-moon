@@ -1,0 +1,286 @@
+//! Plays seeded games on phase's rules engine and writes down every step, so Blood Moon's engine can be
+//! compared with it. Players choose at random from the legal actions.
+//!
+//! `recorder CARDS.json OUT FIRST_SEED COUNT` writes `OUT/<seed>.jsonl`: a header line, then one line for
+//! each action, with the board after it. `recorder CARDS.json - FIRST COUNT` only prints a digest per game.
+use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
+use std::io::Write;
+use std::sync::Arc;
+
+use engine::ai_support::legal_actions;
+use engine::database::card_db::CardDatabase;
+use engine::database::combo_table::ComboTable;
+use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
+use engine::game::object_reads::Reader;
+use engine::game::engine::{apply, start_game_with_starting_player};
+use engine::types::actions::GameAction;
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::player::PlayerId;
+use rand::{rngs::StdRng, seq::IndexedRandom, Rng, SeedableRng};
+use serde_json::{json, Value};
+
+/// Games that go on longer than this are cut off. Random players rarely need more.
+const MAX_TURNS: u32 = 60;
+const MAX_STEPS: usize = 6000;
+
+const COLOURS: [(&str, &str); 5] =
+    [("White", "Plains"), ("Blue", "Island"), ("Black", "Swamp"), ("Red", "Mountain"), ("Green", "Forest")];
+
+/// Milestone 1A: creatures with nothing but printed numbers and combat keywords, by colours needed.
+struct Pool(Vec<(String, Vec<usize>)>);
+
+impl Pool {
+    fn read(cards: &BTreeMap<String, Value>) -> Pool {
+        const KEYWORDS: [&str; 14] = [
+            "Flying", "Vigilance", "Reach", "Trample", "Haste", "Deathtouch", "Lifelink", "FirstStrike", "DoubleStrike",
+            "Defender", "Menace", "Indestructible", "Flash", "Hexproof",
+        ];
+        let none = |card: &Value, field: &str| card[field].as_array().is_none_or(Vec::is_empty);
+        let plain = |card: &Value| {
+            card["card_type"]["core_types"] == json!(["Creature"])
+                && ["abilities", "triggers", "static_abilities", "replacements", "casting_restrictions", "casting_options"]
+                    .iter()
+                    .all(|f| none(card, f))
+                && card["mana_cost"]["type"] == "Cost"
+                && card["power"]["type"] == "Fixed"
+                && card["toughness"]["type"] == "Fixed"
+                && card["layout"].is_null()
+                && card["additional_cost"].is_null()
+                && card["keywords"].as_array().is_some_and(|k| k.iter().all(|k| k.as_str().is_some_and(|k| KEYWORDS.contains(&k))))
+        };
+        let mut pool = Vec::new();
+        for (name, card) in cards.iter().filter(|(_, c)| plain(c)) {
+            let shards = card["mana_cost"]["shards"].as_array().unwrap();
+            let needs: Option<Vec<usize>> =
+                shards.iter().map(|s| COLOURS.iter().position(|c| s == c.0)).collect();
+            if let Some(needs) = needs {
+                pool.push((name.clone(), needs));
+            }
+        }
+        let elf = "llanowar elves".to_string();
+        pool.extend(std::iter::repeat_n((elf, vec![4]), 12));
+        Pool(pool)
+    }
+
+    /// 60 cards in two colours: 24 basic lands and three each of 12 creatures.
+    fn deck(&self, rng: &mut StdRng) -> Vec<String> {
+        let a = rng.random_range(0..5);
+        let b = (a + rng.random_range(1..5)) % 5;
+        let fits: Vec<&String> = self.0.iter().filter(|c| c.1.iter().all(|n| *n == a || *n == b)).map(|c| &c.0).collect();
+        let mut deck = vec![COLOURS[a].1.to_string(); 12];
+        deck.extend(vec![COLOURS[b].1.to_string(); 12]);
+        // Three of each, so the same card, and the same legend, meets itself.
+        while deck.len() < 60 {
+            let card = fits.choose(rng).unwrap().to_string();
+            deck.extend(vec![card; 3]);
+        }
+        deck
+    }
+}
+
+fn tag(value: &Value) -> &str {
+    value["type"].as_str().unwrap_or("?")
+}
+
+/// Random, but leaning towards doing something, so that games have creatures and combat in them.
+fn choose(state: &GameState, legal: &[GameAction], rng: &mut StdRng) -> GameAction {
+    let named: Vec<(String, &GameAction)> =
+        legal.iter().map(|a| (tag(&serde_json::to_value(a).unwrap()).to_string(), a)).collect();
+    if named.iter().any(|n| n.0 == "MulliganDecision") && rng.random_range(0..10) < 7 {
+        let keep = legal.iter().find(|a| serde_json::to_value(a).unwrap()["data"]["choice"]["type"] == "Keep");
+        if let Some(keep) = keep {
+            return keep.clone();
+        }
+    }
+    let of = |want: &[&str]| -> Vec<&GameAction> { named.iter().filter(|n| want.contains(&n.0.as_str())).map(|n| n.1).collect() };
+    if matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+        let land = of(&["PlayLand"]);
+        if !land.is_empty() && rng.random_range(0..10) < 9 {
+            return (*land.choose(rng).unwrap()).clone();
+        }
+        let cast = of(&["CastSpell"]);
+        if !cast.is_empty() && rng.random_range(0..10) < 8 {
+            return (*cast.choose(rng).unwrap()).clone();
+        }
+        // Tapping for mana with nothing to spend it on is legal and rare.
+        if rng.random_range(0..50) > 0 {
+            if let Some(pass) = of(&["PassPriority"]).first() {
+                return (*pass).clone();
+            }
+        }
+    }
+    legal.choose(rng).unwrap().clone()
+}
+
+fn ids(list: &im::Vector<ObjectId>) -> Vec<u64> {
+    list.iter().map(|id| id.0).collect()
+}
+
+/// What our engine must agree with. Everything is visible here: this never goes to a player.
+fn view(state: &GameState) -> Value {
+    let combat = state.combat.as_ref();
+    let board: Vec<Value> = state
+        .battlefield
+        .iter()
+        .map(|id| {
+            let o = &state.objects[id];
+            let mut v = json!({"id": id.0, "c": o.controller.0, "pt": [o.power(Reader::Outside), o.toughness(Reader::Outside)]});
+            let mut put = |name: &str, value: Value| {
+                if value != json!(0) && value != json!(false) && value != json!({}) {
+                    v[name] = value;
+                }
+            };
+            put("t", json!(o.tapped));
+            put("dmg", json!(o.damage_marked(Reader::Outside)));
+            put("sick", json!(o.summoning_sick));
+            put("n", serde_json::to_value(o.counters(Reader::Outside)).unwrap());
+            if let Some(c) = combat {
+                if let Some(a) = c.attackers.iter().find(|a| a.object_id == *id) {
+                    v["atk"] = json!(a.blocked);
+                }
+                if let Some(b) = c.blocker_to_attacker.get(id) {
+                    v["blk"] = json!(b.iter().map(|x| x.0).collect::<Vec<_>>());
+                }
+            }
+            v
+        })
+        .collect();
+    let players: Vec<Value> = state
+        .players
+        .iter()
+        .map(|p| {
+            json!({
+                "life": p.life, "hand": ids(&p.hand), "lib": ids(&p.library), "gy": ids(&p.graveyard),
+                "mana": serde_json::to_value(&p.mana_pool).unwrap(), "lands": p.lands_played_this_turn, "out": p.is_eliminated,
+            })
+        })
+        .collect();
+    let stack: Vec<Value> = state.stack.iter().map(|e| json!([e.source_id.0, e.controller.0])).collect();
+    json!({
+        "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
+        "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
+    })
+}
+
+/// Phase lets players mulligan in any order. The rules have everyone decide once, in turn order, and then
+/// again (CR 103.5), so whoever has taken the fewest mulligans goes first.
+fn next_to_act(state: &GameState) -> PlayerId {
+    let asks = serde_json::to_value(&state.waiting_for).unwrap();
+    if let Some(pending) = asks["data"]["pending"].as_array() {
+        let seat = |p: &Value| p["player"].as_u64().unwrap() as u8;
+        let turn_order = |p: &Value| (seat(p) + 2 - state.active_player.0) % 2;
+        // A player who still has to put cards back does that at once. It decides nothing for the others.
+        let busy = pending.iter().find(|p| p["phase"]["type"].as_str().is_some_and(|t| t != "Declare"));
+        let next = busy.or_else(|| pending.iter().min_by_key(|p| (p["mulligan_count"].as_u64(), turn_order(p))));
+        if let Some(p) = next {
+            return PlayerId(seat(p));
+        }
+    }
+    state.waiting_for.acting_players().first().copied().unwrap_or(state.priority_player)
+}
+
+/// During mulligans phase lists what everyone may do. Only what `who` has to decide counts.
+fn legal_for(state: &GameState, who: PlayerId) -> Vec<GameAction> {
+    let mut legal = legal_actions(state);
+    let asks = serde_json::to_value(&state.waiting_for).unwrap();
+    if let Some(pending) = asks["data"]["pending"].as_array() {
+        let mine = pending.iter().find(|p| p["player"] == json!(who.0));
+        let declares = mine.is_none_or(|p| p["phase"]["type"] == "Declare");
+        legal.retain(|a| (tag(&serde_json::to_value(a).unwrap()) == "MulliganDecision") == declares);
+    }
+    legal
+}
+
+struct Played {
+    lines: Vec<String>,
+    turns: u32,
+    ended: bool,
+}
+
+fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
+    // The game's own generator gets `seed`. Decks and choices use another one, so ours needs only the first.
+    let mut rng = StdRng::seed_from_u64(seed ^ 0x9e37_79b9_7f4a_7c15);
+    let decks = [pool.deck(&mut rng), pool.deck(&mut rng)];
+    let list = |cards: &Vec<String>| PlayerDeckList { main_deck: cards.clone(), ..Default::default() };
+    let decklist = DeckList { player: list(&decks[0]), opponent: list(&decks[1]), ..Default::default() };
+    let mut state = GameState::new(FormatConfig::standard(), 2, seed);
+    let payload = resolve_deck_list(db, &ComboTable::default(), &decklist);
+    load_and_hydrate_decks(&mut state, &payload, Some(db));
+    let first = PlayerId(rng.random_range(0..2));
+    start_game_with_starting_player(&mut state, first);
+    let mut cards: Vec<(u64, &str)> = state.objects.iter().map(|(id, o)| (id.0, o.name.as_str())).collect();
+    cards.sort_unstable();
+    let mut lines = vec![json!({
+        "phase": "2111541", "seed": seed, "decks": decks, "first": first.0, "rng": state.rng.get_word_pos() as u64, "cards": cards, "view": view(&state),
+        "asks": serde_json::to_value(&state.waiting_for).unwrap(),
+    })
+    .to_string()];
+    while lines.len() < MAX_STEPS && state.turn_number <= MAX_TURNS && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
+        let who = next_to_act(&state);
+        let legal = legal_for(&state, who);
+        if legal.is_empty() {
+            lines.push(json!({"stuck": serde_json::to_value(&state.waiting_for).unwrap()}).to_string());
+            break;
+        }
+        let action = choose(&state, &legal, &mut rng);
+        let mut names: BTreeMap<String, u32> = BTreeMap::new();
+        for a in &legal {
+            *names.entry(tag(&serde_json::to_value(a).unwrap()).to_string()).or_default() += 1;
+        }
+        let result = apply(&mut state, who, action.clone());
+        let mut line = json!({
+            "who": who.0, "do": serde_json::to_value(&action).unwrap(), "legal": names, "view": view(&state),
+            "asks": serde_json::to_value(&state.waiting_for).unwrap(),
+        });
+        if let Err(error) = result {
+            line["refused"] = json!(error.to_string());
+            lines.push(line.to_string());
+            break;
+        }
+        lines.push(line.to_string());
+    }
+    Played { lines, turns: state.turn_number, ended: matches!(state.waiting_for, WaitingFor::GameOver { .. }) }
+}
+
+fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [cards, out, first, count] = &args[..] else {
+        eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT");
+        std::process::exit(2);
+    };
+    let bytes = std::fs::read(cards).expect("card file");
+    let raw: BTreeMap<String, Value> = serde_json::from_slice(&bytes).expect("card JSON");
+    let pool = Pool::read(&raw);
+    drop(raw);
+    let db = Arc::new(CardDatabase::from_export_bytes(bytes).expect("card database"));
+    let first: u64 = first.parse().expect("seed");
+    let count: u64 = count.parse().expect("count");
+    eprintln!("{} cards in the pool", pool.0.len());
+    let start = std::time::Instant::now();
+    let (mut steps, mut ended) = (0, 0);
+    for seed in first..first + count {
+        let game = play(&db, &pool, seed);
+        steps += game.lines.len() - 1;
+        ended += usize::from(game.ended);
+        let mut hash = DefaultHasher::new();
+        game.lines.hash(&mut hash);
+        if out == "-" {
+            println!("{seed} {} steps, {} turns, {:016x}", game.lines.len() - 1, game.turns, hash.finish());
+        } else {
+            let mut file = std::io::BufWriter::new(std::fs::File::create(format!("{out}/{seed}.jsonl")).expect("output file"));
+            for line in &game.lines {
+                writeln!(file, "{line}").expect("write");
+            }
+        }
+    }
+    eprintln!("{count} games, {ended} ended, {steps} steps in {:.1?}", start.elapsed());
+}
+
+fn main() {
+    // phase's rules recurse deeply. Its own tests use this stack size.
+    std::thread::Builder::new().stack_size(64 << 20).spawn(run).unwrap().join().unwrap();
+}

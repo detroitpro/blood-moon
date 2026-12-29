@@ -1,0 +1,185 @@
+/// Phase's recorded actions as answers to our questions.
+///
+/// The recordings come from `oracle/recorder`: a header, then one line for each action with the board
+/// after it. Both engines walk through the game together. Phase numbers its cards in the order it made
+/// them; the header's libraries and hands say which of our objects each one is.
+namespace replay
+
+/// Where the two engines stopped agreeing.
+@derive(Eq, Show) pub struct Differs { pub step: u64, pub what: str }
+@derive(Copy, Eq, Show) pub struct Same { pub steps: u64, pub answers: u64, pub over: bool }
+
+/// A recorded game on its way through our engine.
+pub struct Walk {
+    pub g: game.Game
+    /// Our object for each of phase's numbers.
+    priv ours: Map<u64, state.Obj>
+    /// Cards a player puts back after a mulligan. Phase asks as soon as that player keeps. We ask when
+    /// everyone has decided (CR 103.5), so the answer waits here.
+    priv put_back: Vec<(state.Seat, Vec<state.Obj>)>
+}
+
+/// The names of the cards in a recording, each once.
+pub fn card_names(header: std.json.DocNode) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = field(header, "cards")
+    for i in 0..size(all) {
+        let name = text_at(item(all, i), 1)
+        if !out.contains(name) { out.push(name) }
+    }
+    out
+}
+
+/// A game that starts where the recording starts: hands dealt, nobody has decided to keep yet.
+/// `printed` has the cards of `card_names`, in that order.
+pub fn begin(header: std.json.DocNode, move printed: Vec<cards.Printed>) -> Walk {
+    let names = card_names(header)
+    let name_of: Map<u64, str> = Map.new()
+    let all = field(header, "cards")
+    for i in 0..size(all) { name_of.insert(number_at(item(all, i), 0), text_at(item(all, i), 1)) }
+    let ours: Map<u64, state.Obj> = Map.new()
+    let decks: Vec<Vec<u16>> = []
+    let next: u16 = 0
+    let view = field(header, "view")
+    let players = field(view, "players")
+    for n in 0..size(players) {
+        let p = item(players, n)
+        // Our decks have their top last. Theirs starts with the hand, which came off the top.
+        let hand = field(p, "hand")
+        let library = field(p, "lib")
+        let from_top: Vec<u64> = []
+        for i in 0..size(hand) { from_top.push(number_at(hand, i)) }
+        for i in 0..size(library) { from_top.push(number_at(library, i)) }
+        from_top.reverse()
+        let deck: Vec<u16> = []
+        for id in from_top {
+            ours.insert(id, state.Obj { n: next })
+            next += 1
+            deck.push(place_of(names, name_of.lookup(id) ?? "").to_u16())
+        }
+        decks.push(deck)
+    }
+    let first = state.Seat { n: number(field(header, "first")).to_u8() }
+    let g = game.Game.new(game.Setup { printed, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
+    Walk { g, ours, put_back: [] }
+}
+
+/// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
+pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+    let action = field(line, "do")
+    let kind = text(field(action, "type"))
+    let data = field(action, "data")
+    let who = state.Seat { n: number(field(line, "who")).to_u8() }
+    let after = field(line, "view")
+    let answers: u64 = 0
+    if kind == "SelectCards" && w.g.state().turn().stage == state.Stage.Dealing && !(w.g.asking() is .Some(.Bottom { .. })) {
+        w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
+        return 0
+    }
+    let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
+    let asked = "${name_of_question(q)} for seat ${q.seat().n}"
+    let a: rules.Answer = match kind {
+        "PassPriority" => .Play(.Pass),
+        "PlayLand" => .Play(.Land(object(w.ours, field(data, "object_id")))),
+        "CastSpell" => .Play(.Cast(object(w.ours, field(data, "object_id")))),
+        "MulliganDecision" => { if text(field(field(data, "choice"), "type")) == "Keep" { .Keep } else { .Mulligan } }
+        "SelectCards" => .Cards(objects(w.ours, field(data, "cards"), false)),
+        "ChooseLegend" => .Cards([object(w.ours, field(data, "keep"))]),
+        "DeclareAttackers" => .Cards(objects(w.ours, field(data, "attacks"), true)),
+        "DeclareBlockers" => {
+            let pairs = field(data, "assignments")
+            let blocks: Vec<state.Block> = []
+            for i in 0..size(pairs) {
+                let x = item(pairs, i)
+                blocks.push(state.Block { blocker: object(w.ours, item(x, 0)), attacker: object(w.ours, item(x, 1)) })
+            }
+            // Phase asks even when no block is possible.
+            if blocks.len() == 0 && !(q is .Block { .. }) { return answers }
+            .Blocks(blocks)
+        }
+        "AssignCombatDamage" => {
+            let .Assign { blockers, .. } = q else { fail Differs { step: at, what: "they split damage, we ask $asked" } }
+            let amounts: Vec<u32> = Vec.filled<u32>(blockers.len(), 0)
+            let pairs = field(data, "assignments")
+            for k in 0..size(pairs) {
+                let x = item(pairs, k)
+                let to = object(w.ours, item(x, 0))
+                for i in 0..blockers.len() { if blockers[i].blocker == to { amounts[i] = number_at(x, 1).to_u32() } }
+            }
+            .Amounts(amounts)
+        }
+        other => fail Differs { step: at, what: "no translation for $other" },
+    }
+    try { w.g.answer(who, a)? } catch { why => fail Differs { step: at, what: "$kind by seat ${who.n} is $why: we ask $asked" } }
+    answers += 1
+    // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
+    if w.g.asking() is .Some(.Pay { seat, sources, .. }) {
+        let taps: Vec<rules.Tap> = []
+        let board = field(after, "board")
+        for i in 0..size(board) {
+            let x = item(board, i)
+            if field(x, "t").as_bool() ?? false {
+                let o = object(w.ours, field(x, "id"))
+                for tap in sources { if tap.source == o { taps.push(tap) } }
+            }
+        }
+        give(mut w.g, seat, .Taps(taps), at)?
+        answers += 1
+    }
+    // Now that everyone has kept, the cards that waited.
+    while w.g.asking() is .Some(.Bottom { seat, .. }) {
+        let found: Option<Vec<state.Obj>> = .None
+        for p in w.put_back { if p.0 == seat { found = .Some(p.1.clone()) } }
+        let .Some(chosen) = found else { break }
+        give(mut w.g, seat, .Cards(chosen), at)?
+        answers += 1
+    }
+    answers + pass_without_attackers(mut w.g, at)?
+}
+
+/// Phase gives nobody priority in the declare attackers step when nobody attacks. The rules do (CR 508.2
+/// and 508.8), so our engine asks. It is always a pass.
+priv fn pass_without_attackers(mut g: game.Game, at: u64) -> u64 fails { Differs } {
+    let answers: u64 = 0
+    while g.asking() is .Some(.Act { seat, .. }) && g.state().turn().step == state.Step.DeclareAttackers && g.state().attackers().len() == 0 {
+        give(mut g, seat, .Play(.Pass), at)?
+        answers += 1
+    }
+    answers
+}
+
+priv fn give(mut g: game.Game, seat: state.Seat, move a: rules.Answer, at: u64) fails { Differs } {
+    try { g.answer(seat, a)? } catch { why => fail Differs { step: at, what: "our own answer is $why" } }
+}
+
+priv fn name_of_question(q: rules.Question) -> str {
+    match q {
+        .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers",
+        .Block { .. } => "blockers", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
+    }
+}
+
+// Reading JSON. A missing value reads as zero, empty or false: the comparison then says what differs.
+
+priv fn field(n: std.json.DocNode, key: str) -> std.json.DocNode from { n } { n.get(key) ?? n }
+priv fn item(n: std.json.DocNode, i: u64) -> std.json.DocNode from { n } { n.at(i) ?? n }
+priv fn number(n: std.json.DocNode) -> u64 { n.as_u64() ?? 0 }
+priv fn text(n: std.json.DocNode) -> str { n.as_str() ?? "" }
+priv fn number_at(n: std.json.DocNode, i: u64) -> u64 { number(item(n, i)) }
+priv fn text_at(n: std.json.DocNode, i: u64) -> str { text(item(n, i)) }
+/// How many items a list has. 0 if it isn't one.
+priv fn size(n: std.json.DocNode) -> u64 { if n.kind() == std.json.Kind.Array { n.len() } else { 0 } }
+/// The objects in a list of ids, or of lists that start with an id.
+priv fn objects(ours: Map<u64, state.Obj>, ids: std.json.DocNode, nested: bool) -> Vec<state.Obj> {
+    let out: Vec<state.Obj> = []
+    for i in 0..size(ids) {
+        let x = item(ids, i)
+        out.push(object(ours, if nested { item(x, 0) } else { x }))
+    }
+    out
+}
+priv fn object(ours: Map<u64, state.Obj>, id: std.json.DocNode) -> state.Obj { ours.lookup(number(id)) ?? state.Obj { n: std.u16.MAX } }
+priv fn place_of(names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    0
+}
