@@ -6,7 +6,7 @@ Blood 0.0.26 on the workstation (12 threads, 61 GB). Each test has a number and 
 | --- | --- | --- |
 | 1 | Load every card | **Pass.** 36,397 of 36,409 load in 1.0 s and come back out identical. The other 12 are explained |
 | 2 | Shuffle like Rust | **Pass.** 2,000 decks and mixed draws identical, at Rust's speed |
-| 3 | HTML card table, in both frameworks | Running |
+| 3 | HTML card table, in both frameworks | **Pass.** No late frame in either framework or browser. We use blood-web |
 | 4 | The same table in 3D | Waits for [question 1](../PLAN.md#questions-for-eric) |
 | 5 | The engine inside the page | **Pass.** About 0.01 ms per answer in Chrome and Firefox; the limit was 8 ms |
 | 6 | Two browsers, one drops and returns | Waits for [question 2](../PLAN.md#questions-for-eric) |
@@ -70,6 +70,34 @@ Eric asked whether everything could live in Blood itself, if that is faster. We 
 | New generator and a 100-card shuffle | 0.36 µs. Rust takes 0.35 µs |
 
 Phase also uses `choose_multiple` in a few places. It is not ported yet.
+
+## Test 3: the HTML card table
+
+200 and 400 cards on two battlefields, a hand fan and piles, with hover, drag, drop and keyboard. Built in `blood-web` and `bloodstream` with everything else shared: [`packages/card_layout`](../../packages/card_layout) works out the positions, and [`spikes/table_model`](../../spikes/table_model) holds the input and the page.
+
+Measured in normal browser windows at 1280×800 on the Intel GPU, dragging one card for 3 seconds with real input. Each pair is **blood-web / bloodstream**, in ms.
+
+| | Chrome 158 | Firefox 162 |
+| --- | --- | --- |
+| Time between frames, 60 Hz: 95% and worst | 16.7 / 16.7 | 17 and 20 / 17 and 20 |
+| Time between frames, 240 Hz: 95%, worst run | 6.1 / 6.1 | 6 / 6 |
+| Page work per frame, 95%: 200 cards, hand moving | 1.5 / 1.2 | 4.5 / 3.7 |
+| Page work per frame, 95%: 400 cards, hand moving | 2.4 / 2.6 | 10.3 / 8.0 |
+| Blood per pointer move: 200 cards, hand moving | 0.16 / 0.03 | 0.20 / 0.03 |
+| First table | 48 / 40 | 51 / 50 |
+
+| | blood-web | bloodstream |
+| --- | ---: | ---: |
+| WASM, gzip | 83 kB | 49 kB |
+| Host JavaScript, gzip | 14.5 kB | 5.6 kB |
+| Rebuild after one line, development | 0.2 s | 0.2 s |
+| Blood that knows the framework | 135 lines | 173 lines |
+
+**Verdict:** both pass, and we use blood-web ([ADR 0002](../adr/0002-web-framework.md)). A 60 Hz frame is 16.67 ms by definition and Firefox rounds to whole milliseconds, so the 240 Hz runs are the real evidence: they have time to spare.
+
+`card_layout` lays out 130 cards in 2.1 µs and never allocates once warm.
+
+**Not verified:** real screen readers, touch, Safari, dense screens, real card images. Firefox's own overhead is included in its page-work numbers.
 
 ## Test 5: the engine inside the page
 

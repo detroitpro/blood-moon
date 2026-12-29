@@ -16,14 +16,14 @@ We are not trying to match phase. It is about 1.4 million lines of production co
 
 - **phase** is a Magic rules engine in Rust with a React client. Its engine plays a game as a list of actions: you send an action, it changes the state and says who must decide what next.
 - **Blood** is the language we write in. It compiles to native programs and to WebAssembly (WASM) for browsers. It is days old in public, changes almost daily, and its makers don't take outside pull requests.
-- **blood-web** and **bloodstream** are two web frameworks in Blood. They do what React does: build the HTML and keep it up to date. We pick one in Phase 0.
+- **blood-web** is our web framework. It does what React does: build the HTML and keep it up to date ([ADR 0002](adr/0002-web-framework.md)).
 - **three.js** is a 3D library, not a web framework. **ThreeBlood** is a port of it to Blood. It would draw the table in 3D, next to a web framework, never instead of one.
 - **A host file** is the small piece of JavaScript a browser needs to start WASM and hand it browser features. Blood can't avoid it, so we keep it tiny.
 - **A Web Worker** is a background thread of the page. Phase runs its engine in one, because its AI can take seconds. Ours runs inside the page: one answer takes about 0.01 ms ([Phase 0 test 5](audit/08-phase-0.md)).
 
 ```
 Browser page                                  Server (two players)
-  table UI (blood-web or bloodstream)           the same engine, one task per game
+  table UI (blood-web)                          the same engine, one task per game
   card positions, as plain data                 rooms: seats, replay
   HTML painter  |  3D painter                   accounts, decks, SQLite
   engine, for games on one screen
@@ -73,7 +73,7 @@ Every fix is offered upstream, and we never wait for the answer. **The exception
 | Code | Step now | What we expect to change |
 | --- | --- | --- |
 | Blood 0.0.26 | Pin | Nothing. Upgrade about once a week, in its own commit |
-| `blood-web` or `bloodstream` | Pin | One line so features can plug in: `js/blood-dom.js:1642`, or a hook after `runBatch` in bloodstream |
+| `blood-web` | Pin | One line so features can plug in: `js/blood-dom.js:1642` |
 | ThreeBlood | Trim | Image loading, pixel ratio, resizing, the `std` file. Then offer it all back |
 | `blood-realtime` | Pin | Offer a Blood browser client; it only has a TypeScript one |
 | `hyper-blood` | Pin | Plan B for server sockets |
@@ -251,7 +251,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 | 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | Nothing published. We have working tests | Phase 0 |
 | 2 | `node_table` | Trees such as card effects in one flat block of numbers, read from serde-shaped JSON | **Built**, Phase 0 test 1 | Phase 0 |
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
-| 4 | `card_layout` | Positions for hands, rows and piles | Nothing | Phase 0, 2 |
+| 4 | `card_layout` | Positions for hands, rows and piles | **Built**, Phase 0 test 3 | Phase 0, 2 |
 | 5 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
 | 6 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
 | 7 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
@@ -290,7 +290,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Part | phase | Blood Moon | Source |
 | --- | --- | --- | --- |
 | Rules engine | Rust | `engine/*` | We write it |
-| Web framework | React | `blood-web` or `bloodstream`, after Phase 0 test 3 | Community |
+| Web framework | React | `blood-web` | Community |
 | Card table | HTML and SVG | The same, then 3D as an option | We write it |
 | 3D | three.js, for effects | ThreeBlood, trimmed | `vendor/` |
 | API | axum | `http` with `@derive(http.Api)` | First-party |
@@ -347,11 +347,10 @@ Each needs a small reproduction. None is filed yet.
 
 **Then**
 
-1. Phase 0 tests 1 and 2. Test 1 is one of the two that can stop the project.
-2. The position module, then test 3 in both frameworks.
-3. `browser` 0.1, then test 6. Tests 5 and 7 any time.
-4. 3D steps 1 and 2, which is test 4.
-5. Record the choices in `docs/adr/`, then build the recorder.
+1. Phase 0 tests 1, 2, 3, 5 and 7 have passed. Test 4 waits for question 1 and test 6 for question 2. Neither affects Phase 1.
+2. Build the recorder in `oracle/`, and check that the same seed twice gives the same file.
+3. Translate 100 recorded games of milestone 1A into our answers. This is the biggest open risk in the engine design.
+4. Milestone 1A, then the performance review by Neon and Astra.
 
 ## Questions for Eric
 
