@@ -1,0 +1,103 @@
+/// The worker process: it holds boards and answers one request at a time.
+///
+/// A message is its length in four bytes, then the body. A request starts with what to do and the
+/// number of the game. The worker keeps nothing that the server doesn't have too.
+namespace crash
+
+@derive(Copy)
+pub enum Request {
+    New { game: u32, seed: u64 }
+    /// Brings a game back: the last save, and the answers since.
+    Load { game: u32, save: [u8], since: [Answer] }
+    /// `save` also asks for the board, for the server to keep.
+    Play { game: u32, answer: Answer, save: bool }
+    Forget { game: u32 }
+}
+
+/// Appends `r` to `out` as one message.
+pub fn Request.push(r: Request, mut out: std.bytes.Bytes) {
+    let start = out.len()
+    out.push_u32_le(0)
+    match r {
+        .New { game, seed } => { out.push_byte(1); out.push_u32_le(game); out.push_u64_le(seed) }
+        .Load { game, save, since } => {
+            out.push_byte(2)
+            out.push_u32_le(game)
+            out.push_bytes(save)
+            for a in since { out.push_u32_le(a.card); out.push_u32_le(a.code()) }
+        }
+        .Play { game, answer, save } => {
+            out.push_byte(if save { 4 } else { 3 })
+            out.push_u32_le(game)
+            out.push_u32_le(answer.card)
+            out.push_u32_le(answer.code())
+        }
+        .Forget { game } => { out.push_byte(5); out.push_u32_le(game) }
+    }
+    out.put_u32_le(start, (out.len() - start - 4).to_u32())
+}
+
+/// The length of the first whole message in `inbox`, without its four length bytes.
+pub fn whole_message(inbox: [u8]) -> Option<u64> {
+    let r = std.bytes.Reader.new(inbox)
+    let length = r.u32_le()?.to_u64()
+    if r.remaining() < length { return .None }
+    .Some(length)
+}
+
+/// The boards that one worker holds.
+pub struct Table { priv games: Map<u32, Board>, priv spare: Board }
+
+pub fn Table.new() -> Table { Table { games: Map.new(), spare: Board.new(1) } }
+
+/// Does one request and appends the reply. `false` when the request makes no sense.
+pub fn Table.handle(mut t: Table, request: [u8], mut out: std.bytes.Bytes) -> bool {
+    let start = out.len()
+    out.push_u32_le(0)
+    let done = t.act(request, mut out).is_some()
+    out.put_u32_le(start, (out.len() - start - 4).to_u32())
+    done
+}
+
+priv fn Table.act(mut t: Table, request: [u8], mut out: std.bytes.Bytes) -> Option<()> {
+    let r = std.bytes.Reader.new(request)
+    let kind = r.u8()?
+    let game = r.u32_le()?
+    match kind {
+        1 => t.games.insert(game, Board.new(r.u64_le()?)),
+        2 => {
+            let b = Board.load(r.take(SAVE_BYTES)?)?
+            while r.remaining() > 0 { b.answer_within(mut t.spare, Answer.of(r.u32_le()?, r.u32_le()?)) }
+            t.games.insert(game, move b)
+        },
+        3 | 4 => {
+            let at = t.games.index_of_opt(game)?
+            let a = Answer.of(r.u32_le()?, r.u32_le()?)
+            let boards = t.games.values_view_mut()
+            boards[at].answer_within(mut t.spare, a)
+            boards[at].view_into(mut out)
+            if kind == 4 { boards[at].save_into(mut out) }
+        },
+        5 => { let _ = t.games.remove(game) },
+        _ => return .None,
+    }
+    .Some(())
+}
+
+/// The whole life of a worker process. It ends when the server closes the pipe, so no worker stays
+/// behind when the server is killed.
+pub fn serve() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let table = Table.new()
+    let inbox = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.new()
+    loop {
+        let .Some(length) = whole_message(inbox) else {
+            if std.sys.Stdio.read_in(mut inbox)? == 0 { return }
+            continue
+        }
+        out.clear()
+        assert table.handle(inbox.view_range(4, 4 + length), mut out)
+        inbox.consume(4 + length)
+        std.sys.Stdio.write_out(out)?
+    }
+}

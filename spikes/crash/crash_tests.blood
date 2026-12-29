@@ -1,0 +1,167 @@
+namespace crash
+
+priv fn board_after(seed: u64, answers: [Answer]) -> Board {
+    let b = Board.new(seed)
+    let spare = Board.new(1)
+    for a in answers { b.answer(mut spare, a) }
+    b
+}
+priv fn picks(n: u64, from: u32) -> Vec<Answer> { [Answer { card: from + i.to_u32() * 7 } for i in 0..n] }
+priv fn save_of(b: Board) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    b.save_into(mut out)
+    out.into_vec()
+}
+
+test "a board is 60 kB and a view is 4 kB" {
+    let b = board_after(7, picks(5, 0))
+    let view_bytes = std.bytes.Bytes.new()
+    b.view_into(mut view_bytes)
+    assert view_bytes.len() == VIEW_BYTES
+    assert save_of(b).len() == 60_832
+}
+
+test "a saved board loads as the same board, and half a save does not load" {
+    let b = board_after(7, picks(40, 3))
+    let save = save_of(b)
+    let .Some(back) = Board.load(save) else { assert false; return }
+    assert back == b
+    assert Board.load(save.view_of()[0..1000]) is .None
+}
+
+test "a save and the answers since give the same board as playing from the start" {
+    let r = Record.new(9)
+    let b = Board.new(9)
+    let spare = Board.new(1)
+    for a in picks(100, 1) {
+        let save = r.wants_save()
+        b.answer(mut spare, a)
+        r.worked(a)
+        if save { r.keep(save_of(b)) }
+    }
+    let t = Table.new()
+    let request = std.bytes.Bytes.new()
+    let reply = std.bytes.Bytes.new()
+    r.push_load(0, mut request)
+    Request.Play { game: 0, answer: Answer { card: 5 }, save: true }.push(mut request)
+    let first = whole_message(request) ?? 0
+    assert request.len() < 2 * SAVE_BYTES
+    assert t.handle(request.view_range(4, 4 + first), mut reply)
+    assert reply.len() == 4
+    assert t.handle(request.view_range(8 + first, request.len()), mut reply)
+    b.answer(mut spare, Answer { card: 5 })
+    assert std.Eq.eq(reply.view_range(8 + VIEW_BYTES, reply.len()), save_of(b))
+}
+
+test "a crash takes back only the answer that caused it, and the report has them all" {
+    let r = Record.new(9)
+    for a in picks(4, 1) { r.worked(a) }
+    let bad = Answer { card: 3, broken: .Some(.Assert) }
+    let report = r.crashed(12, bad, .TooSlow)
+    assert r.answers.len() == 4
+    assert report.seed == 9 && report.answers.len() == 5 && report.answers[4] == bad
+}
+
+test "a game that keeps crashing is closed" {
+    let r = Record.new(9)
+    for _i in 0..MOST_CRASHES {
+        assert !r.is_closed()
+        let _ = r.crashed(0, Answer { card: 3 }, .TooSlow)
+    }
+    assert r.is_closed()
+}
+
+test "a worker refuses a request that is cut short or names no game" {
+    let t = Table.new()
+    let reply = std.bytes.Bytes.new()
+    assert !t.handle([], mut reply)
+    assert !t.handle([2, 0, 0, 0, 0, 1, 2, 3], mut reply)
+    assert !t.handle([3, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], mut reply)
+}
+
+/// In these tests the worker is this same test, started again: `is_worker` is true in there.
+test "every kind of crash costs one answer in one game" {
+    provide { std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if is_worker() { serve()?; return }
+        let k = Keeper.new(std.os.args(), 10_000_000_000)?
+        defer k.close()
+        let games = [k.open(100 + i) for i in 0u64..6]
+        for a in picks(40, 1) { for g in games { assert k.play(g, a)? is .Seen } }
+        for i in 0..FAULTS.len() {
+            let bad = Answer { card: 3, broken: .Some(FAULTS[i]) }
+            let played = k.play(games[i], bad)?
+            let .TakenBack(report) = played else { assert false; break }
+            assert report.answers.len() == 41 && report.answers[40] == bad
+            assert report.death.reason().contains(["bounds_check", "assertion_failed", "integer_overflow", "possible stack overflow", "step_budget_exceeded"][i])
+        }
+        assert k.deaths == FAULTS.len()
+        // Every game goes on as if no crash had happened, also the ones that crashed.
+        let all = picks(40, 1)
+        all.push(Answer { card: 2 })
+        for g in games {
+            assert k.play(g, Answer { card: 2 })? is .Seen
+            let want = std.bytes.Bytes.new()
+            board_after(100 + g.to_u64(), all).view_into(mut want)
+            assert k.seen() == want.view_of()
+        }
+    }
+}
+
+test "a worker that gives no answer in time is killed, and its games go on" {
+    provide { std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if is_worker() { serve()?; return }
+        let k = Keeper.new(std.os.args(), 10_000_000_000)?
+        defer k.close()
+        let (slow, other) = (k.open(1), k.open(2))
+        for a in picks(3, 1) { assert k.play(slow, a)? is .Seen; assert k.play(other, a)? is .Seen }
+        // Shorter than the step budget takes, so the deadline comes first.
+        k.within_ns = 1_000_000
+        let .TakenBack(report) = k.play(slow, Answer { card: 3, broken: .Some(.Endless) })? else { assert false; return }
+        assert report.death is .TooSlow
+        k.within_ns = 10_000_000_000
+        assert k.play(other, Answer { card: 9 })? is .Seen
+        assert k.play(slow, Answer { card: 9 })? is .Seen
+        assert k.deaths == 1
+    }
+}
+
+test "a report shows the same crash in a new worker" {
+    provide { std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if is_worker() { serve()?; return }
+        let k = Keeper.new(std.os.args(), 10_000_000_000)?
+        defer k.close()
+        let g = k.open(5)
+        for a in picks(10, 1) { assert k.play(g, a)? is .Seen }
+        let .TakenBack(first) = k.play(g, Answer { card: 3, broken: .Some(.OutOfBounds) })? else { assert false; return }
+        let .Some(again) = replay(first, std.os.args(), 10_000_000_000)? else { assert false; return }
+        assert first.death.reason().starts_with("blood trap: bounds_check in crash:crash.break_down at ")
+        assert again.reason() == first.death.reason()
+    }
+}
+
+/// Option 1 without tricks: a task is no boundary.
+test "a trap in one task ends the whole process, and its sibling with it" {
+    provide { std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio } {
+        if is_worker() {
+            provide { std.tasks.PoolTasks } {
+                let played = std.sync.Channel.new<bool>(1)
+                scope {
+                    let sibling = fork { let _ = played.recv() ?? false; std.sys.Stdio.eprintln("sibling finished") }
+                    let bad = fork {
+                        let b = Board.new(1)
+                        let spare = Board.new(1)
+                        b.answer(mut spare, Answer { card: 3, broken: .Some(.Assert) })
+                        let _ = played.send(true)
+                    }
+                    let _ = bad.join()
+                    let _ = sibling.join()
+                }
+                played.release()
+            }
+            return
+        }
+        let end = start(std.os.args())?.close()?
+        assert end.status == .Code { code: 101 }
+        assert end.stderr.contains("assertion_failed") && !end.stderr.contains("sibling finished")
+    }
+}
