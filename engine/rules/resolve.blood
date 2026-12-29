@@ -97,7 +97,7 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
         // An Adventure goes on in exile (CR 715.3d).
         let goes_on = resolved && p.shape is .Adventure && p.is_back && !s.object(object).token
         // An Omen goes back into the library (CR 721.3d). Phase shuffles twice, and only so our libraries are the same.
-        if resolved && p.shape is .Omen && p.is_back && !s.object(object).token { state.commit(mut s, .ToBottom { object }); state.commit(mut s, .Shuffle { seat: s.object(object).owner }); state.commit(mut s, .Shuffle { seat: s.object(object).owner }); return }
+        if resolved && p.shape is .Omen && p.is_back && !s.object(object).token { to_bottom(object, mut s)?; state.commit(mut s, .Shuffle { seat: s.object(object).owner }); state.commit(mut s, .Shuffle { seat: s.object(object).owner }); return }
         state.commit(mut s, .Move { object, to: if goes_on { .Exile } else { off_the_stack(s, object) }, tapped: false })
         if goes_on { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(object), seat: you, until: .Always, front_only: true } }) }
         return
@@ -372,6 +372,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .Total { what, of, zone } => { let n: i32 = 0; for o in in_zone(t, s, zone, what, r.eye) { n += quality(t, s, o, of) }; n }
         .Party => party(t, s, r.eye.you),
         .Opponents => s.still_in().to_i32() - 1,
+        .CommanderCasts => s.commander_casts(r.eye.you),
         .ChosenNumber => { let n = s.remembered(r.eye.source, .Number); if n == cards.NOT_CHOSEN { 0 } else { n.to_i32() } }
         .Spent { what, of } => {
             let mana = if is_gone(s, what, r) { (if what is .It { r.about_was } else { r.source_was }).spent } else { let all = objects(what, r, s); if all.len() > 0 { s.object(all[0]).spent } else { cards.NO_MANA } }
@@ -533,6 +534,10 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
         .OthersAttack(least) => s.attackers().len() > least.to_u64(),
         .HasFlag { what, flag } => objects(what, r, s).any({ o => (s.object(o).flags.to_u32() & flag) != 0 }),
         .HasBlessing => s.player(r.eye.you).blessing,
+        .ControlsCommander { own } => s.commanders().any({ c =>
+            c.object != state.NOTHING && (!own || c.owner == r.eye.you)
+                && s.object(c.object).zone == state.Zone.Battlefield && s.object(c.object).controller == r.eye.you
+        }),
         .HasMaxSpeed => s.player(r.eye.you).speed >= 4,
         .SpeedGE(n) => s.player(r.eye.you).speed.to_u32() >= n,
         .SourceExerted => if itself(r, s) is .Some(o) { (s.object(o).flags & state.EXERTED) != 0 } else { false },
@@ -933,7 +938,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             put_into(t, top, to, mut s)?
             r.moved = [s.thing(o) for o in top]
             if others is .BottomAtRandom { state.mix(mut s, mut rest) }
-            for object in rest { state.commit(mut s, match others { .Graveyard => .Move { object, to: .Graveyard, tapped: false }, .Hand => .Move { object, to: .Hand, tapped: false }, .Bottom | .BottomAtRandom => .ToBottom(object) }) }
+            for object in rest {
+                match others {
+                    .Graveyard => state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }),
+                    .Hand => move_all(t, [object], .Hand, mut s)?,
+                    .Bottom | .BottomAtRandom => to_bottom(object, mut s)?,
+                }
+            }
         }
         .Shuffle(who) => {
             // A shuffle makes every card in the library look new. We still know which one was found.
@@ -971,7 +982,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 // The first one ends up nearest to the top.
                 if top { all.reverse() }
                 move_all(t, all, .Library, mut s)?
-                if !top { for object in all { if !s.object(object).token { state.commit(mut s, .ToBottom { object }) } } }
+                if !top { for object in all { if !s.object(object).token { to_bottom(object, mut s)? } } }
             }
         }
         .Proliferate => {
@@ -1096,7 +1107,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             for o in objects(what, r, s) {
                 let seat = s.object(o).controller
                 let top = top_of(s, seat, 1)
-                if top.len() == 1 && printed(t, s, top[0]).is(.Land) { state.commit(mut s, .Move { object: top[0], to: .Hand, tapped: false }); continue }
+                if top.len() == 1 && printed(t, s, top[0]).is(.Land) { move_all(t, top, .Hand, mut s)?; continue }
                 if s.object(o).zone == state.Zone.Battlefield { add_counters(t, o, cards.PLUS, 1, mut s)? }
                 if top.len() == 1 { arrange(seat, 1, true, mut s)? }
             }
@@ -1311,11 +1322,13 @@ priv fn deal(t: cards.Book, from: Dealer, whole: u32, on: state.Obj, mut wounds:
     wounds.push(Wound { from, on: s.thing(on), amount, in_combat })
 }
 priv fn deal_player(t: cards.Book, from: Dealer, whole: u32, seat: state.Seat, in_combat: bool, mut wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
+    if s.player(seat).out { return }
     let amount = damage_now(t, from.object, whole, seat, state.NOTHING, in_combat, mut s)?
     if amount == 0 { return }
     if from.keywords.has(.Infect) { state.commit(mut s, .Poison { seat, by: amount }) } else { lose_life(t, seat, amount, mut s)? }
     let toxic = if in_combat && !look(t, s, from.object).silent { t.rare(printed(t, s, from.object).rare).toxic.to_u32() } else { 0 }
     if toxic > 0 { state.commit(mut s, .Poison { seat, by: toxic }) }
+    if in_combat && s.is_commander(from.object) { state.commit(mut s, .CommanderDamage { object: from.object, seat, amount }) }
     wounds.push(Wound { from, on: .Player(seat), amount, in_combat })
 }
 /// What has a regeneration shield stays, unless "it can't be regenerated".
@@ -1354,7 +1367,12 @@ priv fn arrange(seat: state.Seat, count: u32, to_graveyard: bool, mut s: state.S
     let cards = top_of(s, seat, count)
     if cards.len() == 0 { return }
     let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Arrange { seat, cards, to_graveyard } } else { return }
-    for object in rest { state.commit(mut s, if to_graveyard { .Move { object, to: .Graveyard, tapped: false } } else { .ToBottom(object) }) }
+    if to_graveyard { for object in rest { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) } }
+    else { for object in rest { to_bottom(object, mut s)? } }
     let i = top.len()
-    while i > 0 { i -= 1; state.commit(mut s, .Move { object: top[i], to: .Library, tapped: false }) }
+    while i > 0 {
+        i -= 1
+        let to = commander_destination(s, top[i], .Library)?
+        state.commit(mut s, .Move { object: top[i], to, tapped: false })
+    }
 }
