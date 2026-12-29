@@ -66,6 +66,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if !fits || !on_side(s, n.who, g.who, e) { return }
     if g.on is .Hurt && g.to_player != (n.object == state.NOTHING) { return }
     if g.on is .GetsCounters && (g.counter != n.counter || (g.reach > 0 && (n.had >= g.reach.to_u32() || n.had + n.amount < g.reach.to_u32()))) { return }
+    if g.on is .LosesCounters && ((g.counter != cards.ANY_COUNTER && g.counter != n.counter) || (g.reach == 1 && n.amount != n.had)) { return }
     if g.on is .RolledDie && ((g.roll_mask != 0 && (n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || (g.reach > 0 && n.amount < g.reach.to_u32())) { return }
     if g.on is .FlippedCoin && ((g.reach == 1 && n.amount == 0) || (g.reach == 2 && n.amount != 0)) { return }
     if g.on is .Exerts && g.whose == cards.Whose.Itself && n.amount == 0 { return }
@@ -144,6 +145,20 @@ priv fn add_counters(t: cards.Book, object: state.Obj, kind: cards.Counter, coun
     state.commit(mut s, .Count { object, kind, by: std.num.min(n, 1000000u32).to_i32() })
     if s.object(object).zone == state.Zone.Battlefield && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell(t, News { on: .GetsCounters, object, who: s.object(object).controller, amount: n, counter: kind, had }, mut s) }
 }
+/// Removes real counters from the current object. Changing zones drops counters without removing them (CR 122.2).
+priv fn take_counter_event(object: state.Obj, kind: cards.Counter, count: u32, mut s: state.State) -> Option<News> {
+    let had = s.counters(object, kind)
+    let n = std.num.min(had, count)
+    if n == 0 { return .None }
+    state.commit(mut s, .Count { object, kind, by: 0 - n.to_i32() })
+    .Some(News { on: .LosesCounters, object, who: s.object(object).controller, amount: n, counter: kind, had })
+}
+
+priv fn remove_counters(t: cards.Book, object: state.Obj, kind: cards.Counter, count: u32, mut s: state.State) -> u32 {
+    let .Some(n) = take_counter_event(object, kind, count, mut s) else { return 0 }
+    if s.object(object).zone is .Battlefield && anyone_hears(t, s, n.on.bit()) { tell(t, n, mut s) }
+    n.amount
+}
 /// An object entering with counters is affected by effects already on the battlefield (CR 122.6).
 priv fn more_counters(t: cards.Book, s: state.State, object: state.Obj, kind: cards.Counter, count: u32, excluding: [state.Obj], by_effect: bool = true) -> u32 needs { Ask } fails { Paused } {
     replaced(t, s, Proposal { on: .Counters, seat: s.object(object).controller, object, counter: kind, amount: count, by_effect }, excluding)?
@@ -152,10 +167,22 @@ priv fn more_tokens(t: cards.Book, s: state.State, seat: state.Seat, count: u32)
     replaced(t, s, Proposal { on: .Tokens, seat, amount: count })?
 }
 /// Damage that is dealt at the same moment.
-@derive(Copy) priv struct Wound { from: Dealer, on: state.Thing, amount: u32, in_combat: bool }
+@derive(Copy) priv struct Wound { from: Dealer, on: state.Thing, amount: u32, in_combat: bool, loyalty_before: u16 = 0, loyalty_removed: u16 = 0 }
 /// What follows from it: lifelink gives life once for each source, however many it hit (CR 702.15b, 120.3f), and
 /// what waits for damage hears of it.
 priv fn after_damage(t: cards.Book, wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
+    // All sources in this damage event remove loyalty together (CR 120.3c, 510.2).
+    if wounds.any({ w => w.loyalty_removed > 0 }) && anyone_hears(t, s, cards.When.LosesCounters.bit()) {
+        let removed: Vec<News> = []
+        for w in wounds {
+            if w.loyalty_removed == 0 { continue }
+            let .Object { object, .. } = w.on else { continue }
+            let prior = for i in 0..removed.len() { if removed[i].object == object { break Option.Some(i) } } else { .None }
+            if prior is .Some(i) { removed[i].amount += w.loyalty_removed.to_u32() }
+            else { removed.push(News { on: .LosesCounters, object, who: s.object(object).controller, counter: cards.LOYALTY, had: w.loyalty_before.to_u32(), amount: w.loyalty_removed.to_u32() }) }
+        }
+        tell_all(t, removed, mut s)
+    }
     if t.history() & cards.Did.Hurt.bit() != 0 {
         for w in wounds {
             if w.on is .Object { object, .. } && s.thing(object) == w.on {
@@ -564,13 +591,14 @@ priv fn tap_down(t: cards.Book, object: state.Obj, mut s: state.State) {
 /// Untaps it, unless it has a stun counter to lose (CR 122.1d).
 priv fn stand_up(t: cards.Book, object: state.Obj, mut s: state.State) {
     if !s.object(object).tapped { return }
-    if untap_or_remove_stun(object, mut s) { tell(t, News { on: .Untaps, object, who: s.object(object).controller }, mut s) }
+    let n = untap_or_remove_stun(object, mut s)
+    if anyone_hears(t, s, n.on.bit()) { tell(t, n, mut s) }
 }
 /// A stun counter replaces untapping itself (CR 122.1d).
-priv fn untap_or_remove_stun(object: state.Obj, mut s: state.State) -> bool {
-    if s.counters(object, cards.STUN) > 0 { state.commit(mut s, .Count { object, kind: cards.STUN, by: -1 }); return false }
+priv fn untap_or_remove_stun(object: state.Obj, mut s: state.State) -> News {
+    if take_counter_event(object, cards.STUN, 1, mut s) is .Some(n) { return n }
     state.commit(mut s, .Tap { object, tapped: false })
-    true
+    News { on: .Untaps, object, who: s.object(object).controller }
 }
 
 /// Does everything that has to happen before a player gets priority (CR 117.5). Whether anything did.
