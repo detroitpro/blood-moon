@@ -17,6 +17,8 @@ pub struct Walk {
     /// Cards a player puts back after a mulligan. Phase asks as soon as that player keeps. We ask when
     /// everyone has decided (CR 103.5), so the answer waits here.
     priv put_back: Vec<(state.Seat, Vec<state.Obj>)>
+    /// The tokens in `ours`. A new token can take the place of an old one, and is then another object.
+    priv tokens: Vec<state.Thing>
 }
 
 /// The names of the cards in a recording, each once.
@@ -61,7 +63,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
     let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [] }
+    Walk { g, ours, put_back: [], tokens: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -76,14 +78,32 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
         return 0
     }
+    if kind == "CancelCast" {
+        try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking a spell back is $why" } }
+        return 0
+    }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
+    if q is .Act { plays, .. } {
+        let legal = field(line, "legal")
+        let casts = [p for p in plays if p is .Cast(_)]
+        let lands = [p for p in plays if p is .Land(_)]
+        if casts.len() != number_in(legal, "CastSpell") { fail Differs { step: at, what: "${casts.len()} spells can be cast, theirs ${number_in(legal, "CastSpell")}" } }
+        if lands.len() != number_in(legal, "PlayLand") { fail Differs { step: at, what: "${lands.len()} lands can be played, theirs ${number_in(legal, "PlayLand")}" } }
+    }
     let a: rules.Answer = match kind {
         "PassPriority" => .Play(.Pass),
         "PlayLand" => .Play(.Land(object(w.ours, field(data, "object_id")))),
         "CastSpell" => .Play(.Cast(object(w.ours, field(data, "object_id")))),
         "MulliganDecision" => { if text(field(field(data, "choice"), "type")) == "Keep" { .Keep } else { .Mulligan } }
-        "SelectCards" => .Cards(objects(w.ours, field(data, "cards"), false)),
+        "ChooseTarget" => .Thing(thing(w, field(data, "target"))),
+        "SelectCards" => {
+            let chosen = objects(w.ours, field(data, "cards"), false)
+            if q is .Arrange { cards, .. } {
+                let rest = [o for o in cards if !chosen.contains(o)]
+                .Piles { top: chosen, rest }
+            } else { .Cards(chosen) }
+        }
         "ChooseLegend" => .Cards([object(w.ours, field(data, "keep"))]),
         "DeclareAttackers" => .Cards(objects(w.ours, field(data, "attacks"), true)),
         "DeclareBlockers" => {
@@ -112,6 +132,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     try { w.g.answer(who, a)? } catch { why => fail Differs { step: at, what: "$kind by seat ${who.n} is $why: we ask $asked" } }
     answers += 1
+    // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
+    let theirs = text(field(field(line, "asks"), "type"))
+    let stack = field(after, "stack")
+    while w.g.asking() is .Some(.Target { seat, slot, able, .. }) && theirs != "TargetSelection" {
+        let chosen = item(item(stack, std.num.max(size(stack), 1) - 1), 2)
+        if size(chosen) <= slot.to_u64() { fail Differs { step: at, what: "we ask for target $slot, they have ${size(chosen)}" } }
+        if able.len() != 1 { fail Differs { step: at, what: "they had one choice for target $slot, we have ${able.len()}" } }
+        let one = thing(w, item(chosen, slot.to_u64()))
+        give(mut w.g, seat, .Thing(one), at)?
+        answers += 1
+    }
     // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
     if w.g.asking() is .Some(.Pay { seat, sources, .. }) {
         let taps: Vec<rules.Tap> = []
@@ -134,14 +165,16 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         give(mut w.g, seat, .Cards(chosen), at)?
         answers += 1
     }
-    answers + pass_without_attackers(mut w.g, at)?
+    let passed = pass_without_attackers(mut w.g, at)?
+    w.meet_tokens(after)
+    answers + passed
 }
 
 /// Phase gives nobody priority in the declare attackers step when nobody attacks. The rules do (CR 508.2
 /// and 508.8), so our engine asks. It is always a pass.
 priv fn pass_without_attackers(mut g: game.Game, at: u64) -> u64 fails { Differs } {
     let answers: u64 = 0
-    while g.asking() is .Some(.Act { seat, .. }) && g.state().turn().step == state.Step.DeclareAttackers && g.state().attackers().len() == 0 {
+    while g.asking() is .Some(.Act { seat, .. }) && g.state().turn().step == state.Step.DeclareAttackers && !g.state().attacked() {
         give(mut g, seat, .Play(.Pass), at)?
         answers += 1
     }
@@ -156,6 +189,33 @@ priv fn name_of_question(q: rules.Question) -> str {
     match q {
         .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers",
         .Block { .. } => "blockers", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
+        .Target { slot, .. } => "target $slot", .Arrange { .. } => "a scry or surveil",
+    }
+}
+
+/// `{"Player": 0}` or `{"Object": 12}`.
+priv fn thing(w: Walk, n: std.json.DocNode) -> state.Thing {
+    if n.get("Player") is .Some(p) { return .Player(state.Seat { n: number(p).to_u8() }) }
+    let o = object(w.ours, field(n, "Object"))
+    if o.n == std.u16.MAX { .Object { object: o, incarnation: 0 } } else { w.g.state().thing(o) }
+}
+
+/// Finds out which of our tokens each new token of theirs is. Both engines make them in the same order.
+priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
+    let board = field(view, "board")
+    for i in 0..size(board) {
+        let x = item(board, i)
+        let id = number(field(x, "id"))
+        if x.get("token") is .None || w.ours.lookup(id) is .Some(_) { continue }
+        let name = text(field(x, "token"))
+        let found: Option<state.Obj> = .None
+        for o in w.g.state().battlefield() {
+            if found is .None && w.g.state().object(o).token && !w.tokens.contains(w.g.state().thing(o)) && w.g.cards().name(w.g.state().object(o).card) == name { found = .Some(o) }
+        }
+        if found is .Some(o) {
+            w.tokens.push(w.g.state().thing(o))
+            w.ours.insert(id, o)
+        }
     }
 }
 
@@ -164,6 +224,7 @@ priv fn name_of_question(q: rules.Question) -> str {
 priv fn field(n: std.json.DocNode, key: str) -> std.json.DocNode from { n } { n.get(key) ?? n }
 priv fn item(n: std.json.DocNode, i: u64) -> std.json.DocNode from { n } { n.at(i) ?? n }
 priv fn number(n: std.json.DocNode) -> u64 { n.as_u64() ?? 0 }
+priv fn number_in(n: std.json.DocNode, key: str) -> u64 { match n.get(key) { .Some(x) => number(x), .None => 0 } }
 priv fn text(n: std.json.DocNode) -> str { n.as_str() ?? "" }
 priv fn number_at(n: std.json.DocNode, i: u64) -> u64 { number(item(n, i)) }
 priv fn text_at(n: std.json.DocNode, i: u64) -> str { text(item(n, i)) }

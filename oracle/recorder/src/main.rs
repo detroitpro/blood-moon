@@ -50,7 +50,7 @@ impl Pool {
     fn named(cards: &BTreeMap<String, Value>, names: &str) -> Pool {
         let wanted: std::collections::HashSet<&str> = names.lines().collect();
         let mut pool = Pool { creatures: Vec::new(), spells: Vec::new() };
-        for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n))) {
+        for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n)) && c["layout"].is_null()) {
             let kinds = card["card_type"]["core_types"].as_array().unwrap();
             if let Some(needs) = needs(card).filter(|_| !kinds.contains(&json!("Land"))) {
                 let list = if kinds.contains(&json!("Creature")) { &mut pool.creatures } else { &mut pool.spells };
