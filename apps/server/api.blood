@@ -1,0 +1,224 @@
+/// The HTTP API. Everything is JSON, and everything but `cards` needs somebody who is signed in.
+///
+/// Signing up, in and out is `blood-oath`'s own part, under `/api/auth`.
+namespace server
+
+@derive(Eq, Show, std.Json) pub struct Me { pub id: str, pub email: str }
+@derive(Eq, Show, std.Json) pub struct NewDeck { pub name: str, pub cards: str }
+@derive(Eq, Show, std.Json) pub struct Deck { pub id: str, pub name: str, pub cards: str }
+/// `refused` has a line for each card that can't be played, with its name. Then nothing was saved.
+@derive(Eq, Show, std.Json) pub struct SavedDeck { pub id: Option<str>, pub refused: Vec<str> }
+@derive(Eq, Show, std.Json) pub struct NewRoom { pub deck: str }
+/// `invite` is the part of the link after `#join=`.
+@derive(Eq, Show, std.Json) pub struct JoinRoom { pub invite: str, pub deck: str }
+/// `ticket` is what `duel.client.Table.open` wants. It opens this seat for whoever has it.
+@derive(Eq, Show, std.Json) pub struct Seat { pub room: str, pub seat: u32, pub ticket: str, pub invite: Option<str> }
+@derive(Eq, Show, std.Json) pub struct MyGame { pub room: str, pub seat: u32, pub stage: str, pub made_at: i64, pub moved_at: i64 }
+@derive(Eq, Show, std.Json) pub struct Count { pub playable: u64, pub all: u64 }
+/// Only in development.
+@derive(Eq, Show, std.Json) pub struct Letter { pub link: str }
+
+@derive(Copy, Eq, Show)
+pub enum Refused {
+    SignInFirst
+    /// Not from one of our own pages.
+    Elsewhere
+    NotFound
+    /// Both seats are taken, or one of them by this same account.
+    RoomIsFull
+    TooMany
+    Broken
+}
+impl http.Status for Refused {
+    fn status(e: Self) -> u16 { match e { .SignInFirst => 401, .Elsewhere => 403, .NotFound => 404, .RoomIsFull => 409, .TooMany => 429, .Broken => 500 } }
+}
+
+@derive(http.Api)
+@http.Api(prefix: "/api")
+pub service Api {
+    /// How many cards can be played.
+    @http.get(path: "/cards")
+    fn cards() -> Count
+
+    @http.get(path: "/me")
+    @http.request(req)
+    fn me(req: http.Request) -> Me fails { Refused }
+
+    @http.get(path: "/decks")
+    @http.request(req)
+    fn decks(req: http.Request) -> Vec<Deck> fails { Refused }
+
+    /// Answers 422 with the names of the cards that can't be played.
+    @http.post(path: "/decks", status: 201)
+    @http.request(req)
+    @http.body(deck)
+    fn save_deck(req: http.Request, deck: NewDeck) -> http.With<SavedDeck> fails { Refused }
+
+    @http.post(path: "/decks/{id}/delete")
+    @http.request(req)
+    fn delete_deck(req: http.Request, id: u64) -> bool fails { Refused }
+
+    /// The games of this account that are not over.
+    @http.get(path: "/rooms")
+    @http.request(req)
+    fn rooms(req: http.Request) -> Vec<MyGame> fails { Refused }
+
+    @http.post(path: "/rooms", status: 201)
+    @http.request(req)
+    @http.body(room)
+    fn open_room(req: http.Request, room: NewRoom) -> Seat fails { Refused }
+
+    /// The game starts with this.
+    @http.post(path: "/rooms/join")
+    @http.request(req)
+    @http.body(join)
+    fn join_room(req: http.Request, join: JoinRoom) -> Seat fails { Refused }
+
+    /// A new ticket for the seat this account has there, for another device. The old one stops working.
+    @http.post(path: "/rooms/{id}/seat")
+    @http.request(req)
+    fn seat(req: http.Request, id: u64) -> Seat fails { Refused }
+
+    /// Only in development: the newest letter to this address, because there is no mail.
+    @http.get(path: "/dev/letter")
+    fn letter(to: str) -> Letter fails { Refused }
+}
+
+/// What the app adds to the tables of `blood-oath` (users, sessions) and `rooms.server` (games, seats).
+pub fn tables() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "rooms", up: rooms.server.TABLES }
+        sql.Migration { version: 2, name: "decks", up: DECKS }
+    ]
+}
+/// `lists` keeps each player's deck as it was when they sat down.
+priv const DECKS: str = """
+CREATE TABLE decks(
+    id INTEGER PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES oath_users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    cards TEXT NOT NULL,
+    made_at INTEGER NOT NULL
+);
+CREATE INDEX decks_of_account ON decks(account);
+CREATE TABLE lists(
+    game INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    seat INTEGER NOT NULL,
+    cards TEXT NOT NULL,
+    PRIMARY KEY(game, seat)
+);
+"""
+priv const MOST_DECKS: i64 = 100
+
+@derive(sql.Row) priv struct DeckRow { id: i64, name: str, cards: str }
+@derive(sql.Row) priv struct ListRow { cards: str }
+@derive(sql.Row) priv struct GameRow { id: i64, seat: i64, stage: i64, made_at: i64, moved_at: i64 }
+
+pub layer Api.Live(library: view Library, server: view rooms.server.Server, most_games: u64): Api needs { sql.Db, oath.Auth, Letters, std.Log, std.sys.Clock, std.sys.Random } {
+    fn cards() -> Count { let (playable, all) = library.count(); Count { playable, all } }
+
+    fn me(req: http.Request) -> Me fails { Refused } { let u = who(req, false)?; Me { id: u.id.clone(), email: u.email.clone() } }
+
+    fn decks(req: http.Request) -> Vec<Deck> fails { Refused } {
+        let u = who(req, false)?
+        let rows = sql"SELECT id, name, cards FROM decks WHERE account = ${u.id} ORDER BY id".query_as<DeckRow>() catch { e => fail broken(e) }
+        [Deck { id: "${r.id}", name: r.name.clone(), cards: r.cards.clone() } for r in rows]
+    }
+
+    fn save_deck(req: http.Request, deck: NewDeck) -> http.With<SavedDeck> fails { Refused } {
+        let u = who(req, true)?
+        let wrong: Vec<str> = match read_deck(deck.cards) { .Ok(lines) => refused(library, lines), .Err(why) => [why] }
+        if deck.name.trim().is_empty() || deck.name.len() > 100 { wrong.push("A deck needs a name of at most 100 letters.") }
+        if wrong.len() > 0 { return http.With.new(422, SavedDeck { id: .None, refused: wrong }) }
+        let have = sql"SELECT count(*) FROM decks WHERE account = ${u.id}".scalar<i64>() catch { e => fail broken(e) }
+        if have >= MOST_DECKS { fail .TooMany }
+        let id = sql"INSERT INTO decks(account, name, cards, made_at) VALUES(${u.id}, ${deck.name.trim()}, ${deck.cards}, ${now_s()}) RETURNING id".scalar<i64>() catch { e => fail broken(e) }
+        http.With.new(201, SavedDeck { id: .Some("$id"), refused: [] })
+    }
+
+    fn delete_deck(req: http.Request, id: u64) -> bool fails { Refused } {
+        let u = who(req, true)?
+        let n = sql"DELETE FROM decks WHERE id = ${id.to_i64()} AND account = ${u.id}".exec() catch { e => fail broken(e) }
+        n > 0
+    }
+
+    fn rooms(req: http.Request) -> Vec<MyGame> fails { Refused } {
+        let u = who(req, false)?
+        let rows = sql"SELECT games.id AS id, seats.seat AS seat, games.stage AS stage, games.made_at AS made_at, games.moved_at AS moved_at FROM seats JOIN games ON games.id = seats.game WHERE seats.account = ${u.id} AND games.stage < 3 ORDER BY games.moved_at DESC LIMIT 100".query_as<GameRow>() catch { e => fail broken(e) }
+        [MyGame { room: "${r.id}", seat: r.seat.to_u32(), stage: if r.stage == 0 { "waiting" } else { "playing" }, made_at: r.made_at, moved_at: r.moved_at } for r in rows]
+    }
+
+    fn open_room(req: http.Request, room: NewRoom) -> Seat fails { Refused } {
+        let u = who(req, true)?
+        let cards = deck_of(room.deck, u.id)?
+        room_for_one_more(u.id, most_games)?
+        let made = rooms.server.open_room(2, .Some(u.id.clone())) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        keep_list(made.ticket, cards)?
+        seat_of(made.ticket, .Some("${made.ticket.room}.${std.enc.hex_str(made.invite)}"))
+    }
+
+    fn join_room(req: http.Request, join: JoinRoom) -> Seat fails { Refused } {
+        let u = who(req, true)?
+        let cards = deck_of(join.deck, u.id)?
+        let parts = join.invite.split(".")
+        if parts.len() != 2 { fail .NotFound }
+        let room = std.num.parse_u64(parts[0]) ?? fail .NotFound
+        let secret = std.enc.hex_decode_vec(parts[1]) ?? fail .NotFound
+        room_for_one_more(u.id, most_games)?
+        let taken = rooms.server.take_seat(room, secret, .Some(u.id.clone())) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        let ticket = match taken { .Ok(t) => t, .Err(why) => { if why is .Full { fail .RoomIsFull }; fail .NotFound } }
+        keep_list(ticket, cards)?
+        start_if_full(library, server, room) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        seat_of(ticket, .None)
+    }
+
+    fn seat(req: http.Request, id: u64) -> Seat fails { Refused } {
+        let u = who(req, true)?
+        let found = rooms.server.new_key(id, u.id) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        let .Some(ticket) = found else { fail .NotFound }
+        // The server may have been stopped between the second player and the start.
+        start_if_full(library, server, id) catch { std.os.Errno { .. } => fail .Broken, e => fail broken(e) }
+        server.ring(id)
+        seat_of(ticket, .None)
+    }
+
+    fn letter(to: str) -> Letter fails { Refused } { Letter { link: Letters.newest(to) ?? fail Refused.NotFound } }
+}
+
+priv fn now_s() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+priv fn broken(e: sql.Error) -> Refused needs { std.Log } { std.Log.error("server: the database says $e", []); .Broken }
+
+/// Who is signed in. `changes` is for requests that change something: another site must not send those for them.
+priv fn who(req: http.Request, changes: bool) -> oath.User needs { oath.Auth, std.Log } fails { Refused } {
+    if changes && !oath.http.from_our_pages(req) { fail .Elsewhere }
+    let now = oath.http.session(req) catch { e => fail broken(e) }
+    let .Some(current) = now else { fail .SignInFirst }
+    current.user
+}
+
+priv fn deck_of(id: str, account: str) -> str needs { sql.Db, std.Log } fails { Refused } {
+    let n = std.num.parse_u64(id) ?? fail .NotFound
+    let row = sql"SELECT cards FROM decks WHERE id = ${n.to_i64()} AND account = $account".query_opt<ListRow>() catch { e => fail broken(e) }
+    let .Some(r) = row else { fail .NotFound }
+    r.cards
+}
+
+priv fn room_for_one_more(account: str, most: u64) needs { sql.Db, std.Log } fails { Refused } {
+    let n = rooms.server.open_games(account) catch { e => fail broken(e) }
+    if n >= most { fail .TooMany }
+}
+priv fn keep_list(t: rooms.server.Ticket, cards: str) needs { sql.Db, std.Log } fails { Refused } {
+    let _ = sql"INSERT INTO lists(game, seat, cards) VALUES(${t.room.to_i64()}, ${t.seat.to_i64()}, $cards)".exec() catch { e => fail broken(e) }
+}
+
+priv fn seat_of(t: rooms.server.Ticket, invite: Option<str>) -> Seat {
+    Seat { room: "${t.room}", seat: t.seat, ticket: "${t.room},${t.seat},${std.enc.hex_str(t.key)}", invite: invite.clone() }
+}
+
+/// Deals the cards when both players are here, and tells the rooms.
+priv fn start_if_full(library: Library, server: rooms.server.Server, room: u64) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let lists = [r.cards.clone() for r in sql"SELECT cards FROM lists WHERE game = ${room.to_i64()} ORDER BY seat".query_as<ListRow>()?]
+    if lists.len() < 2 { return }
+    let .Some(setup) = deal_decks(library, lists)? else { return }
+    if rooms.server.ready(room, setup.save())? { server.ring(room) }
+}
