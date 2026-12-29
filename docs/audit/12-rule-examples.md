@@ -63,7 +63,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 52. **205.3c** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 53. **205.3e** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 54. **205.4b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
-55. **208.2a** Engine gap. Choosing an opponent on entry and binding a characteristic-defining ability to that choice are unavailable.
+55. **208.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 56. **208.3a** Engine gap. Crew is implemented, but the engine does not expose the creature-used-to-crew trigger in this example.
 
 ## Chapter 3
@@ -281,7 +281,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 252. **801.13b** Format. Prevention within a limited range of influence.
 253. **801.13b** Format. Prevention within a limited range of influence.
 254. **801.13b** Format. Combat prevention within a limited range of influence.
-255. **802.2a** Format. Attack multiple players with different defending land types.
+255. **802.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 256. **807.4a** Format. Grand Melee turn markers.
 257. **807.4j** Format. Grand Melee departures and extra turns.
 258. **809.3c** Format. Emperor attack range.
@@ -302,12 +302,12 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 270. **902.4** Format. Vanguard starting life modifier.
 271. **902.5a** Format. Vanguard starting hand modifier and mulligans.
 272. **902.5b** Format. Vanguard maximum hand size modifier.
-273. **903.3** Format. Commander designation independent of a face change or copy effect.
-274. **903.4** Format. Commander colour identity includes rules-text symbols.
-275. **903.4d** Format. Commander colour identity includes both faces.
-276. **903.5c** Format. Commander deck construction with hybrid colour identity.
-277. **903.5d** Format. Commander basic land restrictions.
-278. **903.5e** Format. Commander deck construction exceptions from commanders.
+273. **903.3** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+274. **903.4** Partial in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). The catalogue identity retains the activation color. The engine does not derive it from ability costs.
+275. **903.4d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+276. **903.5c** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+277. **903.5d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+278. **903.5e** Engine gap. Commander deck validation does not handle the Rulebreaker exception.
 
 ## Additional findings
 

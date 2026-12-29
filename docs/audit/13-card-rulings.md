@@ -8,7 +8,7 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | ---: | ---: | --- | --- |
 | 1 | 688 | Calculate total cost using additions and reductions. Mana value comes from the mana cost. | Tested. Cost modifiers and mana value. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 2 | 438 | Cost choices are exclusive, and compatible additional costs or payment methods can still apply. | Tested. Free casts, mandatory additional costs and convoke with an alternative cost. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 3 | 263 | An alternative spell name may be chosen when its face meets the name restrictions. | Format gap. Two commanders are unavailable. |
+| 3 | 263 | An alternative spell name may be chosen when its face meets the name restrictions. | Engine gap. There is no card-name choice over the catalogue and its alternative faces. |
 | 4 | 252 | Food and Clue are artifact subtypes even on artifacts with other card types. | Tested. Both subtypes and the creature-type catalogue. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 5 | 244 | A kicker cost is paid at most once for each instance. Paying it makes the spell kicked. | Tested. One kicker payment and a kicked entry trigger. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 6 | 236 | A copy of a kicked spell is kicked, including the permanent token it may become. | Tested. A permanent spell's copy becomes a kicked token. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
@@ -19,25 +19,25 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 11 | 219 | A card can be cast with flashback as soon as normal priority and timing permit after it reaches the graveyard. | Tested. Casting a freshly milled spell at the next priority. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 12 | 218 | Flashback still obeys the spell's timing restrictions. | Tested. A sorcery still needs a main phase and an empty stack. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 13 | 181 | A spell or ability with no remaining legal targets provides none of its rewards and takes none of its resolution payments. | Tested. No energy or payment after the only target becomes illegal. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 14 | 174 | Either of two commanders can satisfy a condition that checks whether you control a commander. | Format gap. Commander conditions are unavailable. |
+| 14 | 174 | Either of two commanders can satisfy a condition that checks whether you control a commander. | Tested. A commander condition succeeds with only the second commander on the battlefield. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 15 | 165 | Casting a spell for free sets a mana-cost X to zero. | Tested. A free cast records zero for X. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 16 | 165 | Using suspend puts the card into face-up exile without using the stack. | Engine gap. Suspend is unavailable. |
 | 17 | 160 | Landfall sees lands played and lands entering by other means. | Tested. Both playing and putting a land onto the battlefield. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 18 | 160 | A permanent gaining the land type does not cause landfall. | Tested. An effect adding the land type causes no entry trigger. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 19 | 150 | Both commanders begin in the command zone and each uses a deck slot. | Format gap. Commander deck construction is unavailable. |
+| 19 | 150 | Both commanders begin in the command zone and each uses a deck slot. | Tested. Each player starts with a pair in the command zone and a 98-card deck. [Commander setup tests](../../engine/bots/commander_tests.blood) |
 | 20 | 149 | A joke about eating cards has no game effect. | Illustration. Physical advice. |
-| 21 | 149 | An instruction that acts on one of two commanders lets the player choose at the time. | Format gap. A choice among two commanders is unavailable. |
+| 21 | 149 | An instruction that acts on one of two commanders lets the player choose at the time. | Engine gap. An effect cannot choose among a player's commanders in the command zone. |
 | 22 | 145 | Turning an existing permanent face up does not cause an entry trigger. | Tested. Turning a creature face up leaves its entry trigger idle. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 23 | 144 | Changing face-up status leaves the same permanent and preserves legal targets and attachments. | Tested. A targeted creature keeps its attachment and receives the effect after it turns face up. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 24 | 138 | A deck with two commanders uses their combined color identities. | Format gap. Commander deck construction is unavailable. |
+| 24 | 138 | A deck with two commanders uses their combined color identities. | Tested. A deck can use both colors from its commander pair. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 25 | 137 | A copy can have an Adventure as a copiable characteristic and loses that copy status in a new zone. | Tested. The Adventure is copied and reverts to the original card when bounced. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 26 | 128 | An Adventure uses the alternative spell's characteristics on the stack. | Tested. The spell uses its alternative face and resumes its normal face in exile. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 27 | 125 | Exiling an Adventure elsewhere does not give permission to cast the permanent. | Tested. Exile from another source grants no permission. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 28 | 123 | Lifetime use and combat damage are tracked separately for two commanders. | Format gap. Two commanders are unavailable. |
+| 28 | 123 | Lifetime use and combat damage are tracked separately for two commanders. | Tested. Tax and combat damage are tracked for each designated card. [Commander setup tests](../../engine/bots/commander_tests.blood), [Commander rules tests](../../engine/rules/commander_tests.blood) |
 | 29 | 122 | Energy is counted on players, who can pay only the energy they have. | Tested. Energy belongs to the player and a third unaffordable payment is skipped. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 30 | 122 | Energy persists between steps and phases and is separate from mana. | Tested. Energy remains after a phase change and the mana pool is empty. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 31 | 117 | The status of two designated commanders is independent of color and later text changes. | Format gap. Two commanders are unavailable. |
-| 32 | 117 | The partner and Background abilities have distinct requirements for using two commanders. | Format gap. The formats and their deck checks are unavailable. |
+| 31 | 117 | The status of two designated commanders is independent of color and later text changes. | Tested. Matching color identities are permitted, and changing face or copy identity preserves designation. [Commander setup tests](../../engine/bots/commander_tests.blood), [Commander examples](../../engine/rulebook/commander_tests.blood) |
+| 32 | 117 | The partner and Background abilities have distinct requirements for using two commanders. | Tested. A Background pairs only with the matching designation ability. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 33 | 115 | A reflexive trigger lets players respond after the payment. An ordinary instruction continues resolving. | Tested. The ordinary reward resolves immediately and the reflexive one waits on the stack. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 34 | 115 | A single optional energy payment cannot be made repeatedly. | Tested. Each offered energy payment is made at most once. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 35 | 115 | Having an Adventure refers to the alternative characteristics, including when the object uses them. | Superseded in part. The current rule includes spells cast as an Adventure (CR 716.2a). A filter for having an Adventure is unavailable. |
@@ -98,10 +98,10 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 90 | 63 | A library search with a stated quality can find nothing. | Tested. An empty answer is accepted even with a qualifying card in the library. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 91 | 62 | +1/+1 and -1/-1 counters cancel in equal pairs. | Tested. One kind of counter remains after pairs cancel. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 92 | 61 | Madness can cast the spell while its trigger resolves even outside ordinary timing. | Engine gap. Madness is unavailable. |
-| 93 | 60 | A Background that is a commander only meets a creature restriction while it is a creature. | Format gap. A type restriction on a designated commander is unavailable. |
+| 93 | 60 | A Background that is a commander only meets a creature restriction while it is a creature. | Tested. Changing its type changes whether it meets a commander creature filter. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 94 | 59 | A noncreature kindred card can have a creature type. | Tested. A kindred instant in a graveyard matches its creature type. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 95 | 58 | A token copying a permanent does not carry over the value chosen for X. | Partial. A token test checks that the original spell's kicker choice is omitted. The separate X case is untested. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 96 | 57 | The color identity of a double-faced Commander card uses both faces. | Format gap. Color identity is not part of deck construction. |
+| 96 | 57 | The color identity of a double-faced Commander card uses both faces. | Tested. A back-face color indicator contributes to the front card’s identity. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 97 | 55 | Foretelling is a special action during the player's own turn. | Engine gap. Foretell is unavailable. |
 | 98 | 55 | Devoid cards have a frame that can show color despite their game characteristics. | Illustration. Frame appearance is outside the engine. |
 | 99 | 55 | Cycling is an activated ability and does not cast the card. | Tested. Cycling puts its ability on the stack and discards the card. [basic rules tests](../../engine/rulebook/basics_tests.blood) |
@@ -109,7 +109,7 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 101 | 54 | A manifested double-faced card enters face down and can be turned to its front creature face. | Partial. The tests cover manifest and turning a face-down card face up. The double-faced case needs a separate regression. [mechanics tests](../../engine/rules/mechanics_tests.blood) |
 | 102 | 53 | Amass specifies the creature type of the Army. | Partial. The engine chooses an Army and can create a token with the supplied subtypes. Spelling out every subtype variant has no separate regression. |
 | 103 | 53 | Domain counts the distinct basic land types among lands you control. | Tested. Repeated lands and other land subtypes contribute no extra types. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 104 | 53 | Choosing the same Ring-bearer again can cause a trigger. | Engine gap. The Ring is unavailable. |
+| 104 | 53 | Choosing the same Ring-bearer again can cause a trigger. | Engine gap. The Ring can choose the same bearer again, but the engine only reports the temptation event. |
 | 105 | 52 | Disguise checks the abilities the permanent would have if turned face up, including ability removal. | Open. A dedicated case is needed for the hypothetical face-up effects (CR 702.168d). |
 | 106 | 52 | A double-faced card put onto the battlefield ordinarily enters front-face up and needs a legal front face. | Open. The transformed entry test covers the reverse case. [copy and transform tests](../../engine/rulebook/copies_tests.blood) |
 | 107 | 52 | A Saga is sacrificed once the last chapter has left the stack and enough lore remains. | Tested. A final chapter with no legal target still leads to the Saga's sacrifice. [mechanics tests](../../engine/rules/mechanics_tests.blood) |
