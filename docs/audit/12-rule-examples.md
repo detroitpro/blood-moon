@@ -263,7 +263,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 235. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 236. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
-237. **800.4a** Engine error. A permanent that entered under the departing player's control returns to its owner. The rule requires exile when no continuing control effect accounts for that controller. Reproduced in a three-seat game (CR 800.4a).
+237. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 238. **800.4a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 239. **800.4d** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 240. **801.2a** Format. Limited range of influence.
