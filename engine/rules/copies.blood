@@ -348,6 +348,124 @@ priv fn become_copy(t: cards.Book, what: cards.Ref, onto: cards.Ref, each: cards
     }
 }
 
+/// Creates one token copy of `card` (and `original`'s layer-1 copy state if `live`),
+/// applying copy exceptions `loan`, enter-as-a-copy replacements, and ETB choices/counters (CR 707.2, 614.12).
+priv fn make_copy_token(t: cards.Book, original: state.Obj, card: u16, live: bool, seat: state.Seat, loan: cards.LoanId, tapped: bool, new: [state.Obj], r: Resolving, mut s: state.State) -> Option<state.Obj> needs { Ask } fails { Paused } {
+    let host = state.NOTHING
+    if t.card(card).is_permanent() && t.card(card).spell is .Some(id) {
+        // An Aura that isn't cast (CR 303.4f). With nothing to enchant there is no token (CR 303.4g).
+        let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you: seat, source: original, spell: original, unaimed: true }, [], false)
+        if able.len() == 0 { return .None }
+        if (Ask.next() ?? fail Paused { question: .Target { seat, spell: original, slot: 0, able, optional: false } }) is .Thing(.Object { object, .. }) { host = object }
+    }
+    state.commit(mut s, .Make { card, seat, tapped })
+    let o = s.battlefield()[s.battlefield().len() - 1]
+    if host != state.NOTHING { state.commit(mut s, .Attach { object: o, to: host }) }
+    let entries: Vec<state.Copied> = if live {
+        snapshot_copy(s, original, o, loan, .Always, seat, r.eye.source)
+    } else if loan != cards.NO_LOAN {
+        [state.Copied { on: o, card, loan, until: .Always, seat, source: r.eye.source }]
+    } else { [] }
+    if entries.len() > 1 || (entries.len() == 1 && entries[0].loan != cards.NO_LOAN) {
+        for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
+    }
+    // A token copy of a permanent with an enter-as-a-copy replacement applies it as it enters (CR 614.12, 707.5).
+    let p0 = printed(t, s, o)
+    if p0.rare != 0 && t.rare(p0.rare).copy_as != 0 {
+        let ec = t.enter_copy(t.rare(p0.rare).copy_as)
+        // Exclude tokens entering at the same moment (CR 614.12).
+        let able = [x for x in targets(t, s, cards.slot(.Permanent(ec.what)), Eye { you: seat, source: o, spell: o, unaimed: true }, [], false) if !(x is .Object { object: k, .. } && (k == o || new.any({ y => y == k })))]
+        if able.len() > 0 {
+            let a = Ask.next() ?? fail Paused { question: .Target { seat, spell: o, slot: 0, able, optional: true } }
+            if a is .Thing(.Object { object: orig, .. }) {
+                let snap = snapshot_copy(s, orig, o, ec.loan, ec.until, seat, o)
+                for c in snap { state.commit(mut s, .CopyEffect { copied: c }) }
+                let eff = look(t, s, o).kinds.bits
+                let er = resolving_static(s, o, s.object(o))
+                if ec.extra_count != cards.NO_AMOUNT && (ec.extra_if_kind == 0 || (eff & ec.extra_if_kind) != 0) {
+                    let n = more_counters(t, s, o, ec.extra_kind, count_of(t, s, ec.extra_count, er), new, false)?
+                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra_kind, by: n.to_i32() }) }
+                }
+                if ec.extra2_count != cards.NO_AMOUNT && (ec.extra2_if_kind == 0 || (eff & ec.extra2_if_kind) != 0) {
+                    let n = more_counters(t, s, o, ec.extra2_kind, count_of(t, s, ec.extra2_count, er), new, false)?
+                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra2_kind, by: n.to_i32() }) }
+                }
+            }
+        }
+    }
+    let p = printed(t, s, o)
+    if p.enters.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat, spell: o, of } }) is .Number(n) { state.commit(mut s, .Remember { remembered: state.Remembered { on: o, memo: of.memo(), what: n } }) } }
+    if p.enters.counters != cards.NO_AMOUNT { state.commit(mut s, .Count { object: o, kind: p.enters.kind, by: more_counters(t, s, o, p.enters.kind, count_of(t, s, p.enters.counters, resolving_static(s, o, s.object(o))), new)?.to_i32() }) }
+    if p.enters.tapped && p.enters.unless == cards.ALWAYS { state.commit(mut s, .Tap { object: o, tapped: true }) }
+    .Some(o)
+}
+
+/// Encore: for each opponent, create a haste token copy of the exiled source card that attacks if able;
+/// sacrifice them at the beginning of the next end step (CR 702.141a).
+/// shortcut: in multiplayer, `AttacksAnyway` forces attacking if able rather than requiring attacking
+/// the specific opponent the token was created for.
+priv fn encore(t: cards.Book, haste: cards.LoanId, must_attack: cards.LoanId, sacrifice: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let card = s.card_of(r.eye.source)
+    let created: Vec<state.Obj> = []
+    r.created = []
+    for _opp in players(.EachOpponent, r, s) {
+        let count = more_tokens(t, s, you, 1)?
+        for _i in 0..count {
+            if make_copy_token(t, r.eye.source, card, false, you, haste, false, created, r, mut s)? is .Some(o) {
+                created.push(o)
+                state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: must_attack, until: .EndOfTurn, seat: you } })
+            }
+        }
+    }
+    for o in created {
+        r.created.push(s.thing(o))
+        if printed(t, s, o).chapters > 0 { add_counters(t, o, cards.LORE, 1, mut s, false)? }
+    }
+    arrived(t, created, mut s)
+    if created.len() > 0 {
+        for o in created { state.commit(mut s, .Tie { thing: s.thing(o) }) }
+        let ability = state.Ability { object: state.NOTHING, controller: you, source: r.eye.source, incarnation: r.incarnation, triggered: true, text: sacrifice, about: r.about, who: you }
+        state.commit(mut s, .Delay { delayed: state.Delayed { at: .Step { step: std.EnumTag.tag(state.Step.End).to_u32(), yours: false }, ability } })
+    }
+}
+
+/// Myriad: create a tapped attacking token copy for each opponent other than the defending player,
+/// and exile them at end of combat (CR 702.116a).
+/// shortcut: all-or-none optional choice; copies attack each opponent directly rather than choosing
+/// a planeswalker that opponent controls.
+priv fn myriad(t: cards.Book, exile: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let defender: Option<state.Seat> = .None
+    for a in s.attackers() { if a.object == r.eye.source { defender = .Some(a.defender); break } }
+    let .Some(defending) = defender else { return }
+    let others = [opp for opp in players(.EachOpponent, r, s) if opp != defending]
+    if others.len() == 0 { return }
+    let live = s.object(r.eye.source).incarnation == r.incarnation && s.object(r.eye.source).zone == state.Zone.Battlefield
+    let card = if live { s.card_of(r.eye.source) } else if r.source_was.seen { r.source_was.card } else { s.card_of(r.eye.source) }
+    let created: Vec<state.Obj> = []
+    r.created = []
+    for opp in others {
+        let count = more_tokens(t, s, you, 1)?
+        for _i in 0..count {
+            if make_copy_token(t, r.eye.source, card, live, you, cards.NO_LOAN, true, created, r, mut s)? is .Some(o) {
+                created.push(o)
+                if is(t, s, o, .Creature) { state.commit(mut s, .Attack { object: o, defender: opp, at: state.NOTHING }) }
+            }
+        }
+    }
+    for o in created {
+        r.created.push(s.thing(o))
+        if printed(t, s, o).chapters > 0 { add_counters(t, o, cards.LORE, 1, mut s, false)? }
+    }
+    arrived(t, created, mut s)
+    if created.len() > 0 {
+        for o in created { state.commit(mut s, .Tie { thing: s.thing(o) }) }
+        let ability = state.Ability { object: state.NOTHING, controller: you, source: r.eye.source, incarnation: r.incarnation, triggered: true, text: exile, about: r.about, who: you }
+        state.commit(mut s, .Delay { delayed: state.Delayed { at: .Step { step: std.EnumTag.tag(state.Step.EndCombat).to_u32(), yours: false }, ability } })
+    }
+}
+
 /// Fires `When.Targeted` for permanents newly targeted by `target_spell` (CR 603.2, 707.10c, 115.7).
 priv fn notify_targeted(t: cards.Book, target_spell: state.Obj, previously: [state.Thing], mut s: state.State) {
     if !anyone_hears(t, s, cards.When.Targeted.bit()) { return }

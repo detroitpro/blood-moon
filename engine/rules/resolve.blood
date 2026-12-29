@@ -70,6 +70,18 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
         let goes_on = resolved && p.shape is .Adventure && p.is_back && !s.object(object).token
         // An Omen goes back into the library (CR 721.3d). Phase shuffles twice, and only so our libraries are the same.
         if resolved && p.shape is .Omen && p.is_back && !s.object(object).token { state.commit(mut s, .ToBottom { object }); state.commit(mut s, .Shuffle { seat: s.object(object).owner }); state.commit(mut s, .Shuffle { seat: s.object(object).owner }); return }
+        // Cipher: you may exile this spell card encoded on a creature you control (CR 702.99a).
+        if resolved && p.keywords.has(.Cipher) && !s.object(object).token {
+            let able = [s.thing(o) for o in s.battlefield() if s.object(o).controller == you && is(t, s, o, .Creature)]
+            if able.len() > 0 {
+                let a = Ask.next() ?? fail Paused { question: .Pick { seat: you, spell: object, able, least: 0, most: 1 } }
+                if a is .Things(picked) && picked.len() == 1 && picked[0] is .Object { object: host, .. } {
+                    state.commit(mut s, .Move { object, to: .Exile, tapped: false })
+                    state.commit(mut s, .Encode { encoded: state.Encoded { card: object, incarnation: s.object(object).incarnation, on: host, on_incarnation: s.object(host).incarnation } })
+                    return
+                }
+            }
+        }
         state.commit(mut s, .Move { object, to: if goes_on { .Exile } else { off_the_stack(s, object) }, tapped: false })
         if goes_on { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(object), seat: you, until: .Always, front_only: true } }) }
         return
@@ -91,7 +103,7 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
 /// How the source of a trigger was cast. It may have left since, and then it's what it was (CR 603.10a).
 priv fn chosen_then(s: state.State, a: state.Ability) -> state.Chosen {
     let here = s.object(a.source).zone == state.Zone.Battlefield || s.object(a.source).zone == state.Zone.Stack
-    if here || !a.source_was.seen { s.chosen(a.source) } else { state.Chosen { on: a.source, x: a.source_was.x, kicked: a.source_was.kicked, way: a.source_was.way } }
+    if here || !a.source_was.seen { s.chosen(a.source) } else { state.Chosen { on: a.source, x: a.source_was.x, kicked: a.source_was.kicked, kicked_times: a.source_was.kicked_times, way: a.source_was.way } }
 }
 /// Where a card goes that leaves the stack without becoming a permanent (CR 702.34a, 608.2n).
 priv fn off_the_stack(s: state.State, object: state.Obj) -> state.Zone {
@@ -309,6 +321,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .Half { a, up } => { let n = amount(t, s, a, r); (n + (if up { 1 } else { 0 })) / 2 }
         .AtLeast { a, least } => std.num.max(amount(t, s, a, r), least),
         .X => r.chosen.x.to_i32(),
+        .KickedTimes => r.chosen.kicked_times.to_i32(),
         .Event => r.event,
         .Happened { did, who, what } => {
             let n: i32 = 0
@@ -561,6 +574,8 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .CopySpell { what, copier, count, loan, may_retarget } => copy_spell(t, what, copier, count, loan, may_retarget, r, mut s)?,
         .ChangeTargets { what, scope, forced } => change_targets(t, what, scope, forced, r, mut s)?,
         .BecomeCopy { what, onto, each, loan, until } => become_copy(t, what, onto, each, loan, until, r, mut s),
+        .Myriad(exile) => myriad(t, exile, mut r, mut s)?,
+        .Encore { haste, must_attack, sacrifice } => encore(t, haste, must_attack, sacrifice, mut r, mut s)?,
         .OneOf(options) => {
             let a = Ask.next() ?? fail Paused { question: .Modes { seat: r.eye.you, spell: r.eye.spell, able: [i for i in 0..options.count], least: 1, most: 1 } }
             if a is .Modes(chosen) {
@@ -930,60 +945,19 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     _ => objects(of, r, s),
                 }
             }
-            let cards_: Vec<(state.Obj, u16, bool)> = [(o, s.card_of(o), true) for o in originals]
+            let cards_: Vec<(state.Obj, u16, bool)> = if each == cards.NO_FILTER && of is .Itself && s.object(r.eye.source).incarnation != r.incarnation {
+                let card = if r.source_was.seen { r.source_was.card } else { s.card_of(r.eye.source) }
+                [(r.eye.source, card, false)]
+            } else {
+                [(o, s.card_of(o), true) for o in originals]
+            }
             // A token that is gone is remembered by the trigger that saw it go.
             if each == cards.NO_FILTER && r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card, false)] }
             r.created = []
             for seat in players(who, r, s) {
                 let new: Vec<state.Obj> = []
                 for (original, card, live) in cards_ { for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
-                    let host = state.NOTHING
-                    if t.card(card).is_permanent() && t.card(card).spell is .Some(id) {
-                        // An Aura that isn't cast (CR 303.4f). With nothing to enchant there is no token (CR 303.4g).
-                        let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you: seat, source: original, spell: original, unaimed: true }, [], false)
-                        if able.len() == 0 { continue }
-                        if (Ask.next() ?? fail Paused { question: .Target { seat, spell: original, slot: 0, able, optional: false } }) is .Thing(.Object { object, .. }) { host = object }
-                    }
-                    state.commit(mut s, .Make { card, seat, tapped })
-                    let o = s.battlefield()[s.battlefield().len() - 1]
-                    new.push(o)
-                    if host != state.NOTHING { state.commit(mut s, .Attach { object: o, to: host }) }
-                    let entries: Vec<state.Copied> = if live {
-                        snapshot_copy(s, original, o, loan, .Always, seat, r.eye.source)
-                    } else if loan != cards.NO_LOAN {
-                        [state.Copied { on: o, card, loan, until: .Always, seat, source: r.eye.source }]
-                    } else { [] }
-                    if entries.len() > 1 || (entries.len() == 1 && entries[0].loan != cards.NO_LOAN) {
-                        for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
-                    }
-                    // A token copy of a permanent with an enter-as-a-copy replacement applies it as it enters (CR 614.12, 707.5).
-                    let p0 = printed(t, s, o)
-                    if p0.rare != 0 && t.rare(p0.rare).copy_as != 0 {
-                        let ec = t.enter_copy(t.rare(p0.rare).copy_as)
-                        // Exclude tokens entering at the same moment (CR 614.12).
-                        let able = [x for x in targets(t, s, cards.slot(.Permanent(ec.what)), Eye { you: seat, source: o, spell: o, unaimed: true }, [], false) if !(x is .Object { object: k, .. } && new.contains(k))]
-                        if able.len() > 0 {
-                            let a = Ask.next() ?? fail Paused { question: .Target { seat, spell: o, slot: 0, able, optional: true } }
-                            if a is .Thing(.Object { object: orig, .. }) {
-                                let snap = snapshot_copy(s, orig, o, ec.loan, ec.until, seat, o)
-                                for c in snap { state.commit(mut s, .CopyEffect { copied: c }) }
-                                let eff = look(t, s, o).kinds.bits
-                                let er = resolving_static(s, o, s.object(o))
-                                if ec.extra_count != cards.NO_AMOUNT && (ec.extra_if_kind == 0 || (eff & ec.extra_if_kind) != 0) {
-                                    let n = more_counters(t, s, o, ec.extra_kind, count_of(t, s, ec.extra_count, er), new, false)?
-                                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra_kind, by: n.to_i32() }) }
-                                }
-                                if ec.extra2_count != cards.NO_AMOUNT && (ec.extra2_if_kind == 0 || (eff & ec.extra2_if_kind) != 0) {
-                                    let n = more_counters(t, s, o, ec.extra2_kind, count_of(t, s, ec.extra2_count, er), new, false)?
-                                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra2_kind, by: n.to_i32() }) }
-                                }
-                            }
-                        }
-                    }
-                    let p = printed(t, s, o)
-                    if p.enters.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat, spell: o, of } }) is .Number(n) { state.commit(mut s, .Remember { remembered: state.Remembered { on: o, memo: of.memo(), what: n } }) } }
-                    if p.enters.counters != cards.NO_AMOUNT { state.commit(mut s, .Count { object: o, kind: p.enters.kind, by: more_counters(t, s, o, p.enters.kind, count_of(t, s, p.enters.counters, resolving_static(s, o, s.object(o))), new)?.to_i32() }) }
-                    if p.enters.tapped && p.enters.unless == cards.ALWAYS { state.commit(mut s, .Tap { object: o, tapped: true }) }
+                    if make_copy_token(t, original, card, live, seat, loan, tapped, new, r, mut s)? is .Some(o) { new.push(o) }
                 } }
                 for o in new { r.created.push(s.thing(o)); if printed(t, s, o).chapters > 0 { add_counters(t, o, cards.LORE, 1, mut s, false)? } }
                 if attacking { join_attack(t, new, mut s) }
