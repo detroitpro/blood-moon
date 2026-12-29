@@ -42,3 +42,11 @@ which lab, the count job, and the server use. Keep drafts in separate files.
 ## Batches
 
 Keep each group of 150 names in its own candidate file, starting with `written/batch-02.json` for names 121 through 270. The file includes the names that have complete drafts. List the other names in `written/needs.md`. Use a companion Markdown file with the same batch number for test cases that a replay cannot cover.
+
+## Reusable rule records
+
+- For `SetLifeTotal`, give the player filter as `target` and the new total as `amount`. Use `AllPlayers` when each player sets a total.
+- When resolving a trigger that names its event object as the damage dealer, use `DealDamage` with `damage_source: "TriggeringSource"`.
+- To announce the source for `PreventDamage`, use an `And` filter with a `ParentTargetSlot` for the new target's index and the source filter. For a shield in both directions, use two prevention steps that refer to the same announced target.
+- To let the owner of each affected card play it from exile, use `GrantCastingPermission` with `grantee: {"type": "ObjectOwner"}` and the linked set as its target. A permanent permission follows that exile incarnation.
+- Individual games have no teammates. Read `your team` as the controller for player and control tests in these drafts.
