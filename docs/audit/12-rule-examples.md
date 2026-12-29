@@ -230,7 +230,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 204. **707.9b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 205. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 206. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-207. **707.9e** Engine error. The entry code applies at most one copy replacement. Reproduced when a creature copying a plain double never gets the second optional choice (CR 707.9e).
+207. **707.9e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 208. **707.9f** Engine gap. A copy-as-entry effect can add counters conditionally by type but cannot conditionally grant changeling by the copied characteristics.
 209. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 210. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
