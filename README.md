@@ -2,7 +2,7 @@
 
 Research: what it takes to rewrite [phase-rs/phase](https://github.com/phase-rs/phase), a Magic: The Gathering rules engine and game client in Rust, WASM and React, as a Blood-native project, and which packages [Blood](https://github.com/anomalyco/blood) is missing to do it.
 
-Status: the engine plays 15,528 of 36,409 cards, you can play it at [a table in the browser](apps/table/README.md), alone or online, and [11 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
+Status: the engine plays 16,630 of 36,409 cards, you can play it at [a table in the browser](apps/table/README.md), alone or online, and [11 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
 
 ## Start
 
