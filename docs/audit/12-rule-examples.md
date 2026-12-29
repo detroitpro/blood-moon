@@ -311,7 +311,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 ## Additional findings
 
-A static loan that both animates and grants an activated ability can still lose its recipients when the engine lists the granted abilities (CR 613.6). The animation and size are applied to the original set. The granted-ability lookup uses the new types to evaluate the filter again. The example numbered 122 only needs the size change and passes.
+The ability lookup now uses the recipients determined in the first applicable layer (CR 613.6). Two regressions cover an activated ability whose recipient stops matching the original filter and a triggered ability whose source loses its abilities after the first layer. [Layer tests](../../engine/rulebook/layers_tests.blood)
 
 ## Card rulings
 
