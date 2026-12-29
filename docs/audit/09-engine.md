@@ -60,6 +60,7 @@ After each group of new cards, long runs with random decks from all of them:
 | 2 | 10,003 | **5,048 of 5,120** |
 | 3 and 4 | 13,845 | 1,324 of 1,400 |
 | 5 | 15,143 | 3,067 of 3,184 |
+| 6, stopped early | 16,371 | 848 of 873 |
 
 **That is Phase 1's goal: more than 5,000 games with the same board at every step.** Every game that differed was looked at. Nearly all of the differences are phase's mistakes, or places where the two ask in another order and `replay` can't translate it. The others were ours. They are fixed, and the most useful ones are listed below.
 
@@ -107,6 +108,8 @@ Worth knowing, because each was a rule we had read and still got wrong:
 - Attackers are tapped at the same moment. One by one, a trigger could see half of an attack.
 - Two Auras that both say "you control enchanted creature" passed the creature back and forth for ever. The newest one decides. Random games found this one, and not phase.
 - A changeling is an Army.
+- A spell with "up to two target creatures" and then "target creature" can't be cast when there is no creature (CR 601.2c).
+- What became a creature later didn't enter as one.
 
 ## Speed
 
