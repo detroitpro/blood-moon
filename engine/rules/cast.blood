@@ -4,9 +4,11 @@ namespace rules
 /// Everything `seat` may do with priority. Passing is always first.
 pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play> {
     let turn = s.turn()
-    let out: Vec<Play> = [.Pass]
+    let tr = traits(t, s)
     let sources = mana_sources(t, s, seat)
-    let has_restricted = sources.any({ x => x.restricted })
+    let out: Vec<Play> = Vec.with_capacity(sources.len() + 4)
+    out.push(.Pass)
+    let has_restricted = (tr.has_abilities || tr.gives) && sources.any({ x => x.is_restricted() })
     let pool = s.player(seat).mana
     // "Any time you could cast a sorcery" (CR 307.5).
     let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
@@ -37,19 +39,36 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         if p.ways.count > 0 { other_ways(t, s, seat, object, p, .Graveyard, slow, sources, has_restricted, pool, mut out) }
     }
     permitted_plays(t, s, seat, slow, sources, has_restricted, pool, mut out)
-    let sources_of_more = givers(t, s)
-    if traits(t, s).has_abilities { for source in s.battlefield() {
+    let sources_of_more: Vec<state.Obj> = if tr.gives { givers(t, s) } else { [] }
+    if tr.has_abilities { for source in s.battlefield() {
         let x = s.object(source)
         let all = t.abilities_of(x.card)
         if x.controller != seat { continue }
         // The same ability from two of the same Aura is one thing to do.
-        if traits(t, s).gives { for ability in given_by(t, s, sources_of_more, source, false) { if !out.contains(.Activate { source, ability }) && !t.ability(ability).quick && can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source, ability }) } } }
-        if all.count == 0 || (traits(t, s).silences && look(t, s, source).silent) { continue }
+        if tr.gives { for ability in given_by(t, s, sources_of_more, source, false) { if !out.contains(.Activate { source, ability }) && !t.ability(ability).quick && can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source, ability }) } } }
+        if all.count == 0 || (tr.silences && look(t, s, source).silent) { continue }
         for ability in all.first..all.first + all.count {
             let a = t.ability(ability)
             if (a.from is .Field || a.from is .FieldOrGraveyard) && !a.quick && can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source, ability }) }
         }
     } }
+    // Special action: turn face-down permanents face up (CR 116.2b).
+    if traits(t, s).has_face_down {
+        for o in s.battlefield() {
+            let x = s.object(o)
+            if x.controller == seat && (x.flags & state.FACE_DOWN) != 0 {
+                if turn_up_cost(t, s, o) is .Some((c, _)) {
+                    let ok = if !has_restricted && s.special_mana().len() == 0 && !c.has_two_or() && !c.has_phyrexian() {
+                        let (left, _) = use_pool(c, pool)
+                        can_pay_concrete(left, sources)
+                    } else {
+                        can_afford(t, s, seat, c, 0, sources_for(t, s, seat, sources, has_restricted, .Effect), s.player(seat).life, .Effect)
+                    }
+                    if ok { out.push(.TurnFaceUp(o)) }
+                }
+            }
+        }
+    }
     for tap_ in sources { out.push(.Mana(tap_)) }
     out
 }
@@ -71,13 +90,28 @@ fn rares_for(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<cards.Rare>
         if (x.lands == 0 && !x.no_limit) || !(x.for_all || s.object(o).controller == seat) { continue }
         if !(traits(t, s).silences && look(t, s, o).silent) { out.push(x) }
     }
+    for o in s.command() {
+        let n = printed(t, s, o).rare
+        if n == 0 { continue }
+        let x = t.rare(n)
+        if (x.lands == 0 && !x.no_limit) || !(x.for_all || s.object(o).controller == seat) { continue }
+        out.push(x)
+    }
     out
 }
 /// Alternative costs (CR 118.9).
 priv fn other_ways(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, p: cards.Printed, from: cards.From, slow: bool, sources: Vec<Tap>, has_restricted: bool, pool: cards.Mana, mut out: Vec<Play>, any_mana: u8 = 0) {
     for i in p.ways.first..p.ways.first + p.ways.count {
         let w = t.way(i)
-        if w.from != from || !(slow || p.is(.Instant) || p.keywords.has(.Flash) || w.quick) { continue }
+        if w.from != from { continue }
+        if w.kind is .Morph || w.kind is .Disguise {
+            if !slow { continue }
+            let play = Play.As { object, way: i - p.ways.first }
+            let price = way_price(t, p, i - p.ways.first)
+            if !out.contains(play) && can_announce(t, s, seat, object, p, CastPrice { any_mana, ..price }, sources, pool, has_restricted) { out.push(play) }
+            continue
+        }
+        if !(slow || p.is(.Instant) || p.keywords.has(.Flash) || w.quick) { continue }
         // "As though it had flash" says nothing new when it can be cast anyway.
         if w.kind is .Sooner && (slow || p.is(.Instant) || p.keywords.has(.Flash)) && p.cost == .Some(w.cost) { continue }
         if w.only != cards.ALWAYS && !holds(t, s, w.only, resolving_static(s, object, s.object(object))) { continue }
@@ -105,7 +139,7 @@ priv fn other_face(t: cards.Book, s: state.State, seat: state.Seat, object: stat
     if !(slow || p.is(.Instant) || p.keywords.has(.Flash)) { return }
     // Most of the time it costs too much, and then no copy is needed.
     let (left, _) = use_pool(cost, pool)
-    if !traits(t, s).changes_costs && p.statics.count == 0 && !has_restricted && s.special_mana().len() == 0 && !cost.has_two_or() && !cost.has_phyrexian() && !can_pay_concrete(left, sources) { return }
+    if !traits(t, s).changes_costs && p.statics.count == 0 && !has_restricted && s.special_mana().len() == 0 && !cost.has_flexible() && !can_pay_concrete(left, sources) { return }
     let x = s.twin()
     state.commit(mut x, .Face { object, card: other })
     if can_cast(t, x, seat, object, p, cost, p.extra, sources, has_restricted, pool, any_mana) { out.push(play) }
@@ -114,11 +148,37 @@ priv fn can_cast(t: cards.Book, s: state.State, seat: state.Seat, object: state.
     can_announce(t, s, seat, object, p, CastPrice { mana: cost, extra, any_mana }, all, pool, has_restricted)
 }
 fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, front: cards.Printed, price: CastPrice, all: [Tap], pool: cards.Mana, has_restricted: bool = false) -> bool {
+    if price.way > 0 {
+        let wk = t.way(price.way - 1).kind
+        if wk is .Morph || wk is .Disguise {
+            let need_twin = traits(t, s).forbids || s.bans().len() > 0 || traits(t, s).changes_costs || has_restricted || s.special_mana().len() > 0
+            if !need_twin {
+                let (left, _) = use_pool(price.mana, pool)
+                return can_pay_concrete(left, all)
+            }
+            let x = s.twin()
+            state.commit(mut x, .Mark { object, flag: state.FACE_DOWN, on: true })
+            if traits(t, s).forbids || s.bans().len() > 0 {
+                let turn = s.turn()
+                let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
+                if cast_forbidden(t, x, seat, object, slow) { return false }
+            }
+            let by = if traits(t, s).changes_costs { cost_change(t, x, seat, object, true) } else { 0 }
+            if !has_restricted && s.special_mana().len() == 0 {
+                let (left, _) = use_pool(changed(price.mana, by), pool)
+                return can_pay_concrete(left, all)
+            }
+            let ctx = PayFor.Spell { object, from: s.object(object).zone, x_cost: false, kicked: false }
+            let sources = sources_for(t, x, seat, all, has_restricted, ctx)
+            return can_afford(t, x, seat, price.mana, by, sources, s.player(seat).life, ctx, price.any_mana)
+        }
+    }
     let p = casting_text(t, front, price.way)
     let cost = price.mana
     let extra = price.extra
     let any_mana = price.any_mana
-    if traits(t, s).forbids || s.bans().len() > 0 {
+    let tr = traits(t, s)
+    if tr.forbids || s.bans().len() > 0 {
         let turn = s.turn()
         let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
         if cast_forbidden(t, s, seat, object, slow) { return false }
@@ -126,16 +186,16 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let e = Eye { you: seat, source: object, spell: object }
     if !can_give_up(t, s, extra, e) { return false }
     let helps = p.keywords.has(.Convoke) || p.keywords.has(.Improvise) || p.keywords.has(.Delve)
-    let by = cost_change(t, s, seat, object, true)
-    let avail_life = s.player(seat).life - extra.life.to_i32()
+    let by = if tr.changes_costs || p.statics.count > 0 { cost_change(t, s, seat, object, true) } else { 0 }
     // Fast path: no restricted sources, no special mana in pool, no convoke/improvise/delve, no {2/C} or Phyrexian, no any_mana (zero allocation).
-    if !has_restricted && !helps && s.special_mana().len() == 0 && !cost.has_two_or() && !cost.has_phyrexian() && any_mana == 0 {
+    if !has_restricted && !helps && s.special_mana().len() == 0 && !cost.has_flexible() && any_mana == 0 {
         let (left, _) = use_pool(changed(cost, by), pool)
         if !can_pay_beside(t, s, extra, left, all, e) { return false }
         if p.modes.count > 0 { return able_modes(t, s, p.modes, e).len() >= p.modes.least.to_u64() }
         let .Some(id) = p.spell else { return true }
         return can_aim_all(t, s, t.spell(id), cost, all, pool, e)
     }
+    let avail_life = s.player(seat).life - extra.life.to_i32()
     let ctx = PayFor.Spell { object, from: s.object(object).zone, x_cost: cost.xs > 0, kicked: false }
     let base = sources_for(t, s, seat, all, has_restricted, ctx)
     let sources = if helps { with_helpers(t, s, seat, object, .Some(p.keywords), base) } else { base }
@@ -212,7 +272,7 @@ priv fn most_x(sources: [Tap], pool: cards.Mana, cost: cards.Cost, by: i32, but:
     let units = pool.total()
     let last = state.NOTHING
     for x in sources { if x.source != last && x.source != but { last = x.source; units += x.makes.to_u32() + x.also.total() } }
-    if !cost.has_two_or() && !cost.has_phyrexian() {
+    if !cost.has_flexible() {
         return (std.num.max(units.to_i32() - cost.value().to_i32() - by, 0) / cost.xs.to_i32()).to_u32()
     }
     let max_p = if life > 0 { (life / 2).to_u32() } else { 0 }
@@ -241,20 +301,23 @@ priv fn choose_modes(t: cards.Book, s: state.State, m: cards.Modes, e: Eye, mut 
 /// Before the targets are chosen, `hopeful` counts on those that make it cheaper.
 priv fn cost_change(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, hopeful: bool) -> i32 {
     let more: i32 = 0
-    let own = t.statics_of(s.object(object).card)
-    for i in own.first..own.first + own.count {
-        let a = t.static_of(i)
-        if a.change is .OwnCost(by) {
-            let r = resolving_static(s, object, s.object(object))
-            r.eye.hopeful = hopeful
-            if holds(t, s, a.only, r) { more += amount(t, s, by, r) }
+    if (s.object(object).flags & state.FACE_DOWN) == 0 {
+        let own = t.statics_of(s.object(object).card)
+        for i in own.first..own.first + own.count {
+            let a = t.static_of(i)
+            if a.change is .OwnCost(by) {
+                let r = resolving_static(s, object, s.object(object))
+                r.eye.hopeful = hopeful
+                if holds(t, s, a.only, r) { more += amount(t, s, by, r) }
+            }
         }
     }
     if !traits(t, s).changes_costs { return more }
-    for source in s.battlefield() {
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        if (x.flags & state.FACE_DOWN) != 0 || (x.zone == state.Zone.Battlefield && traits(t, s).silences && look(t, s, source).silent) { continue }
         let p = printed(t, s, source)
         if !p.changes_costs { continue }
-        let x = s.object(source)
         let e = Eye { you: x.controller, source, spell: state.NOTHING }
         for i in p.statics.first..p.statics.first + p.statics.count {
             let a = t.static_of(i)
@@ -283,26 +346,27 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     let use_id = if a.adds.at != 0 { ability } else { a.does.at }
     if a.once && s.has_used(source, use_id) { return false }
     if a.once_ever && s.has_used_ever(source, use_id) { return false }
-    if traits(t, s).forbids && activate_forbidden(t, s, seat, source, a.adds.at != 0, a.is_loyalty) { return false }
+    let tr = traits(t, s)
+    if tr.forbids && activate_forbidden(t, s, seat, source, a.adds.at != 0, a.is_loyalty) { return false }
     if a.only_chosen_colour && s.remembered(source, .Colour) == cards.NOT_CHOSEN { return false }
     if a.only != cards.ALWAYS && !holds(t, s, a.only, resolving_static(s, source, s.object(source))) { return false }
-    let mana = price_now(t, s, seat, source, a)
+    let mana = if a.less == cards.NO_AMOUNT && !a.only_chosen_colour && !tr.changes_costs { a.mana } else { price_now(t, s, seat, source, a) }
     let e = Eye { you: seat, source, spell: state.NOTHING }
-    let avail_life = s.player(seat).life - a.extra.life.to_i32()
-    if !has_restricted && s.special_mana().len() == 0 && !mana.has_two_or() && !mana.has_phyrexian() {
+    if !has_restricted && s.special_mana().len() == 0 && !mana.has_flexible() {
         if mana != cards.FREE {
             let (left, _) = use_pool(mana, pool)
-            if !(if a.tap || a.sacrifice || a.exiles { can_pay_concrete(left, [x for x in all if x.source != source || (!a.tap && !x.gone)]) } else { can_pay_concrete(left, all) }) { return false }
+            if !(if a.tap || a.sacrifice || a.exiles { can_pay_concrete(left, [x for x in all if x.source != source || (!a.tap && !x.is_gone())]) } else { can_pay_concrete(left, all) }) { return false }
         }
         if a.modes.count > 0 { return able_modes(t, s, a.modes, e).len() >= a.modes.least.to_u64() }
         return a.does.at == 0 || can_aim_all(t, s, t.spell(a.does), mana, all, pool, e)
     }
+    let avail_life = s.player(seat).life - a.extra.life.to_i32()
     let ctx = PayFor.Ability { source, ability, x_cost: mana.xs > 0 }
     let sources = sources_for(t, s, seat, all, has_restricted, ctx)
     let eff_pool = if s.special_mana().len() == 0 { pool } else { pool_for(t, s, seat, ctx) }
     if mana != cards.FREE {
         // What is tapped as a cost can't also be tapped for mana.
-        let ok = if a.tap || a.sacrifice || a.exiles { can_afford(t, s, seat, mana, 0, [x for x in sources if x.source != source || (!a.tap && !x.gone)], avail_life, ctx) } else { can_afford(t, s, seat, mana, 0, sources, avail_life, ctx) }
+        let ok = if a.tap || a.sacrifice || a.exiles { can_afford(t, s, seat, mana, 0, [x for x in sources if x.source != source || (!a.tap && !x.is_gone())], avail_life, ctx) } else { can_afford(t, s, seat, mana, 0, sources, avail_life, ctx) }
         if !ok { return false }
     }
     if a.modes.count > 0 { return able_modes(t, s, a.modes, e).len() >= a.modes.least.to_u64() }
@@ -373,6 +437,22 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
     let has_x = cost.xs > 0
     let from = s.object(object).zone
     move_to_stack(object, seat, mut s)
+    if price.way > 0 {
+        let wk = t.way(price.way - 1).kind
+        if wk is .Morph || wk is .Disguise {
+            let fd = if wk is .Disguise { state.FACE_DOWN | state.CLOAKED } else { state.FACE_DOWN }
+            state.commit(mut s, .Mark { object, flag: fd, on: true })
+            state.commit(mut s, .Choose { chosen: c })
+            let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false }
+            let by = cost_change(t, s, seat, object, false)
+            let empty: Vec<(state.Obj, cards.How)> = []
+            let mana = pay(t, seat, cost, state.NOTHING, mut s, .None, ctx, by, 0, any_mana, empty, during)?
+            state.commit(mut s, .CastWith { object, from, mana })
+            state.commit(mut s, .Note { did: .Cast, object, seat, kinds: cards.Kinds.of([.Creature]) })
+            tell(t, News { on: .Casts, object, who: seat }, mut s)
+            return
+        }
+    }
     let by = cost_change(t, s, seat, object, true)
     let e = Eye { you: seat, source: object, spell: object }
     choose_modes(t, s, p.modes, e, mut c)?
@@ -533,11 +613,12 @@ priv fn activate(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, 
     if a.counters > 0 { if a.any_counter { remove_any_counters(source, a.counters.to_u32(), mut s) } else { state.commit(mut s, .Count { object: source, kind: a.kind, by: 0 - a.counters.to_i32() }) } }
     if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false)? }
     if a.tap { tap_down(t, source, mut s) }
+    if a.exerts { exert_permanent(t, source, seat, false, mut s) }
     if a.untap { state.commit(mut s, .Tap { object: source, tapped: false }) }
-    if a.sacrifice { remember_paid(t, object, source, mut s); move_all(t, [source], .Graveyard, mut s, true) }
-    if a.discards { discard(t, [source], a.cycles, mut s) }
-    if a.exiles { move_all(t, [source], .Exile, mut s) }
-    if a.returns { move_all(t, [source], .Hand, mut s) }
+    if a.sacrifice { remember_paid(t, object, source, mut s); move_all(t, [source], .Graveyard, mut s, true)? }
+    if a.discards { discard(t, [source], a.cycles, mut s)? }
+    if a.exiles { move_all(t, [source], .Exile, mut s)? }
+    if a.returns { move_all(t, [source], .Hand, mut s)? }
     if a.to_bottom { state.commit(mut s, .ToBottom { object: source }) }
 }
 /// shortcut: when a permanent has several kinds of counters, removing "a counter" takes +1/+1 first, then the first kind present.
@@ -622,8 +703,8 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
     if x.energy > 0 { state.commit(mut s, .Energy { seat, by: 0 - x.energy.to_i32() }) }
     for i in 0..given.len() {
         match x.gives[i].how {
-            .Sacrifice => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; move_all(t, given[i], .Graveyard, mut s, true) }
-            .Discard => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; discard(t, given[i], false, mut s) }
+            .Sacrifice => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; move_all(t, given[i], .Graveyard, mut s, true)? }
+            .Discard => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; discard(t, given[i], false, mut s)? }
             .DiscardRandom => {
                 let g = x.gives[i]
                 let pool: Vec<state.Obj> = [o for o in s.own(seat, .Hand) if o != spell && (g.what == cards.NO_FILTER || fits_filter(t, s, g.what, o, Eye { you: seat, source: spell, spell }))]
@@ -634,11 +715,11 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                     chosen.push(pool.remove_copy(at) ?? state.NOTHING)
                 }
                 if chosen.len() > 0 { remember_paid(t, spell, chosen[0], mut s) }
-                discard(t, chosen, false, mut s)
+                discard(t, chosen, false, mut s)?
             }
-            .Exile | .ExileFromGraveyard | .ExileFromHand => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; move_all(t, given[i], .Exile, mut s) }
-            .Return => move_all(t, given[i], .Hand, mut s),
-            .Tap => tap_all(t, given[i], mut s),
+            .Exile | .ExileFromGraveyard | .ExileFromHand => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; move_all(t, given[i], .Exile, mut s)? }
+            .Return => move_all(t, given[i], .Hand, mut s)?,
+            .Tap => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; tap_all(t, given[i], mut s) }
         }
     }
 }
