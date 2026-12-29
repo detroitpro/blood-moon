@@ -142,15 +142,17 @@ function open(canvas, onLost) {
     const news = start > HEADER ? text.decode(bytes.subarray(HEADER, start)).split('\0') : []
     cards = bytes.slice(start)
     count = cards.byteLength / CARD
-    if (!setup) {
+    if (news[0]) {                                   // a start or a restart; otherwise the text begins with a separator
+      stop()
+      if (setup && !gl.isContextLost()) { gl.deleteProgram(program); gl.deleteTexture(texture) }
       setup = news.splice(0, 5)
       urls = news
       if (!gl.isContextLost()) build()
-    } else {
+    } else if (!setup) return                        // a new canvas that Blood does not know about yet
+    else if (news.length) {
       const first = urls.length
-      news.shift()                                   // the text starts with a separator
-      urls.push(...news)
-      if (!gl.isContextLost()) news.forEach((url, i) => load(url, first + i))
+      urls.push(...news.slice(1))
+      if (!gl.isContextLost()) urls.slice(first).forEach((url, i) => load(url, first + i))
     }
     if (!gl.isContextLost()) gl.bufferData(gl.ARRAY_BUFFER, cards, gl.DYNAMIC_DRAW)
     draw()
