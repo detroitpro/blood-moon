@@ -1,0 +1,214 @@
+# Rules needed by written cards
+
+Each card is listed once under its main blocker. These notes describe the missing behavior or a record shape that still needs review.
+
+## Combat and player history
+
+- Sting, the Glinting Dagger. continuous ability checks the other creature currently blocking or blocked by its recipient
+- Battle Angels of Tyr. compare the player struck with each other player by hand size, lands and life
+- Hope of Ghirapur. restrict eligible player targets using the source's combat damage this turn
+- Papalymo Totolymo. iterate only opponents who lost life this turn and act on each one's highest-power creature
+- Karmic Justice. a destruction trigger identifies the spell or ability responsible and its controller
+- Chaos Dragon. opponents roll and attackers must avoid the highest rollers when another defender is legal
+- Verity Circle. tap triggers distinguish declaring an attacker from other tap events
+- Norn's Decree. check the poison count of players attacked in a given declaration
+- Ugin's Mastery. sum the power of creatures in one attack declaration
+- Nelly Borca, Impulsive Accuser. draw for the trigger controller and attacker controller in turn order
+- Hateful Eidolon. count attachments and their previous controllers as the creature leaves
+- Shredder, Shadow Master. copy an attacking creature for each other opponent and direct each token at its own opponent
+- War's Toll. declaring any attacker requires the rest of that same player's able creatures to attack
+- Master Warcraft. grant one player the attack and block decisions while leaving defender selection with the active player
+- Font of Agonies. trigger on paid life only and read the amount paid
+- Apothecary White. count the distinct players being attacked, excluding planeswalkers and battles
+- Ramses, Assassin Lord. test whether the eliminated player was attacked by an Assassin controlled by the trigger controller
+- Firkraag, Cunning Instigator. preserve a declaration's mandatory attack status when its creature later deals damage
+- Reyhan, Last of the Abzan. reproduce counters from last known information for a creature moved past the battlefield into the command zone
+- Marcus, Mutant Mayor. evaluate whether the particular combat-damage source already has the named counter
+- Jin Sakai, Ghost of Tsushima. check that the attacker is alone against its defender and bind modal effects to that attacker
+- Brutal Hordechief. grant another player blocking decisions for opponents' creatures that must block
+- Botanical Brawler. detect the first placement of a particular counter kind on each separate permanent this turn
+- Desert Were-Worm. sum declared attackers' power and count qualifying attacks separately from other attacks
+- Iron Mastiff. reduce a die roll per attacked player to a single highest result while retaining the defensive context
+- Anax, Hardened in the Forge. branch on the departed creature's last known power and create the corresponding number of tokens
+- Feast of the Victorious Dead. use the death count as both the life gain and the shared counter budget
+
+## Choices, groups, and resolution order
+
+- Tibalt's Trickery. choose a random bound, then offer the matching card to a player other than the ability controller
+- Call the Coppercoats. count objects jointly controlled by the spell's legal player targets
+- Open the Way. limit a cast-time X by a live count, without treating the limit as a target
+- Lim-Dûl's Vault. repeat a private library look and payment before ordering the retained group
+- Odric, Master Tactician. one player makes legal blocking assignments for other players
+- Wand of Wonder. resolve a separate die result and optional cast group for each player's library
+- Liliana of the Veil. one player separates a target player's permanents, then the target chooses a pile
+- Teferi, Temporal Pilgrim. each player secretly chooses one permanent before the remaining objects are shuffled by owner
+- Reckless Endeavor. pick a value from paired dice, then use the unchosen result in a separate instruction
+- Necromantic Selection. choose exactly one of the cards destroyed in this resolution and return it under new control
+- Sower of Discord. link two selected players and transfer each one's damage outcome to the other player
+- Prisoner's Dilemma. collect simultaneous secret choices, then apply separate consequences by choice
+- Selvala's Stampede. resolve votes as a counted set of alternating reveal and hand-placement instructions
+- Dance with Calamity. repeat a choice loop while a running sum stays below its threshold
+- Consuming Tide. each player chooses a permanent, then a shared sweep preserves those choices and compares hand sizes
+- Guff Rewrites History. collect per-player targets and keep each shuffled object and revealed replacement tied to that player
+- Sokrates, Athenian Teacher. compute both player draws from one prevented combat damage event in player order
+- Sin, Unending Cataclysm. choose a recipient, remove counters by kind and distribute the removed quantity
+- Olórin's Searing Light. each player remembers the power of their own exiled object for a later instruction
+- Arwen, Mortal Queen. place multiple different counter kinds on different permanents within one instruction
+- Goldberry, River-Daughter. move just the counter kinds absent from the recipient and test whether a counter actually moved
+- Great Unclean One. count only opponents with strictly lower life after the preceding loss
+- Chef's Kiss. randomize targets separately for a spell and its copy, with excluded subjects and legal fallback
+- Summon: Kujata. a reflexive trigger remembers the discarded card rather than the cards drawn after it
+- Ivy, Gleeful Spellthief. force the resulting copy's target to the copying creature, including Aura legality
+- Fiery Gambit. repeat a coin choice with a stop-or-lose distinction and conditional cumulative effects
+- Rakdos, the Showstopper. flip independently per eligible creature, then destroy the tails group together
+- Kynaios and Tiro of Meletis. remember which opponents declined or could not put a land onto the battlefield
+- Whirlwind Denial. offer a separate payment for each affected spell or ability on the stack
+- Chaos Defiler. gather one choice per opponent and destroy one of the combined choices at random
+- Profane Transfusion. snapshot two players' total difference for a token at the exchange
+- Sudden Substitution. exchange a stack object's controller with a permanent's controller before the new controller may retarget
+- Vault 12: The Necropolis. aggregate one specific player counter kind across all players for a token count
+- Drana, the Last Bloodchief. let the defender choose from the attacker's graveyard without making that creature card a target
+- Bane's Contingency. inspect the targeted spell's existing targets before resolving the counter-and-bonus branch
+- Mythos of Snapdax. group each player's choices by type, optionally change the chooser, and then sacrifice the rest
+- Ashiok, Nightmare Muse. choose up to three face-up cards from opponents' exile and open a free cast window
+- Warp World. reveal separate groups by player and put permanents in two ordered waves
+- Underdark Rift. use a die result as a variable insertion depth in the former controller's library
+- Plague of Vermin. repeat payments in table order until a full cycle passes with no payments
+- Change of Plans. allow a subset of the original legal conniving recipients to phase out
+- Havoc Eater. choose at most one creature per opponent and sum the power of the creatures actually goaded
+- Scriv, the Obligator. create a granted trigger that distinguishes attacks on the token controller's opponents
+- Game of Chaos. repeat an escalating coin contest and switch the player who decides whether to continue
+- Vendilion Clique. reveal an optionally chosen card from a previously inspected hand and retain the targeted player for the draw
+- Mob Verdict. tally a secret vote per recipient and use each tally for distinct damage and draw instructions
+- Linvala, Shield of Sea Gate. tie attack, block, and activation prohibitions to the same chosen nonland permanent and deadline
+- Sigurd, Jarl of Ravensthorpe. choose between adding and removing a counter on the same preselected target
+- Split Decision. resolve vote outcomes including a tie as a distinct copy branch
+- Demonlord Belzenlok. repeat a reveal-and-move sequence when the moved card exceeds a mana-value threshold
+- Berserker's Frenzy. low rolls impose blocking requirements while high rolls transfer who declares blocks
+- Pia's Revolution. offer a targeted opponent a choice between two different effects at resolution
+- Starving Revenant. count cards kept on top by the immediately preceding surveil, excluding those put into the graveyard
+- Jon Irenicus, Shattered One. give another player a permanent with lasting goad and a sacrifice prohibition
+- Urdnan, Dromoka Warrior. choose one of two keyword grants based on the targeted attacker's current counter count
+- Éowyn, Lady of Rohan. use the same target for a choice of one keyword or both when it is equipped
+- Danse Macabre. add one player's previous sacrifice's toughness to the die roll and choose from the multiseat sacrifice result
+- Discerning Financier. allow a non-targeted recipient choice before transferring a targeted Treasure
+- Confusion in the Ranks. require a shared card type with one event object and make its controller choose the other
+- Eumidian Wastewaker. collect a choice from two specific players and count only lands that actually reached a graveyard
+- Obeka, Brute Chronologist. offer the active player an optional immediate end of turn
+
+## Exile, casting, and permanent identity
+
+- Necromancy. link an entering Aura to a reanimated object and sacrifice the object when the Aura leaves
+- Goblin Welder. exchange two zone changes only if both objects can make the exchange
+- Glimpse the Impossible. delayed trigger checks whether its tracked group is still in exile and counts only cards moved by it
+- Nine-Lives Familiar. entry replacement distinguishes a spell cast by its controller from a permanent put directly onto the battlefield
+- Aminatou's Augury. offer distinct exiled cards one per nonland card type and let the player choose the order
+- Duplicant. derive selected characteristics from a linked object in exile
+- Lavinia, Azorius Renegade. compare an attempted noncreature spell's mana value with the caster's land count
+- Serra Paragon. allow a single qualifying cast or land play from a graveyard each turn and mark the resulting permanent
+- Study Hall. count command-zone casts of the particular commander that received the mana
+- Rise and Shine. track only artifacts actually animated by this instruction, including when the target is replaced by overload
+- Reins of Power. swap control of two groups simultaneously and remember which creatures actually changed controller
+- Urabrask, Heretic Praetor. replace a particular player's next draw and grant that player permission to play the exiled card
+- Sunken Palace. mana rider can copy either a spell or an activated ability it helped pay for
+- Timeline Culler. alternative casting cost may be paid from a graveyard for a specific re-exile mechanic
+- Shadow of Mortality. reduce mana cost by the positive difference from a player's own starting life total
+- Gale, Waterdeep Prodigy. cast the other spell type from a graveyard and exile that spell if it would go back there
+- Share the Spoils. one play per active player from a shared linked exile pool, with a follow-up when played
+- Squee, Dubious Monarch. alternative graveyard cost combines mana and exiling four other cards
+- Raul, Trouble Shooter. once-per-own-turn permission filtered by precisely which cards were milled this turn
+- Abstruse Appropriation. color concessions apply to colorless mana only for the tracked spell
+- Ninja Teen. class level grants a special alternate casting cost and graveyard access
+- Green Sun's Twilight. look and choose by separate card types, with a conditional alternative destination
+- Havengul Lich. remember which specific graveyard spell gets cast, then temporarily borrow its activated abilities
+- Black Cat, Cunning Thief. private selection of two opponent-owned cards, with face-down exile and continuing access
+- Oath of Nissa. mana color concession is restricted by the spell being cast
+- Herigast, Erupting Nullkite. grant emerge with a different derived cost for every eligible spell
+- Anrakyr the Traveller. cast from either zone with a life payment derived from the chosen spell
+- Auspicious Starrix. stop a reveal at the Nth match and put only the matches onto the battlefield
+- Unexplained Absence. preserve the controller of each exiled permanent as the player who cloaks
+- Soul Partition. modify the cost only for an opponent casting one of the cards granted to its owner
+- The Aesir Escape Valhalla. link the exact exiled card across saga chapters and recover its mana value and owner
+- Irencrag Feat. a restriction limits the number of additional spells rather than forbidding all casting
+- Zero Point Ballad. choose only a card from the destroy result that actually arrived in a graveyard
+- Grolnok, the Omnivore. allow cards with a named counter to be played by their owner from exile
+- Marvo, Deep Operative. respond to winning a clash and offer a free cast bounded by mana value
+- Averna, the Chaos Bloom. choose a land from the pending cascade group before the nonland cast choice
+- Karn Liberated. restart the game with an explicit exception for linked exiled cards
+- Nissa, Steward of Elements. put the looked-at card onto the battlefield only when its type and calculated bound match
+- Jace, Architect of Thought. separate a triggered debuff deadline, library piles, and a cast window for cards found in different libraries
+- Salvation Colossus. pay a player counter as an unearth cost while applying unearth's normal exile rider
+- Legion's Initiative. schedule a linked mass return and a separate haste grant at the next combat
+- Creeping Renaissance. choose a permanent type and find all cards of that chosen type in one graveyard
+- Coram, the Undertaker. a land and one spell per turn from the turn's library-to-graveyard movements
+- Divergent Transformations. preserve each creature's controller through exile and resolve a separate reveal loop for each
+- Intellect Devourer. link hand cards from multiple players and provide unrestricted timing permissions with a mana concession
+- Narset Transcendent. grant rebound to the next qualifying spell cast from hand and preserve its behavior through exile
+
+## Continuous effects, replacements, and delayed triggers
+
+- Planar Genesis. one looked-at card has two different destinations depending on the type and the choice
+- Delina, Wild Mage. repeated die rolls repeat token creation on selected results without rechoosing targets
+- Akiri, Fearless Voyager. record the object an Equipment was detached from by an optional cost
+- Deadpool, Trading Card. exchange text boxes, including the replacement that performed the exchange
+- Planar Nexus. grant every nonbasic land subtype as a self characteristic
+- Biomancer's Familiar. a one-use activation changes the resolution rule for the next adapt activation
+- Autumn's Veil. countering and targeting prohibitions restricted to spells of selected colors
+- Detection Tower. allow the resolving player's future targets to ignore opposing hexproof until cleanup
+- Rose Room Treasurer. create a reflexive trigger only on one specific resolution count of a turn
+- Yes Man, Personal Securitron. reflexive draw waits for a control change, then uses the new controller
+- Tevesh Szat, Doom of Fools. look back at the object chosen and actually sacrificed by a previous optional instruction
+- Thran Portal. add a life payment to a permanent's mana abilities
+- New Blood. replace the chosen creature type in the rules text and type line of a stolen permanent
+- Katilda, Dawnhart Prime. determine the produced color from the permanent activating a granted mana ability
+- Jade Orb of Dragonkind. attach counters and expiring hexproof to the specific creature spell paid for by mana
+- Damping Sphere. replace the entire mana output of a land only when that activation produces at least a given amount
+- Jeska, Thrice Reborn. multiply damage dealt by a chosen creature to the granting player's opponents until their next turn
+- Ajani Steadfast. cap damage to the emblem controller or their planeswalkers separately for each source
+- Sab-Sunen, Luxa Embodied. check parity of the total number of counters for combat and for a follow-up instruction
+- Bloatfly Swarm. a damage-prevention rider moves counters even if the damage cannot be prevented
+- Karn, Living Legacy. emblem grants an activation paid by tapping another untapped artifact
+- Liesa, Shroud of Dusk. replace the commander tax with a life payment that scales per previous cast
+- Crypt Rats. restrict only the variable component of an activation payment to black mana
+- Aether Refinery. combine an energy replacement with choosing a positive variable payment on resolution
+- Serra the Benevolent. emblem clamps applicable damage to the difference from one life while a creature is controlled
+- Carth the Lion. add a loyalty payment to each planeswalker loyalty activation
+- Enhanced Surveillance. optionally enlarge the look for every surveil without changing the other steps
+- Ephara, God of the Polis. check another creature's entry under a particular controller during the previous turn
+- Mighty Servant of Leuk-o. crew trigger combines the number of crew members and the first crew event of the turn
+- Trickbind. use the countered ability's source to forbid further activations of that permanent this turn
+- Altar of the Pantheon. increase devotion for any selected color set without increasing it per color
+- Strong, the Brutish Thespian. reverse only life loss caused by the radiation procedure
+- Blightwing Bandit. bind the active opponent independently of the caster and let the controller inspect the card
+- Hot Pursuit. persist a goad only while an enchantment remains and test the number of players who lost
+- Zariel, Archduke of Avernus. emblem adds a combat only at the end of the turn's first combat
+- Requiem Monolith. grant a trigger to another creature, then let its controller decide whether to cause damage
+- Jace, Mirror Mage. link the drawn card to a variable loyalty removal before it loses public visibility
+- Ochre Jelly. delay a copy using the departed object's last known counter count and copiable values
+- Fatespinner. player selects a phase or step category and skips all its occurrences that turn
+- Fallaji Wayfarer. attach convoke to a class of spells while separating color from color identity
+- Gift of Doom. optionally attach during the turn-face-up replacement itself
+- The Balrog, Durin's Bane. count all permanents sacrificed this turn as a spell cost reduction
+- Hostile Negotiations. prepare two private piles with fixed boundaries, then reveal a selected pile
+- Fall of Cair Andros. use the excess portion of a noncombat damage event as the Army counter amount
+- Grothama, All-Devouring. attribute last-turn damage to each source controller even when the damage recipient leaves
+- Sigarda's Splendor. store and update a life total separately for each enchantment
+- Plasm Capture. retain the countered spell's mana value for a multicolor mana choice next turn
+- Cone of Cold. one die roll coordinates effects with two distinct deadlines
+- Keranos, God of Storms. make the first drawn card public during the draw and trigger on which class of card was revealed
+- Lily Bowen, Raging Grandma. use power to choose between doubling counters and counting the removed counters
+- Belt of Giant Strength. compute an equip discount from its declared creature target before paying
+- Dog Umbra. switch between disabling an Aura's recipient and granting the Aura a destruction replacement
+- Nightkin Ambusher. block legality reads the rad counters of the relevant defender
+- Nuka-Nuke Launcher. install a turn-scoped cast trigger for the defending player whose duration ends on that player's turn
+- Leonin Arbiter. allow a player to pay for an exemption from a continuous restriction
+- Vesuvan Shapeshifter. copy as an entry or turn-up replacement and end the effect when the recipient turns face down
+- Arna Kennerüd, Skycaptain. copy each nontoken attachment with its attachment to the original attacker
+- Kaito, Dancing Shadow. return one event contributor and increase the activation budget for this planeswalker
+- Kiora, the Crashing Wave. prevent both damage channels for the same selected permanent through the next-turn deadline
+- Repeated Reverberation. delayed trigger listens once across alternative spell-cast and ability-activation events
+
+## Review needed
+
+- Fractured Powerstone. planar die and Planechase special action are outside the paper formats handled here
+- Celebr-8000. die table distinguishes individual results from doubles and uses both in one resolution
