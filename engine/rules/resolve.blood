@@ -660,6 +660,9 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 for i in 0..steps.count { do_step(t, t.effect(steps, i), mut r, mut s)? }
             }
         }
+        .CopySpell { what, copier, count, loan, may_retarget } => copy_spell(t, what, copier, count, loan, may_retarget, r, mut s)?,
+        .ChangeTargets { what, scope, forced } => change_targets(t, what, scope, forced, r, mut s)?,
+        .BecomeCopy { what, onto, each, loan, until } => become_copy(t, what, onto, each, loan, until, r, mut s),
         .OneOf(options) => {
             let a = Ask.next() ?? fail Paused { question: .Modes { seat: r.eye.you, spell: r.eye.spell, able: [i for i in 0..options.count], least: 1, most: 1 } }
             if a is .Modes(chosen) {
@@ -684,7 +687,9 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .Exile { what, more } => { let all = objects(what, r, s); r.gone = numbers_of(t, s, all); move_all(t, all, .Exile, mut s)?; if !more { r.moved = [] }; for o in all { r.moved.push(s.thing(o)) }; r.done = all.len() > 0 }
         .Turn(what) => {
             for o in objects(what, r, s) {
-                let p = printed(t, s, o)
+                // Only a physical transforming DFC (or token copy of one) can transform (CR 701.28a, 712.9).
+                let phys = t.card(s.object(o).card)
+                let p = if s.object(o).token { printed(t, s, o) } else { phys }
                 // Daybound and nightbound permanents cannot transform except via day/night (CR 702.145c, 702.145f).
                 if has(t, s, o, .Daybound) || has(t, s, o, .Nightbound) { continue }
                 // It turns once for each ability, even if there are several (CR 701.27f).
@@ -1040,7 +1045,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 for c in [c for c in s.other_counters() if c.on == object] { state.commit(mut s, .Count { object, kind: c.kind, by: more_counters(t, s, object, c.kind, 1, [])?.to_i32() }) }
             }
         }
-        .GainControl { what, until_end_of_turn } => { for object in objects(what, r, s) { if s.object(object).zone == state.Zone.Battlefield { state.commit(mut s, .GiveTo { object, seat: r.eye.you, until_end_of_turn }) } } }
+        .GainControl { what, until_end_of_turn } => { for object in objects(what, r, s) { let z = s.object(object).zone; if z == state.Zone.Battlefield || (z == state.Zone.Stack && s.ability(object).is_none()) { state.commit(mut s, .GiveTo { object, seat: r.eye.you, until_end_of_turn }) } } }
         .Hold(what) => {
             // If the source has left already, nothing is exiled (CR 603.6e, 611.2b).
             let .Some(me) = itself(r, s) else { return }
@@ -1079,22 +1084,26 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .PayEnergy(amount) => { state.commit(mut s, .Energy { seat: r.eye.you, by: 0 - count_of(t, s, amount, r).to_i32() }); r.done = true }
         .GainEnergy { who, amount } => { for seat in players(who, r, s) { state.commit(mut s, .Energy { seat, by: count_of(t, s, amount, r).to_i32() }) } }
         .Poison { who, count } => { for seat in players(who, r, s) { state.commit(mut s, .Poison { seat, by: count_of(t, s, count, r) }) } }
-        .Copy { of, who, count, loan, tapped, attacking } => {
-            // What it is a copy of can be gone. Its card says what it was (CR 707.2).
-            let originals: Vec<state.Obj> = match of {
-                .Itself => [r.eye.source],
-                .It => { if r.about is .Object { object, .. } { [object] } else { [] } }
-                .Target(n) => { let a = r.aimed[n.to_u64()]; if a.legal { if a.at is .Object { object, .. } { [object] } else { [] } } else { [] } }
-                _ => objects(of, r, s),
+        .Copy { of, each, who, count, loan, tapped, attacking } => {
+            // What it is a copy of can be gone. Its card and copy-layer loans say what it was (CR 707.2).
+            let originals: Vec<state.Obj> = if each != cards.NO_FILTER {
+                every(t, s, each, r.eye)
+            } else {
+                match of {
+                    .Itself => [r.eye.source],
+                    .It => { if r.about is .Object { object, .. } { [object] } else { [] } }
+                    .Target(n) => { let a = r.aimed[n.to_u64()]; if a.legal { if a.at is .Object { object, .. } { [object] } else { [] } } else { [] } }
+                    _ => objects(of, r, s),
+                }
             }
-            let cards_ = [(o, s.object(o).card) for o in originals]
+            let cards_: Vec<(state.Obj, u16, bool)> = [(o, s.card_of(o), true) for o in originals]
             // A token that is gone is remembered by the trigger that saw it go.
-            if r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card)] }
+            if each == cards.NO_FILTER && r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card, false)] }
             r.created = []
             for seat in players(who, r, s) {
                 let new: Vec<state.Obj> = []
                 let entry_rules = entry_sources(t, s)
-                for (original, card) in cards_ { for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
+                for (original, card, live) in cards_ { for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
                     let host = state.NOTHING
                     if t.card(card).is_permanent() && t.card(card).spell is .Some(id) {
                         // An Aura that isn't cast (CR 303.4f). With nothing to enchant there is no token (CR 303.4g).
@@ -1106,7 +1115,38 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     let o = s.battlefield()[s.battlefield().len() - 1]
                     new.push(o)
                     if host != state.NOTHING { state.commit(mut s, .Attach { object: o, to: host }) }
-                    if loan != cards.NO_LOAN { state.commit(mut s, .Boost { boost: state.Boost { on: o, loan, until: .Always } }) }
+                    let entries: Vec<state.Copied> = if live {
+                        snapshot_copy(s, original, o, loan, .Always, seat, r.eye.source)
+                    } else if loan != cards.NO_LOAN {
+                        [state.Copied { on: o, card, loan, until: .Always, seat, source: r.eye.source }]
+                    } else { [] }
+                    if entries.len() > 1 || (entries.len() == 1 && entries[0].loan != cards.NO_LOAN) {
+                        for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
+                    }
+                    // A token copy of a permanent with an enter-as-a-copy replacement applies it as it enters (CR 614.12, 707.5).
+                    let p0 = printed(t, s, o)
+                    if p0.rare != 0 && t.rare(p0.rare).copy_as != 0 {
+                        let ec = t.enter_copy(t.rare(p0.rare).copy_as)
+                        // Exclude tokens entering at the same moment (CR 614.12).
+                        let able = [x for x in targets(t, s, cards.slot(.Permanent(ec.what)), Eye { you: seat, source: o, spell: o, unaimed: true }, [], false) if !(x is .Object { object: k, .. } && new.contains(k))]
+                        if able.len() > 0 {
+                            let a = Ask.next() ?? fail Paused { question: .Target { seat, spell: o, slot: 0, able, optional: true } }
+                            if a is .Thing(.Object { object: orig, .. }) {
+                                let snap = snapshot_copy(s, orig, o, ec.loan, ec.until, seat, o)
+                                for c in snap { state.commit(mut s, .CopyEffect { copied: c }) }
+                                let eff = look(t, s, o).kinds.bits
+                                let er = resolving_static(s, o, s.object(o))
+                                if ec.extra_count != cards.NO_AMOUNT && (ec.extra_if_kind == 0 || (eff & ec.extra_if_kind) != 0) {
+                                    let n = more_counters(t, s, o, ec.extra_kind, count_of(t, s, ec.extra_count, er), new, false)?
+                                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra_kind, by: n.to_i32() }) }
+                                }
+                                if ec.extra2_count != cards.NO_AMOUNT && (ec.extra2_if_kind == 0 || (eff & ec.extra2_if_kind) != 0) {
+                                    let n = more_counters(t, s, o, ec.extra2_kind, count_of(t, s, ec.extra2_count, er), new, false)?
+                                    if n > 0 { state.commit(mut s, .Count { object: o, kind: ec.extra2_kind, by: n.to_i32() }) }
+                                }
+                            }
+                        }
+                    }
                     let p = printed(t, s, o)
                     if p.enters.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat, spell: o, of } }) is .Number(n) { state.commit(mut s, .Remember { remembered: state.Remembered { on: o, memo: of.memo(), what: n } }) } }
                 } }
@@ -1205,7 +1245,7 @@ priv fn cant_be_countered(t: cards.Book, s: state.State, o: state.Obj) -> bool {
     let bit = cards.Keywords.of([.CantBeCountered]).bits
     for source in s.battlefield() {
         let x = s.object(source)
-        let all = t.statics_of(x.card)
+        let all = t.statics_of(s.card_of(source))
         if all.count == 0 || (traits(t, s).silences && look(t, s, source).silent) { continue }
         for i in all.first..all.first + all.count {
             let a = t.static_of(i)
@@ -1248,6 +1288,10 @@ priv fn is_possible(t: cards.Book, s: state.State, e: cards.Effect, r: Resolving
             for o in objects(what, r, s) { if s.counters(o, kind) >= count_of(t, s, count, r) { return true } }
             false
         }
+        .Turn(what) => objects(what, r, s).any({ o =>
+            let p = if s.object(o).token { printed(t, s, o) } else { t.card(s.object(o).card) }
+            s.object(o).zone == state.Zone.Battlefield && p.shape is .Turns && p.other != cards.NO_CARD && !t.card(p.other).is(.Instant) && !t.card(p.other).is(.Sorcery)
+        }),
         .Repeat { count, steps } => count_of(t, s, count, r) > 0 && steps.count > 0 && is_possible(t, s, t.effect(steps, 0).what, r),
         _ => true,
     }
