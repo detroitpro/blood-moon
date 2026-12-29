@@ -31,6 +31,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     let lasts = kind == "Pump" || kind == "PumpAll"
     if kind == "GrantCastingPermission" { may_play(e, mut r)?; return }
     if kind == "CastFromZone" { let _ = casting_effect(e, duration, group, mut r, mut b)?; return }
+    if kind == "BecomeCopy" { let _ = copying_effect(e, duration, group, mut r, mut b)?; return }
     if kind == "PreventDamage" && duration == "UntilEndOfTurn" { duration = "" }
     if kind == "ChooseOneOf" || kind == "Choose" { duration = "" }
     if kind == "CreateEmblem" && duration == "Permanent" { duration = "" }
@@ -61,11 +62,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if players is .None && is_ref_target(t_) { .Damage { amount: amount(at(e, "amount")?, r, mut b)?, to: about(t_, group, mut r, mut b)?, from: .Itself } }
             else { .DamageAll { amount: amount(at(e, "amount")?, r, mut b)?, what: on_board(t_, r, mut b)?, players } }
         }
-        "Destroy" => { only(e, kind, "|type|target|cant_regenerate|")?; .Destroy { what: about(at(e, "target")?, group, mut r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
-        "DestroyAll" => {
+        "Destroy" | "DestroyAll" => {
             only(e, kind, "|type|target|cant_regenerate|")?
             let t_ = at(e, "target")?
-            if is_ref_target(t_) { .Destroy { what: about(t_, group, mut r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
+            if kind == "Destroy" || is_ref_target(t_) {
+                let what = about(t_, group, mut r, mut b)?
+                if what is .Moved && shows(r) { fail Unsupported { what: "destroy with a reference to the card just shown" } }
+                .Destroy { what, no_shield: yes(e, "cant_regenerate") }
+            }
             else { .DestroyAll { what: on_board(t_, r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
         }
         "ExileTop" => {
@@ -86,19 +90,18 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             only(e, kind, "|type|chooser|branches|")?
             if tag(at(e, "chooser")?) != "Controller" { fail Unsupported { what: "one of these, and another player chooses" } }
             let all = at(e, "branches")?
-            let before = std.mem.replace(mut r.effects, [])
-            let (targets, only_, may) = (r.targets.len(), r.only, r.may)
+            let before = r.effects.len()
             let options: Vec<cards.SpellId> = []
             for i in 0..all.len() {
-                r.only = .Always
-                chain(item(all, i), false, mut r, mut b)?
-                if r.targets.len() > targets { fail Unsupported { what: "one of these, with a target" } }
-                let effects = b.effects(std.mem.replace(mut r.effects, []))
+                let branch = r.clone()
+                branch.only = .Always
+                branch.may = false
+                branch.branch_start = before
+                chain(item(all, i), false, mut branch, mut b)?
+                if branch.targets.len() > r.targets.len() { fail Unsupported { what: "one of these, with a target" } }
+                let effects = b.effects(branch.effects[before..].to_vec())
                 options.push(b.add_spell(cards.Spell { targets: b.targets([]), effects }))
             }
-            r.effects = before
-            r.only = only_
-            r.may = may
             .OneOf(b.modes(options, 1, 1))
         }
         "Transform" => {
@@ -145,7 +148,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "LoseLife" => {
             only(e, kind, "|type|amount|target|")?
-            let who: cards.Ref = if e.get("target") is .Some(p) { if p.is_null() { you(r) } else { about(p, group, mut r, mut b)? } } else { you(r) }
+            let who: cards.Ref = if e.get("target") is .Some(p) {
+                if p.is_null() { you(r) }
+                else if tag(p) == "ScopedPlayer" && r.scope.is_none() && r.effects.len() != 0 && r.effects[r.effects.len() - 1].what is .Mill { who, .. } { who }
+                else { about(p, group, mut r, mut b)? }
+            } else { you(r) }
             .LoseLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
         }
         "Pump" => {
@@ -201,10 +208,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "RemoveCounter" => {
             only(e, kind, "|type|counter_type|count|target|")?
-            let kind = counter_kind(text_in(e, "counter_type"), mut b)?
             let what = about(at(e, "target")?, group, mut r, mut b)?
             // It writes -1 for "all".
             let all = tag(at(e, "count")?) == "Fixed" && number(at(e, "count")?) == -1
+            let name = text_in(e, "counter_type")
+            let kind = if all && name == "" { cards.EVERY_COUNTER } else { counter_kind(name, mut b)? }
             .TakeCounters { what, count: if all { b.add_amount(.CountersOn { what, kind }) } else { amount(at(e, "count")?, r, mut b)? }, kind }
         }
         "Attach" => {
@@ -317,11 +325,30 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "GainEnergy" => { only(e, kind, "|type|amount|")?; .GainEnergy { who: you(r), amount: amount(at(e, "amount")?, r, mut b)? } }
         "GivePlayerCounter" => {
             only(e, kind, "|type|counter_kind|count|target|")?
-            if text_in(e, "counter_kind") != "Poison" { fail Unsupported { what: "player counter ${text_in(e, "counter_kind")}" } }
-            .Poison { who: about(at(e, "target")?, group, mut r, mut b)?, count: amount(at(e, "count")?, r, mut b)? }
+            let who = about(at(e, "target")?, group, mut r, mut b)?
+            let count = amount(at(e, "count")?, r, mut b)?
+            match text_in(e, "counter_kind") {
+                "Poison" => .Poison { who, count },
+                "Rad" => .GiveRad { who, count },
+                other => fail Unsupported { what: "player counter $other" },
+            }
         }
         "Explore" => { only(e, kind, "|type|")?; if r.last is .Some(_) || !r.on_permanent { fail Unsupported { what: "something else explores" } }; .Explore(if r.about_itself || r.event == "" { .Itself } else { fail Unsupported { what: "something else explores" } }) }
         "Connive" => { only(e, kind, "|type|target|count|")?; .Connive { what: about(at(e, "target")?, group, mut r, mut b)?, count: amount(at(e, "count")?, r, mut b)? } }
+        "Detain" => {
+            only(e, kind, "|type|target|")?
+            let target = at(e, "target")?
+            // The record can lose the scope when it says “each” with a mana value limit.
+            if mentions(target, "Cmc") || r.later { fail Unsupported { what: "Detain with unclear scope" } }
+            .Lend { what: about(target, group, mut r, mut b)?, loan: cards.DETAINED_LOAN, until: .YourTurn }
+        }
+        "BlightEffect" => {
+            only(e, kind, "|type|count|player|")?
+            let n = number_in(e, "count")
+            if n < 1 || n > 1000000 { fail Unsupported { what: "Blight with an unknown amount" } }
+            let who = if e.get("player") is .Some(p) && !p.is_null() { player_named(p, r)? } else { you(r) }
+            .Blight { who, count: n.to_u32() }
+        }
         "Bolster" => { only(e, kind, "|type|count|")?; .Bolster(amount(at(e, "count")?, r, mut b)?) }
         "Amass" => {
             only(e, kind, "|type|count|subtype|")?
@@ -345,7 +372,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             only(e, kind, "|type|")?
             let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([.Token]) })
             add_step(mut r, .Pick { what: .Permanent(what), least: 1, most: 1 })
-            .Copy { of: .Picked, who: .You, count: b.add_amount(.Fixed(1)), loan: cards.NO_LOAN, tapped: false, attacking: false }
+            b.copy_token(cards.TokenCopy { of: .Picked, count: b.add_amount(.Fixed(1)) })
         }
         "PutAtLibraryPosition" => {
             only(e, kind, "|type|target|count|position|")?

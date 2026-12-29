@@ -8,7 +8,11 @@ fn triggered(s: str, printed: str) -> Part fails { Unknown } {
     let gate = ""
     if rest.starts_with("if ") {
         let q = cut(tail(rest, "if ")?, ", ")?
-        gate = ",\"condition\":${condition(q.before)?}"
+        let guard = condition(q.before)?
+        // The differential corpus also encodes numeric intervening-if tests as
+        // resolution-only conditions. Keep that form outside this grammar (CR 603.4).
+        need(!guard.starts_with("{\"type\":\"QuantityCheck\""))?
+        gate = ",\"condition\":$guard"
         rest = q.after
     }
     let a = action(rest, true)?
@@ -19,7 +23,8 @@ fn triggered(s: str, printed: str) -> Part fails { Unknown } {
         event_fields = ",\"phase\":\"Upkeep\",\"constraint\":{\"type\":\"OnlyDuringYourTurn\"}"
     }
     let does = ability(a, "Spell", "", "")
-    let json = "{\"mode\":${quote(mode)},\"execute\":$does,\"trigger_zones\":[\"Battlefield\"],\"description\":${quote(printed)}$event_fields$gate$payment}"
+    let zone = if mode == "SpellCast" && fields.contains("\"valid_card\":{\"type\":\"SelfRef\"}") { "Stack" } else { "Battlefield" }
+    let json = "{\"mode\":${quote(mode)},\"execute\":$does,\"trigger_zones\":[\"$zone\"],\"description\":${quote(printed)}$event_fields$gate$payment}"
     Part { list: .Triggers, json }
 }
 
@@ -34,6 +39,12 @@ fn event(s: str) -> (str, str) fails { Unknown } {
         return ("DamageDone", ",\"valid_source\":{\"type\":\"SelfRef\"},\"valid_target\":$who,\"damage_kind\":\"CombatOnly\"")
     }
     if (try what.strip_prefix("you cast ")) is .Ok(p) { return cast_event(p)? }
+    if (try what.strip_prefix("you sacrifice ")) is .Ok(p) {
+        return ("Sacrificed", ",\"valid_card\":${indefinite("$p you control")?}")
+    }
+    if (try player_event(what)) is .Ok(found) { return found }
+    if (try target_event(what)) is .Ok(found) { return found }
+    if (try what.strip_prefix("one or more ")) is .Ok(p) { return changes_events(p)? }
     for (suffix, mode, fields) in [
         (" enters or attacks", "EntersOrAttacks", ""),
         (" attacks or blocks", "AttacksOrBlocks", ""),
@@ -55,10 +66,7 @@ fn event(s: str) -> (str, str) fails { Unknown } {
 }
 
 fn indefinite(s: str) -> str fails { Unknown } {
-    if (try s.strip_prefix("another ")) is .Ok(rest) {
-        let (what, side) = owner(rest)
-        return typed(kind_list(what, false)?, side, tag("Another"))
-    }
+    if s.starts_with("another ") { return filter(s, false)? }
     let p = cut(s, " ")?
     need(p.before == "a" || p.before == "an")?
     filter(p.after, false)?
@@ -67,14 +75,57 @@ fn indefinite(s: str) -> str fails { Unknown } {
 fn cast_event(s: str) -> (str, str) fails { Unknown } {
     let who = ",\"valid_target\":{\"type\":\"Controller\"}"
     if s == "a spell" { return ("SpellCast", who) }
-    let valid = match s {
-        "a creature spell" => typed(quote("Creature"), ""),
-        "a noncreature spell" => typed("{\"Non\":\"Creature\"}", ""),
-        "an instant spell" => typed(quote("Instant"), ""),
-        "a sorcery spell" => typed(quote("Sorcery"), ""),
+    if s == "this spell" { return ("SpellCast", ",\"valid_card\":{\"type\":\"SelfRef\"}") }
+    let p = cut(s, " ")?
+    need(p.before == "a" || p.before == "an")?
+    let valid = spell_filter(head(p.after, " spell")?)?
+    ("SpellCast", ",\"valid_card\":$valid$who")
+}
+
+fn player_event(s: str) -> (str, str) fails { Unknown } {
+    let you = ",\"valid_target\":{\"type\":\"Controller\"}"
+    match s {
+        "you gain life" => return ("LifeGained", you),
+        "you lose life" => return ("LifeLost", you),
+        "you draw a card" => return ("Drawn", you),
+        "you are dealt damage" | "you're dealt damage" => return ("DamageReceived", "$you,\"damage_received_grouping\":\"PerRecipient\""),
+        _ => (),
+    }
+    if (try s.strip_suffix(" is dealt damage")) is .Ok(x) {
+        need(self_ref(x))?
+        return ("DamageReceived", ",\"valid_card\":{\"type\":\"SelfRef\"},\"damage_received_grouping\":\"PerRecipient\"")
+    }
+    let p = cut(tail(s, "you draw your ")?, " card each turn")?
+    need(p.after == "")?
+    let n: u64 = match p.before { "first" => 1, "second" => 2, "third" => 3, "fourth" => 4, "fifth" => 5, _ => fail Unknown {} }
+    ("Drawn", ",\"valid_target\":${typed("", "You")},\"constraint\":{\"type\":\"NthDrawThisTurn\",\"n\":$n}")
+}
+
+fn target_event(s: str) -> (str, str) fails { Unknown } {
+    let p = cut(s, " becomes the target of ")?
+    need(self_ref(p.before))?
+    let subject = std.text.strip_suffix(p.after, " for the first time each turn") ?? p.after.clone()
+    let once = if subject == p.after { "" } else { ",\"constraint\":{\"type\":\"OncePerTurn\"}" }
+    let source = match subject {
+        "a spell or ability" => "",
+        "a spell" => ",\"valid_source\":{\"type\":\"StackSpell\"}",
+        "a spell or ability an opponent controls" => ",\"valid_source\":{\"type\":\"Or\",\"filters\":[{\"type\":\"And\",\"filters\":[{\"type\":\"StackSpell\"},${typed("", "Opponent")}]},{\"type\":\"StackAbility\",\"controller\":\"Opponent\"}]}",
         _ => fail Unknown {},
     }
-    ("SpellCast", ",\"valid_card\":$valid$who")
+    ("BecomesTarget", ",\"valid_card\":{\"type\":\"SelfRef\"}$source$once")
+}
+
+fn changes_events(s: str) -> (str, str) fails { Unknown } {
+    for (ending, places) in [
+        (" enter the battlefield", ",\"destination\":\"Battlefield\""),
+        (" enter", ",\"destination\":\"Battlefield\""),
+        (" die", ",\"origin\":\"Battlefield\",\"destination\":\"Graveyard\""),
+    ] {
+        if (try s.strip_suffix(ending)) is .Ok(x) {
+            return ("ChangesZoneAll", ",\"valid_card\":${filter(x, true)?},\"batched\":true$places")
+        }
+    }
+    fail Unknown {}
 }
 
 fn phase(s: str) -> (str, str) fails { Unknown } {
@@ -93,7 +144,21 @@ fn phase(s: str) -> (str, str) fails { Unknown } {
 
 fn condition(s: str) -> str fails { Unknown } {
     if (try s.strip_prefix("you control ")) is .Ok(rest) {
-        return "{\"type\":\"ControlsType\",\"filter\":${controlled(rest)?}}"
+        if (try controlled(rest)) is .Ok(what) { return "{\"type\":\"ControlsType\",\"filter\":$what}" }
+        let (what, op, n) = tally(rest)?
+        return comparison(count_objects(filter("$what you control", true)?), op, n)
+    }
+    if (try s.strip_prefix("there are ")) is .Ok(rest) {
+        let (what, op, n) = tally(head(rest, " in your graveyard")?)?
+        return comparison(in_graveyard(what)?, op, n)
+    }
+    if (try s.strip_prefix("you have ")) is .Ok(rest) {
+        let (what, op, n) = tally(rest)?
+        need(what == "life")?
+        return comparison(player_quantity("LifeTotal", "Controller"), op, n)
+    }
+    if s == "you attacked this turn" {
+        return comparison(reference("{\"type\":\"AttackedThisTurn\",\"scope\":\"Controller\"}"), "GE", 1)
     }
     if (try s.split_once(" was kicked")) is .Ok(p) {
         need(self_ref(p.before) && p.after == "")?
@@ -120,9 +185,32 @@ fn ongoing(s: str, printed: str) -> Part fails { Unknown } {
         gate = ",\"condition\":${condition(p.before)?}"
         line = p.after
     }
-    let (subject, mods) = modified(line, false)?
+    let (subject, mode, mods) = if (try combat_restriction(line)) is .Ok((what, how)) {
+        (what, how, "")
+    } else {
+        let (what, changes) = modified(line, false)?
+        (what, "Continuous", changes)
+    }
     let who = affected(subject)?
-    Part { list: .Statics, json: "{\"mode\":\"Continuous\",\"affected\":$who,\"modifications\":[$mods],\"description\":${quote(printed)}$gate}" }
+    // Bare creature subtypes need not name creatures (CR 109.2 and 205.3d).
+    // Phase's static filters for them add Creature. Read only explicit creature types here.
+    need(!who.contains("\"Subtype\"") || who.contains("\"Creature\"") || who.contains("\"Artifact\""))?
+    Part { list: .Statics, json: "{\"mode\":${quote(mode)},\"affected\":$who,\"modifications\":[$mods],\"description\":${quote(printed)}$gate}" }
+}
+
+fn combat_restriction(s: str) -> (str, str) fails { Unknown } {
+    for (ending, mode) in [
+        (" can't attack or block", "CantAttackOrBlock"), (" can't attack", "CantAttack"),
+        (" can't block", "CantBlock"), (" can't be blocked", "CantBeBlocked"),
+        (" attacks each combat if able", "MustAttack"), (" attack each combat if able", "MustAttack"),
+    ] {
+        if (try s.strip_suffix(ending)) is .Ok(who) { return (who, mode.clone()) }
+    }
+    fail Unknown {}
+}
+
+fn restriction_modes(mode: str) -> Vec<str> {
+    if mode == "CantAttackOrBlock" { ["CantAttack", "CantBlock"] } else { [mode.clone()] }
 }
 
 fn modified(s: str, temporary: bool) -> (str, str) fails { Unknown } {
@@ -153,6 +241,8 @@ fn keyword_changes(s: str) -> str fails { Unknown } {
 
 fn affected(s: str) -> str fails { Unknown } {
     if self_ref(s) { return tag("SelfRef") }
+    let (what, side) = owner(s)
+    if what == "vehicles" { return typed("\"Artifact\",{\"Subtype\":\"Vehicle\"}", side) }
     match s {
         "equipped creature" => typed(quote("Creature"), "", tag("EquippedBy")),
         "enchanted creature" => typed(quote("Creature"), "", tag("EnchantedBy")),
@@ -171,17 +261,15 @@ fn entry(s: str, printed: str) -> Part fails { Unknown } {
         condition = ",\"condition\":{\"type\":\"UnlessControlsMatching\",\"filter\":$matches}"
         body = q.before
     }
-    let effect = if body == "tapped" {
-        "{\"type\":\"SetTapState\",\"target\":{\"type\":\"SelfRef\"},\"state\":{\"type\":\"Tap\"},\"scope\":{\"type\":\"Single\"}}"
-    } else {
-        let what = tail(body, "with ")?
-        let part = counters("put $what on ~", true)?
-        part.effect
+    if (try body.split_once(" if ")) is .Ok(q) {
+        need(condition == "" && q.before.starts_with("with "))?
+        condition = ",\"condition\":${entry_gate(q.after)?}"
+        body = q.before
     }
-    let a = Action { effect }
-    let does = ability(a, "Spell", "", "")
-    let record = "{\"event\":\"Moved\",\"mode\":{\"type\":\"Mandatory\"},\"execute\":$does,\"valid_card\":{\"type\":\"SelfRef\"},\"destination_zone\":\"Battlefield\",\"description\":${quote(printed)}$condition}"
-    Part { list: .Replacements, json: record }
+    let effect = if (try counters_at_entry(body, "it")) is .Ok(x) { x } else {
+        counters("put ${tail(body, "with ")?} on ~", true)?.effect
+    }
+    replacement_part("Moved", entry_fields(tag("SelfRef"), effect, condition), printed)
 }
 
 fn controlled(s: str) -> str fails { Unknown } {
