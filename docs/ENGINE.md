@@ -9,7 +9,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 | [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
 | [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
 | [`engine/reader`](../engine/reader) | Reads a card's own text where phase couldn't, and writes phase's kind of record. It has to understand the whole line, or it leaves it. `lab read CARDS.json` compares it with every part that phase did read |
-| [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it |
+| [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it. Which card an object is stays private in `identity.blood`, because of face-down cards: ask it, and never keep a card's number yourself |
 | [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |
 | [`engine/replay`](../engine/replay) | Plays phase's recorded games on our engine and compares the boards |
 | [`engine/bots`](../engine/bots) | Made-up cards and random players for tests |
@@ -56,6 +56,7 @@ On the workstation, outside this repository because it is Python and shell and h
 B=~/projects/reference/blood-moon-bench/bench
 $B setup NAME              # once
 $B map mana                # what the cards of a part still need, and the most played ones
+$B reasons -p mana 40      # why the importer refuses them: the most common reasons, with cards
 $B card "Cavern of Souls"  # text, rulings, and phase's record
 $B why "Cavern of Souls"   # why we refuse it
 $B build                   # after each change
@@ -70,7 +71,7 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 
 ## One group of cards, from start to end
 
-1. **Pick words** from `map`: what unlocks many cards first, and the most played ones. Read a few cards that use them, with their rulings.
+1. **Pick words** from `map` and `reasons`: what unlocks many cards first, and the most played ones. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
 2. **Write** the data, the importer and the rule, and a test for the rule with made-up cards. Name it as a sentence.
 3. **`record`** at least 100 games with the new cards. **Look at every difference.** Somebody is wrong: the rulings and the official rules decide who, not phase.
    - We are wrong: fix it, and test it.
@@ -85,5 +86,5 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 - **Every recorded game that disagrees has one of three names:** our mistake, phase's mistake (with the rule it breaks), or the replay's (the two engines were asked in another order, or paid with other mana). "Unresolved" isn't one of them. Fix ours, or refuse the card again. Phase's go into `oracle/recorder/phase-is-wrong.txt`, one line per card.
 - **An older mistake of ours that you meet is yours to fix,** also when the card isn't one of yours. If it is too big, say so on top of the report.
 - **Look for an idea before you add it.** Two parts once built "enters with counters" at the same time. `git log origin/main` and a search in `engine/cards` show what came in.
-- Your branch goes in as one commit. For the next piece, start a new branch from `origin/main` and don't go on with the old one.
+- Your branch is merged with its commits, so you can go on with it: `git fetch`, then `git merge origin/main` before the next piece.
 - Wait for your commands. A turn that ends while something still runs counts as a report.

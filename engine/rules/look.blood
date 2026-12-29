@@ -174,18 +174,19 @@ priv fn look_at_everything(t: cards.Book, s: state.State) {
     let types: Vec<state.Obj> = if traits.changes_types { [o for o in sources if t.changes_types(s.card_of(o))] } else { [] }
     s.set_type_sources(types)
     s.set_looks_stable(stable && sources.all({ o => stable_statics(t, s.card_of(o)) }))
-    apply_layer(t, s, 4, sources)
+    let affected: Map<u64, Vec<state.Obj>> = Map.new()
+    apply_layer(t, s, 4, sources, mut affected)
     // "Creatures you control are lands", and something older that is a creature only because of a newer effect. In
     // this layer effects only add, so it is done when nothing is new (CR 613.8).
     if statics {
         let before = kinds_seen(s)
-        for _i in 0..4u32 { apply_layer(t, s, 4, sources); let now = kinds_seen(s); if now == before { break }; before = now }
+        for _i in 0..4u32 { apply_layer(t, s, 4, sources, mut affected); let now = kinds_seen(s); if now == before { break }; before = now }
     }
-    for layer in 5..7u32 { apply_layer(t, s, layer, sources) }
+    for layer in 5..7u32 { apply_layer(t, s, layer, sources, mut affected) }
     // Then sizes that are worked out (CR 613.4a), and after those the effects that set one.
     if sized { for o in s.battlefield() { let p = printed(t, s, o); if (p.power_is != cards.NO_AMOUNT || p.toughness_is != cards.NO_AMOUNT) && !copy_sets_size(t, s, o) { // An ability that it lost doesn't work anything out, and then it is 0.
         let w = if s.seen(o).silent { state.Look { power: p.power.to_i32(), toughness: p.toughness.to_i32(), ..s.seen(o) } } else { worked_out(t, s, o, p) }; s.see(o, state.Look { power: w.power, toughness: w.toughness, ..s.seen(o) }) } } }
-    apply_layer(t, s, 7, sources)
+    apply_layer(t, s, 7, sources, mut affected)
     // The last layer adds: counters, effects until end of turn, and static abilities.
     for o in s.battlefield() {
         let plus = s.object(o).plus.to_i32()
@@ -193,10 +194,10 @@ priv fn look_at_everything(t: cards.Book, s: state.State) {
     }
     for c in s.other_counters() { if c.kind == cards.MINUS { let l = s.seen(c.on); let n = c.count.to_i32(); s.see(c.on, state.Look { power: l.power - n, toughness: l.toughness - n, ..l }) } }
     for b in s.boosts() { let l = s.seen(b.on); s.see(b.on, state.Look { power: l.power + b.power, toughness: l.toughness + b.toughness, ..l }) }
-    if statics { apply_layer(t, s, 8, sources) }
+    if statics { apply_layer(t, s, 8, sources, mut affected) }
     // Power and toughness that change places come after everything else (CR 613.4d).
     for b in s.boosts() { if b.loan != cards.NO_LOAN && t.loan(b.loan).turned { let l = s.seen(b.on); s.see(b.on, state.Look { power: l.toughness, toughness: l.power, ..l }) } }
-    if statics { apply_layer(t, s, 9, sources) }
+    if statics { apply_layer(t, s, 9, sources, mut affected) }
     for x in s.standing() { for o in every(t, s, x.what, Eye { you: x.seat, source: x.source, spell: x.source }) { let l = s.seen(o); s.see(o, state.Look { keywords: cards.Keywords { bits: l.keywords.bits | x.words }, ..l }) } }
 }
 
@@ -373,19 +374,47 @@ priv fn in_list(t: cards.Book, all: cards.Subtypes, name: node_table.Text) -> bo
 }
 
 /// Static abilities, and what lasts for a while, in the order in which they began (CR 613.7).
-priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.Obj]) {
+priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.Obj], mut affected: Map<u64, Vec<state.Obj>>) {
     let boosts = s.boosts()
     let next: u64 = if layer < 8 { 0 } else { boosts.len() }
     for source in sources {
         let x = s.object(source)
         while next < boosts.len() && boosts[next].stamp < x.stamp { lend(t, s, boosts[next], layer); next += 1 }
         let all = t.statics_of(s.card_of(source))
-        // What lost its abilities in layer 6 doesn't do anything after that.
-        if x.zone == state.Zone.Battlefield && layer > 6 && s.seen(source).silent { continue }
+        let silenced = x.zone == state.Zone.Battlefield && layer > 6 && s.seen(source).silent
         for i in 0..all.count {
             let a = t.static_of(all.first + i)
-            if (a.change.layer() != layer && !(a.change is .Be(_) && layer < 8)) || !holds(t, s, a.only, resolving_static(s, source, x)) { continue }
+            let keep = a.change is .Be(id) && loan_layers(t.loan(id)).popcount() > 1
+            let key = (source.n.to_u64() << 32) | (all.first + i).to_u64()
             let r = resolving_static(s, source, x)
+            if a.change is .Be(id) {
+                let layers = loan_layers(t.loan(id))
+                let bit = 1u32 << layer
+                if layers & bit == 0 { continue }
+                if keep && layers & (bit - 1) != 0 {
+                    // What started earlier continues even if the ability was removed (CR 613.6).
+                    if affected.get_view(key) is .Some(objects) {
+                        for o in objects { alter(t, s, o, a.change, layer, r) }
+                    }
+                    continue
+                }
+            } else if a.change.layer() != layer { continue }
+            if silenced || !holds(t, s, a.only, r) { continue }
+            if keep {
+                let objects: Vec<state.Obj> = match a.whose {
+                    .Itself => [source],
+                    .Host => if x.host != state.NOTHING { [x.host] } else { [] },
+                    .Fits(what) => every(t, s, what, r.eye),
+                    .Anything => [o for o in s.battlefield()],
+                }
+                let known = affected.remove(key) ?? []
+                for o in objects {
+                    alter(t, s, o, a.change, layer, r)
+                    if !known.contains(o) { known.push(o) }
+                }
+                affected.insert(key, known)
+                continue
+            }
             match a.whose {
                 .Itself => alter(t, s, source, a.change, layer, r),
                 .Host => { if x.host != state.NOTHING { alter(t, s, x.host, a.change, layer, r) } }
@@ -396,6 +425,15 @@ priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.O
         }
     }
     while next < boosts.len() { lend(t, s, boosts[next], layer); next += 1 }
+}
+/// Which layers a single continuous effect contributes to.
+priv fn loan_layers(x: cards.Loan) -> u32 {
+    let layers: u32 = 0
+    if x.kinds != 0 || x.flags & cards.LOAN_ONLY_KINDS != 0 || x.subtypes.count > 0 || x.only_these || x.chosen & cards.TRIBED != 0 { layers |= 1 << 4 }
+    if x.colours != cards.SAME_COLOURS || x.chosen & cards.COLOURED != 0 { layers |= 1 << 5 }
+    if x.silent || x.gains != 0 || x.loses != 0 || x.ability != 0 || x.trigger != 0 || x.extra_blocks != 0 || x.protects != cards.NO_FILTER || x.hexproof_from != cards.NO_FILTER || x.prot_keeps != 0 || x.chosen & (cards.PROTECTED | cards.HEXPROOF_CHOSEN) != 0 { layers |= 1 << 6 }
+    if x.base_power != cards.NO_AMOUNT || x.base_toughness != cards.NO_AMOUNT { layers |= 1 << 7 }
+    layers
 }
 priv fn lend(t: cards.Book, s: state.State, b: state.Boost, layer: u32) {
     if b.loan != cards.NO_LOAN { be(t, s, b.on, t.loan(b.loan), layer, b.chosen, resolving_static(s, b.on, s.object(b.on))) }
