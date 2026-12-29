@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 17,089 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 17,362 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -204,7 +204,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 5: go wider
 
-**All the cards comes first here.** Every card already loads; what grows is how many the rules fully cover: **17,089** now. Phase itself fully covers 30,656 of 36,409 faces, so about 13,600 more are within reach with its data. They are a long tail. No single missing thing adds more than about 100 cards, so the way there is many small groups, each checked with recorded games.
+**All the cards comes first here.** Every card already loads; what grows is how many the rules fully cover: **17,362** now. Phase itself fully covers 30,656 of 36,409 faces, so about 13,600 more are within reach with its data. They are a long tail. No single missing thing adds more than about 100 cards, so the way there is many small groups, each checked with recorded games.
 
 | Building blocks | Faces fully covered |
 | ---: | ---: |
@@ -378,7 +378,7 @@ Three reports are written, each with a test that proves it: one for Blood, one f
 
 **Then**
 
-1. **More cards**, group by group. `lab cards` says what blocks the most. The next ones: copies of spells and Storm (about 130), casting a card while something resolves (110), looking for the first card that fits (80), cards that turn face up (230), dice and coins (140), mana with conditions (150). After each group: record games with the new cards, replay them, look at every difference.
+1. **More cards, the most played ones first.** Scryfall's public list has a rank for each card (`edhrec_rank`, from Commander decks). Of the 90 cards here that are in its top 100 we play 77, and 650 of the 1,007 in its top 1,000. The next groups: twice as many tokens or counters (Doubling Season), "unless that player pays" with a choice (Rhystic Study), abilities that cost less (Boseiju), playing lands from the graveyard (Crucible of Worlds), changing targets (Deflecting Swat), Overload, mana that may only be spent on some things (Cavern of Souls). After each group: record games with the new cards, replay them, look at every difference.
 2. **What the table misses:** touch, phones and Safari, spectators, more than two players.
 
 ## Decisions by Eric
