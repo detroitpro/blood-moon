@@ -71,10 +71,10 @@ The restored state matched the original. `persistent` differs from Rust's `im`: 
 | 3 | No untagged enums in JSON | Same | [#2895](https://github.com/anomalyco/blood/issues/2895), open | Same package |
 | 4 | JSON derive refuses `Box<T>`, so also `Option<Box<Self>>` | Two small tests. `Vec<Self>` works | None found | Report it; use `Vec` or an index arena |
 | 5 | JSON derive runs out of steps at 400 variants, and `@budget` above the type was refused | Test | None found | Group enums |
-| 6 | No server side for a WebSocket connection. `http` hands over a raw socket after the upgrade; framing helpers exist | `pkg/http` source | [#7673](https://github.com/anomalyco/blood/issues/7673), open | Community: `hyper-blood` has rooms ([04](04-blood-ecosystem.md)). Not run yet |
+| 6 | No server side for a WebSocket connection. `http` hands over a raw socket after the upgrade; framing helpers and a native **client** exist ([07](07-3d-and-browser.md)) | `pkg/http` source | [#7673](https://github.com/anomalyco/blood/issues/7673), open | Community: `hyper-blood` has rooms ([04](04-blood-ecosystem.md)). Not run yet |
 | 7 | The server can't accept `wss://` itself | | [#10687](https://github.com/anomalyco/blood/issues/10687), open | Caddy in front. Right choice anyway: Blood's TLS is unaudited |
 | 8 | No WebSocket compression | | [#10688](https://github.com/anomalyco/blood/issues/10688), open | Send deltas |
-| 9 | WASM stack is 1 MiB and has no setting. 4 KB frames trap between depth 250 and 500 | Test | [#2663](https://github.com/anomalyco/blood/issues/2663), open | Point `BLOOD_WASM_LD` at a two-line wrapper that adds `-z stack-size=16777216`. Then depth 3,500 works |
+| 9 | WASM stack is 1 MiB and has no setting. 4 KB frames trap between depth 250 and 500 | Test | [#2663](https://github.com/anomalyco/blood/issues/2663), open | Point `BLOOD_WASM_LD` at a small wrapper that adds `-z stack-size=16777216`. Then depth 3,500 works. The wrapper can be a Blood program ([07](07-3d-and-browser.md)) |
 | 10 | A trap ends the whole server process **[read]** | `pkg/http/README.md` | | Run games in worker processes, or as WASM, so one bad card can't end every game |
 | 11 | WASM has one thread **[read]** | `blood guide concurrency` | | Engine in a Web Worker |
 | 12 | `blood-web` main does not pass `blood check` on 0.0.26 | One test in `examples/counter` calls an export from a callback. `crud` builds: 215 kB, 89 kB gzip | None found | Small fix; offer it upstream |

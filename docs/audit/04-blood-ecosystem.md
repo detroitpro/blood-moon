@@ -2,6 +2,8 @@
 
 Survey date: 2026-12-28. Toolchain: Blood 0.0.26.
 
+> **Corrected by [audit 07](07-3d-and-browser.md):** Blood's `http` package has a native WebSocket client; `bones-games-engine` has a browser one inside its engine; `blood-realtime` already does ordered replay; and `blood-web` has a JavaScript plugin path (`js/blood-dom.js:165`), for text only.
+
 ## How to read this
 
 **Sources.** The blood.so directory (5,098 entries, data from 2026-12-29 UTC), GitHub repository and code search, the Blood source, and shallow clones of 79 repositories.

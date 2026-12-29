@@ -1,213 +1,367 @@
 # Blood Moon: the plan
 
-Written 2026-12-28 against phase `2111541` and Blood 0.0.26. Status: proposed. Nothing is built yet.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is running.** Results go into [audit 08](audit/08-phase-0.md). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
-**New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. Three sections matter most: [What's missing](#whats-missing), [Next steps](#next-steps) and [Questions for Eric](#questions-for-eric).
+**New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
 ## Goal
 
-Rewrite the useful core of [phase-rs/phase](https://github.com/phase-rs/phase) in Blood, as Blood-native as we can, without Supabase. The game is the test load. The product is what we learn, and **the packages Blood is missing**, built here and usable by anyone.
+Port the rules engine of [phase-rs/phase](https://github.com/phase-rs/phase) to Blood, redesigned to suit the language, and build everything around it ourselves. **The engine is the only part of phase we port.** There is no computer opponent. The game is the test load. The product is what we learn, and **the packages Blood is missing**, built here and usable by anyone.
 
 We succeed if two people can play a real game in the browser, on a Blood engine that agrees with phase's engine over thousands of recorded games, and at least three packages exist that other projects can install.
 
 We are not trying to match phase. It is about 1.4 million lines of production code with drafts, tournaments, desktop apps and 36,000 card faces.
 
-## What the audit says
+## The parts, in one paragraph each
 
-| Finding | Consequence |
+- **phase** is a Magic rules engine in Rust with a React client. Its engine plays a game as a list of actions: you send an action, it changes the state and says who must decide what next.
+- **Blood** is the language we write in. It compiles to native programs and to WebAssembly (WASM) for browsers. It is days old in public, changes almost daily, and its makers don't take outside pull requests.
+- **blood-web** and **bloodstream** are two web frameworks in Blood. They do what React does: build the HTML and keep it up to date. We pick one in Phase 0.
+- **three.js** is a 3D library, not a web framework. **ThreeBlood** is a port of it to Blood. It would draw the table in 3D, next to a web framework, never instead of one.
+- **A host file** is the small piece of JavaScript a browser needs to start WASM and hand it browser features. Blood can't avoid it, so we keep it tiny.
+- **A Web Worker** is a background thread of the page. Phase runs its engine in one, because its AI can take seconds. Ours starts inside the page, which is simpler, and moves to a worker only if Phase 0 test 5 says so.
+
+```
+Browser page                                  Server (two players)
+  table UI (blood-web or bloodstream)           the same engine, one task per game
+  card positions, as plain data                 rooms: seats, replay
+  HTML painter  |  3D painter                   accounts, decks, SQLite
+  engine, for games on one screen
+        \______ packages/browser: WebSocket, IndexedDB, worker ______/
+```
+
+## Decisions
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 1 | **HTML table first. 3D is a second painter, not a rewrite** | Phase draws all its cards in HTML; three.js only adds optional effects. Card text, scrolling, languages and screen readers come almost free |
+| 2 | **Card positions are data.** Blood code computes where each card is; a painter only draws | This is what makes 3D cheap to add. It also removes phase's worst client problem: 110 files that measure the page to find their cards |
+| 3 | **3D bet: a trimmed copy of ThreeBlood**, with two tests it must pass | It already drew 200 cards at 60 fps on our Blood version ([audit 07](audit/07-3d-and-browser.md)). Fallback: our own small card renderer |
+| 4 | **Not the original three.js** | It works, but the whole scene would live in JavaScript |
+| 5 | **We build `browser`:** WebSocket, Web Worker, IndexedDB | Nobody has published one. All three work in our tests |
+| 6 | **`rooms` starts from blood-realtime** | It already replays missed messages in order. We add seats and private views |
+| 7 | **We fix what blocks us** instead of waiting for a maintainer | See the next section |
+| 8 | **Rules ask the player and re-run**, instead of storing what is left to do | It worked in a small test engine, with less code than phase's way ([ADR 0001](adr/0001-rules-engine-shape.md)) |
+| 9 | **No computer opponent** | Eric's decision, 2026-12-29. A random mover stays as a test tool |
+| 10 | **Performance is a feature** | Eric's decision, 2026-12-29. See [Performance](#performance) |
+| 11 | **All cards, soon** | Eric's decision, 2026-12-29. Every card record loads from the start; rules coverage then grows block by block |
+
+## Performance
+
+Performance is a feature, so it is measured from the first engine code, not tuned at the end.
+
+- **Every hot path has a benchmark** (`bench_*`) and a budget. The budgets are set from the Phase 0 numbers. `blood bench --compare` runs in CI, and a slower result needs a written reason.
+- **The numbers we track:** one answer on a 400-card board, the player's view of it, copying the board, recalculating all cards, loading every card in Magic, memory for that card table, WASM size, and compile time after a one-line edit.
+- **The board holds numbers, not text** ([ADR 0001](adr/0001-rules-engine-shape.md), rule 8).
+- **The rules never loop over every card in Magic**, only over cards in the game. Triggers and replacement effects are found by the kind of event, not by asking every card.
+- **Hot paths don't allocate** once they are warm. `@budget(max_heap_allocs: 0)` tests check it.
+
+**Outside review.** When milestone 1A plays whole games, two reviewers look at performance independently: Neon (`gemini-4-neon`) and Astra (`gpt-6.2-astra`). It comes that early because the shape of the state is cheap to change then and expensive later. They get the code, the benchmarks and the profiles, not our conclusions.
+
+## How we treat other people's code
+
+Start at step 1. Go one step up when a problem blocks a phase, not before.
+
+1. **Pin.** Use it unchanged, at one commit.
+2. **Patch.** Copy it to `vendor/<name>` with a `VENDORED.md`: source, commit, each change, and the upstream link for each.
+3. **Trim.** Keep only what we reach, and own that part.
+4. **Write our own**, as a package others can use.
+
+Every fix is offered upstream, and we never wait for the answer. **The exception is Blood itself:** eight releases in seven days would make a compiler fork a full-time job. There we report bugs and work around them.
+
+| Code | Step now | What we expect to change |
+| --- | --- | --- |
+| Blood 0.0.26 | Pin | Nothing. Upgrade about once a week, in its own commit |
+| `blood-web` or `bloodstream` | Pin | One line so features can plug in: `js/blood-dom.js:1642`, or a hook after `runBatch` in bloodstream |
+| ThreeBlood | Trim | Image loading, pixel ratio, resizing, the `std` file. Then offer it all back |
+| `blood-realtime` | Pin | Offer a Blood browser client; it only has a TypeScript one |
+| `hyper-blood` | Pin | Plan B for server sockets |
+| `systo` | Patch, in Phase 4 | Port to the current Blood |
+| `blood-oath` | Pin | Development only: its author says it isn't for real users |
+
+## Three lanes
+
+The game lane decides the pace. The other two run beside it and never block it.
+
+```
+Game      Phase 0 ──► 1 Engine ──────► 2 Browser play ──► 3 Two players ──► 4 Release ──► 5 Wider
+Packages  browser 0.1 ──► json_shapes, rand_compat ──► webdev ──► rooms ──► published docs
+3D        trimmed copy ──► images ──► no std patch ──► same table in 3D ──► foil, glow, dice
+```
+
+## Phase 0: prove the risky parts
+
+Small throwaway programs, each with a number and a verdict in `docs/audit/08-phase-0.md`.
+
+**Already answered by audit 07:** IndexedDB, a WebSocket client and a worker with a 16 MiB stack all work from Blood; ThreeBlood runs on 0.0.26.
+
+| # | Test | How | Passes if |
+| --- | --- | --- | --- |
+| 1 | Load every card | First version of `json_shapes`, on phase's 10,771 test records and then on its full published file (36,409 faces, 102 MB of JSON). Building blocks we don't know become `Unsupported`, with their name kept | Every record loads. Nothing in a card we support is lost. A one-line edit checks in under 2 s. We know the load time, memory and packed size of all cards |
+| 2 | Shuffle like Rust | Port `seed_from_u64` (PCG32), ChaCha20 and the shuffle from `rand` 0.9.5; a small Rust program in `oracle/` prints the expected order | 1,000 seeds, 60 and 100 cards, all identical |
+| 3 | HTML card table, in both frameworks | 200 cards from one shared position module: hover, drag, a hand fan, keyboard | 95% of frames under 16.7 ms while dragging, in Chrome and Firefox. We pick one |
+| 4 | The same table in ThreeBlood | Same position module; images sent straight to the GPU, small size | 400 card images visible in under 2 s, under 100 MB of WASM memory. Today: 13.7 s and 515 MB |
+| 5 | The engine inside the page | A 400-card state in WASM: one answer, the re-run and the player's view | Under 8 ms, so no frame is dropped. If not, the engine moves to a worker, which already works |
+| 6 | Two browsers, one drops and returns | `blood-realtime` first, because it isn't tied to a web framework; `hyper-blood` if it fails | Every message arrives once and in order. We know what `rooms` must add |
+| 7 | A game that crashes on purpose | One process per game, or each game as WASM | Other games continue. We pick one |
+
+Tests 1, 2, 3, 5 and 7 don't depend on each other. 5 can start any time from the ADR 0001 test engine. 4 needs the position module from 3. 6 needs `browser`.
+
+**Stop and rethink** if test 1 can't reach a sane compile time, or if neither framework passes test 3. If test 4 fails, only the 3D lane changes.
+
+## Phase 1: the engine slice
+
+About 14,000 lines of Blood. The estimate comes from [audit 01](audit/01-rules-core.md) and is not measured. Phase needs 649,000 for everything it does.
+
+**The recorder comes first.** A small Rust program in `oracle/` plays seeded games on phase's engine and writes one line per step: the action, the legal actions, the events, and a reduced view (life, zones, tapped, counters, power and toughness, stack, phase, who decides). Our engine replays the file and compares the board. Because our engine asks its own questions, a `replay` package translates phase's actions into our answers. We compare whenever a player has priority, and in mid-effect where both ask the same thing. Two rules from the audit:
+
+- Its first players choose at random from the legal actions. Phase's own AI can differ between runs (its issue #4878).
+- Its first check is itself: the same seed twice must give the same file.
+
+**Then the translation is tried on 100 games of milestone 1A** before more rules are written. It is the biggest open risk in the new design.
+
+The engine then grows in four milestones. The recorder limits its decks to the cards of that milestone, so each one can be finished and checked.
+
+| Milestone | Adds | Cards, for example | Lines, estimated |
+| --- | --- | --- | ---: |
+| 1A Creatures | Types, turns, priority, mulligan, mana, casting, combat, state-based actions, one player's view, legal actions, replay | Basic lands, Grizzly Bears, Llanowar Elves, Serra Angel | 9,300 |
+| 1B Spells | Targets, filters, the stack, 15 effects | Lightning Bolt, Counterspell, Giant Growth, Murder | 2,500 |
+| 1C Lasting effects | Layers, triggers | Glorious Anthem, Elvish Visionary | 1,500 |
+| 1D Pausing | Replacement effects, zone moves, save and load in mid-effect | A land that enters tapped; a land that asks | 900 |
+
+**Rules that shape the code**
+
+The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package changes the game, rules ask, current values are always recalculated, cards are data, one package knows phase's format, questions carry their legal answers, and only a `SeatView` can be sent. Also:
+
+- No enum over about 60 variants. Effects are grouped by rules section.
+- What a player may see is its own type, `SeatView`. Only that type can be sent, so the compiler stops a leak. Phase relies on nine correct call sites.
+- State is copied with plain clones first (69 µs for a 400-card board). Change that only if a profile says so.
+
+**Exit:** 5,000 recorded games give the same board every time a player has priority. A game can be saved and restored in the middle of an effect. No opponent view ever contains a hidden card.
+
+## Phase 2: play in the browser
+
+One person plays both seats on one screen. That tests the whole table without a second player or a computer opponent.
+
+| Part | What it is |
 | --- | --- |
-| phase's engine crate is 4.04M lines, but 649k are production code. 65% is tests ([01](audit/01-rules-core.md)) | Port behaviour, not files |
-| 60 rule building blocks fully cover 2,582 simple card faces, in an estimated 14,000 to 16,000 lines of Blood ([01](audit/01-rules-core.md)) | That is the first engine |
-| The engine reads finished card JSON | The Oracle-text parser (235k lines) can wait |
-| The engine describes every decision in a generic form with 13 answer shapes; the client hand-writes 153 prompts ([02](audit/02-client.md)) | Build 13 widgets |
-| The official site runs games in the players' browsers, and the server has no accounts ([03](audit/03-server-platform.md)) | Accounts and server-run games are our own design |
-| Supabase only backs up decks and preferences behind Discord or Google sign-in | Easy to replace |
-| Blood reruns only the tests an edit reaches, and refuses undeclared package use ([06](audit/06-blood-hands-on.md)) | No Nx needed for Blood code |
-| A 600-variant recursive enum did not finish checking in 5½ minutes. In 12 groups of 50 it took 6.6 s | Hard rule: no enum over about 60 variants |
-| Copying a 400-card board and editing it takes 69 µs; save, edit and restore takes 18 µs | State copies are not a blocker |
-| The Blood project takes issues but **not outside pull requests** | What we need goes in our own packages |
+| Engine | Called directly from the page, through its five functions. No JSON in between |
+| `card_layout` | The position module from Phase 0 as a package: rows that shrink to fit, fans, piles. Knows nothing about Magic |
+| HTML painter | Draws the positions, card text and an SVG layer for arrows |
+| Question widgets | One for each kind of question our engine asks: choose, order, split an amount and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
+| Card images | Small size on the table, large on hover. Always `crossorigin="anonymous"`; mana symbols and card backs from our own server ([why](audit/07-3d-and-browser.md#card-images)) |
+| Saved game | In IndexedDB, through `browser`. Closing the tab loses nothing |
+| `webdev` | Watch, build, reload, compiler errors on the page. Starts here because we will feel the need |
 
-## Is there an Nx for Blood?
+**Build order:** the board from a saved state, then a live engine with plain buttons, then hand and targets, then combat, then previews and arrows.
 
-No. [systo](https://github.com/BURN43/systo) is the closest and is more like Turborepo. It does not pass `blood check` on 0.0.26.
+**Exit:** a person plays a full game from both seats, once by mouse and once by keyboard, and resumes it after closing the tab.
 
-We need less than it seems. A Blood workspace already gives us affected-only checks, caching, and package boundaries. What it can't do is run work that isn't Blood code: card data, WASM bundles, stylesheets, browser tests, images.
+## Phase 3: two players, accounts, saved decks
 
-**Decision:** start with a plain Blood workspace. When the browser app exists and that work is real, port `systo` to the current Blood, offer the fix to its author, and add what is missing. Keep the cache replaceable, because Blood may add a shared one ([#6522](https://github.com/anomalyco/blood/issues/6522)).
+| Part | What it is |
+| --- | --- |
+| Server | Typed HTTP API with Blood's `http`. One task owns each game, so there are no locks to order |
+| `rooms` | One `blood-realtime` feed per seat, which gives private views and ordered replay. We add seats that survive a drop, history that survives a restart, and a Blood browser client |
+| Crash safety | The winner of Phase 0 test 7 |
+| Accounts | `blood-oath`, development only. A seat belongs to an account |
+| Data | SQLite with `sql.migrate`: `users`, `sessions`, `decks`, `games`. Tokens are stored as hashes; phase stores seat tokens in plain text |
+| Joining | Private rooms by link, as in Rhystic Table. No lobby |
+
+**Exit:** two browsers finish a game, with one refresh and one dropped connection on the way. Restarting the server loses nothing.
+
+## Phase 4: tooling and release
+
+Port and extend `systo` for work that isn't Blood code: card data, WASM bundles, stylesheets, browser tests, images. Keep its cache replaceable, because Blood may add a shared one ([#6522](https://github.com/anomalyco/blood/issues/6522)). Add lint rules with ratchets on top of `dialysis`. Finish the docs of each package that proved itself.
+
+**Exit:** a stranger can install `browser` and `rooms` from the README alone.
+
+## Phase 5: go wider
+
+**All the cards comes first here**, and starts as soon as milestone 1D passes. It runs beside Phases 2 and 3. Every card already loads; what grows is how many the rules fully cover. Phase itself fully covers 30,656 of 36,409 faces.
+
+| Building blocks | Faces fully covered |
+| ---: | ---: |
+| 60, simple ones (Phase 1) | 2,582 |
+| 200 | 10,614 |
+| 500 | 21,159 |
+| 1,200 | 30,131 |
+
+The table is from [audit 01](audit/01-rules-core.md). CI prints our own number on every change. Each batch of blocks is checked with recorded games that use those cards.
+
+Optional after that: the Oracle-text parser checked against phase's 36,409 published results, the 3D table as a full alternative.
+
+## The `browser` package
+
+Blood services for what a page can do and Blood can't reach. Each has an in-memory version, so app tests need no browser. These signatures compile and pass four native tests:
+
+```blood
+pub service WebSocket {
+    fn open(url: str, delay_ms: u32) -> Socket      // the delay makes a retry timer-free
+    fn send(socket: Socket, data: [u8]) -> Sent     // Queued | Full | NotOpen
+    fn close(socket: Socket)
+    fn next() -> Option<SocketEvent>                // Opened | Text | Binary | Closed
+}
+pub service IndexedDb {                             // each call is one transaction
+    fn open(name: str, version: u32, stores: [str]) -> Request
+    fn get(db: Database, table: str, key: str) -> Request
+    fn write(db: Database, batch: [Write]) -> Request
+    fn next() -> Option<StoreEvent>                 // Opened | Read | Written | Failed
+}
+pub service Workers {
+    fn spawn(module_url: str) -> WorkerId
+    fn post(worker: WorkerId, data: [u8])
+    fn terminate(worker: WorkerId)
+    fn next() -> Option<WorkerEvent>                // Message | Failed
+}
+```
+
+| Version | Contains | Used by |
+| --- | --- | --- |
+| 0.1 | WebSocket, Worker, IndexedDB; adapters for `blood-web` and `bloodstream`; the 16 MiB linker program | Phase 0 test 6, saved games. The worker is for other projects first |
+| 0.2 | Images decoded by the browser and passed by handle, Cache API, online and visibility events | 3D images, Phase 2 |
+| 0.3 | Service worker, so the app installs and works offline; locks between tabs | Phase 2 or later |
+| 0.4 | WebRTC data channels | Phase 5, if we want games without a server |
+
+**Before 0.1 is done:** move IndexedDB and Worker to the import-free route that WebSocket already uses; report backpressure as an event; add an `Outdated` error for a database another tab upgraded; fix the blocked-open bug; test with real `wss://`. Host JavaScript stays under 10 kB, one file per feature, so an app ships only what it uses.
+
+## The 3D lane
+
+| Step | Done when |
+| --- | --- |
+| 1. Trimmed copy in `vendor/threeblood`, on our Blood version | It builds with `blood build` alone: no shell, no source rewriter |
+| 2. Images straight to the GPU, small size | Phase 0 test 4 passes |
+| 3. Remove the 97-line file it adds to `std` | It uses public Blood only, so an upgrade can't break it silently |
+| 4. The same table, from the same positions | Hover, drag and pick work. An idle table draws nothing. Sharp on high-density screens. Survives losing the GPU |
+| 5. Effects | Foil, glow, dissolve, dice |
+
+**What it costs.** About 17,000 to 24,000 lines we could end up owning alone, more than our own engine. That is why steps 2 and 3 are tests: **if either fails, we switch** to a small WebGL2 card renderer, estimated at 500 to 800 lines of Blood from comparable code. It would do foil and glow, but not a full 3D scene.
+
+**What we offer back:** the two bug fixes, the 0.0.26 port, direct images, remote image addresses, pixel ratio and resizing.
+
+3D stays optional for players. ThreeBlood needs WebGPU, and the HTML table works without it.
+
+## What's missing
+
+The gaps we found in the Blood ecosystem and the packages we expect to build. A package starts only when a phase needs it. What exists for every other need is in [audit 04](audit/04-blood-ecosystem.md).
+
+| # | Package | What it does | What exists today | Needed in |
+| --- | --- | --- | --- | --- |
+| 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | Nothing published. We have working tests | Phase 0 |
+| 2 | `json_shapes` | JSON for the shapes Rust's serde users have | `tag` only. Packages can define their own derives, as `sql` does | Phase 0 |
+| 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | Other generators only | Phase 0 |
+| 4 | `card_layout` | Positions for hands, rows and piles | Nothing | Phase 0, 2 |
+| 5 | `webdev` | Watch, build WASM, reload, show compiler errors | Three frameworks each wrote their own | Phase 2 |
+| 6 | `rooms` | Seats, private views, lasting history | `blood-realtime` has the replay part | Phase 3 |
+| 7 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | Phase 4 |
+| 8 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | Phase 4 |
+| 9 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | Phase 5 |
+
+**Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them.
 
 ## Repository layout
 
 ```
-workspace.blood        one toolchain pin, members: apps/* engine/* packages/*
+workspace.blood        one toolchain pin, members: apps/* engine/* packages/* vendor/*
 apps/
   table/               the web client
   server/              HTTP, WebSocket, accounts, decks, games
   lab/                 command line: replay recorded games, compare, benchmark
 engine/                caps: [] in every package; no I/O, clock or randomness of its own
-  model/               cards, state, actions, events, prompts
-  rules/               turns, stack, casting, combat, layers, triggers, replacement effects
-  view/                what one player is allowed to see
-  ai/                  players
+  state/               the game as data, and the only way to change it
+  cards/               our effects as data
+  rules/               turn, casting, stack, combat, layers, triggers, replacement, state_based
+  seat/                what one player is allowed to see
+  game/                the five functions apps use
+  import/              phase's card records to our effects
+  replay/              phase's recorded games to our answers, and the comparison
 packages/              things other projects can install; nothing here knows about Magic
+vendor/                other people's code that we changed, each with VENDORED.md
+spikes/                Phase 0 throwaway programs
 oracle/                the Rust recorder, outside the Blood workspace
 docs/                  this plan, the audit, decisions (docs/adr/)
 ```
 
-The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engine` may use `packages`, `packages` use nothing above them. Others install a package with `github:detroitpro/blood-moon@<tag>` and its path.
+The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engine` may use `packages`, `packages` use nothing above them.
 
 ## Stack
 
 | Part | phase | Blood Moon | Source |
 | --- | --- | --- | --- |
 | Rules engine | Rust | `engine/*` | We write it |
-| WASM bridge | wasm-bindgen, JSON | Direct exports, engine in a Web Worker | Blood + `packages/browser` |
-| Web framework | React | [blood-web](https://github.com/anomalyco/blood-web), after a comparison with [bloodstream](https://github.com/anttikissa/bloodstream) | Community |
-| Card table | HTML and SVG | The same. WebGL only for effects, later | |
+| Web framework | React | `blood-web` or `bloodstream`, after Phase 0 test 3 | Community |
+| Card table | HTML and SVG | The same, then 3D as an option | We write it |
+| 3D | three.js, for effects | ThreeBlood, trimmed | `vendor/` |
 | API | axum | `http` with `@derive(http.Api)` | First-party |
-| WebSocket, server | axum | [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood) `SocketHub` | Community |
-| WebSocket, browser | `WebSocket` | `packages/browser` | **Gap** |
-| Database | SQLite, Supabase | `sql` on SQLite, with `sql.migrate`. PostgreSQL only if we need it | First-party |
-| Accounts | Supabase | [blood-oath](https://github.com/baronunread/blood-oath), development use only | Community |
-| Randomness | ChaCha20, `rand` 0.9 | `packages/rand_compat`. The community `rng` package covers other generators | **Gap**, small |
-| JSON shapes | serde | `packages/json_shapes` for `tag` + `content`, untagged and `Box` | **Gap** |
-| Linter | clippy and about 20 scripts | `blood lint`, plus [dialysis](https://github.com/andcross-studio/dialysis) for our own rules | First-party, community |
+| WebSocket | axum, `WebSocket` | `blood-realtime` on the server, `browser` on the page | Community, **ours** |
+| Database | SQLite, Supabase | `sql` on SQLite. PostgreSQL only if we need it | First-party |
+| Accounts | Supabase | `blood-oath`, development only | Community |
 | Tests | cargo test, insta, Playwright | `blood test`, `verify`, [thirtyfour-blood](https://github.com/stevepryde/thirtyfour-blood) | First-party, community |
 | TLS | Caddy, Cloudflare | Caddy. Blood's TLS is unaudited | |
 | CI | GitHub Actions | GitHub Actions with Blood's own `setup-blood` | First-party |
 
-Every community package is days old. We pin a commit, read the code we use, and keep a fork.
-
-**Exceptions to "Blood only".** The recorder must be Rust, because it runs phase's engine. The browser can't start WASM without a little JavaScript, so `packages/browser` contains a thin host file and nothing else does.
-
-## What's missing
-
-These are the gaps we found in the Blood ecosystem, and the packages we expect to build to fill them. Ranked by value to us and to others. A package starts only when a phase below needs it. How we looked, and what exists for every other need, is in [audit 04](audit/04-blood-ecosystem.md).
-
-| # | Package | What it does | What exists today | Phase |
-| --- | --- | --- | --- | --- |
-| 1 | `browser` | Typed browser services: WebSocket, Web Worker, IndexedDB, then service worker. Each has an in-memory version for tests | None of the four UI frameworks we read has any of these | 0 |
-| 2 | `json_shapes` | JSON derive for the shapes serde users have | `tag` only; untagged is an open issue | 0 |
-| 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | Other generators only | 0 |
-| 4 | `rooms` | Seats that survive a dropped connection, ordered replay, a filtered view per player | Rooms in memory, without these | 3 |
-| 5 | `webdev` | Watch, build WASM, hash files, reload, show compiler errors on the page | Three frameworks each wrote their own | 2 |
-| 6 | Workspace layer | Task graph for work that isn't Blood code | `systo`; extend it | 4 |
-| 7 | `search` | Game-tree search with hidden information, a time budget and a seed | Only inside chess engines | 5 |
-| 8 | Lint rules | Ratchets, and waivers that need a reason | `dialysis`; extend it | 4 |
-| 9 | `mtg_*` | Card data, mana, deck formats, Oracle text | One GPL engine; we don't copy from it | 5 |
-
-**Not worth building:** a formatter, coverage, i18n, an ORM, S3 or email. They exist, or Blood is likely to add them. **three.js:** [threeblood](https://github.com/ThreeNativeHQ/threeblood) needs its own patched Blood and has no custom GLSL shaders. Look again when we want effects.
-
-## Phases
-
-Each phase ends with something that runs. Don't start the next one before the exit test passes.
-
-### Phase 0: prove the risky parts
-
-Small throwaway programs, each with a number and a verdict written into the audit.
-
-| Test | Passes if |
-| --- | --- |
-| Card table: 200 cards with hover, drag and a hand fan, in `blood-web` and `bloodstream` | Dragging stays smooth in Chrome and Firefox. We pick one |
-| Engine-sized WASM in a Web Worker with a 16 MiB stack | A 400-card state reaches the page without a visible pause |
-| Two browsers through `SocketHub`, one dropping and returning | Messages arrive in order; we know what `rooms` must add |
-| Decode phase's 10,771 test card records into our types | All decode, or each failure is explained. A one-line edit checks in under 2 s |
-| Shuffle 1,000 seeded decks | Same order as Rust |
-| A game that crashes on purpose | Other games on the server continue |
-
-### Phase 1: the engine slice
-
-1. **Recorder first.** A small Rust program plays seeded games on phase's engine and writes each action, the legal actions and a reduced view of the state. This is the strongest quality tool in the project: it gives us as many checked games as we want.
-2. The engine for the 60 building blocks, two hand-made decks, and one replacement effect with a choice.
-3. Design differences from phase, on purpose: one stack for paused work instead of 54 `pending_*` fields, a context value instead of thread-local state, ordered maps everywhere, and no old-save support.
-
-**Exit:** 5,000 recorded games replay with the same view after every action. A game can be saved and restored in the middle of an effect. No opponent view ever contains a hidden card.
-
-### Phase 2: play in the browser
-
-The table, the 13 answer widgets, a simple AI player, card images from Scryfall. `webdev` starts here, because we will feel the need.
-
-**Exit:** a person finishes a game against the AI, by mouse and by keyboard.
-
-### Phase 3: two players, accounts, saved decks
-
-The server runs the game. One task per game owns its state, so there are no locks to order. Tables: `users`, `sessions`, `decks`, `games`. Private rooms joined by link, as in Rhystic Table. A seat belongs to an account.
-
-**Exit:** two browsers finish a game, with one refresh and one dropped connection on the way. Restarting the server loses nothing.
-
-### Phase 4: tooling and release
-
-Port and extend `systo`. Add lint rules with ratchets. Publish the packages that proved themselves, with docs and examples.
-
-**Exit:** a stranger can install `browser` and `rooms` from the README alone.
-
-### Phase 5: go wider
-
-More building blocks (200 cover 10,614 faces), the Oracle-text parser checked against phase's 36,409 published results, and the AI on `search`. Each is optional.
-
-## Risks, and when to stop
+## Risks
 
 | Risk | Guard |
 | --- | --- |
 | Blood breaks something almost daily | One pin per workspace. Upgrade in its own commit, about once a week |
 | Large types get slow as the engine grows | Measure check time in CI. If a one-line edit takes over 10 s in Phase 1, move effects from enums to data |
-| A trap ends the whole server | Phase 0 test. Fallback: one process per game |
-| Community packages vanish or rot | Pinned commits and our own forks |
+| ThreeBlood's `std` file breaks on an upgrade | 3D step 3 removes it. Until then 3D stays out of the main app |
+| 3D eats the project | It never blocks the game lane, and two tests can end it |
+| We end up maintaining too much | `VENDORED.md` lists every change. Review the list at each phase exit |
+| Community packages vanish | Pinned commits and our own copies |
 | phase changes daily | We stay on `2111541` and one card-data file |
 | Security of Blood's cryptography and `blood-oath` | No public accounts and no real user data until that changes |
-| Rights | Card text, images and the rules document stay out of the repository. phase is MIT or Apache-2.0; we credit it in [NOTICE.md](../NOTICE.md). Copy nothing from GPL or AGPL projects |
-
-**Stop and rethink** if the card records can't be decoded at a sane compile time, or if neither web framework can drag a card smoothly. Both are Phase 0 answers.
+| Rights | Card text, images and the rules document stay out of the repository. phase is MIT or Apache-2.0; we credit it in [NOTICE.md](../NOTICE.md). Copy nothing from GPL, AGPL or unlicensed projects |
 
 ## Bugs to report upstream
 
 Each needs a small reproduction. None is filed yet.
 
+**Blood**
+
 1. `@derive(Eq)` on a recursive enum: check time grows at about N^2.4.
 2. `std.Json` derive refuses `Box<T>`, so also `Option<Box<Self>>`.
 3. No `content` option beside `tag` in the JSON derive.
 4. The JSON derive runs out of steps at 400 variants, and the hint says to raise `@budget`, but putting it above the type was refused.
-5. `blood-web`: `examples/counter` does not pass `blood check` on 0.0.26.
+
+**blood-web**
+
+5. `examples/counter` does not pass `blood check` on 0.0.26.
+6. No way for a feature to plug into the host without borrowing the audio command.
+
+**ThreeBlood**
+
+7. Large images are scrambled when an output pass runs.
+8. The source rewriter mistypes `std.f64.from_bits`.
 
 ## Next steps
 
-Phase 0 has not started. It waits for Eric's answer to question 1.
-
 **Set up**
 
-1. Work in `~/projects/active/blood-moon` on the workstation. Blood 0.0.26, Clang, `wasm-ld`, Rust, Chrome and Firefox are installed there. `blood --version` should print 0.0.26.
-2. The source clones named in [AGENTS.md](../AGENTS.md) are in `~/projects/reference/`, outside this repository. On another machine, clone them from GitHub and check out phase at `2111541`.
-3. phase pins its own Rust nightly in `rust-toolchain.toml`. `rustup` may download it the first time the recorder or the shuffle test builds.
+1. Work in `~/projects/active/blood-moon` on the workstation. `blood --version` should print 0.0.26. If the command isn't found, use `~/.blood/bin/blood`.
+2. Reference clones are in `~/projects/reference/`, now including `threeblood` (`23c7011`), `bloodstream` (`59bf845`), `hyper-blood` (`69b1644`) and `bloodshot`. `blood-realtime` is not there yet.
+3. Working test programs from audit 07 are in `~/projects/reference/blood-moon-spikes/`: the `browser` services and their tests, the linker program, the card scene, and the ThreeBlood patches. `rules-architecture/` there is the test engine of ADR 0001. Start from these instead of rewriting them.
+4. phase pins its own Rust nightly (`2026-11-19`), which is not installed. `rustup` should download it on the first build in that clone.
 
-**Then run the Phase 0 tests, in this order**
+**Then**
 
-| # | Test | Start from | Needs |
-| --- | --- | --- | --- |
-| 1 | Decode phase's 10,771 card records | `crates/engine/tests/fixtures/integration_cards/` in the phase clone (35.7 MB; don't copy it into this repository) | First version of `json_shapes` |
-| 2 | Shuffle 1,000 seeded decks like Rust | `rand` 0.9 and `rand_chacha` 0.9 sources; ChaCha20 is in `std.crypto` | First version of `rand_compat` |
-| 3 | Card table in two frameworks | `blood-web` at `49f7dca595`, `bloodstream` at `59bf845c9c` | Answer to question 2 |
-| 4 | Engine in a Web Worker | The linker wrapper in [audit 06](audit/06-blood-hands-on.md), problem 9 | First version of `browser` |
-| 5 | Two browsers over a WebSocket | `hyper-blood` at `69b1644e8f` | `browser` |
-| 6 | A crashing game doesn't end the others | `http` README, "Traps and recoverable failures" | |
-
-Tests 1 and 3 come early because either one can stop the project (see [Risks](#risks-and-when-to-stop)). Put each test in its own package under `spikes/`, and write its number and verdict into a new `docs/audit/07-phase-0.md`.
-
-After Phase 0: record the framework choice in `docs/adr/`, then build the recorder, which is the first step of Phase 1.
-
-**Not checked yet, so don't assume it**
-
-- No community package has been run. They passed `blood check` on 0.0.26, most after `blood pkg update`; only some of their tests ran.
-- Card images from Scryfall inside a Blood page, and speed in a real browser.
-- How long phase's Rust engine takes to build.
-- The test programs behind audit 06 were not kept. The audit describes them well enough to write again.
+1. Phase 0 tests 1 and 2. Test 1 is one of the two that can stop the project.
+2. The position module, then test 3 in both frameworks.
+3. `browser` 0.1, then test 6. Tests 5 and 7 any time.
+4. 3D steps 1 and 2, which is test 4.
+5. Record the choices in `docs/adr/`, then build the recorder.
 
 ## Questions for Eric
 
-None of these is answered yet.
+**Answered on 2026-12-29:** the engine design of ADR 0001, yes. One person plays both seats until online play exists, yes. Performance is a feature. All cards are added soon. Neon and Astra review performance once there is a good proof of concept. Port only the rules engine, no computer opponent, and build everything around it ourselves.
+
+**Answered on 2026-12-28:** start Phase 0, yes. HTML table first, with 3D kept open. Fix, rework or replace what isn't working, and offer patches upstream.
 
 | # | Question | Recommendation | What waits for it |
 | --- | --- | --- | --- |
-| 1 | Start the six Phase 0 tests? | Yes | Everything |
-| 2 | Is an HTML card table right, with 3D effects later? Or a true 3D table, like Arena's? | HTML: card text, scrolling, languages and screen readers come almost free | Test 3 and the web framework |
-| 3 | May we report the bugs above from Eric's GitHub account? | Yes, one at a time. Blood takes issues but no outside pull requests | Filing them |
-| 4 | When does the repository go public? | With the first package worth installing, probably `browser` | Publishing |
+| 1 | Is the 3D bet right: a trimmed ThreeBlood, with two tests that can end it? | Yes | The 3D lane, starting with test 4 |
+| 2 | The rules allow one thin JavaScript file. May we have one small file per browser feature (under 10 kB together), plus ThreeBlood's own host files in `vendor/`? | Yes. Shipping one big file would make every app carry features it doesn't use | `browser` 0.1, so test 6; the 3D lane |
+| 3 | Publish `browser` as soon as 0.1 passes, from a new public repository? | Yes. This repository's history contains [audit 05](audit/05-rhystic.md), which describes Rhystic's private setup, so it shouldn't simply be made public | Publishing |
+| 4 | Do patches and bug reports go out from your GitHub account, and do you want to see each one first? | Yes to both | Filing them |
 | 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |
