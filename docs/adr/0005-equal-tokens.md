@@ -16,7 +16,7 @@ The storm's token-doubling game (200791) grew to 65,343 permanents. The first ru
 
 These are upper bounds on compression. The sample groups by card, owner, controller, tapped state, damage, +1/+1 counters and control turn. It excludes attached tokens. Side tables, combat, timestamps, incarnation and references can require more rows. The sample uses the four stock seed decks and the pinned card file.
 
-In the flat representation, the 32-byte object rows and 2-byte battlefield entries of the 65,265 sampled tokens alone occupy about 2.22 MB in each state, before cache rows. The 15 candidate rows would take 480 bytes for their shared object fields, plus identity ranges, individual exceptions and whatever zone indices the prototype retains. This is an estimate of storage that could be shared. The prototype still has to measure the cost of preserving and enumerating identities.
+In the measured 16-bit representation, the 32-byte object rows and 2-byte battlefield entries of the 65,265 sampled tokens alone occupy about 2.22 MB in each state, before cache rows. The 15 candidate rows would take 480 bytes for their shared object fields, plus identity ranges, individual exceptions and whatever zone indices the prototype retains. This is an estimate of storage that could be shared. The prototype still has to measure the cost of preserving and enumerating identities.
 
 With reusable buffers, copying a 10,000-token state took about 14 µs and making a fresh twin about 28 µs in the native microbenchmark. The same operations at 65,343 tokens took about 0.30 ms and 1.60 ms. The benchmark used plain tokens with no stack or combat. Copying is measurable, with most of the multi-millisecond cost in the named games coming from rules and question construction.
 
@@ -40,7 +40,7 @@ The largest risks are changing event multiplicity or order, changing timestamps 
 
 ## Wider object numbers
 
-`Obj.n` is a 16-bit dense ID. The sentinel consumes 65,535, so there are 65,535 usable slots shared by cards, tokens and stack abilities. Grouping rows alone does not raise this limit. Widening to 32 bits reserves 4,294,967,295 as the sentinel. It leaves card numbers, seats and incarnation counters independent.
+The original 16-bit `Obj.n` used 65,535 as a sentinel, allowing 65,535 usable slots shared by cards, tokens and stack abilities. The 32-bit representation now reserves 4,294,967,295 as the sentinel. Card numbers, seats and incarnation counters use separate types.
 
 After pruning the repeated target searches, game 200791 progressed to answer 3123. The next doubling left 130,608 entries in the battlefield list, beyond what the ID space can represent. The engine trapped with integer overflow on a subsequent move. A migration should test the allocation boundary and reject or represent every object before a narrowed ID can alias a live one.
 
@@ -50,4 +50,4 @@ The widening needs a save format bump and a pass over sentinel checks, array siz
 
 Keep widening independent from grouping. A larger ID space removes a correctness limit. It does not by itself make a large answer faster.
 
-The 32-bit prototype measured 4 bytes for `Obj` and 36 for `Object`, matching the 120 kB estimate across two 10,000-object states. Best interleaved `lab play 60` runs measured 707 ns per answer with 16-bit IDs and 722 ns with 32-bit IDs, a 2.1% increase. The engine takes the wider IDs. Card IDs stay 16 bits. Saves advance to format 25 and use the wider object numbers.
+The 32-bit prototype measured 4 bytes for `Obj` and 36 for `Object`. Object rows and zone entries alone therefore use about 120 kB more across two 10,000-object states. Best interleaved `lab play 60` runs measured 707 ns per answer with 16-bit IDs and 722 ns with 32-bit IDs, a 2.1% increase. Saves advance to format 25 and use the wider object numbers.
