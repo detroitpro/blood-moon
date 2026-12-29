@@ -1,0 +1,155 @@
+/// A development server without a line of JavaScript.
+///
+/// While something is wrong the page shows the compiler's words, and comes back by itself when they are gone. A page that
+/// is fine isn't reloaded from here: press F5. It then waits for a build that is running.
+namespace webdev
+
+/// How one file of the site is made.
+pub enum Step {
+    /// Compiles `entry` to WebAssembly.
+    Wasm { entry: str, file: str }
+    /// Runs a program with the site's folder as its argument. For pages and styles that are written in Blood.
+    Run { entry: str }
+    Copy { from: str, file: str }
+}
+pub struct Site {
+    /// Everything that is served. Git should ignore it.
+    pub folder: str
+    pub steps: Vec<Step>
+    /// Where the source is. Builds start when a `.blood` file in one of these changes, or a file that is copied.
+    pub watch: Vec<str>
+    pub port: u16 = 8080
+}
+
+struct State {
+    building: bool
+    /// What the compiler said. Empty when all is well.
+    errors: str
+}
+
+/// The whole program: `blood run app_dev.main` serves and watches, `blood run app_dev.main -- build` builds once, small.
+pub fn run(site: Site, args: [str]) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, std.os.Libc } {
+    let once = args.len() == 1 && args[0] == "build"
+    if args.len() > 0 && !once { std.sys.Stdio.eprintln("webdev: no arguments to serve and watch, or `build` to build once"); return 2 }
+    if once {
+        let errors = build(site, true)
+        std.sys.Stdio.eprintln(if errors == "" { "webdev: built ${site.folder}" } else { errors.clone() })
+        return if errors == "" { 0 } else { 1 }
+    }
+    let state = std.sync.Mutex.new(State { building: true, errors: "" })
+    let ok = try { serve_and_watch(site, state)?; true } catch {
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("webdev: $kind $path"); false }
+    }
+    let _ = std.sync.Mutex.into_inner(move state)
+    if ok { 0 } else { 1 }
+}
+
+priv fn serve_and_watch(site: Site, state: std.sync.Mutex<State>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, std.os.Libc } fails { std.sys.IoError } {
+    let w = watch.Watch.open(watch.Config { ignore: [".git", ".blood", "target", "dist"], coalesce_ms: 80, gitignore: false })?
+    defer watch.Watch.close(move w)
+    for folder in site.watch { let _ = w.attach(std.sys.Fs.resolve(folder)?) }
+    let port = site.port
+    let folder = site.folder.clone()
+    scope {
+        let server = fork {
+            provide { Files(folder, state), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+                try { http.serve_exchange(port, http.ServeOptions { addr: LOOPBACK })? } catch { _ => std.sys.Stdio.eprintln("webdev: can't listen on port $port") }
+            }
+        }
+        defer std.tasks.Task.cancel(move server)
+        std.sys.Stdio.eprintln("webdev: http://127.0.0.1:$port")
+        rebuild(site, state)
+        let batch: Vec<watch.Event> = []
+        while !std.tasks.Task.is_finished(server) {
+            let _ = w.next_batch(mut batch, 500)?
+            let changed = ""
+            for e in batch { if matters(site, e.path) { changed = e.path.clone() } }
+            batch.clear()
+            if changed != "" { std.sys.Stdio.eprintln("webdev: $changed"); rebuild(site, state) }
+        }
+    }
+}
+priv const LOOPBACK: u32 = 0x7f00_0001
+
+priv fn matters(site: Site, path: str) -> bool {
+    if path.ends_with(".blood") { return true }
+    for s in site.steps { if s is .Copy { from, .. } && path.ends_with(from) { return true } }
+    false
+}
+
+priv fn rebuild(site: Site, state: std.sync.Mutex<State>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    state.with { mut s => s.building = true }
+    let start = std.sys.Clock.now()
+    let errors = build(site, false)
+    std.sys.Stdio.eprintln(if errors == "" { "webdev: ready after ${(std.sys.Clock.now() - start) / 1_000_000} ms" } else { errors.clone() })
+    state.with { mut s => s.building = false; s.errors = errors.clone() }
+}
+
+/// Does every step. Returns what went wrong, or nothing.
+priv fn build(site: Site, small: bool) -> str needs { std.sys.Fs, std.sys.Process } {
+    try {
+        std.sys.Fs.make_dir_all(site.folder)?
+        for s in site.steps {
+            let failed = match s {
+                .Copy { from, file } => { let _ = std.sys.Fs.copy_file(from, "${site.folder}/$file")?; "" }
+                .Run(entry) => blood(["run", entry.clone(), "--", site.folder.clone()])?,
+                .Wasm { entry, file } => {
+                    let args: Vec<str> = ["build", entry.clone(), "-o", "${site.folder}/$file", "--emit", "cdylib", "--target", "wasm32-unknown-unknown"]
+                    if small { for x in ["--opt", "z", "--lto", "full"] { args.push(x.clone()) } } else { args.push("--dev") }
+                    blood(args)?
+                }
+            }
+            if failed != "" { return failed }
+        }
+        ""
+    } catch { std.sys.IoError { path, kind } => "$kind $path" }
+}
+/// What the compiler says when it isn't content, or nothing.
+priv fn blood(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    cmd.args = args
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code(0) { return "" }
+    let said = "${out.stdout}${out.stderr}".trim()
+    if said == "" { "blood stopped without a word: ${out.status}" } else { said }
+}
+
+/// Serves the folder. Pages give way to errors.
+priv layer Files(folder: str, state: std.sync.Mutex<State>): http.Exchange needs { std.sys.Fs } {
+    fn routes(mut _router: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.text.from_utf8_lossy(req.path())
+        if path.ends_with("/") { path.push("index.html") }
+        let file = file_for(path) catch { NotFound { .. } => return .Reply(http.Response.status(404)) }
+        if file.ends_with(".html") {
+            let (building, errors) = state.with { s => (s.building, s.errors.clone()) }
+            if building { return .Reply(page("Building", "")) }
+            if errors != "" { return .Reply(page("This doesn't compile", errors)) }
+        }
+        let bytes = std.sys.Fs.read("$folder/$file") catch { std.sys.IoError { .. } => return .Reply(http.Response.status(404)) }
+        let answer = http.Response.bytes(200, bytes).with_content_type(kind_of(file))
+        .Reply(answer.with_header("Cache-Control", "no-cache"))
+    }
+}
+/// The file a path means, without its first slash. Nothing outside the folder.
+priv fn file_for(path: str) -> str fails { NotFound } {
+    if !path.starts_with("/") || path.contains("\\") || path.contains("%") || path.contains("\0") { fail NotFound {} }
+    for part in path.split("/") { if part == ".." || part == "." { fail NotFound {} } }
+    path[1..path.len()].clone()
+}
+priv fn kind_of(file: str) -> str {
+    let kinds: [(str, str); 9] = [
+        (".html", "text/html; charset=utf-8"), (".css", "text/css; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm"), (".json", "application/json"),
+        (".svg", "image/svg+xml"), (".png", "image/png"), (".jpg", "image/jpeg"), (".woff2", "font/woff2"),
+    ]
+    for (end, kind) in kinds { if file.ends_with(end) { return kind.clone() } }
+    "application/octet-stream"
+}
+/// Asks again every second, until the site is there.
+priv fn page(title: str, text: str) -> http.Response {
+    let safe = text.replace("&", "&amp;").replace("<", "&lt;")
+    let html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"1\"><title>$title</title><style>body{margin:0;padding:32px;background:#150709;color:#f6e9e5;font:15px/1.5 system-ui}h1{font-size:22px;color:#ff7a70}pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace}</style></head><body><h1>$title</h1><pre>$safe</pre></body></html>"
+    http.Response.text(200, html).with_content_type("text/html; charset=utf-8")
+}
