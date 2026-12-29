@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 17,745 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 18,726 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -249,6 +249,8 @@ Its first day, 34,776 cards and about 60,000 games:
 | 8,192 tokens at once | 21 s for one answer | 0.46 s |
 
 The last 20,000 games had no crash and no stuck question. An answer takes 2 to 6 µs on average.
+
+**Always the same boards:** `lab stress CARDS.json` measures absurd ones with real cards. On the workstation, the slowest of four runs: 400 attackers in 0.16 ms, 400 against 400 in 6.8 ms, 30,000 attackers in 0.24 s, the step to 32,768 squirrels in 7.4 ms, and 4,096 abilities on the stack in 1.6 s. The last one is the weak spot: twice as many take about four times as long.
 
 **Limits we know:** objects have 16-bit numbers, so a game holds about 65,000. And every change throws away what was worked out about the whole board.
 
