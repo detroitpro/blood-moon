@@ -14,7 +14,14 @@ A research project: rewrite [phase-rs/phase](https://github.com/phase-rs/phase) 
 blood test            # inner loop; reruns only what your edit reaches
 blood check           # before a commit, with blood lint
 blood lint
+blood run house_rules.main       # the rules below that a program can check, against ratchet.txt
+blood run work.main              # lists the other jobs. Three of them:
+blood run work.main -- count     # how many cards the engine plays, and the rules. Commit ratchet.txt when it changed
+blood run work.main -- replay    # 40 of phase's games on our engine. The first time takes 10 to 30 minutes for phase's engine
+blood run work.main -- page      # the test page in dist/page
 ```
+
+CI runs the first three and `count` ([check.yml](.github/workflows/check.yml)). A number in `ratchet.txt` can only get better. To let a file break a rule, add a waiver with a reason in [`apps/house_rules`](apps/house_rules/house_rules.blood).
 
 ## Rules
 
@@ -23,6 +30,8 @@ blood lint
 - **The engine is pure.** Its packages declare `caps: []`. Time and randomness come in as arguments or services.
 - **Hidden cards never leave the engine unfiltered.** Every new action has a test that an opponent's view does not contain the hidden card.
 - **Prefer the ecosystem.** Use a first-party package, then a community one, then write our own as a separate package others can use.
+- **A README of a package is all a stranger has.** It has the parts Install, Limits and Licence, links only to `packages/` and `examples/`, and each example in it is also in a file that is compiled.
+- **No card text in the repository, and no em dashes.**
 - **Name tests as sentences.** A test and a function with the same name collide.
 
 ## Reference clones (read-only)
