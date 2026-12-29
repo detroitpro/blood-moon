@@ -157,6 +157,7 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Great Unclean One. count only opponents with strictly lower life after the preceding loss
 - Chef's Kiss. randomize targets separately for a spell and its copy, with excluded subjects and legal fallback
 - Summon: Kujata. a reflexive trigger remembers the discarded card rather than the cards drawn after it
+- Vastwood Hydra. choose recipients and a division without targeting during resolution, using the creature's previous counters
 - Ivy, Gleeful Spellthief. force the resulting copy's target to the copying creature, including Aura legality
 - Fiery Gambit. repeat a coin choice with a stop-or-lose distinction and conditional cumulative effects
 - Rakdos, the Showstopper. flip independently per eligible creature, then destroy the tails group together
@@ -570,6 +571,7 @@ Each card is listed once under its main blocker. These notes describe the missin
 - The Fourth Doctor. grant one historic play from the library top per turn and link food to the actual play
 - Myr Superion. restrict spell payment to mana produced by creatures
 - Thran Turbine. generate optional upkeep mana whose restriction forbids spending it on any spell
+- Brazen Cannonade. keep the play permission through the end of combat on the controller's next turn
 - Mavinda, Students' Advocate. tax a granted graveyard cast according to the spell's actual targets and replace its later graveyard movement
 - Axebane Ferox. pay a ward cost using a selected graveyard group with a total mana value threshold
 - Primeval Spawn. combine a cast-origin-entry replacement with a later exile cast window and shared mana value budget
