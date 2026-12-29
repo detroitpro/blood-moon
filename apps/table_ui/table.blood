@@ -1,0 +1,355 @@
+/// The table: what is shown, what the player is choosing, and what they decided.
+///
+/// This is the seam between the page and the game. `show` puts a new view on the table. Whatever the player does ends
+/// in a `Want`, which the page takes out with `take_want` and gives to the game. The table doesn't know whether that
+/// is an engine in the same page or a server at the end of a socket.
+namespace table_ui
+
+@derive(Eq, Show)
+pub enum Want {
+    Answer { answer: rules.Answer }
+    /// Take back the spell or ability that isn't paid yet.
+    TakeBack
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Settings {
+    /// Player 1 is always below. Off: whoever decides is below.
+    pub still: bool = false
+    pub images: bool = false
+    /// Ask before a player's own spell resolves.
+    pub hold: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tray { Closed, Grave { of: state.Seat }, Exile, Targets, Arrange, Log, Help }
+
+/// Everything besides cards and players that can be clicked.
+@derive(Copy, Eq, Show)
+pub enum Button {
+    /// Pass, keep, pay, done: the one most players want.
+    Main
+    /// Mulligan, or no.
+    Other
+    SomethingHappens
+    EndOfTurn
+    TakeBack
+    Everyone
+    /// A line of the menu.
+    Item { n: u32 }
+    More { n: u32 }
+    Less { n: u32 }
+    Sooner { n: u32 }
+    Still
+    Images
+    Hold
+}
+
+/// Where the keyboard is.
+@derive(Copy, Eq, Show)
+pub enum Spot { Main, Card { object: state.Obj }, Player { seat: state.Seat } }
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Card { object: state.Obj }
+    Player { seat: state.Seat }
+    Press { button: Button }
+    /// The pointer or the keyboard is on a card, or leaves it.
+    Look { object: state.Obj }
+    LookAway { object: state.Obj }
+    Focus { spot: Spot }
+    Open { tray: Tray }
+}
+
+pub struct Table {
+    pub faces: Vec<Face>
+    /// What the players are called.
+    pub names: Vec<str>
+    pub settings: Settings
+    pub view: seat.View
+    /// Whose view it is: the hand that is open.
+    pub viewer: state.Seat
+    pub choice: Choice
+    pub passing: Vec<Passing>
+    pub story: Story
+    pub room: Room
+    pub sprites: Vec<Sprite>
+    /// For each sprite a number that goes up when it has to be painted again.
+    pub revs: Vec<u64>
+    pub arrows: Vec<Arrow>
+    pub tray: Tray
+    pub spot: Spot
+    /// Set when the browser's focus has to go to `spot`.
+    pub refocus: bool
+    /// The card that is shown large.
+    pub looking_at: Option<state.Obj>
+    /// Goes up each time the other player gets to decide.
+    pub handovers: u32
+    /// Why the last thing the player tried didn't work.
+    pub problem: str
+    /// The spell or ability on top was just announced, so it can still be taken back.
+    priv announcing: bool
+    priv want: Option<Want>
+    priv desk: Desk
+    priv last_rev: u64
+    /// For each object, 1 + its place in `sprites`.
+    priv at: Vec<u32>
+    priv width: f32
+    priv height: f32
+}
+
+pub fn Table.new(move faces: Vec<Face>, move names: Vec<str>, settings: Settings, width: f32, height: f32) -> Table {
+    let first = state.Seat { n: 0 }
+    Table {
+        faces, passing: [Passing.new() for _n in 0..names.len()], names, settings, view: seat.View.new(first), viewer: first, choice: Choice.new(), story: Story.new(), room: Room.new(width, height, false),
+        sprites: [], revs: [], arrows: [], tray: .Closed, spot: .Main, refocus: false, looking_at: .None, handovers: 0, problem: "",
+        // A loaded game may stop in the middle of a spell. If it can't be taken back, the game says so.
+        announcing: true, want: .None, desk: Desk.new(), last_rev: 0, at: [], width, height,
+    }
+}
+
+/// Puts a new view on the table. `v` gets the old one, to be filled again.
+pub fn Table.show(mut t: Table, mut v: seat.View, viewer: state.Seat) {
+    let first = t.view.players().len() == 0
+    std.mem.swap(mut t.view, mut v)
+    let turned = !first && viewer != t.viewer
+    t.viewer = viewer
+    t.problem = ""
+    let q = t.view.question()
+    if !(q is .Some(.Pay { .. }) || q is .Some(.Target { .. })) { t.announcing = false }
+    // A spell that is still being announced may be taken back, and then it never happened.
+    if !t.announcing || first { t.story.follow(t.view, t.faces, t.names, first) }
+    let p = viewer.n.to_u64()
+    t.passing[p].own_resolves = !t.settings.hold
+    if t.passing[p].passes(t.view) { t.want = .Some(.Answer(.Play(.Pass))); return }
+    t.tray = .Closed
+    if q is .Some(x) {
+        t.choice.begin(x)
+        t.tray = tray_for(t.view, x)
+    }
+    if turned { t.handovers += 1; t.looking_at = .None }
+    t.arrange()
+    t.find_spot()
+}
+/// The question's cards that aren't on the table have to be shown somewhere.
+priv fn tray_for(v: seat.View, q: rules.Question) -> Tray {
+    if q is .Arrange { .. } { return .Arrange }
+    if q is .Target { able, .. } {
+        for c in v.cards() { if c.zone == state.Zone.Graveyard && able.contains(.Object { object: c.object, incarnation: c.incarnation }) { return .Targets } }
+    }
+    .Closed
+}
+
+/// What the player decided, once.
+pub fn Table.take_want(mut t: Table) -> Option<Want> { std.mem.replace(mut t.want, .None) }
+/// The game didn't take the last answer.
+pub fn Table.refused(mut t: Table) {
+    t.problem = if t.view.question() is .Some(.Target { .. }) { "This ability triggered by itself, so it can't be taken back. Choose a target." } else { "The game didn't accept that." }
+    t.announcing = false
+}
+pub fn Table.is_over(t: Table) -> bool { t.view.turn().stage == state.Stage.Over }
+/// The player who is below.
+pub fn Table.near(t: Table) -> state.Seat { if t.settings.still { state.Seat { n: 0 } } else { t.viewer } }
+pub fn Table.far(t: Table) -> state.Seat { state.Seat { n: 1 - t.near().n } }
+/// Whether an announced spell or ability can be taken back now.
+pub fn Table.can_take_back(t: Table) -> bool { t.view.question() is .Some(q) && (q is .Pay { .. } || (q is .Target { .. } && t.announcing)) }
+
+pub fn Table.resize(mut t: Table, width: f32, height: f32) {
+    if width < 1.0 || height < 1.0 || (width == t.width && height == t.height) { return }
+    t.width = width
+    t.height = height
+    t.arrange()
+}
+
+/// Something in the page was clicked. Returns whether anything looks different now.
+pub fn Table.on(mut t: Table, msg: Msg) -> bool {
+    match msg {
+        .Card(object) => t.click(object),
+        .Player(who) => { if t.view.question() is .Some(q) && t.choice.click_player(q, who) is .Some(a) { t.send(a) } else { return false } }
+        .Press(button) => { t.press(button); t.arrange() }
+        .Look(object) => { if t.looking_at == .Some(object) { return false }; t.looking_at = .Some(object) }
+        .LookAway(object) => { if t.looking_at != .Some(object) { return false }; t.looking_at = .None }
+        .Focus(spot) => {
+            let was = t.spot
+            t.spot = spot
+            if was == spot { return false }
+            if spot is .Card(object) { t.looking_at = .Some(object) }
+        }
+        .Open(tray) => t.open(tray),
+    }
+    true
+}
+
+priv fn Table.send(mut t: Table, move a: rules.Answer) {
+    if a is .Play(play) { t.announcing = play is .Cast(_) || play is .Activate { .. } }
+    t.want = .Some(.Answer(a))
+}
+priv fn Table.click(mut t: Table, object: state.Obj) {
+    let .Some(q) = t.view.question() else { return }
+    t.problem = ""
+    let a = t.choice.click(q, object)
+    if a is .Some(x) { t.send(x); return }
+    // The menu is in the prompt, so the keyboard goes there.
+    if t.choice.menu is .Some(_) { t.go_to(.Main) }
+    t.arrange()
+}
+priv fn Table.press(mut t: Table, button: Button) {
+    match button {
+        .Still => { t.settings.still = !t.settings.still; return }
+        .Images => { t.settings.images = !t.settings.images; return }
+        .Hold => { t.settings.hold = !t.settings.hold; return }
+        .TakeBack => { if t.can_take_back() { t.want = .Some(.TakeBack) }; return }
+        .Main | .Other | .SomethingHappens | .EndOfTurn | .Everyone | .Item(_) | .More(_) | .Less(_) | .Sooner(_) => {}
+    }
+    let .Some(q) = t.view.question() else { return }
+    t.problem = ""
+    match button {
+        .Main => { if t.choice.done(q) is .Some(a) { t.send(a) } }
+        .Other => { if other_answer(q) is .Some(a) { t.send(a) } }
+        .SomethingHappens | .EndOfTurn => {
+            if q is .Act { .. } {
+                t.passing[t.viewer.n.to_u64()].start(t.view, if button == Button.EndOfTurn { .EndOfTurn } else { .SomethingHappens })
+                t.send(.Play(.Pass))
+            }
+        }
+        .Everyone => t.choice.everyone(q),
+        .Item(n) => {
+            if q is .Act { plays, .. } && t.choice.menu is .Some(object) {
+                let mine = plays_of(plays, object)
+                if n.to_u64() < mine.len() { t.send(.Play(mine[n.to_u64()])) }
+            }
+        }
+        .More(n) => t.choice.more(q, n.to_u64()),
+        .Less(n) => t.choice.less(n.to_u64()),
+        .Sooner(n) => t.choice.sooner(n.to_u64()),
+        .Still | .Images | .Hold | .TakeBack => {}
+    }
+}
+priv fn Table.open(mut t: Table, tray: Tray) {
+    // Cards that must be put in order stay where they are.
+    if t.tray == Tray.Arrange { return }
+    let closing = tray == t.tray || tray == Tray.Closed
+    t.tray = if closing { .Closed } else { tray }
+    t.arrange()
+    if closing { t.go_to(.Main) } else {
+        for s in t.sprites { if s.part == Part.Tray { t.go_to(.Card(s.card.object)); return } }
+    }
+}
+
+/// Escape: one step back, whatever the last step was. False when there is nothing to undo.
+pub fn Table.step_back(mut t: Table) -> bool {
+    if t.choice.step_back() { t.arrange(); return true }
+    if t.tray != Tray.Closed && t.tray != Tray.Arrange && t.tray != Tray.Targets { t.open(.Closed); return true }
+    if t.can_take_back() { t.want = .Some(.TakeBack); return true }
+    false
+}
+
+/// Finds a place for everything, and marks what has to be painted again.
+priv fn Table.arrange(mut t: Table) {
+    let upper = t.far()
+    t.room = Room.new(t.width, t.height, upper == t.viewer)
+    let next: Vec<Sprite> = []
+    let field: Vec<seat.Card> = []
+    let hand: Vec<seat.Card> = []
+    let stack: Vec<seat.Card> = []
+    let tray: Vec<seat.Card> = []
+    let split: Option<u64> = .None
+    for c in t.view.cards() {
+        match c.zone { .Battlefield => field.push(c), .Hand => hand.push(c), .Stack => stack.push(c), .Library | .Graveyard | .Exile | .Nowhere => {} }
+        let in_tray = match t.tray {
+            .Grave(of) => c.zone == state.Zone.Graveyard && c.owner == of,
+            .Exile => c.zone == state.Zone.Exile,
+            .Targets => c.zone == state.Zone.Graveyard && t.view.question() is .Some(q) && t.choice.mark(q, c.object) == Mark.Can,
+            .Closed | .Arrange | .Log | .Help => false,
+        }
+        if in_tray { tray.push(c) }
+    }
+    if t.tray == Tray.Arrange {
+        for i in 0..t.choice.cards.len() + t.choice.rest.len() {
+            let object = if i < t.choice.cards.len() { t.choice.cards[i] } else { t.choice.rest[i - t.choice.cards.len()] }
+            for c in t.view.cards() { if c.object == object { tray.push(c) } }
+        }
+        split = .Some(t.choice.cards.len())
+    }
+    let placed: Vec<(seat.Card, card_layout.Place)> = []
+    let faces = t.faces.view_of()
+    t.desk.fields(t.room, upper, { c => faces[c.card.to_u64()].creature }, field, mut placed)
+    for n in 0..t.names.len() {
+        for (c, place) in placed { if c.controller.n.to_u64() == n { next.push(t.sprite(c, .Field(c.controller), place)) } }
+    }
+    let places = [p for p in t.desk.hand(t.room, hand.len())]
+    for i in 0..hand.len() { next.push(t.sprite(hand[i], .Hand, places[i])) }
+    // The top of the stack is the last one.
+    stack.reverse()
+    places = [p for p in t.desk.stack(t.room, stack.len())]
+    for i in 0..stack.len() { next.push(t.sprite(stack[i], .Stack, places[i])) }
+    places = [p for p in t.desk.tray(t.room, tray.len(), split)]
+    for i in 0..tray.len() { next.push(t.sprite(tray[i], .Tray, places[i])) }
+    t.replace(next)
+    t.draw_arrows()
+}
+priv fn Table.sprite(t: Table, card: seat.Card, part: Part, place: card_layout.Place) -> Sprite {
+    let mark: Mark = if t.view.question() is .Some(q) { t.choice.mark(q, card.object) } else { .Quiet }
+    let number: u32 = 0
+    if part == Part.Hand || part == Part.Tray {
+        for i in 0..t.choice.cards.len() { if t.choice.cards[i] == card.object { number = (i + 1).to_u32() } }
+        for i in 0..t.choice.rest.len() { if t.choice.rest[i] == card.object { number = (i + 1).to_u32() } }
+    }
+    Sprite { card, part, place, mark, number, aims: if part == Part.Stack { aims_text(t.view, card.object, t.faces, t.names) } else { "" } }
+}
+/// Takes the new sprites. One that is the same as before keeps its number, and isn't painted.
+priv fn Table.replace(mut t: Table, move next: Vec<Sprite>) {
+    let revs: Vec<u64> = Vec.with_capacity(next.len())
+    for s in next {
+        let old = t.place_of(s.card.object)
+        if old is .Some(i) && t.sprites[i] == s { revs.push(t.revs[i]) } else { t.last_rev += 1; revs.push(t.last_rev) }
+    }
+    t.at.clear()
+    for i in 0..next.len() {
+        let n = next[i].card.object.n.to_u64()
+        while t.at.len() <= n { t.at.push(0) }
+        t.at[n] = (i + 1).to_u32()
+    }
+    t.sprites = next
+    t.revs = revs
+}
+/// Where this object is in `sprites`.
+pub fn Table.place_of(t: Table, object: state.Obj) -> Option<u64> {
+    let n = object.n.to_u64()
+    if n < t.at.len() && t.at[n] > 0 { .Some((t.at[n] - 1).to_u64()) } else { .None }
+}
+
+priv fn Table.draw_arrows(mut t: Table) {
+    let out: Vec<Arrow> = []
+    for a in t.view.aims() {
+        let .Some(from) = t.place_of(a.spell) else { continue }
+        let p = t.sprites[from].place
+        let (to_x, to_y) = match a.at { .Player(who) => t.player_spot(who), .Object { object, .. } => t.object_spot(object) }
+        out.push(Arrow { link: .Aim, from_x: p.x - p.width / 2.0, from_y: p.y, to_x, to_y })
+    }
+    for s in t.sprites {
+        if s.card.zone != state.Zone.Battlefield { continue }
+        if s.card.blocks != s.card.object { t.link(.Block, s.card.object, s.card.blocks, mut out) }
+        if s.card.host != state.NOTHING { t.link(.Attach, s.card.object, s.card.host, mut out) }
+    }
+    for b in t.choice.blocks { t.link(.Block, b.blocker, b.attacker, mut out) }
+    t.arrows = out
+}
+priv fn Table.link(t: Table, link: Link, from: state.Obj, to: state.Obj, mut out: Vec<Arrow>) {
+    let (from_x, from_y) = t.object_spot(from)
+    let (to_x, to_y) = t.object_spot(to)
+    out.push(Arrow { link, from_x, from_y, to_x, to_y })
+}
+/// Where an arrow to this object ends. One that isn't shown is somewhere at its owner's panel.
+priv fn Table.object_spot(t: Table, object: state.Obj) -> (f32, f32) {
+    if t.place_of(object) is .Some(i) {
+        let p = t.sprites[i].place
+        return if t.sprites[i].part == Part.Stack { (p.x - p.width / 2.0, p.y) } else { (p.x, p.y) }
+    }
+    for c in t.view.cards() { if c.object == object { return t.player_spot(c.owner) } }
+    middle(t.room.stack)
+}
+priv fn Table.player_spot(t: Table, who: state.Seat) -> (f32, f32) {
+    let a = if who == t.near() { t.room.near_panel } else { t.room.far_panel }
+    (a.x + 10.0 * t.room.unit, a.y + a.height / 2.0)
+}
