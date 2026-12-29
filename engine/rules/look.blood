@@ -20,7 +20,7 @@ pub fn is_ready(t: cards.Book, s: state.State, o: state.Obj) -> bool {
 /// The first question after the board changed works out every permanent. Later ones only read.
 @inline pub fn look(t: cards.Book, s: state.State, o: state.Obj) -> state.Look {
     if s.object(o).zone != state.Zone.Battlefield { return as_printed(t, s, o) }
-    if !s.is_fresh() { look_at_everything(t, s) }
+    if !s.is_fresh() { let _ = look_at_everything(t, s) }
     s.seen(o)
 }
 
@@ -67,7 +67,7 @@ priv fn off_field_printed(t: cards.Book, s: state.State, o: state.Obj) -> cards.
 
 /// What is on the battlefield at all.
 @inline priv fn traits(t: cards.Book, s: state.State) -> state.Traits {
-    if !s.is_fresh() { look_at_everything(t, s) }
+    if !s.is_fresh() { let _ = look_at_everything(t, s) }
     s.traits()
 }
 
@@ -82,7 +82,7 @@ priv fn worked_out(t: cards.Book, s: state.State, o: state.Obj, p: cards.Printed
 ///
 /// shortcut: one effect that changes what another applies to in the same layer (CR 613.8) counts for card types,
 /// and in no other layer.
-priv fn look_at_everything(t: cards.Book, s: state.State) {
+priv fn look_at_everything(t: cards.Book, s: state.State) -> Map<u64, Vec<state.Obj>> {
     let replacements = t.replaces() != 0
     s.start_looking(replacements)
     let statics = false
@@ -216,6 +216,7 @@ priv fn look_at_everything(t: cards.Book, s: state.State) {
         let words = l.keywords.bits | cards.Keywords.of([.Detained, .CantAttack, .CantBlock]).bits
         s.see(b.on, state.Look { keywords: cards.Keywords { bits: words }, ..l })
     }
+    affected
 }
 
 /// Recognize only effects whose look can survive the changes listed in state.keeps_looks.
@@ -310,16 +311,32 @@ pub fn given_to(t: cards.Book, s: state.State, o: state.Obj) -> Vec<u32> { given
 priv fn given(t: cards.Book, s: state.State, o: state.Obj, triggers: bool) -> Vec<u32> { given_by(t, s, givers(t, s), o, triggers) }
 /// The few permanents that give others something or take it away, the oldest first. Whoever asks about every permanent looks
 /// for them once: on a board of a thousand, a thousand times a thousand is a second.
-priv fn givers(t: cards.Book, s: state.State) -> Vec<state.Obj> {
-    if !traits(t, s).gives && !traits(t, s).silences { return [] }
+priv struct Givers {
+    sources: Vec<state.Obj> = []
+    affected: Map<u64, Vec<state.Obj>> = Map.new()
+}
+
+priv fn givers(t: cards.Book, s: state.State) -> Givers {
+    let fresh = s.is_fresh()
+    let affected = if fresh { Map.new() } else { look_at_everything(t, s) }
+    let board = s.traits()
+    if !board.gives && !board.silences { return Givers {} }
     let sources: Vec<state.Obj> = []
+    let keeps = false
     for o in s.by_age_with_command() {
         let p = printed(t, s, o)
-        if p.silences || (p.gives && (!s.traits().silences || !look(t, s, o).silent)) { sources.push(o) }
+        if !p.gives && !p.silences { continue }
+        let retained = for i in p.statics.first..p.statics.first + p.statics.count {
+            if t.static_of(i).change is .Be(id) && keeps_ability_recipients(t.loan(id)) { break true }
+        } else { false }
+        keeps = keeps || retained
+        if retained || p.silences || !board.silences || !look(t, s, o).silent { sources.push(o) }
     }
-    sources
+    // All recipients in this lookup share one layer evaluation. Ordinary grants need only the cached board.
+    if keeps && fresh { affected = look_at_everything(t, s) }
+    Givers { sources, affected }
 }
-priv fn given_by(t: cards.Book, s: state.State, sources: Vec<state.Obj>, o: state.Obj, triggers: bool) -> Vec<u32> {
+priv fn given_by(t: cards.Book, s: state.State, givers: Givers, o: state.Obj, triggers: bool) -> Vec<u32> {
     let out: Vec<u32> = []
     if s.traits().ability_boosts && s.has_copies() {
         for c in s.copy_effects(o) {
@@ -334,15 +351,23 @@ priv fn given_by(t: cards.Book, s: state.State, sources: Vec<state.Obj>, o: stat
             if n != 0 { out.push(n - 1) }
         }
     }
-    for source in sources {
+    for source in givers.sources {
         let x = s.object(source)
-        let all = t.statics_of(s.card_of(source))
+        let p = printed(t, s, source)
+        let all = p.statics
+        let silenced = s.traits().silences && x.zone == state.Zone.Battlefield && s.seen(source).silent && !p.silences
         for i in all.first..all.first + all.count {
             let a = t.static_of(i)
             if a.change is .Be(id) {
                 let l = t.loan(id)
                 let n = if triggers { l.trigger } else { l.ability }
-                if (n == 0 && !l.silent) || !is_affected(t, s, a, source, x, o, false) { continue }
+                if n == 0 && !l.silent { continue }
+                let applies = if keeps_ability_recipients(l) {
+                    givers.affected.get_view(static_key(source, i)) is .Some(objects) && objects.contains(o)
+                } else {
+                    !silenced && is_affected(t, s, a, source, x, o, false)
+                }
+                if !applies { continue }
                 // Losing all abilities takes those that came before it too (CR 613.7).
                 if l.silent { out.clear() }
                 if n != 0 { out.push(n - 1) }
@@ -365,6 +390,10 @@ priv fn copy_sets_size(t: cards.Book, s: state.State, o: state.Obj) -> bool {
 priv fn is_affected(t: cards.Book, s: state.State, a: cards.Static, source: state.Obj, x: state.Object, o: state.Obj, plain: bool) -> bool {
     let about = match a.whose { .Itself => o == source, .Host => x.host == o, .Fits(what) => fits_filter(t, s, what, o, Eye { you: x.controller, source, spell: source, plain }), .Anything => true }
     about && holds(t, s, a.only, resolving_static(s, source, x))
+}
+@inline priv fn static_key(source: state.Obj, ability: u32) -> u64 { (source.n.to_u64() << 32) | ability.to_u64() }
+priv fn keeps_ability_recipients(x: cards.Loan) -> bool {
+    (x.ability != 0 || x.trigger != 0 || x.silent) && loan_layers(x).popcount() > 1
 }
 /// The subtypes that something adds to `o`, and whether it lost its own creature types.
 priv fn added_types(t: cards.Book, s: state.State, o: state.Obj, name: node_table.Text) -> (bool, bool) {
@@ -406,7 +435,7 @@ priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.O
         for i in 0..all.count {
             let a = t.static_of(all.first + i)
             let keep = a.change is .Be(id) && loan_layers(t.loan(id)).popcount() > 1
-            let key = (source.n.to_u64() << 32) | (all.first + i).to_u64()
+            let key = static_key(source, all.first + i)
             let r = resolving_static(s, source, x)
             if a.change is .Be(id) {
                 let layers = loan_layers(t.loan(id))

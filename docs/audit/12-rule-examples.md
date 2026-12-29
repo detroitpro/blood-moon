@@ -63,8 +63,8 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 52. **205.3c** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 53. **205.3e** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 54. **205.4b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
-55. **208.2a** Engine gap. Choosing an opponent on entry and binding a characteristic-defining ability to that choice are unavailable.
-56. **208.3a** Engine gap. Crew is implemented, but the engine does not expose the creature-used-to-crew trigger in this example.
+55. **208.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
+56. **208.3a** Partial in [objects_tests.blood](../../engine/rulebook/objects_tests.blood). A size bonus resolves before crew and applies once the Vehicle is a creature. The trigger that would supply the bonus when a specific creature crews the Vehicle is unavailable.
 
 ## Chapter 3
 
@@ -123,7 +123,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 100. **608.2f** Engine gap. The model cannot repeat a multi-step effect in a chosen order over arbitrary permanent and player targets.
 101. **608.2i** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 102. **608.2j** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-103. **608.2k** Partial in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The delayed-object test changes a type and then destroys the object at the end step. It does not model a mid-combat type removal followed by a bounce.
+103. **608.2k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 104. **608.3e** Engine gap. The baseline has no effect that forbids lands from entering the battlefield.
 105. **609.2** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
@@ -281,7 +281,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 252. **801.13b** Format. Prevention within a limited range of influence.
 253. **801.13b** Format. Prevention within a limited range of influence.
 254. **801.13b** Format. Combat prevention within a limited range of influence.
-255. **802.2a** Format. Attack multiple players with different defending land types.
+255. **802.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
 256. **807.4a** Format. Grand Melee turn markers.
 257. **807.4j** Format. Grand Melee departures and extra turns.
 258. **809.3c** Format. Emperor attack range.
@@ -302,16 +302,16 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 270. **902.4** Format. Vanguard starting life modifier.
 271. **902.5a** Format. Vanguard starting hand modifier and mulligans.
 272. **902.5b** Format. Vanguard maximum hand size modifier.
-273. **903.3** Format. Commander designation independent of a face change or copy effect.
-274. **903.4** Format. Commander colour identity includes rules-text symbols.
-275. **903.4d** Format. Commander colour identity includes both faces.
-276. **903.5c** Format. Commander deck construction with hybrid colour identity.
-277. **903.5d** Format. Commander basic land restrictions.
-278. **903.5e** Format. Commander deck construction exceptions from commanders.
+273. **903.3** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+274. **903.4** Partial in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). The catalogue identity retains the activation color. The engine does not derive it from ability costs.
+275. **903.4d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+276. **903.5c** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+277. **903.5d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
+278. **903.5e** Engine gap. Commander deck validation does not handle the Rulebreaker exception.
 
 ## Additional findings
 
-A static loan that both animates and grants an activated ability can still lose its recipients when the engine lists the granted abilities (CR 613.6). The animation and size are applied to the original set. The granted-ability lookup uses the new types to evaluate the filter again. The example numbered 122 only needs the size change and passes.
+The ability lookup now uses the recipients determined in the first applicable layer (CR 613.6). Two regressions cover an activated ability whose recipient stops matching the original filter and a triggered ability whose source loses its abilities after the first layer. [Layer tests](../../engine/rulebook/layers_tests.blood)
 
 ## Card rulings
 
