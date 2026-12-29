@@ -397,11 +397,32 @@ priv fn divided(e: std.json.DocNode, how: std.json.DocNode, group: u64, mut r: R
 priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     only(e, "CreateDelayedTrigger", "|type|condition|effect|uses_tracked_set|")?
     let when = at(e, "condition")?
-    let step = match text_in(when, "phase") { "Upkeep" => 1u32, "EndCombat" => 9, "End" => 11, "" => 0, other => fail Unsupported { what: "something later, at $other" } }
+    if tag(when) == "WheneverEvent" || tag(when) == "WhenNextEvent" { later_event(e, when, group, mut r, mut b)?; return }
+    let step: state.Step = match text_in(when, "phase") {
+        "Upkeep" => .Upkeep, "Draw" => .Draw, "PreCombatMain" => .Main1, "BeginCombat" => .BeginCombat,
+        "DeclareAttackers" => .DeclareAttackers, "DeclareBlockers" => .DeclareBlockers,
+        "EndCombat" => .EndCombat, "PostCombatMain" => .Main2, "End" => .End, "" if tag(when) == "WhenDies" => .Untap,
+        other => fail Unsupported { what: "something later, at $other" },
+    }
+    let step = std.EnumTag.tag(step).to_u32()
+    let owner_turn = false
+    let after_creation = false
     let moment: cards.Moment = match tag(when) {
         "AtNextPhase" => { only(when, "later", "|type|phase|")?; .Step { step, yours: false } }
-        "AtNextPhaseForPlayer" => { if tag(at(when, "player")?) != "Controller" { fail Unsupported { what: "something later, in the turn of another" } }; .Step { step, yours: true } }
-        "WhenDies" => .Dies,
+        "AtNextPhaseForPlayer" => {
+            only(when, "later", "|type|phase|player|binding|gate|")?
+            let player = at(when, "player")?
+            if player.as_u64() != .Some(0) && tag(player) != "Controller" { fail Unsupported { what: "something later, for a fixed player" } }
+            owner_turn = match text_in(when, "binding") { "" | "Controller" => false, "ParentTargetOwner" => true, other => fail Unsupported { what: "something later, bound to $other" } }
+            after_creation = match text_in(when, "gate") { "" | "None" => false, "AfterCreationTurn" => true, other => fail Unsupported { what: "something later, gated by $other" } }
+            .Step { step, yours: !owner_turn }
+        }
+        "WhenDies" => {
+            only(when, "later", "|type|filter|lifetime|")?
+            let lifetime = text_in(when, "lifetime")
+            if lifetime != "" && lifetime != "ThisTurn" { fail Unsupported { what: "a dies trigger with lifetime $lifetime" } }
+            .Dies
+        }
         other => fail Unsupported { what: "something later, $other" },
     }
     let what = at(e, "effect")?
@@ -421,11 +442,52 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             if r.has_moved { .Moved } else if r.last is .Some(k) { if k.1 == 1 { .Target(k.0) } else { .Targets { first: k.0, count: k.1 } } } else if r.other == "partner" || r.other == "target" { .Other } else if r.about_itself { .Itself } else if r.event == "object" { .It } else { fail Unsupported { what: "something later, about nothing" } }
         } }
     } else if mentions(what, "SelfRef") { keep = .Itself }
+    if owner_turn && !(keep is .Moved || keep is .It || keep is .Itself || keep is .Target(_)) { fail Unsupported { what: "the next turn of an owner without a single kept card" } }
     let then = Reading { on_permanent: true, attaches: r.attaches, is_trigger: true, delayed: true, keeps_itself: keep is .Itself, dies: moment is .Dies, event: (if moment is .Dies { "object" } else { "" }).clone() }
     chain(what, false, mut then, mut b)?
     let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided })
     let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does }])
-    add_step(mut r, .Later { trigger: place.first, at: moment, keep })
+    add_step(mut r, .Later { trigger: place.first, at: moment, keep, owner_turn, after_creation })
+}
+
+/// An instruction can install a one-shot or recurring listener for an ordinary trigger event.
+priv fn later_event(e: std.json.DocNode, when: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let repeat = tag(when) == "WheneverEvent"
+    only(when, "delayed event", if repeat { "|type|trigger|expiry|" } else { "|type|trigger|lifetime|" })?
+    if yes(e, "uses_tracked_set") { fail Unsupported { what: "a delayed event with a tracked set" } }
+    let until: cards.Until = if repeat {
+        if when.get("expiry") is .Some(expiry) && expiry.get("UntilControllersNextTurn") is .Some(next) {
+            only(expiry, "delayed event expiry", "|UntilControllersNextTurn|")?
+            only(next, "delayed event until next turn", "|after|ends|")?
+            if text_in(next, "after") != "AfterCreationTurn" || (text_in(next, "ends") != "" && text_in(next, "ends") != "Start") { fail Unsupported { what: "a delayed event with another turn boundary" } }
+            .YourTurn
+        } else { match text_in(when, "expiry") { "" | "EndOfTurn" => .EndOfTurn, "EndOfCombat" => .EndOfCombat, other => fail Unsupported { what: "a delayed event expiring at $other" } } }
+    } else { match text_in(when, "lifetime") { "" | "ThisTurn" => .EndOfTurn, "Persistent" => .Always, other => fail Unsupported { what: "a one-shot event with lifetime $other" } } }
+    let event = at(when, "trigger")?
+    let mode = text_in(event, "mode")
+    if mode == "TapsForMana" || mode == "PayEcho" { fail Unsupported { what: "a delayed event for $mode" } }
+    let subject = event.get(if mode == "DamageDone" || mode == "DamageDoneOnceByController" || mode == "Transformed" { "valid_source" } else { "valid_card" }) ?? event
+    let watched: cards.Ref = match tag(subject) {
+        "SelfRef" if r.on_permanent => .Itself,
+        "ParentTarget" | "ParentTargetSlot" => {
+            if moved_just_now(r) { .Moved } else {
+                let .Some((slot, count)) = r.last else { fail Unsupported { what: "a delayed event for a missing parent target" } }
+                if count != 1 || (tag(subject) == "ParentTargetSlot" && number_in(subject, "index") != slot.to_u64()) { fail Unsupported { what: "a delayed event for another target slot" } }
+                .Target(slot)
+            }
+        }
+        "LastCreated" => .Created,
+        _ => .You,
+    }
+    let what = at(e, "effect")?
+    if mentions(what, "TrackedSet") || mentions(what, "LastCreated") || mentions(what, "ParentTargetSlot") || mentions(what, "DeclaredPlayer") { fail Unsupported { what: "a delayed event about a retained choice" } }
+    if mentions(what, "ParentTarget") && (watched is .You || mode != "ChangesZone") { fail Unsupported { what: "a delayed event about another target" } }
+    let all: Vec<cards.Trigger> = []
+    trigger(event, 99, r.attaches, mut all, mut b, false, .Some(what), watched != cards.Ref.You)?
+    if all.len() != 1 || all[0].once || all[0].from_graveyard || all[0].mana_colour != 0 { fail Unsupported { what: "a delayed event requiring another listener" } }
+    let listeners = all[0].on.bit()
+    let first = b.triggers(all).first
+    add_step(mut r, .Later { trigger: first, at: .Event { listens: listeners, repeat }, keep: .You, watch: watched, until })
 }
 /// Whether "that card" is the one that was moved: nothing since then was about anything else.
 priv fn moved_just_now(r: Reading) -> bool {
