@@ -141,7 +141,7 @@ The seven rules in [ADR 0001](adr/0001-rules-engine-shape.md): one package chang
 
 ## Phase 2: play in the browser
 
-**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. All 23 kinds of questions have a widget, and nine ready-made decks use them. It grows with the engine: a new kind of question doesn't compile until someone has decided what it looks like, and a plain list always works.
+**Built:** [`apps/table`](../apps/table). Whole games by mouse and by keyboard in Chrome and Firefox, and a game goes on after the browser was closed in the middle of a spell. All 24 kinds of questions have a widget, and nine ready-made decks use them. It grows with the engine: a new kind of question doesn't compile until someone has decided what it looks like, and a plain list always works.
 
 One person plays both seats on one screen. That tests the whole table without a second player or a computer opponent.
 
@@ -150,7 +150,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 | Engine | Called directly from the page, through its five functions. No JSON in between |
 | `card_layout` | The position module from Phase 0 as a package: rows that shrink to fit, fans, piles. Knows nothing about Magic |
 | HTML painter | Draws the positions, card text and an SVG layer for arrows |
-| Question widgets | **11 widgets for the 23 kinds of questions** our engine asks: click things where they are, a list, a number, two sides and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
+| Question widgets | **11 widgets for the 24 kinds of questions** our engine asks: click things where they are, a list, a number, two sides and so on. Phase's engine gets by with 13 kinds, but its client hand-writes 153 prompts |
 | Card images | Small size on the table, large on hover. Always `crossorigin="anonymous"`; mana symbols and card backs from our own server ([why](audit/07-3d-and-browser.md#card-images)) |
 | Saved game | In IndexedDB, through `browser`. Closing the tab loses nothing |
 | `webdev` | Watch, build, reload, compiler errors on the page. Starts here because we will feel the need |
@@ -161,17 +161,20 @@ One person plays both seats on one screen. That tests the whole table without a 
 
 ## Phase 3: two players, accounts, saved decks
 
-**Built:** two people play at the same table page over [`apps/server`](../apps/server/README.md). Sign in, choose a deck, send a link, play. In real browsers the games survive broken connections, reloads, a killed server and a frozen worker, and either player can give up. No player can find out anything about hidden cards from what they are sent, also not that a card that comes back is one they have seen.
+**Built:** two people play at the same table page over [`apps/server`](../apps/server/README.md). Sign in, choose a deck, send a link, play. In real browsers the games survive broken connections, reloads, a killed server and a frozen worker, and either player can give up. A game can have a clock, which no restart and no short drop takes time from. After it both can play again, with the same deck or another one. There is a new password for whoever is signed in, and a recovery code for whoever forgot theirs. A player who isn't there any more is noticed within eight seconds. No player can find out anything about hidden cards from what they are sent, also not that a card that comes back is one they have seen.
 
-**Still open:** clocks, rematches, a new password for someone who forgot theirs, and giving up in games with more than two players.
+**More than two players:** the engine, `rooms` and `duel` can do it, and the others go on when one gives up. The table is for two.
+
+**Still open:** spectators, and more than one server process.
 
 | Part | What it is |
 | --- | --- |
 | Server | Typed HTTP API with Blood's `http`. One task owns each worker process, so there are no locks to order |
 | `rooms` | **Built** ([README](../packages/rooms/README.md), [audit 10](audit/10-server.md)). One feed per seat, which gives private views and ordered replay. Seats that survive a drop, history that survives a restart, and a Blood browser client |
 | Crash safety | A small pool of worker processes. A crash costs one answer in one game ([Phase 0 test 7](audit/08-phase-0.md)) |
-| Accounts | `blood-oath`, development only. A seat belongs to an account |
-| Data | SQLite with `sql.migrate`: `users`, `sessions`, `decks`, `games`. Tokens are stored as hashes; phase stores seat tokens in plain text |
+| Clocks | The room counts and is told what time it is. The game says whom it waits for ([decisions](audit/10-server.md#clocks-playing-again-passwords-silence)) |
+| Accounts | `blood-oath`, development only. A seat belongs to an account. Recovery codes, because there is no mail |
+| Data | SQLite with `sql.migrate`: `users`, `sessions`, `decks`, `games`. Tokens and codes are stored as hashes; phase stores seat tokens in plain text |
 | Joining | Private rooms by link, as in Rhystic Table. No lobby |
 
 **Exit:** two browsers finish a game, with one refresh and one dropped connection on the way. Restarting the server loses nothing.

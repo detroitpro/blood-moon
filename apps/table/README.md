@@ -40,7 +40,13 @@ The game is saved after every step. Close the tab, even in the middle of a spell
 
 When the page comes from the [game server](../server/README.md#run-it), it also offers "Against someone". Make an account, choose a deck, and send the link you get. Whoever opens it chooses a deck too, and the game starts.
 
-Your side is always below, and the table never turns. The page says when the other player isn't connected. Close it, load it again or lose the network: the game waits, and the page's address leads back to it. You can give up in the menu at any moment.
+Whoever makes the room also chooses a clock, or none. With one, each player has a time for all their decisions and gets a little more at the start of each turn of their own. Both see it beside the names, and it runs only for the player who has to decide. Whoever has none left loses. A player who isn't connected has a minute, once in a game, before their time runs.
+
+After the game both can **play again**, with the same deck or another one, and whoever lost says who begins. The other player isn't told that you took another deck.
+
+A new account gets eight **recovery codes**, and sees them only once. One of them sets a new password when you forgot yours. While you are signed in, "Password and codes" changes the password and makes new codes.
+
+Your side is always below, and the table never turns. The page says within eight seconds when the other player isn't there any more. Close it, load it again or lose the network: the game waits, and the page's address leads back to it. You can give up in the menu at any moment.
 
 **Card pictures** are off. When you turn them on, the page loads them from Scryfall's image host. A request holds the number of a printing and nothing about you or this project. A picture is loaded once and kept by your browser.
 
@@ -61,7 +67,7 @@ Your side is always below, and the table never turns. The page says when the oth
 | Widget | For |
 | --- | --- |
 | `Pick` | Clicking cards, permanents or players where they are. Cards that aren't on the table open in a tray |
-| `Lines` | A list of texts in the prompt. **It always works:** put the texts in `Table.lines` |
+| `Lines` | A list of texts in the prompt. **It always works:** put the texts in `Table.lines`. Mana of any colours is chosen one after the other |
 | `YesNo`, `Number` | Two buttons; a number, by steps, by typing or at once |
 | `Sides` | Cards on two sides: scry, surveil, "take one of these" |
 | `Plays`, `Pay`, `Block`, `Whom`, `Assign`, `Order` | One question each |
@@ -81,5 +87,6 @@ blood test apps/table         # saves, loading cards, and two pages over a room 
 - "Take one of these" doesn't say where the other cards go, because the question doesn't.
 - A trigger that another one starts ("when you do") shows the whole text of its card.
 - A card number in a view means something only with the same decks read in the same order.
-- The page says that a player who loses the network isn't connected only after 25 seconds, when the server gives up on them. When a connection breaks, it says so at once.
+- The clocks on the page are at most two seconds old. The server's are the ones that count.
+- "Play again" is for a game over the server. On one screen you go back and start another one.
 - Not tested: Safari, touch, and real screen readers.
