@@ -28,6 +28,7 @@ The box at the lower right always says who decides and what. Light around a card
 | F, E | Pass until something happens, or until the end of the turn |
 | N | No, no more targets, or mulligan |
 | V | See the table behind the cards of a question |
+| D | The table in 3D, or flat |
 | / | Find a card in your library |
 | Esc | Take back a spell that isn't paid, or close what is open |
 | M | Everything else, and the settings |
@@ -42,6 +43,12 @@ When the page comes from the [game server](../server/README.md#run-it), it also 
 
 Your side is always below, and the table never turns. The page says when the other player isn't connected. Close it, load it again or lose the network: the game waits, and the page's address leads back to it. You can give up in the menu at any moment.
 
+### In 3D
+
+"Table in 3D" in the menu, or the D key, shows the same game on a table that leans away from you, at any moment. The next press brings the flat one back. Everything is played as before. You can also drag a card from your hand onto the table, and a blocker onto its attacker, and a click on a graveyard or on exile opens it.
+
+It needs WebGL2. Without it, or when the graphics card gives up, the table stays flat. Cards don't fly for people who asked their system for less motion.
+
 **Card pictures** are off. When you turn them on, the page loads them from Scryfall's image host. A request holds the number of a printing and nothing about you or this project. A picture is loaded once and kept by your browser.
 
 ## How it is built
@@ -49,12 +56,16 @@ Your side is always below, and the table never turns. The page says when the oth
 | Package | What it does |
 | --- | --- |
 | [`table_ui`](../table_ui) | Everything you see: painter, a widget for each question, automatic passing, keyboard. It gets a `seat.View` and gives back a `rules.Answer` |
+| [`table_stage`](../table_stage) | Paints the table in 3D, in a WebAssembly module of its own, with [`card_stage`](../../packages/card_stage) |
+| [`table_scene`](../table_scene) | What `table_ui` tells it, as plain data |
 | `table` | Connects it to a game: an engine in the page with the card files and IndexedDB, or the server |
 | [`decks`](../decks) | Deck lists, the ready-made decks, and the card files |
 | [`table_site`](../table_site) | Writes the HTML and CSS |
 | [`table_dev`](../table_dev) | The build, on [`webdev`](../../packages/webdev) |
 
 **The seam.** `table_ui` doesn't have the package `game` among its dependencies, so it can't touch the game, and the compiler checks that. The page fills `Table.views[n]`, calls `Table.show`, and takes what the player wants with `Table.take_want`. Views come from a `seat.Eye`. The cards in them have names that only that seat uses, so an answer goes back through the same `Eye`. [`playing.blood`](playing.blood) does that with an engine in the page, and [`seated.blood`](seated.blood) with a seat on the server. A table with `me` belongs to one player. [`lobby.blood`](lobby.blood) is everything before a game on the server.
+
+**The second painter.** [`deep.blood`](../table_ui/deep.blood) turns the sprites, marks and places that HTML uses into a `table_scene.Scene`, with the way each card comes and goes. The painter shows it and answers with a number: this card was clicked. That becomes the same `Msg` as a click in HTML, so a new question needs nothing for 3D. In the page, an empty button lies where each card is seen, for the keyboard and for screen readers. The canvas brings its module along (`data-module`), and it is gone when the canvas is.
 
 **A new question in the engine** doesn't compile until it has a widget. `widget` in [`choice.blood`](../table_ui/choice.blood) decides which, and three more functions name every question: `offers` (what can be clicked), `Choice.done` (the answer) and `Table.asks` (the words). When one of the widgets fits, that is all.
 
@@ -72,6 +83,7 @@ A search shows equal cards as one stack, sorted, and a field finds a card by nam
 
 ```sh
 blood test apps/table_ui      # random players play whole games with clicks alone
+blood test apps/table_stage   # the same through the 3D painter: every click goes to where a card is seen
 blood test apps/table         # saves, loading cards, and two pages over a room that breaks at random
 ```
 
@@ -82,4 +94,5 @@ blood test apps/table         # saves, loading cards, and two pages over a room 
 - A trigger that another one starts ("when you do") shows the whole text of its card.
 - A card number in a view means something only with the same decks read in the same order.
 - The page says that a player who loses the network isn't connected only after 25 seconds, when the server gives up on them. When a connection breaks, it says so at once.
+- In 3D a table with more than 48 to 240 different faces, depending on the size of the window, shows the rest without text.
 - Not tested: Safari, touch, and real screen readers.
