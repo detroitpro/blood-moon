@@ -1,6 +1,6 @@
 # Official card rulings
 
-This audit uses Wizards rulings in the Blood Moon workbench. It starts with the 110 most repeated exact wordings and adds the next 42 most frequent wordings after punctuation and case are normalized. Related wordings are grouped by the game rule they describe. The counts are distinct Oracle cards within each group. Groups can overlap when a ruling covers several rules. The descriptions below are paraphrases.
+This audit uses Wizards rulings in the Blood Moon workbench. It starts with the 110 most repeated exact wordings and adds the next 42 most frequent wordings after punctuation and case are normalized. Related wordings are grouped by the game rule they describe. The third pass reviews 150 further recurring rules in order of the frequency of their normalized wording. The counts are distinct Oracle cards within each group. Groups can overlap when a ruling covers several rules. The descriptions below are paraphrases.
 
 Tested groups link to a scenario for the general rule. Partial groups record the part that was exercised. The other entries name a missing mechanic, a format limitation, a superseded ruling, or advice that has no game effect.
 
@@ -100,18 +100,168 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 92 | 61 | Madness can cast the spell while its trigger resolves even outside ordinary timing. | Engine gap. Madness is unavailable. |
 | 93 | 60 | A Background that is a commander only meets a creature restriction while it is a creature. | Tested. Changing its type changes whether it meets a commander creature filter. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 94 | 59 | A noncreature kindred card can have a creature type. | Tested. A kindred instant in a graveyard matches its creature type. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 95 | 58 | A token copying a permanent does not carry over the value chosen for X. | Partial. A token test checks that the original spell's kicker choice is omitted. The separate X case is untested. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
+| 95 | 58 | A token copying a permanent does not carry over the value chosen for X. | Tested. A token copying a permanent starts with zero for X. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 96 | 57 | The color identity of a double-faced Commander card uses both faces. | Tested. A back-face color indicator contributes to the front card’s identity. [Commander examples](../../engine/rulebook/commander_tests.blood) |
 | 97 | 55 | Foretelling is a special action during the player's own turn. | Engine gap. Foretell is unavailable. |
 | 98 | 55 | Devoid cards have a frame that can show color despite their game characteristics. | Illustration. Frame appearance is outside the engine. |
 | 99 | 55 | Cycling is an activated ability and does not cast the card. | Tested. Cycling puts its ability on the stack and discards the card. [basic rules tests](../../engine/rulebook/basics_tests.blood) |
 | 100 | 55 | Devotion counts colored, hybrid, and Phyrexian symbols in mana costs. | Tested. Each special symbol counts once when one or both of its colors match (CR 700.5). [mana tests](../../engine/rulebook/mana_tests.blood) |
-| 101 | 54 | A manifested double-faced card enters face down and can be turned to its front creature face. | Partial. The tests cover manifest and turning a face-down card face up. The double-faced case needs a separate regression. [mechanics tests](../../engine/rules/mechanics_tests.blood) |
+| 101 | 54 | A manifested double-faced card enters face down and can be turned to its front creature face. | Tested. Turning a manifested double-faced creature up restores its front face. [interaction tests](../../engine/rulebook/interactions_tests.blood) |
 | 102 | 53 | Amass specifies the creature type of the Army. | Partial. The engine chooses an Army and can create a token with the supplied subtypes. Spelling out every subtype variant has no separate regression. |
 | 103 | 53 | Domain counts the distinct basic land types among lands you control. | Tested. Repeated lands and other land subtypes contribute no extra types. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 104 | 53 | Choosing the same Ring-bearer again can cause a trigger. | Engine gap. The Ring can choose the same bearer again, but the engine only reports the temptation event. |
 | 105 | 52 | Disguise checks the abilities the permanent would have if turned face up, including ability removal. | Open. A dedicated case is needed for the hypothetical face-up effects (CR 702.168d). |
-| 106 | 52 | A double-faced card put onto the battlefield ordinarily enters front-face up and needs a legal front face. | Open. The transformed entry test covers the reverse case. [copy and transform tests](../../engine/rulebook/copies_tests.blood) |
+| 106 | 52 | A double-faced card put onto the battlefield ordinarily enters front-face up and needs a legal front face. | Partial. Exiling and returning a transformed card restores its front face. The illegal front-face case needs a regression. [interaction tests](../../engine/rulebook/interactions_tests.blood) |
 | 107 | 52 | A Saga is sacrificed once the last chapter has left the stack and enough lore remains. | Tested. A final chapter with no legal target still leads to the Saga's sacrifice. [mechanics tests](../../engine/rules/mechanics_tests.blood) |
 | 108 | 52 | A modal permanent uses the mana value of its face up, while a modal card in hand uses its front face. | Tested. The land face has mana value zero after it is played. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 109 | 52 | The face markers on a double-faced card describe its printing. | Illustration. Frame appearance is outside the engine. |
+| 110 | 52 | Face-down objects must remain distinguishable and their order of entry must remain clear. | Partial. Views retain separate object identities and hide the card. Entry order as seen by players needs a regression. [test file](../../engine/bots/view_tests.blood) |
+| 111 | 51 | A player with ten poison counters loses as a state-based action. | Tested. Combat poison eliminates a player still above zero life. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 112 | 51 | A colon separates an activated ability's cost from its effect. | Illustration. This describes printed syntax. The card model receives the cost and effect separately. |
+| 113 | 51 | Foretell is an alternative cost that allows applicable additional costs. | Engine gap. Foretell is unavailable. |
+| 114 | 51 | Kindred is the current name for the former tribal card type. | Tested. It counts as a distinct card type. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 115 | 50 | An adventurer uses the permanent characteristics in its graveyard. | Tested. The alternative spell does not determine targets there. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 116 | 50 | A cascade ability goes above its own spell, and the spell it casts goes above the original. | Tested. The ruling is exercised even when the original is countered. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 117 | 50 | A counter replacement can change the number of poison counters from toxic. | Tested. Doubling poison leaves the combat damage unchanged. [player counter tests](../../engine/rulebook/player_counters_tests.blood) |
+| 118 | 50 | Changing toxic combat damage does not change its poison count. | Tested. Doubling damage changes life lost and gained while leaving poison unchanged. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 119 | 50 | A split card has two names and only one may be named at a time. | Engine gap. There is no Oracle card-name choice. |
+| 120 | 50 | Toxic applies only to combat damage dealt to a player. | Partial. The positive combat case is tested. The creature, planeswalker and noncombat cases need coverage. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 121 | 50 | A cascade ability survives the original spell being countered. | Tested. A card can still be cast after the original spell reaches the graveyard. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 122 | 50 | Devotion is computed as each dependent ability resolves. | Partial. The different mana symbols are covered. A test with battlefield changes before resolution is needed. [test file](../../engine/rulebook/mana_tests.blood) |
+| 123 | 50 | An Adventure uses the alternative characteristics that meet the casting permission. | Partial. The alternative characteristics and temporary cast permissions have tests. Permissions from the top of the library are unavailable. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 124 | 50 | Only the cast half of a split card contributes its characteristics on the stack. | Tested. The stack spell has the chosen half's color and mana value. [test file](../../engine/rulebook/actions_tests.blood) |
+| 125 | 50 | A land that gains creature types retains existing types and intrinsic mana abilities. | Partial. Keeping types and subtypes is tested. The intrinsic mana ability needs a separate assertion. [test file](../../engine/rulebook/objects_tests.blood) |
+| 126 | 50 | The Ring can tempt a player with no creature and its temptation can trigger abilities. | Partial. The Ring progresses without a bearer. The temptation trigger in the same case needs a regression. [test file](../../engine/rules/players_tests.blood) |
+| 127 | 49 | Lifelink and other normal damage consequences still apply when damage causes toxic poison. | Tested. The same hit causes poison, life loss and life gain. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 128 | 49 | Temptation creates the Ring if needed, advances it, and permits retaining the same bearer. | Partial. Bearer selection and progression to level four are covered. A separate repeat-choice test is needed. [test file](../../engine/rules/players_tests.blood) |
+| 129 | 49 | Each player can have only one Ring and one bearer. | Partial. Existing tests exercise one Ring over multiple temptations and loss of the bearer designation on a control change. [test file](../../engine/rules/players_tests.blood) |
+| 130 | 49 | A player must choose a Ring-bearer if they control a creature. | Tested. A Ring choice among two creatures is required before its spell can finish. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 131 | 49 | Exploring with no card to reveal still gives a counter. | Tested. Exploring an empty library gives the creature a counter and does not count as a draw. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 132 | 49 | An instant manifested on the battlefield is revealed by a turn-up effect but stays face down. | Tested. The reveal leaves the face-down status and does not trigger a turn-up listener. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 133 | 49 | Multiple toxic abilities add together. | Engine gap. The printed toxic value cannot be increased with another granted instance. |
+| 134 | 49 | Players cannot interrupt the steps of exploring. | Tested. The only intervening decision arranges the publicly revealed card. Both explore instructions finish without opening priority. [interaction tests](../../engine/rulebook/interactions_tests.blood) |
+| 135 | 49 | A spell whose targets all became illegal does not cause the Ring to tempt. | Tested. Removing the target keeps the Ring at level zero. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 136 | 49 | The Ring acquires its abilities in order and retains them for the game. | Partial. The fourth ability and retention after a control change have tests. Separate coverage of the second and third abilities is still needed. [test file](../../engine/rules/players_tests.blood) |
+| 137 | 49 | Cascade exiles cards as required even when casting the hit is declined. | Partial. Required exiling and the random return of misses are covered when the spell is cast. [test file](../../engine/rules/exile_and_cast_tests.blood) |
+| 138 | 47 | Casting a foretold spell obeys the normal timing for its type. | Engine gap. Foretell is unavailable. |
+| 139 | 47 | Cascade checks both the exiled card and the result of casting it against its strict limit. | Tested. The cast offer excludes an expensive reverse face of a qualifying modal card. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 140 | 47 | A permanent that left the battlefield can still explore using last known information. | Tested. The explorer's controller gets a revealed land even after the explorer was bounced. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 141 | 47 | Exploring a land puts it into hand. With a nonland card the counter precedes the choice of destination. | Tested. Revealing a land moves it to hand. Revealing a nonland gives a counter before choosing where the card goes. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 142 | 47 | Snow does not add a card type or confer a game action. | Tested. Snow and basic are independent of a land's types. [test file](../../engine/rulebook/objects_tests.blood) |
+| 143 | 47 | A copy can retain its original targets while choosing legal replacements for others. | Partial. Existing tests keep the chosen mode and change a target. Multiple retained and changed targets in one copy need a case. [test file](../../engine/rulebook/copies_tests.blood) |
+| 144 | 46 | A creature cannot be prepared a second time while already prepared. | Engine gap. Preparation is unavailable. |
+| 145 | 46 | A preparation card uses its creature characteristics outside the stack. | Engine gap. Preparation is unavailable. |
+| 146 | 46 | Copy exceptions on a prepared creature do not change its copied prepare spell. | Engine gap. Preparation is unavailable. |
+| 147 | 46 | Failing all targets prevents the scry instruction. | Tested. No arrange question follows the failed spell and its library stays in order. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 148 | 46 | Permission to treat mana as any type does not make it snow mana. | Partial. Paying the snow cost requires a snow source. A separate as-any-type permission is needed in this test. [test file](../../engine/rules/mana_rules_tests.blood) |
+| 149 | 46 | A spell that checks snow mana spent can still be cast without any snow spent. | Open. Snow mana payment and spent-mana queries are tested separately. [test file](../../engine/rules/mana_rules_tests.blood) |
+| 150 | 46 | A generic cost reduction cannot reduce snow symbols. | Open. The existing payment test enforces the remaining snow cost without first applying a reduction. [test file](../../engine/rules/mana_rules_tests.blood) |
+| 151 | 46 | A snow symbol can be paid by mana of any color from a snow source. | Tested. Snow payment distinguishes the source separately from the mana color. [test file](../../engine/rules/mana_rules_tests.blood) |
+| 152 | 46 | Scry permits any split between the top and bottom of the library. | Tested. A player splits the cards and draws the chosen top card afterward. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 153 | 46 | Scry permits reordering each of the piles. | Tested. Both piles are reordered and the next draw respects that choice. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 154 | 46 | Scry and the instructions that follow it are applied in written order. | Tested. The draw uses the post-scry order. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 155 | 45 | A split card outside the stack uses the combined mana value. | Tested. The library-independent mana value filter and the stack value use different halves. [test file](../../engine/rulebook/actions_tests.blood) |
+| 156 | 45 | An unassembled Contraption goes to its scrapyard immediately. | Format. Contraptions are unavailable. |
+| 157 | 45 | Cranking a Contraption from the current sprocket is optional. | Format. Contraptions are unavailable. |
+| 158 | 45 | The Contraption type line includes artifact. | Format. Contraptions are unavailable. |
+| 159 | 45 | A Contraption deck is separate from the main deck. | Format. Contraptions are unavailable. |
+| 160 | 45 | A split card counts as one discarded card. | Open. The split card has one object number. A separate discard event regression is needed. |
+| 161 | 45 | Most zone changes of Contraptions use the scrapyard. | Format. Contraptions are unavailable. |
+| 162 | 45 | When a cast permission filters the spell, it tests the chosen half. | Partial. Modal cascade choices and each half's stack characteristics are covered. Split flashback with a filter needs its own case. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 163 | 45 | A copy of one half of a split spell uses that half. | Tested. The copy and the original apply the chosen half's effect. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 164 | 45 | Simultaneous Contraption triggers are ordered by their controller. | Format. Contraptions are unavailable. |
+| 165 | 45 | Assembling reveals the next Contraption and chooses its sprocket. | Format. Contraptions are unavailable. |
+| 166 | 45 | Assembling from an empty Contraption deck does nothing. | Format. Contraptions are unavailable. |
+| 167 | 45 | Constructed Contraption decks have a size and singleton restriction. | Format. Contraptions are unavailable. |
+| 168 | 45 | Limited Contraption decks can use any number of eligible cards in the pool. | Format. Contraptions are unavailable. |
+| 169 | 45 | Contraption games initialize the crank counter on a starting sprocket. | Format. Contraptions are unavailable. |
+| 170 | 45 | A noncreature permanent can explore. | Open. Explore can be applied to a permanent. The noncreature case needs a game test. |
+| 171 | 45 | Repeated exploration can reveal the same nonland more than once. | Tested. The second explore can send the same card to the graveyard after the first leaves it on top. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 172 | 45 | A split card cast normally uses one half. | Partial. Casting either selected half is exercised. This does not cover fuse or other special cast permissions. [test file](../../engine/rulebook/actions_tests.blood) |
+| 173 | 45 | Assembled Contraptions are permanents and their separate deck is outside the battlefield. | Format. Contraptions are unavailable. |
+| 174 | 44 | Sagas enter with a lore counter and gain one at the beginning of precombat main. | Partial. A copied Saga's entry counter is tested. The precombat turn-based action needs a separate audit assertion. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 175 | 44 | Removing lore counters does not trigger chapters. Reaching a chapter again may trigger it. | Tested. Removing lore is silent and reaching the threshold again triggers the chapter. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 176 | 43 | Turning a disguised creature face up is a special action taken with priority. | Partial. Existing tests cover face-up actions and pay a morph cost from copied characteristics. Disguise-specific timing needs more coverage. [test file](../../engine/rulebook/copies_tests.blood) |
+| 177 | 43 | Tapping a creature leaves its Auras untapped. | Open. Attached permanents have independent tap states. A case with an explicit tap action is needed. |
+| 178 | 43 | A permanent with bestow put directly onto the battlefield is a creature. | Engine gap. Bestow is unavailable. |
+| 179 | 43 | Searching uses the instructed player's library and reveals only when the instruction says to. | Partial. Search decisions and hidden cards have tests. Effects modifying searches are unavailable. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 180 | 43 | A disguised spell and its permanent have ward and face-down creature characteristics. | Partial. A cloaked copy and a face-down creature test check the characteristics as permanents. Disguise on the stack needs a regression. [test file](../../engine/rules/copies_tests.blood) |
+| 181 | 43 | A face-down spell has mana value zero and its identity is hidden. | Tested. The face-down identity is hidden from the opponent. Its printed mana cost is absent from the face-down characteristics. [test file](../../engine/bots/view_tests.blood) |
+| 182 | 42 | A Saga only triggers a chapter when its lore counters cross that chapter's number. | Tested. Adding two lore counters at once crosses two separate chapters. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 183 | 42 | A heroic cast trigger resolves before the spell that causes it. | Tested. The cast ability resolves while its original spell is still on the stack. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 184 | 42 | Heroic triggers once even when a cast targets its creature more than once. | Tested. The spell has two targets and causes one trigger. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 185 | 42 | Copying a spell or changing its targets does not trigger heroic. | Partial. The copied spell causes no additional trigger. Changing targets on the existing spell needs a separate case. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 186 | 41 | Equipment can make a creature modified even if an opponent controls the Equipment. | Tested. The Equipment controller does not affect whether a creature is modified. [test file](../../engine/rules/look_tests.blood) |
+| 187 | 41 | Any kind of counter can make a creature modified, regardless of who put it there. | Partial. A non-size counter is tested. Adding it through an opponent's effect needs a separate regression. [test file](../../engine/rules/look_tests.blood) |
+| 188 | 41 | A face-up plane turned face down becomes a new object. | Format. Planechase is unavailable. |
+| 189 | 41 | The planeswalker symbol causes planeswalking through an inherent trigger. | Format. Planechase is unavailable. |
+| 190 | 41 | Fully unlocking a Room triggers when its second door is unlocked. | Engine gap. Rooms are unavailable. |
+| 191 | 41 | A plane's controller determines whom its abilities refer to. | Format. Planechase is unavailable. |
+| 192 | 41 | The planar controller is normally the active player. | Format. Planechase is unavailable. |
+| 193 | 41 | A transformed permanent normally keeps the mana value of its front face. | Tested. Mana value and face changes behave independently. [object tests](../../engine/rulebook/objects_tests.blood) |
+| 194 | 41 | Cascade uses both halves to find a split card but checks the cost of the half to cast. | Partial. Split combined value and the two cascade checks are each tested. A split cascade case is needed. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 195 | 40 | Disguise has a face-down casting mode and a face-up special action. | Partial. Face-down casting and face-up special actions are tested, with additional disguise-specific cases still needed. [test file](../../engine/rules/mechanics_tests.blood) |
+| 196 | 40 | Plotting is a special action and cannot be responded to. | Engine gap. Plot is unavailable. |
+| 197 | 40 | A plotted spell cast for free has zero for a mana-cost X. | Engine gap. Plot is unavailable. A general free cast test covers zero for X. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 198 | 40 | Casting a plotted card uses its free alternative cost and still pays additional costs. | Engine gap. Plot is unavailable. |
+| 199 | 40 | A bestow spell on the stack is an Aura or a creature, according to the casting choice. | Engine gap. Bestow is unavailable. |
+| 200 | 40 | Plot requires a main phase, priority and an empty stack. | Engine gap. Plot is unavailable. |
+| 201 | 40 | Raid counts a creature that attacked this turn even if it left the battlefield. | Partial. Attack history after a type change is tested. A separate departure case is needed. [test file](../../engine/rulebook/stack_tests.blood) |
+| 202 | 40 | A bestow spell whose Aura target becomes illegal can resolve as a creature. | Engine gap. Bestow is unavailable. |
+| 203 | 40 | A plotted card can be cast on a later turn at sorcery timing. | Engine gap. Plot is unavailable. |
+| 204 | 39 | A blocker must meet all of an attacker's evasion requirements. | Tested. Flying alone does not let a creature block a flyer with shadow. [test file](../../engine/rulebook/combat_tests.blood) |
+| 205 | 39 | A Blood token can have additional subtypes and still be a Blood. | Partial. The filter tests cover artifact subtypes without making them exclusive. A Blood token with additional types needs a case. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 206 | 39 | The monarch's existing trigger does not resolve after its controller leaves the game. | Partial. The existing loss case verifies title transfer. A distinct recipient to observe the removed trigger needs a regression. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 207 | 39 | When the monarch leaves play, the active player or the next remaining player takes the title. | Tested. Commander damage eliminates the monarch and the active player takes the title. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 208 | 39 | Raid does not depend on the defender or how many creatures attacked. | Partial. Counting attack history in a specific case is tested. A comparison across different defenders needs a case. [test file](../../engine/rulebook/stack_tests.blood) |
+| 209 | 39 | A trigger can see a Blood token sacrificed for any reason. | Partial. The equivalent subtype-independent sacrifice trigger is tested for a Clue. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 210 | 39 | The current monarch controls the two inherent, sourceless triggers. | Partial. End-step drawing and combat transfer are tested. The trigger's controller and lack of source need assertions. [test file](../../engine/rules/players_tests.blood) |
+| 211 | 39 | One Blood token cannot pay two costs. | Tested. An artifact cannot be sacrificed twice to pay two costs. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 212 | 38 | Historic includes artifacts, legendary objects and Sagas, each counted once. | Open. The filter accepts all three categories. A permanent with two qualifying qualities needs a test. |
+| 213 | 38 | Speed four is maximum speed. | Tested. Repeated life-loss triggers raise speed and stop at four. [test file](../../engine/rules/mechanics_tests.blood) |
+| 214 | 38 | An unblocked attack trigger uses the result of declaring blockers. | Partial. When an attacker becomes blocked is tested. A separate case for the absence of a blocker is needed. [test file](../../engine/rulebook/combat_tests.blood) |
+| 215 | 38 | Speed is tracked separately for each player. | Open. Speed counters have a separate record for each player. The interaction needs a multiplayer regression. |
+| 216 | 38 | A cast with multiple alternative permissions has to pick one permission. | Partial. Alternative cost exclusivity has tests. Competing graveyard permissions on the same card need a case. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 217 | 38 | A player who has not started their engines has speed zero. | Partial. The initial setting of speed is tested. An amount that reads speed zero needs a case. [test file](../../engine/rules/mechanics_tests.blood) |
+| 218 | 38 | Max-speed text only grants its abilities while its controller is at maximum speed. | Open. A threshold test for gaining a particular ability requires a separate case. |
+| 219 | 38 | Several instances of shadow have the same effect as one. | Open. Shadow is stored as a single keyword bit. A test that adds and removes two instances needs separate coverage. |
+| 220 | 38 | Gaining shadow after blockers are declared does not undo an existing block. | Tested. Combat damage still happens between the attacker and its declared blocker. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 221 | 38 | Casting with escape follows the usual uninterrupted casting process. | Partial. Normal casting tests exercise the same process. Escape has no separate timing regression. [test file](../../engine/rulebook/stack_tests.blood) |
+| 222 | 38 | Starting engines when controlling the required permanent is a state-based action. | Partial. The engine test exercises the start and speed increase. The stack must be inspected separately when the permanent enters. [test file](../../engine/rules/mechanics_tests.blood) |
+| 223 | 38 | Speed does not increase without an effect or the inherent opponent-life-loss trigger. | Tested. Life loss triggers speed on the player's turn and subsequent instances obey the once-per-turn limit. [test file](../../engine/rules/mechanics_tests.blood) |
+| 224 | 37 | A double-faced card normally enters with its front face up. | Tested. Exiling and returning a transformed creature returns it front-face up. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 225 | 37 | Only battlefield objects are permanents, including tokens and lands. | Tested. An emblem in command and a permanent in play have different zones and available interactions. [test file](../../engine/rules/mechanics_tests.blood) |
+| 226 | 37 | A player can have only one current dungeon. | Engine gap. Dungeons are unavailable. |
+| 227 | 37 | Station is an activated ability that taps another creature and uses its power. | Engine gap. Station is unavailable. |
+| 228 | 37 | A copy token of a transforming permanent can itself transform. | Tested. The copy and original change faces at night while a single-faced copy stays put. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 229 | 37 | Countering a spell leaves its triggered ability on the stack. | Tested. A cascade ability resolves after its source was countered. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 230 | 37 | Venture choices during resolution give players no new priority. | Engine gap. Dungeons are unavailable. |
+| 231 | 37 | Dungeons are available outside the player's deck and sideboard. | Engine gap. Dungeons are unavailable. |
+| 232 | 37 | Completion removes a dungeon as a state-based action. | Engine gap. Dungeons are unavailable. |
+| 233 | 37 | A transforming card uses its front characteristics outside the battlefield, subject to stack exceptions. | Tested. Returning a transformed card uses its front characteristics. [test file](../../engine/rulebook/interactions_tests.blood) |
+| 234 | 37 | Station symbols divide text into groups at different thresholds. | Engine gap. Station is unavailable. |
+| 235 | 37 | A station threshold gives its associated abilities while the permanent has enough counters. | Engine gap. Station is unavailable. |
+| 236 | 37 | Escape does not change a spell's ordinary timing. | Open. Escape uses normal casting access. A graveyard sorcery during combat needs a case. |
+| 237 | 37 | Reaching a station's final threshold does not disable its station activation. | Engine gap. Station is unavailable. |
+| 238 | 37 | A stationed creature's attack eligibility depends on how long its permanent was controlled. | Engine gap. Station is unavailable. |
+| 239 | 37 | A copy can have its original's printed station abilities but receives none of its counters. | Engine gap. Station is unavailable. |
+| 240 | 37 | Station adds no counters if the creature has negative power. | Engine gap. Station is unavailable. |
+| 241 | 37 | Venturing again can advance a dungeon whose previous room ability is still on the stack. | Engine gap. Dungeons are unavailable. |
+| 242 | 37 | Entering a new dungeon room causes that room's ability to trigger. | Engine gap. Dungeons are unavailable. |
+| 243 | 37 | A dungeon completes after its last pending room ability leaves the stack. | Engine gap. Dungeons are unavailable. |
+| 244 | 37 | A back face can use a color indicator to define its color. | Tested. Back-face color contributes to a commander's identity. [test file](../../engine/rulebook/commander_tests.blood) |
+| 245 | 37 | A player with no current dungeon chooses which dungeon to enter. | Engine gap. Dungeons are unavailable. |
+| 246 | 37 | A player who already has a dungeon chooses an available next room. | Engine gap. Dungeons are unavailable. |
+| 247 | 37 | Station uses the tapped creature's power at resolution or its last known power. | Engine gap. Station is unavailable. |
+| 248 | 37 | Venture follows the dungeon's forward paths. | Engine gap. Dungeons are unavailable. |
+| 249 | 36 | Roles from different players can remain attached to the same permanent. | Engine gap. Generic Auras work, but the Role-specific state-based action is unavailable. |
+| 250 | 36 | A creature with two party types fills only one slot, and the party is made as large as possible. | Open. A fixture with one flexible creature and one single-type creature needs a test. |
+| 251 | 36 | A player keeps only their newest Role on a given permanent. | Engine gap. The Role-specific state-based action is unavailable. |
+| 252 | 36 | A printed power and toughness box on a station card does not make it a creature. | Engine gap. Station is unavailable. |
+| 253 | 36 | Another effect can animate a station without enabling its station abilities. | Engine gap. Station is unavailable. |
+| 254 | 36 | The threshold beside a station card's printed size makes it a creature as well as granting the associated abilities. | Engine gap. Station is unavailable. |
+| 255 | 36 | Simultaneously attached Roles need a timestamp order to determine which survives. | Engine gap. The Role-specific state-based action is unavailable. |
+| 256 | 36 | Escape excludes other alternative costs but allows applicable additional costs. | Partial. Alternative cost exclusivity has a general test. A case with escape and an additional cost is needed. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 257 | 36 | A Role cannot be created attached to a permanent it cannot legally enchant. | Engine gap. Generic Aura entry is available. The creation of a Role already attached needs an engine case. |
+| 258 | 36 | Role tokens have the Aura and Role subtypes and enchant creatures. | Illustration. This group describes the token definitions. The Role-specific state-based action is unavailable. |
+| 259 | 36 | A targeted spell that fails all targets creates no Food tokens. | Partial. Target failure is tested with other effects and the Food subtype has tests. The combined case is open. [test file](../../engine/rulebook/rulings_tests.blood) |
