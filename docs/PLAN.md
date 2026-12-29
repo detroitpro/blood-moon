@@ -2,6 +2,8 @@
 
 Written 2026-12-28 against phase `2111541` and Blood 0.0.26. Status: proposed. Nothing is built yet.
 
+**New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. Three sections matter most: [What's missing](#whats-missing), [Next steps](#next-steps) and [Questions for Eric](#questions-for-eric).
+
 ## Goal
 
 Rewrite the useful core of [phase-rs/phase](https://github.com/phase-rs/phase) in Blood, as Blood-native as we can, without Supabase. The game is the test load. The product is what we learn, and **the packages Blood is missing**, built here and usable by anyone.
@@ -77,9 +79,9 @@ Every community package is days old. We pin a commit, read the code we use, and 
 
 **Exceptions to "Blood only".** The recorder must be Rust, because it runs phase's engine. The browser can't start WASM without a little JavaScript, so `packages/browser` contains a thin host file and nothing else does.
 
-## Packages we expect to build
+## What's missing
 
-Ranked by value to us and to others. A package starts only when a phase below needs it.
+These are the gaps we found in the Blood ecosystem, and the packages we expect to build to fill them. Ranked by value to us and to others. A package starts only when a phase below needs it. How we looked, and what exists for every other need, is in [audit 04](audit/04-blood-ecosystem.md).
 
 | # | Package | What it does | What exists today | Phase |
 | --- | --- | --- | --- | --- |
@@ -166,11 +168,46 @@ Each needs a small reproduction. None is filed yet.
 4. The JSON derive runs out of steps at 400 variants, and the hint says to raise `@budget`, but putting it above the type was refused.
 5. `blood-web`: `examples/counter` does not pass `blood check` on 0.0.26.
 
-## Open decisions
+## Next steps
 
-| # | Decision | Recommendation |
-| --- | --- | --- |
-| 1 | HTML table or a true 3D table | HTML, with 3D effects later |
-| 2 | When the repository goes public | With the first package worth installing, `browser` in Phase 0 or 1 |
-| 3 | Filing the bugs above from Eric's GitHub account | Yes, one at a time |
-| 4 | Licence | MIT or Apache-2.0, the same as phase |
+Phase 0 has not started. It waits for Eric's answer to question 1.
+
+**Set up**
+
+1. Work in `~/projects/active/blood-moon` on the workstation. Blood 0.0.26, Clang, `wasm-ld`, Rust, Chrome and Firefox are installed there. `blood --version` should print 0.0.26.
+2. The source clones named in [AGENTS.md](../AGENTS.md) are in `~/projects/reference/`, outside this repository. On another machine, clone them from GitHub and check out phase at `2111541`.
+3. phase pins its own Rust nightly in `rust-toolchain.toml`. `rustup` may download it the first time the recorder or the shuffle test builds.
+
+**Then run the Phase 0 tests, in this order**
+
+| # | Test | Start from | Needs |
+| --- | --- | --- | --- |
+| 1 | Decode phase's 10,771 card records | `crates/engine/tests/fixtures/integration_cards/` in the phase clone (35.7 MB; don't copy it into this repository) | First version of `json_shapes` |
+| 2 | Shuffle 1,000 seeded decks like Rust | `rand` 0.9 and `rand_chacha` 0.9 sources; ChaCha20 is in `std.crypto` | First version of `rand_compat` |
+| 3 | Card table in two frameworks | `blood-web` at `49f7dca595`, `bloodstream` at `59bf845c9c` | Answer to question 2 |
+| 4 | Engine in a Web Worker | The linker wrapper in [audit 06](audit/06-blood-hands-on.md), problem 9 | First version of `browser` |
+| 5 | Two browsers over a WebSocket | `hyper-blood` at `69b1644e8f` | `browser` |
+| 6 | A crashing game doesn't end the others | `http` README, "Traps and recoverable failures" | |
+
+Tests 1 and 3 come early because either one can stop the project (see [Risks](#risks-and-when-to-stop)). Put each test in its own package under `spikes/`, and write its number and verdict into a new `docs/audit/07-phase-0.md`.
+
+After Phase 0: record the framework choice in `docs/adr/`, then build the recorder, which is the first step of Phase 1.
+
+**Not checked yet, so don't assume it**
+
+- No community package has been run. They passed `blood check` on 0.0.26, most after `blood pkg update`; only some of their tests ran.
+- Card images from Scryfall inside a Blood page, and speed in a real browser.
+- How long phase's Rust engine takes to build.
+- The test programs behind audit 06 were not kept. The audit describes them well enough to write again.
+
+## Questions for Eric
+
+None of these is answered yet.
+
+| # | Question | Recommendation | What waits for it |
+| --- | --- | --- | --- |
+| 1 | Start the six Phase 0 tests? | Yes | Everything |
+| 2 | Is an HTML card table right, with 3D effects later? Or a true 3D table, like Arena's? | HTML: card text, scrolling, languages and screen readers come almost free | Test 3 and the web framework |
+| 3 | May we report the bugs above from Eric's GitHub account? | Yes, one at a time. Blood takes issues but no outside pull requests | Filing them |
+| 4 | When does the repository go public? | With the first package worth installing, probably `browser` | Publishing |
+| 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |
