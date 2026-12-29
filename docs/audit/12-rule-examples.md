@@ -309,10 +309,10 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 277. **903.5d** Format. Commander basic land restrictions.
 278. **903.5e** Format. Commander deck construction exceptions from commanders.
 
+## Additional findings
+
+A static loan that both animates and grants an activated ability can still lose its recipients when the engine lists the granted abilities (CR 613.6). The animation and size are applied to the original set. The granted-ability lookup uses the new types to evaluate the filter again. The example numbered 122 only needs the size change and passes.
+
 ## Card rulings
 
-Counted exact wording of Wizards rulings once per Oracle card in the workbench file. The first two groups, about paying kicker once and recognizing a kicked spell, each appeared on 243 cards. The same tests cover both. Two groups about entering without paying kicker and copying an already kicked permanent each appeared on 235 cards. A group that says flashback exiles a spell even if it is countered appeared on 220 cards, and a normal timing reminder for flashback appeared on 198. These cases share [rulings tests](../../engine/rulebook/rulings_tests.blood).
-
-The cost calculation reminder appeared on 240 cards, with a second wording on 200. The test pays a kicker after a cost reduction and checks the spell's mana value on the stack. [Rulings tests](../../engine/rulebook/rulings_tests.blood)
-
-A group on copying a kicked spell on the stack appeared on 236 cards. The upstream copy suite exercises kicker and X on the original and on the copy. [Engine copy tests](../../engine/rules/copies_tests.blood)
+The [card rulings audit](13-card-rulings.md) records the separate tests and findings from official rulings.
