@@ -1,0 +1,105 @@
+/// `robots PORT TICKETS [name=value ...]`: sits down at every seat in a file, and plays.
+///
+/// TICKETS has one ticket on each line, as the server's API gives them. Both seats of each game should be in it.
+///
+///   seconds=30   stop after this time
+///   play=0       only sit there
+///   drops=0      connections broken in every second, chosen at random
+///   pause=0      milliseconds that a player thinks before each answer
+///
+/// Prints one line of JSON.
+namespace robots
+
+struct Player { table: duel.client.Table, tape: std.Tape, sent_at: u64, think_until: u64, over: bool, refused: u64 }
+
+priv fn number(args: Vec<str>, name: str, otherwise: u64) -> u64 {
+    for a in args { if a.starts_with("$name=") { return std.num.parse_u64(a[name.len() + 1..a.len()]) ?? otherwise } }
+    otherwise
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 { std.sys.Stdio.eprintln("usage: robots PORT TICKETS [seconds=30] [play=1] [drops=0] [pause=0]"); return 2 }
+        try { run(args)?; 0 } catch { _ => { std.sys.Stdio.eprintln("robots: something is wrong with the arguments or the server"); 1 } }
+    }
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.Overflow } {
+    let port = std.num.parse_u64(args[0])?.to_u16()
+    let plays = number(args, "play", 1) > 0
+    let drops = number(args, "drops", 0)
+    let pause = number(args, "pause", 0)
+    let luck = std.rand.seeded(number(args, "seed", 1))
+    let mail = browser.Mailbox.open()
+    defer browser.Mailbox.close(mail)
+    let host = browser.native.open(port)?
+    defer host.close()
+    let all: Vec<Player> = []
+    // Socket number to player. A player's socket changes when it connects again.
+    let whose: Map<u32, u64> = Map.new()
+    let start = std.sys.Clock.now() / 1_000_000
+    for line in std.sys.Fs.read_text(args[1])?.lines() {
+        let .Some(table) = duel.client.Table.open(line.trim()) else { continue }
+        all.push(Player { table, tape: std.tape.fresh(luck.next()), sent_at: 0, think_until: 0, over: false, refused: 0 })
+    }
+    let trips: Vec<u64> = []
+    let answers: u64 = 0
+    let over: u64 = 0
+    let broken: u64 = 0
+    let lost: u64 = 0
+    let caught_up_ms: u64 = 0
+    let next_tick = start + 1_000
+    let next_drop = start + 1_000
+    let end = start + number(args, "seconds", 30) * 1_000
+    provide { browser.WebSocket.Live(mail) } {
+        for i in 0..all.len() { all[i].table.start(); whose.insert(all[i].table.socket(), i) }
+        let now = start
+        while now < end && (over < all.len() || !plays) {
+            host.turn(mail, if pause > 0 { 5 } else { 100 })?
+            now = std.sys.Clock.now() / 1_000_000
+            let touched: Vec<u64> = []
+            while browser.WebSocket.next() is .Some(e) {
+                let i = whose.lookup(socket_of(e)) ?? continue
+                let _ = all[i].table.hear(e)
+                if e is .Closed { .. } { let _ = whose.remove(socket_of(e)); whose.insert(all[i].table.socket(), i) }
+                touched.push(i)
+            }
+            if now >= next_tick { next_tick += 1_000; for i in 0..all.len() { all[i].table.tick(); whose.insert(all[i].table.socket(), i) } }
+            if drops > 0 && now >= next_drop && all.len() > 0 {
+                next_drop += 1_000 / drops
+                broken += 1
+                host.break_socket(browser.Socket { id: all[luck.below(all.len())].table.socket() })
+            }
+            touched.sort()
+            touched.dedup()
+            if pause > 0 { touched = [i for i in 0..all.len() if !all[i].over] }
+            for i in touched {
+                let changed = false
+                while all[i].table.next() is .Some(e) {
+                    match e {
+                        .Changed => { changed = true; if all[i].sent_at > 0 && !all[i].table.is_waiting() { trips.push(std.perf.now_ns() - all[i].sent_at); all[i].sent_at = 0; all[i].think_until = now + pause } }
+                        .Refused(_) => { all[i].refused += 1; all[i].sent_at = 0 }
+                        .Stage { stage, .. } => { if (stage is .Over || stage is .Broken) && !all[i].over { all[i].over = true; over += 1 } }
+                        .Ended(_) | .Confused => { lost += 1; if !all[i].over { all[i].over = true; over += 1 } }
+                        _ => {}
+                    }
+                }
+                if caught_up_ms == 0 && changed && !all.any({ p => !p.table.is_caught_up() }) { caught_up_ms = now - start }
+                if !plays || all[i].over || all[i].table.is_waiting() || now < all[i].think_until { continue }
+                let answer: Option<rules.Answer> = if all[i].table.view().question() is .Some(q) { let q2 = q.clone(); .Some(bots.pick(q2, mut all[i].tape)) } else { .None }
+                if answer is .Some(a) { if all[i].table.answer(a) { answers += 1; all[i].sent_at = std.perf.now_ns() } }
+            }
+        }
+        let ms = std.num.max(now - start, 1)
+        trips.sort()
+        let refused: u64 = 0
+        let online: u64 = 0
+        for p in all { refused += p.refused; if p.table.is_online() { online += 1 } }
+        let (median, tail): (u64, u64) = if trips.len() > 0 { (trips[trips.len() / 2] / 1_000, trips[trips.len() * 99 / 100] / 1_000) } else { (0, 0) }
+        std.sys.Stdio.write_out("{\"seats\":${all.len()},\"online\":$online,\"ms\":$ms,\"all_connected_ms\":$caught_up_ms,\"answers\":$answers,\"answers_per_s\":${answers * 1_000 / ms},\"games_over\":${over / 2},\"games_per_s\":${over * 500 / ms},\"round_trip_us\":{\"median\":$median,\"p99\":$tail},\"refused\":$refused,\"broken\":$broken,\"lost\":$lost}\n")?
+    }
+}
+priv fn socket_of(e: browser.SocketEvent) -> u32 {
+    match e { .Opened(socket) | .Full(socket) | .Drained(socket) => socket.id, .Text { socket, .. } | .Binary { socket, .. } | .Closed { socket, .. } => socket.id }
+}
