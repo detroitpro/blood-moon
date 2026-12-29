@@ -6,9 +6,10 @@ Trees kept in one flat block of numbers. Use it when a program loads many nested
 @derive(Copy, Eq, node_table.Node)
 pub enum Amount { Fixed { value: i32 }, Twice { of: node_table.Id<Amount> } }
 
-let t = node_table.Table.new()
+let b = node_table.Builder.new()
 let doc = std.json.Doc.parse("{\"type\":\"Twice\",\"of\":{\"type\":\"Fixed\",\"value\":5}}")?
-let a: Amount = node_table.Node.load(node_table.Json.of(doc.root()), mut t)?
+let a: Amount = node_table.Node.load(node_table.Json.of(doc.root()), mut b)?
+let t = b.table()
 if a is .Twice(of) { let five = t.get(of) }
 ```
 
@@ -27,11 +28,19 @@ It reads and writes the shapes Rust's serde makes:
 
 A field the types don't know is an error with its name, unless it is null, false or an empty list. Nothing is dropped silently.
 
+## Files
+
+`Builder.save` gives the bytes of a file. `Table.open` reads those bytes where they are, without copying. Map the file with `std.sys.Fs.mmap_ro_os` and it opens at once, and several processes share one copy.
+
+`Table.open` checks the file's length and nothing else. Only open files you made yourself.
+
 ## Speed
 
 Measured with Blood 0.0.26 on all 36,409 Magic card records, 102 MB of JSON, using 319 types with 2,049 variants:
 
-- Loads in 1.0 s into a table of 79 MB. 52 MB without display text.
+- From JSON: 1.1 s. From a mapped file: 22 µs to the first card.
+- The table takes 49 MB, or 24 MB without display text. False, zero, missing and empty fields take one bit.
+- Four processes that map the 24 MB file use about 6 MB each.
 - Three linked nodes are read in about 4 ns.
 - Checks from cold in 2.6 s. A change to one type rechecks in 1.6 s.
 
@@ -40,5 +49,3 @@ Measured with Blood 0.0.26 on all 36,409 Magic card records, 102 MB of JSON, usi
 ## Not here yet
 
 - Fields that hold either of two shapes.
-- Packing empty fields. Each one costs a number today.
-- Saving and loading the table itself as a file.

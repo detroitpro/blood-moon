@@ -3,16 +3,22 @@
 /// A tree value such as a card's effect is a small `Copy` enum or struct. Its children are not
 /// inside it: they are `Id`s, positions in the `Table`. Reading a node reads a few numbers. Nothing
 /// is allocated, nothing is copied deeply, and the types aren't recursive, so they check quickly.
-/// A table on disk is the same numbers, so loading one is reading a file.
+/// A table on disk is the same numbers, so opening one is mapping a file. Several processes that
+/// map the same file share one copy.
 namespace node_table
 
-pub struct Table {
-    priv words: Vec<u32>
+/// Builds a table.
+pub struct Builder {
+    priv words: std.bytes.Bytes
     priv text: std.bytes.Bytes
     /// Where each text starts. One more entry than there are texts.
-    priv starts: Vec<u32>
+    priv starts: std.bytes.Bytes
     priv seen: Map<str, u32>
 }
+
+/// A finished table: borrowed bytes, from a `Builder` or from a file.
+@derive(Copy)
+pub struct Table { priv words: [u8], priv text: [u8], priv starts: [u8] }
 
 /// Where one `T` is.
 @derive(Copy, Eq, Show) pub struct Id<T> { pub at: u32 }
@@ -35,16 +41,21 @@ pub fn Json.of(node: std.json.DocNode) -> Json from { node } { Json { node, here
     node_table.derive_node,
     attrs: node_table.NodeAttrs,
     uses: [node_table.Bad, node_table.tag_of, node_table.key_of, node_table.unknown, node_table.part, node_table.only,
-        node_table.word, node_table.next_op, node_table.open, node_table.field, node_table.close, node_table.unit, node_table.keyed, node_table.close_keyed],
+        node_table.word, node_table.next_word, node_table.op_of, node_table.bit, node_table.has, node_table.open, node_table.field, node_table.close, node_table.unit, node_table.keyed, node_table.close_keyed],
 )
 pub trait Node {
     /// From JSON.
-    fn load(j: Json, mut t: Table) -> Self from {} fails { Bad }
+    fn load(j: Json, mut t: Builder) -> Self from {} fails { Bad }
     /// Whether this enum has a variant for `tag`.
     fn knows(tag: str) -> bool
     fn save(x: Self, t: Table, mut out: std.bytes.Bytes)
-    fn pack(x: Self, mut words: Vec<u32>)
-    fn unpack(words: [u32], mut at: u64) -> Self from {}
+    fn pack(x: Self, mut words: std.bytes.Bytes)
+    /// Reads the value that starts at number `at`, and moves `at` past it.
+    fn unpack(words: [u8], mut at: u64) -> Self from {}
+    /// Whether `x` is the value that a missing field stands for, such as `false` or an empty list.
+    /// Such a field takes one bit in the table.
+    fn blank(_x: Self) -> bool { false }
+    fn missing(words: [u8], mut at: u64) -> Self from {} { Self.unpack(words, mut at) }
 }
 
 @derive(Copy) pub struct NodeAttrs {
@@ -55,58 +66,90 @@ pub trait Node {
     pub group: bool = false
 }
 
-pub fn Table.new() -> Table { Table { words: [], text: std.bytes.Bytes.new(), starts: [0], seen: Map.new() } }
-pub fn Table.size(t: Table) -> u64 { t.words.len() * 4 + t.text.len() + t.starts.len() * 4 }
-pub fn Table.words(t: Table) -> [u32] { t.words }
+pub fn Builder.new() -> Builder {
+    let starts = std.bytes.Bytes.new()
+    starts.push_u32_le(0)
+    Builder { words: std.bytes.Bytes.new(), text: std.bytes.Bytes.new(), starts, seen: Map.new() }
+}
+@inline priv fn Builder.here(b: Builder) -> u32 { (b.words.len() / 4).to_u32() }
 
 /// Adds `x` and says where it is.
-pub fn Table.add<T: Node>(mut t: Table, x: T) -> Id<T> {
-    let at = t.words.len().to_u32()
-    Node.pack(x, mut t.words)
+pub fn Builder.add<T: Node>(mut b: Builder, x: T) -> Id<T> {
+    let at = b.here()
+    Node.pack(x, mut b.words)
     Id<T> { at }
 }
-pub fn Table.add_list<T: Node>(mut t: Table, xs: Vec<T>) -> List<T> {
+pub fn Builder.add_list<T: Node>(mut b: Builder, xs: Vec<T>) -> List<T> {
     if xs.len() == 0 { return List<T> { at: 0, count: 0 } }
     let places: Vec<u32> = Vec.with_capacity(xs.len())
     for x in xs {
-        places.push(t.words.len().to_u32())
-        Node.pack(x, mut t.words)
+        places.push(b.here())
+        Node.pack(x, mut b.words)
     }
-    let at = t.words.len().to_u32()
-    for p in places { t.words.push(p) }
+    let at = b.here()
+    for p in places { b.words.push_u32_le(p) }
     List<T> { at, count: xs.len().to_u32() }
 }
-pub fn Table.add_text(mut t: Table, text: str) -> Text {
-    if t.seen.lookup(text) is .Some(n) { return Text { n } }
-    let n = (t.starts.len() - 1).to_u32()
-    t.text.push_str(text)
-    t.starts.push(t.text.len().to_u32())
-    t.seen.insert(text.clone(), n)
+pub fn Builder.add_text(mut b: Builder, text: str) -> Text {
+    if b.seen.lookup(text) is .Some(n) { return Text { n } }
+    let n = (b.starts.len() / 4 - 1).to_u32()
+    b.text.push_str(text)
+    b.starts.push_u32_le(b.text.len().to_u32())
+    b.seen.insert(text.clone(), n)
     Text { n }
 }
+pub fn Builder.table(b: Builder) -> Table from { b } {
+    Table { words: b.words.view_of(), text: b.text.view_of(), starts: b.starts.view_of() }
+}
+
+priv const MAGIC: u32 = 0x3154_4e42
+/// The file form: four numbers, then the three parts. `Table.open` reads it without copying.
+pub fn Builder.save(b: Builder) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(16 + b.words.len() + b.starts.len() + b.text.len())
+    out.push_u32_le(MAGIC)
+    out.push_u32_le(b.words.len().to_u32())
+    out.push_u32_le(b.starts.len().to_u32())
+    out.push_u32_le(b.text.len().to_u32())
+    out.push_bytes(b.words.view_of())
+    out.push_bytes(b.starts.view_of())
+    out.push_bytes(b.text.view_of())
+    out.into_vec()
+}
+pub fn Table.open(file: [u8]) -> Table from { file } fails { Bad } {
+    if file.len() < 16 || std.bytes.load_u32_le(file, 0) != MAGIC { fail Bad { what: "not a table file" } }
+    let words = 16 + std.bytes.load_u32_le(file, 4).to_u64()
+    let starts = words + std.bytes.load_u32_le(file, 8).to_u64()
+    let text = starts + std.bytes.load_u32_le(file, 12).to_u64()
+    if text != file.len() { fail Bad { what: "the table file is cut short" } }
+    Table { words: file[16..words], starts: file[words..starts], text: file[starts..text] }
+}
+pub fn Table.size(t: Table) -> u64 { t.words.len() + t.text.len() + t.starts.len() }
 
 @inline pub fn Table.get<T: Node>(t: Table, id: Id<T>) -> T {
     let at = id.at.to_u64()
     Node.unpack(t.words, mut at)
 }
 @inline pub fn Table.item<T: Node>(t: Table, list: List<T>, i: u64) -> T requires i < list.count.to_u64() {
-    let at = t.words[list.at.to_u64() + i].to_u64()
+    let at = std.bytes.load_u32_le(t.words, (list.at.to_u64() + i) * 4).to_u64()
     Node.unpack(t.words, mut at)
 }
 pub fn Table.read(t: Table, x: Text) -> str {
-    let n = x.n.to_u64()
-    std.text.from_utf8_slice(t.text.view_of()[t.starts[n].to_u64()..t.starts[n + 1].to_u64()]) ?? ""
+    let n = x.n.to_u64() * 4
+    std.text.from_utf8_slice(t.text[std.bytes.load_u32_le(t.starts, n).to_u64()..std.bytes.load_u32_le(t.starts, n + 4).to_u64()]) ?? ""
 }
 
 // What derived code calls.
 
-pub fn word(mut words: Vec<u32>, n: u32) { words.push(n) }
-@inline pub fn next_word(words: [u32], mut at: u64) -> u32 {
-    let w = words[at]
+pub fn word(mut words: std.bytes.Bytes, n: u32) { words.push_u32_le(n) }
+@inline pub fn next_word(words: [u8], mut at: u64) -> u32 {
+    let w = std.bytes.load_u32_le(words, at * 4)
     at += 1
     w
 }
-@inline pub fn next_op(words: [u32], mut at: u64) -> u64 { next_word(words, mut at).to_u64() }
+/// A variant's number is the low byte of its first number. The other bits say which fields follow.
+@inline pub fn op_of(head: u32) -> u64 { (head & 255).to_u64() }
+@inline pub fn bit(on: bool, n: u32) -> u32 { if on { 1u32 << n } else { 0 } }
+@inline pub fn has(mask: u32, n: u32) -> bool { (mask >> n) & 1 == 1 }
 pub fn part(j: Json, name: str) -> Json from { j } {
     if !j.here { return j }
     match j.node.get(name) { .Some(node) => Json { node, here: true }, .None => Json { node: j.node, here: false } }

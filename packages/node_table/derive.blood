@@ -56,25 +56,62 @@ priv fn save_fields(mut b: std.meta.Builder, s: std.meta.Schema, ops: Vec<std.me
     stmts.push(quote { node_table.close(mut $out) })
     quote { ..$stmts; }
 }
+/// How many fields the first number has bits for: the rest of it is the variant's number.
+priv const FIRST: u64 = 24
+
+/// The number of the mask that holds field `i`, and the bit in it.
+priv fn mask_of(i: u64, first: u64) -> (u64, u64) {
+    if i < first { (0, i + (32 - first)) } else { (1 + (i - first) / 32, (i - first) % 32) }
+}
+priv fn masks(fields: u64, first: u64) -> u64 { if fields <= first { 1 } else { 1 + (fields - first + 31) / 32 } }
+
+/// One bit for each field, then the fields that aren't blank.
 priv fn pack_fields(mut b: std.meta.Builder, s: std.meta.Schema, ops: Vec<std.meta.Operand>, op: Option<u64>) -> std.meta.Expr {
     let words = std.meta.param(mut b, 1)
     let node = s.trait_def
+    let first: u64 = if op is .Some(_) { FIRST } else { 32 }
+    if ops.len() == 0 && op is .None { return std.meta.unit(mut b) }
     let stmts: Vec<std.meta.Expr> = []
-    if op is .Some(n) { let lit = std.meta.uint_lit(mut b, n); stmts.push(quote { node_table.word(mut $words, $lit) }) }
-    for o in ops { let v = std.meta.read_op(mut b, o); stmts.push(quote { $node.pack($v, mut $words) }) }
-    if stmts.len() == 0 { return std.meta.unit(mut b) }
+    for m in 0..masks(ops.len(), first) {
+        let mask = quote { 0u32 }
+        if m == 0 { if op is .Some(n) { let lit = std.meta.uint_lit(mut b, n); mask = quote { $lit } } }
+        for i in 0..ops.len() {
+            let (at, bit) = mask_of(i, first)
+            if at == m {
+                let v = std.meta.read_op(mut b, ops[i])
+                let n = std.meta.uint_lit(mut b, bit)
+                mask = quote { $mask | node_table.bit(!$node.blank($v), $n) }
+            }
+        }
+        stmts.push(quote { node_table.word(mut $words, $mask) })
+    }
+    for o in ops {
+        let v = std.meta.read_op(mut b, o)
+        let w = std.meta.read_op(mut b, o)
+        stmts.push(quote { if !$node.blank($v) { $node.pack($w, mut $words) } })
+    }
     quote { ..$stmts; }
 }
-priv fn unpack_fields(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, variant: Option<str>) -> std.meta.Expr {
+/// `head` is the name of a local that already holds the first mask.
+priv fn unpack_fields(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, variant: Option<str>, first: u64) -> std.meta.Expr {
     let words = std.meta.param(mut b, 0)
     let at = std.meta.param(mut b, 1)
     let steps: Vec<std.meta.Step> = []
     let inits: Vec<std.meta.FieldInit> = []
     let target = s.target
     let node = s.trait_def
+    let u32_ty = std.meta.push_ty(mut b, .Scalar { kind: .U32 })
+    for m in 1..masks(fields.len(), first) {
+        steps.push(.Let { name: std.meta.numbered("mask_", m), ty: u32_ty, value: quote { node_table.next_word($words, mut $at) } })
+    }
     for i in 0..fields.len() {
         let name = std.meta.numbered("value_", i)
-        steps.push(.Let { name: name.clone(), ty: fields[i].ty, value: quote { $node.unpack($words, mut $at) } })
+        let (m, bit) = mask_of(i, first)
+        let mask = std.meta.local(mut b, if m == 0 { "head" } else { std.meta.numbered("mask_", m) })
+        let n = std.meta.uint_lit(mut b, bit)
+        steps.push(.Let { name: name.clone(), ty: fields[i].ty, value: quote {
+            if node_table.has($mask, $n) { $node.unpack($words, mut $at) } else { $node.missing($words, mut $at) }
+        } })
         inits.push(std.meta.FieldInit { name: fields[i].name.clone(), value: std.meta.local(mut b, name) })
     }
     let built = build(mut b, target, variant, fields, inits)
@@ -120,7 +157,7 @@ priv fn derive_enum(s: std.meta.Schema, variants: Vec<std.meta.Variant>, form: F
         // The last variant takes every other number, so reading needs no error case.
         let number = if k == 0 { std.meta.wild_pat(mut b) } else { std.meta.push_pat(mut b, .U64 { value: i }) }
         pack_arms.push(std.meta.arm(mut b, pack_pat, pack_fields(mut b, s, ops, .Some(i))))
-        let read = std.meta.arm(mut b, number, unpack_fields(mut b, s, v.fields, .Some(name.clone())))
+        let read = std.meta.arm(mut b, number, unpack_fields(mut b, s, v.fields, .Some(name.clone()), FIRST))
         if k == 0 { last_unpack.push(read) } else { unpack_arms.push(read) }
         if !(form is .Tagged) && v.fields.len() > 1 { fail refuse(name, "a keyed or group variant holds at most one value") }
         let out = std.meta.param(mut b, 2)
@@ -177,7 +214,10 @@ priv fn derive_enum(s: std.meta.Schema, variants: Vec<std.meta.Variant>, form: F
     let save = quote { match $x { ..$save_arms } }
     let pack = quote { match $x { ..$pack_arms } }
     for a in move last_unpack { unpack_arms.push(a) }
-    let unpack = quote { match node_table.next_op($words, mut $at) { ..$unpack_arms } }
+    let head = std.meta.local(mut b, "head")
+    let u32_ty = std.meta.push_ty(mut b, .Scalar { kind: .U32 })
+    let first = quote { node_table.next_word($words, mut $at) }
+    let unpack = std.meta.let_expr(mut b, "head", u32_ty, first, quote { match node_table.op_of($head) { ..$unpack_arms } })
     bodies(b, load, knows, save, pack, unpack)
 }
 
@@ -196,7 +236,11 @@ pub fn derive_node(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.R
             let knows = std.meta.bool_lit(mut b, false)
             let save = save_fields(mut b, s, ops, fields, "")
             let pack = pack_fields(mut b, s, ops, .None)
-            let unpack = unpack_fields(mut b, s, fields, .None)
+            let u32_ty = std.meta.push_ty(mut b, .Scalar { kind: .U32 })
+            let words = std.meta.param(mut b, 0)
+            let at = std.meta.param(mut b, 1)
+            let all = unpack_fields(mut b, s, fields, .None, 32)
+            let unpack = if fields.len() == 0 { all } else { std.meta.let_expr(mut b, "head", u32_ty, quote { node_table.next_word($words, mut $at) }, all) }
             bodies(b, load, knows, save, pack, unpack)
         }
         _ => fail refuse("", "derive node_table.Node on a struct or an enum"),

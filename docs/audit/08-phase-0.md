@@ -22,9 +22,11 @@ We tested the final scale at once. A throwaway script wrote a Blood type for eve
 
 | Measured, all 36,409 cards, 102 MB of JSON | Result |
 | --- | --- |
-| Loading, release build | 1.0 s |
+| Loading from JSON, release build | 1.1 s |
+| **Opening the finished table from a file** | **22 µs** to the first card |
 | Written back as JSON and compared field by field | 0 differences in the 36,397 cards that loaded |
-| Table in memory | 79 MB. 52 MB without rulings, legality and print data |
+| Table | 49 MB. 24 MB without rulings, legality and print data, 7 MB gzip |
+| Memory when four processes map that 24 MB file | about 6 MB each: one shared copy |
 | Reading three linked nodes | about 4 ns, no allocation |
 | `blood check` from cold | 2.6 s |
 | Check after changing a type | 1.6 s |
@@ -36,11 +38,25 @@ We tested the final scale at once. A throwaway script wrote a Blood type for eve
 **What we learned**
 
 - **Ids must be plain types.** With `Id<Effect>`, changing one type took 5.1 s, because the compiler shows every derive all 319 types. With a plain `EffectId` it takes 1.6 s. The output is byte for byte the same.
-- **Browsers shouldn't load every card.** 52 MB is fine for a server. A game needs only the cards in its decks.
-- **The table can shrink.** Every empty field costs one number today.
+- **Browsers shouldn't load every card.** 24 MB is fine for a server. A game needs only the cards in its decks.
+- **False, zero, missing and empty fields take one bit.** That halved the table. Reading is as fast as before.
 - `json_shapes` from the plan isn't needed. `node_table` covers those shapes.
 
 The script and the generated types are in `~/projects/reference/blood-moon-spikes/cards-schema/`, outside the repository because the script is Python.
+
+### How should cards be stored?
+
+Eric asked whether everything could live in Blood itself, if that is faster. We compared the table with one compiled Blood function for each card, on 500 and 2,000 made-up cards of six kinds of effect.
+
+| | Table | One Blood function per card |
+| --- | --- | --- |
+| Playing one card, 500 cards | 41 ns | 27 ns |
+| Playing one card, 2,000 cards | 54 ns | 49 ns |
+| Size of one card | 70 bytes | about 310 bytes of program |
+| `blood check` | doesn't change | 1.8 s for 2,000 cards, so about 30 s for all of Magic (estimated) |
+| Fixing one card | rebuild the table, about 1 s | compile and release again |
+
+**Verdict: the table.** Compiled cards save at most 14 ns, and less as cards are added, because the code no longer fits in the processor's cache. One answer in a game takes thousands of nanoseconds. The rules themselves are compiled Blood code; only the cards are data.
 
 ## Test 2: shuffle like Rust
 
@@ -98,4 +114,4 @@ With 1,000 games on 4 workers, 80,000 answers and 20 crashes, every other game m
 - **Endless loops** are stopped by a step limit, `@budget(max_steps: …)`, which had no measurable cost. A time limit is the second guard.
 - Start the server with core dumps off (`prlimit --core=1:1`), or Ubuntu's crash reporter adds about 75 ms after a stack overflow.
 
-**Not verified:** the real engine, saves in SQLite, a worker killed from outside, and whether workers can share one card table. At 52 MB for all cards, that matters before Phase 3.
+**Not verified:** the real engine, saves in SQLite, and a worker killed from outside. Workers can share one card table: see test 1.

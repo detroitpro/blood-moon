@@ -120,4 +120,4 @@ oracle/       the Rust recorder
 | --- | --- |
 | Phase's design, cleaned up: one stack of paused work | Works, and stays the fallback. Every effect that asks needs its own saved form and its own way back |
 | Pause the running function itself, using browser features | Corrupted memory with overlapping calls ([audit 07](../audit/07-3d-and-browser.md)), and a paused function can't be saved to disk |
-| Cards as Blood functions | Blood can't store a function that asks, and card data from phase would be useless |
+| Cards as Blood functions | At most 14 ns faster per card in [Phase 0](../audit/08-phase-0.md#how-should-cards-be-stored), slow to compile, and every card fix needs a release |

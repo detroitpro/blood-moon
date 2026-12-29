@@ -52,6 +52,7 @@ Performance is a feature, so it is measured from the first engine code, not tune
 
 - **Every hot path has a benchmark** (`bench_*`) and a budget. The budgets are set from the Phase 0 numbers. `blood bench --compare` runs in CI, and a slower result needs a written reason.
 - **The numbers we track:** one answer on a 400-card board, the player's view of it, copying the board, recalculating all cards, loading every card in Magic, memory for that card table, WASM size, and compile time after a one-line edit.
+- **All cards live in one file, mapped into memory.** It opens in 22 µs, and the server's worker processes share one 24 MB copy. A browser gets only the cards in the game's decks.
 - **The board holds numbers, not text** ([ADR 0001](adr/0001-rules-engine-shape.md), rule 8).
 - **The rules never loop over every card in Magic**, only over cards in the game. Triggers and replacement effects are found by the kind of event, not by asking every card.
 - **Hot paths don't allocate** once they are warm. `@budget(max_heap_allocs: 0)` tests check it.
@@ -273,7 +274,7 @@ engine/                caps: [] in every package; no I/O, clock or randomness of
   rules/               turn, casting, stack, combat, layers, triggers, replacement, state_based
   seat/                what one player is allowed to see
   game/                the five functions apps use
-  import/              phase's card records to our effects
+  import/              phase's card records to our card table file
   replay/              phase's recorded games to our answers, and the comparison
 packages/              things other projects can install; nothing here knows about Magic
 vendor/                other people's code that we changed, each with VENDORED.md
