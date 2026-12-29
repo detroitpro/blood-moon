@@ -12,6 +12,7 @@ priv struct Proposal {
     counter: cards.Counter = cards.PLUS
     by_effect: bool = true
     combat: bool = false
+    can_regenerate: bool = false
     tapped: bool = false
     destination: state.Zone = .Nowhere
 }
@@ -31,6 +32,8 @@ priv struct Rewritten {
     destination: state.Zone = .Nowhere
     draw_used: Vec<Instead> = []
     dredge: Option<(state.Obj, u32)> = .None
+    shield_counter: bool = false
+    regenerate: bool = false
 }
 
 priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> bool {
@@ -70,6 +73,7 @@ priv fn adjusted(n: u32, by: cards.Quantity) -> u32 {
 
 /// Only skip the order question for transformations whose order cannot affect the outcome.
 priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: Proposal, total: u64) -> bool {
+    if options.any({ a => a.change is .ShieldCounter || a.change is .Regenerate }) { return false }
     if event.on is .Draw {
         if options.all({ a => !a.optional && a.change is .Amount && a.how is .Prevent }) { return true }
         return options.len() == total && options.all({ a => !a.optional && a.change is .DrawCards && t.replacement(a.text).only == cards.ALWAYS })
@@ -160,6 +164,15 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
        s.object(event.object).zone == state.Zone.Battlefield && leaves_to_exile(t, s, event.object, event.destination) {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ExileInstead })
     }
+    if event.on is .Move && event.destination == state.Zone.Graveyard && s.object(event.object).zone == state.Zone.Battlefield && s.counters(event.object, cards.FINALITY) > 0 {
+        sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ExileInstead })
+    }
+    if (event.on is .Damage || event.on is .Destroy) && event.object != state.NOTHING && s.counters(event.object, cards.SHIELD) > 0 {
+        sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ShieldCounter, how: .Prevent })
+    }
+    if event.on is .Destroy && event.can_regenerate && s.has_shield(event.object) {
+        sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .Regenerate, how: .Prevent })
+    }
     sources
 }
 
@@ -174,6 +187,8 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
     let sources = candidates
     let draw_used: Vec<Instead> = []
     let dredge: Option<(state.Obj, u32)> = .None
+    let shield_counter = false
+    let regenerate = false
     while event.amount > 0 {
         if event.on is .Move && event.destination == state.Zone.Exile { break }
         if event.on is .Discard && event.destination == state.Zone.Library { break }
@@ -189,7 +204,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
                     choices.push(ReplacementChoice { source: a.source, after, shield: g.left, combat: g.combat })
                 } else {
                     let tap: Option<bool> = if a.change is .EnterTapped(tapped) { .Some(tapped) } else { .None }
-                    choices.push(ReplacementChoice { source: a.source, after, tap })
+                    choices.push(ReplacementChoice { source: a.source, after, tap, spends_counter: a.change is .ShieldCounter, regenerates: a.change is .Regenerate })
                 }
             }
             if (Ask.next() ?? fail Paused { question: .Replace { seat: event.seat, choices } }) is .Number(i) { next = options[i.to_u64()] }
@@ -217,9 +232,11 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
             .DrawCards(n) => { event.amount = n; break }
             .Dredge(n) => { dredge = .Some((next.source, n)); event.amount = 0 }
             .DiscardOnTop => event.destination = .Library,
+            .ShieldCounter => { shield_counter = true; event.amount = 0 }
+            .Regenerate => { regenerate = true; event.amount = 0 }
         }
     }
-    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, draw_used, dredge }
+    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, draw_used, dredge, shield_counter, regenerate }
 }
 
 /// The permanent is projected onto the battlefield before asking what would change its entry (CR 614.12).
@@ -240,8 +257,19 @@ priv fn entry_change(t: cards.Book, s: state.State, object: state.Obj, tapped: b
 }
 
 @inline priv fn damage_now(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None) -> u32 needs { Ask } fails { Paused } {
-    if whole == 0 || (t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0) { return whole }
+    let (amount, _) = damage_with_shield(t, source, whole, seat, object, combat, mut s, source_colours)?
+    amount
+}
+
+@inline priv fn damage_with_shield(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None) -> (u32, bool) needs { Ask } fails { Paused } {
+    if whole == 0 || (t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0 && (object == state.NOTHING || s.counters(object, cards.SHIELD) == 0)) { return (whole, false) }
     let result = rewrite_event(t, s, Proposal { on: .Damage, seat, amount: whole, object, source, combat, source_colours }, [])?
     for g in result.spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
-    result.amount
+    if result.shield_counter { state.commit(mut s, .Count { object, kind: cards.SHIELD, by: -1 }) }
+    (result.amount, result.shield_counter)
+}
+
+/// A shield counter protects against an effect that destroys a permanent (CR 122.1c).
+priv fn destruction(t: cards.Book, s: state.State, object: state.Obj, can_regenerate: bool) -> Rewritten needs { Ask } fails { Paused } {
+    rewrite_event(t, s, Proposal { on: .Destroy, seat: s.object(object).controller, amount: 1, object, can_regenerate }, [])?
 }
