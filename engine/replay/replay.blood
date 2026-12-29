@@ -22,7 +22,7 @@ pub struct Walk {
     /// The triggers they asked to order: the source, and which of its triggers.
     priv listed: Vec<(u64, u64)>
     /// An order they gave before we asked for it.
-    priv ordered: Vec<(u64, u64)>
+    priv ordered: Option<TriggerOrder>
     /// A player who passed before it was their turn to. When a player who isn't the active one chooses a
     /// trigger's target, phase gives that player priority. It should be the active player (CR 117.3b).
     priv passed: Option<state.Seat>
@@ -74,6 +74,7 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     for i in 0..size(all) { name_of.insert(number_at(item(all, i), 0), text_at(item(all, i), 1)) }
     let ours: Map<u64, state.Obj> = Map.new()
     let decks: Vec<Vec<u16>> = []
+    let order: Vec<Vec<u16>> = []
     let next: u16 = 0
     let view = field(header, "view")
     let players = field(view, "players")
@@ -86,17 +87,22 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
         for i in 0..size(hand) { from_top.push(number_at(hand, i)) }
         for i in 0..size(library) { from_top.push(number_at(library, i)) }
         from_top.reverse()
+        // The physical card numbers precede the initial shuffle. Later mass moves use that order.
+        let physical = from_top.clone()
+        physical.sort()
+        let first_object = next
         let deck: Vec<u16> = []
-        for id in from_top {
+        for id in physical {
             ours.insert(id, state.Obj { n: next })
             next += 1
             deck.push(numbers[place_of(names, name_of.lookup(id) ?? "")])
         }
         decks.push(deck)
+        order.push([(ours.lookup(id) ?? state.NOTHING).n - first_object for id in from_top])
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
-    let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))) })
-    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: [], passed: .None, asked: "", offered: [], replacement_choices: [], replacement_order: false, replacements_waiting: [], choosing: .None, futile: false, doubtful: false, given: [], early: [], parts: [], gone: [], partly: [], tapped: [] }
+    let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))), dealt_order: order })
+    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: .None, passed: .None, asked: "", offered: [], replacement_choices: [], replacement_order: false, replacements_waiting: [], choosing: .None, futile: false, doubtful: false, given: [], early: [], parts: [], gone: [], partly: [], tapped: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -147,6 +153,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     if w.futile { if kind == "CancelCast" { w.futile = false }; return 0 }
     let next = text(field(field(line, "asks"), "type"))
+    // Their priority pass can be what takes them to a state-based decision we already reached.
+    if kind == "PassPriority" && next == "ChooseLegend" && w.g.asking() is .Some(.KeepOne { .. }) { return 0 }
     if (kind == "CastSpell" || kind == "PlayLand") && WAYS.contains("|$next|") { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
     // For what it costs they ask after the targets. The rules want to know it before (CR 601.2b).
     if kind == "CastSpell" && (next == "TargetSelection" || next == "OptionalCostChoice") && other_cost(w.g.asking(), object(w.ours, field(data, "object_id"))) is .Some(_) { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
@@ -178,9 +186,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     // Phase has everyone order their triggers before anyone aims. For us each player does both in turn, so
     // this can be too early. For copies of one trigger we never ask.
     if kind == "OrderTriggers" && !(w.g.asking() is .Some(q) && q is .Order { .. } && q.seat() == who) {
-        w.ordered.clear()
-        let order = field(data, "order")
-        for i in 0..size(order) { let k = number_at(order, i); if k < w.listed.len() { w.ordered.push(w.listed[k]) } }
+        w.ordered = .Some(read_order(w, who, field(data, "order")))
         w.remember_order(line)
         return w.catch_up(line, at)?
     }
@@ -442,7 +448,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "OrderTriggers" => {
             let .Order { abilities, .. } = q else { fail Differs { step: at, what: "they order triggers, we ask $asked" } }
             // Two delayed triggers of one card look the same in their list. Their stack says what each is about.
-            .Order(if abilities.any({ a => a.group != 0 }) { as_on_stack(w, abilities, field(after, "stack"), field(after, "next")) } else { their_order(w, abilities, field(data, "order")) })
+            let places: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) { .None } else { their_order(w, abilities, read_order(w, who, field(data, "order"))) }
+            .Order(places ?? as_on_stack(w, abilities, field(after, "stack"), field(after, "next")))
         }
         "ChooseTarget" => if q is .Pick { .. } { .Things([thing(w, field(data, "target"))]) } else if field(data, "target").is_null() { .Nothing } else { .Thing(thing(w, field(data, "target"))) },
         "SelectCards" => {
@@ -529,7 +536,7 @@ priv fn play_names(g: game.Game, plays: Vec<rules.Play>) -> str {
     let out = ""
     for p in plays {
         let o = match p { .Cast(o) => o, .Activate { source, .. } => source, _ => { continue } }
-        out.push(" ${g.cards().name(g.state().object(o).card)},")
+        out.push(" ${g.cards().name(g.state().card_of(o))},")
     }
     out
 }
@@ -542,17 +549,28 @@ priv fn name_of_question(q: rules.Question) -> str {
     }
 }
 
+priv struct TriggerOrder { seat: state.Seat, sources: Vec<(u64, u64)>, places: Vec<u64> }
+/// Keep the original positions so the player can reverse otherwise identical entries.
+priv fn read_order(w: Walk, seat: state.Seat, order: std.json.DocNode) -> TriggerOrder {
+    TriggerOrder { seat, sources: w.listed.clone(), places: [number_at(order, i) for i in 0..size(order)] }
+}
 /// Their list of triggers can be in another order than ours. The source says which is which.
-priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: std.json.DocNode) -> Vec<u32> {
+priv fn their_order(w: Walk, ours: Vec<state.Ability>, order: TriggerOrder) -> Option<Vec<u32>> {
+    if order.sources.len() != ours.len() || order.places.len() != ours.len() { return .None }
     let listed: Vec<u32> = []
-    for id in w.listed {
-        let place: u32 = 0
-        for i in 0..ours.len() { if is_trigger(w, ours[i], id) && !listed.contains(i.to_u32()) { place = i.to_u32(); break } }
+    for id in order.sources {
+        let found: Option<u32> = for i in 0..ours.len() {
+            if is_trigger(w, ours[i], id) && !listed.contains(i.to_u32()) { break .Some(i.to_u32()) }
+        } else { .None }
+        let .Some(place) = found else { return .None }
         listed.push(place)
     }
     let out: Vec<u32> = []
-    for i in 0..size(order) { let k = number_at(order, i); if k < listed.len() { out.push(listed[k]) } }
-    out
+    for k in order.places {
+        if k >= listed.len() || out.contains(listed[k]) { return .None }
+        out.push(listed[k])
+    }
+    .Some(out)
 }
 priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
 /// 99 for a recording that doesn't say which trigger it is.
@@ -560,23 +578,9 @@ priv fn is_trigger(w: Walk, a: state.Ability, id: (u64, u64)) -> bool {
     if a.text == rules.SPEED_TRIGGER { return w.ours.lookup(id.0) is .None }
     if a.text == rules.WARD2_TRIGGER { return a.source == (w.ours.lookup(id.0) ?? state.NOTHING) }
     // The recording looks for it on the face that the card shows afterwards.
-    let two = w.g.cards().card(w.g.state().object(a.source).card).other != cards.NO_CARD
+    let two = w.g.cards().card(w.g.state().card_of(a.source)).other != cards.NO_CARD
     let is_emblem = w.g.state().object(a.source).zone == state.Zone.Command && w.ours.lookup(id.0) is .None
     (is_emblem || a.source == (w.ours.lookup(id.0) ?? state.NOTHING)) && (two || id.1 == 99 || w.g.cards().trigger(a.text).place.to_u64() == id.1 || w.g.cards().trigger(a.text).place == 99)
-}
-priv fn fits_order(w: Walk, ours: Vec<state.Ability>) -> bool {
-    if w.ordered.len() != ours.len() { return false }
-    for id in w.ordered { let found = false; for a in ours { if is_trigger(w, a, id) { found = true } }; if !found { return false } }
-    true
-}
-/// Our triggers in the order of these sources.
-priv fn in_order(w: Walk, ours: Vec<state.Ability>, sources: Vec<(u64, u64)>) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for id in sources {
-        for k in 0..ours.len() { if is_trigger(w, ours[k], id) && !out.contains(k.to_u32()) { out.push(k.to_u32()); break } }
-    }
-    for k in 0..ours.len() { if !out.contains(k.to_u32()) { out.push(k.to_u32()) } }
-    out
 }
 /// Whether a delayed trigger of ours is about the first of these targets of theirs.
 priv fn keeps(w: Walk, a: state.Ability, targets: std.json.DocNode) -> bool {
@@ -712,7 +716,15 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 .Number(i)
             }
             // It doesn't matter to them, or they remember an earlier answer. Their stack says what they did.
-            .Order { abilities, .. } => { if theirs == "OptionalEffectChoice" || (theirs == "OrderTriggers" && number(field(field(field(line, "asks"), "data"), "player")) == seat.n.to_u64()) { break }; let places = if fits_order(w, abilities) { in_order(w, abilities, w.ordered) } else { as_on_stack(w, abilities, stack, field(after, "next")) }; w.ordered.clear(); .Order(places) }
+            .Order { abilities, .. } => {
+                if theirs == "OptionalEffectChoice" || theirs == "OrderTriggers" { break }
+                let places: Option<Vec<u32>> = if w.ordered is .Some(order) && order.seat == seat {
+                    let matched = their_order(w, abilities, order)
+                    w.ordered = .None
+                    matched
+                } else { .None }
+                .Order(places ?? as_on_stack(w, abilities, stack, field(after, "next")))
+            }
             .Kick { .. } => { if theirs == "TargetSelection" || theirs == "OptionalCostChoice" || theirs == "ChooseXValue" { break }; .No }
             .Target { .. } if w.early.len() > 0 => { let x = w.early.remove_copy(0) ?? .Nothing; if x == state.Thing.Nothing { .Nothing } else { .Thing(x) } }
             .Divide { among, .. } if w.parts.len() > 0 => { let parts: Vec<(state.Thing, u32)> = std.mem.take(mut w.parts); .Amounts(shares(among, parts)) }
@@ -1050,7 +1062,7 @@ priv fn discard_source(w: Walk, id: u64) -> bool {
     if t.replaces() & cards.Proposed.Discard.bit() == 0 { return false }
     let source = w.ours.lookup(id) ?? state.NOTHING
     if source == state.NOTHING { return false }
-    let xs = t.replacements_of(w.g.state().object(source).card)
+    let xs = t.replacements_of(w.g.state().card_of(source))
     for i in xs.first..xs.first + xs.count { if t.replacement(i).change is .DiscardOnTop { return true } }
     false
 }
@@ -1069,12 +1081,21 @@ priv fn Walk.next_replacement(mut w: Walk, seat: state.Seat, choices: [rules.Rep
                 let other = choices[k].source
                 if other == state.NOTHING { continue }
                 let x = s.object(other)
-                if x.card == recorded.card && x.controller == recorded.controller { matches.push(k) }
+                if s.card_of(other) == s.card_of(source) && x.controller == recorded.controller { matches.push(k) }
             }
         }
         if matches.len() == 1 {
             let _ = w.replacements_waiting.remove_copy(i) ?? (who, id)
             return .Some(matches[0].to_u32())
+        }
+        // Phase uses the protected object as the source of a shield from a resolved effect.
+        // Equivalent shields have no identity that needs to survive the translation.
+        if choices.len() > 1 && choices[0].source == state.NOTHING && choices[0].shield > 0 && choices.all({ x => x == choices[0] }) {
+            let all = [g for g in w.g.state().guards() if g.left == choices[0].shield && g.combat == choices[0].combat]
+            if all.len() == choices.len() && all.all({ g => g == all[0] }) {
+                let _ = w.replacements_waiting.remove_copy(i) ?? (who, id)
+                return .Some(0)
+            }
         }
     }
     .None

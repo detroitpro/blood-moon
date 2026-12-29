@@ -57,12 +57,12 @@ Impacts sit on the beat of the music. Move the line, not the beat. The music sto
 
 ## 4. Preview, and the gate
 
-Draw every scene rough and render the whole film small. A minute takes 35 seconds. For the maintainer use `--size 960x540 --fps 30 --crf 16`, which takes about two minutes: a smaller one looks grainy when it is enlarged.
+Draw every scene rough and render the whole film at half size. A minute of film takes a little under two minutes. `--scale 1` belongs to 960x540, the size of the stage: with a smaller `--size` you see only its top left corner.
 
 ```sh
 cp $FILM/*.blood src/examples/flagship/storm/ && ./scripts/bloodshot build storm
 ./target/storm --audio-out /tmp/mix.wav
-./target/storm --render /tmp/p.mp4 --no-audio --no-verify --size 480x270 --scale 1 --fps 24 --shutter-samples 1
+./target/storm --render /tmp/p.mp4 --no-audio --no-verify --size 960x540 --scale 1 --fps 30 --shutter-samples 1 --crf 16
 ffmpeg -y -i /tmp/p.mp4 -i /tmp/mix.wav -vf "drawtext=text='%{pts\\:hms}':x=8:y=8:fontsize=14:fontcolor=white" -c:a aac previs.mp4
 ```
 
@@ -75,7 +75,9 @@ ffmpeg -y -i /tmp/p.mp4 -i /tmp/mix.wav -vf "drawtext=text='%{pts\\:hms}':x=8:y=
 ./target/storm --lint --json        # `dropped by Stage capacity` is always a mistake
 ```
 
-**The gate:** show the maintainer the preview with sound, the beats as a table (second, words, picture, sound), and three frames at full size. Ask about flow, cadence and words. Polish and full quality start after their yes. A change to words or timing costs a minute here, and a quarter of an hour later.
+- **Is it safe to watch?** Fast flashes, above all of red, can trigger epileptic seizures. `./scripts/bloodshot qa --video previs.mp4 --max-flashes 3 --json` has to end with `flash_violations: 0`. It looks at parts of the picture too, so a swarm of blinking letters can fail. Hold the light longer, or make the change smaller. A film that fails isn't handed on for publishing.
+
+**The gate:** show the maintainer the preview with sound, the beats as a table (second, words, picture, sound), and three frames at full size. Ask about flow, cadence and words. Polish and full quality start after their yes. A change to words or timing costs two minutes here, and a quarter of an hour later.
 
 ## 5. Sound
 
@@ -89,6 +91,13 @@ ffmpeg -f concat -safe 0 -i /tmp/parts -i /tmp/mix.wav -map 0:v -map 1:a -c:v co
 ```
 
 Only after the gate. In the background, one piece after the other: the graphics chip is the limit, so pieces at the same time are slower. A minute of film takes about 15 minutes on an Intel UHD 750. After a change, render only its piece again.
+
+**On a rented card** the same minute takes under 3 minutes instead of 18, for about 20 cents, and the picture is the same (53 dB). First tell the maintainer the price and wait for a yes. Measured with an RTX 4090 at $0.89 an hour:
+
+- Scenes that burden the card are up to 10 times as fast. Others wait for one processor core, so there you **render ten pieces at the same time**: the opposite of here.
+- `runpodctl pod create --image ubuntu:26.04 --gpu-id "NVIDIA GeForce RTX 4090" --ports 22/tcp` with `NVIDIA_DRIVER_CAPABILITIES=all` in `--env`, or the card can't draw. The start command installs `openssh-server ffmpeg libexif12 libglu1-mesa libvulkan1 libxkbcommon0 libwayland-client0 libopengl0 libegl1 libharfbuzz0b libfontconfig1 libfribidi0` and starts `sshd`.
+- Copy the built program and its folder in `target/`; nothing is compiled there. Set `VK_ICD_FILENAMES=/etc/vulkan/icd.d/nvidia_icd.json`.
+- Before anything else, start a job here that deletes the machine after 45 minutes. When you have the files, delete it yourself and check that it is gone.
 
 Speed is decided by what runs once per motion blur sample. Keep the glow in `set_cinema_grade` (once per frame, with `grain: 0.0` and `ca_px: 0.0`: the picture has to be clean), scale pictures and words themselves instead of a layer, and leave `shutter_samples` alone: the engine then takes 1 to 16 samples as the motion needs. For the long fast moves `--shutter-range FROM..TO:6` halves the time, and nobody sees it (42 dB against 16 samples).
 
