@@ -71,6 +71,8 @@ priv fn follow(t: cards.Cards, what: cards.Spell, move r: Resolving, mut s: stat
         let step = t.effect(what.effects, i)
         let now = match step.only { .Always => true, .Done => r.done, .NotDone => !r.done, .When(id) => holds(t, s, id, r) }
         if !now { if step.may { r.done = false }; continue }
+        // Nobody is asked to do what they can't (CR 608.2d).
+        if (step.may || step.what is .Pay(_)) && !is_possible(t, s, step.what, r) { r.done = false; continue }
         if step.may {
             r.done = (Ask.next() ?? fail Paused { question: .May { seat: r.eye.you, spell: r.eye.spell } }) is .Yes
             if !r.done { continue }
@@ -220,7 +222,11 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
         .Draw { who, count } => { for seat in players(who, r, s) { draw(t, seat, count_of(t, s, count, r), mut s) } }
         .Discard { who, count } => {
             let n: i32 = 0
-            for seat in players(who, r, s) { n += discard(seat, count_of(t, s, count, r), mut s)? }
+            for seat in players(who, r, s) { 
+                let going = choose_discard(s, seat, count_of(t, s, count, r), false)?
+                for object in going { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
+                n += going.len().to_i32()
+            }
             r.before = n
         }
         .Mill { who, count } => {
@@ -284,7 +290,7 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
             let going: Vec<state.Obj> = []
             for seat in players(who, r, s) {
                 let able = [o for o in every(t, s, what, Eye { you: seat, ..r.eye }) if s.object(o).controller == seat]
-                for o in choose_to_sacrifice(seat, able, count_of(t, s, count, r))? { going.push(o) }
+                for o in choose_to_sacrifice(seat, able, count_of(t, s, count, r), false)? { going.push(o) }
             }
             r.before = going.len().to_i32()
             r.done = going.len() > 0
@@ -305,12 +311,25 @@ priv fn do_effect(t: cards.Cards, e: cards.Effect, mut r: Resolving, mut s: stat
         }
         .Shuffle(who) => { for seat in players(who, r, s) { state.commit(mut s, .Shuffle { seat }) } }
         .Pay(cost) => {
-            let price = t.cost(cost)
-            let (left, _) = use_pool(price, s.player(r.eye.you).mana)
-            r.done = can_pay(left, mana_sources(t, s, r.eye.you))
-            if r.done { pay(t, r.eye.you, price, state.NOTHING, mut s)? }
+            pay(t, r.eye.you, t.cost(cost), state.NOTHING, mut s)?
+            r.done = true
         }
     }
+}
+/// Whether "you may" has any use. Only for what works like a cost.
+priv fn is_possible(t: cards.Cards, s: state.State, e: cards.Effect, r: Resolving) -> bool {
+    let you = r.eye.you
+    match e {
+        .Pay(cost) => can_pay_now(t, s, you, t.cost(cost)),
+        .Discard { who: .You, count } => s.own(you, .Hand).len() >= std.num.max(count_of(t, s, count, r), 1u32).to_u64(),
+        .SacrificeSome { who: .You, what, count } => [o for o in every(t, s, what, r.eye) if s.object(o).controller == you].len() >= std.num.max(count_of(t, s, count, r), 1u32).to_u64(),
+        .Sacrifice(what) => objects(what, r, s).len() > 0,
+        _ => true,
+    }
+}
+priv fn can_pay_now(t: cards.Cards, s: state.State, seat: state.Seat, cost: cards.Cost) -> bool {
+    let (left, _) = use_pool(cost, s.player(seat).mana)
+    can_pay(left, mana_sources(t, s, seat))
 }
 const NO_WORDS: cards.Keywords = cards.Keywords { bits: 0 }
 /// The players in "deals damage to": a target that is an object isn't its controller.
@@ -339,20 +358,17 @@ priv fn destroy(t: cards.Cards, all: [state.Obj], mut s: state.State) {
     move_all(t, [o for o in all if !has(t, s, o, .Indestructible)], .Graveyard, mut s)
 }
 
-/// The player chooses, unless everything has to go anyway (CR 701.9b). How many went.
-priv fn discard(seat: state.Seat, count: u32, mut s: state.State) -> i32 needs { Ask } fails { Paused } {
+/// The player chooses, unless everything has to go anyway (CR 701.9b). For a cost we ask even then: it is
+/// the last moment to take the spell back.
+priv fn choose_discard(s: state.State, seat: state.Seat, count: u32, for_cost: bool) -> Vec<state.Obj> needs { Ask } fails { Paused } {
     let hand: Vec<state.Obj> = [o for o in s.own(seat, .Hand)]
-    if count == 0 || hand.len() == 0 { return 0 }
-    let chosen = if hand.len() <= count.to_u64() { hand } else {
-        let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Discard { seat, hand, count } } else { return 0 }
-        chosen
-    }
-    for object in chosen { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
-    chosen.len().to_i32()
+    if count == 0 || (hand.len() <= count.to_u64() && !for_cost) { return if count == 0 { [] } else { hand } }
+    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Discard { seat, hand, count } } else { return [] }
+    chosen
 }
-/// Which of these their player gives up. No question when all of them have to go.
-priv fn choose_to_sacrifice(seat: state.Seat, move able: Vec<state.Obj>, count: u32) -> Vec<state.Obj> needs { Ask } fails { Paused } {
-    if able.len() <= count.to_u64() { return able }
+/// Which of these their player gives up. No question when all of them have to go, except for a cost.
+priv fn choose_to_sacrifice(seat: state.Seat, move able: Vec<state.Obj>, count: u32, for_cost: bool) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    if able.len() <= count.to_u64() && !for_cost { return able }
     if count == 0 { return [] }
     let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Sacrifice { seat, able, count } } else { return [] }
     chosen
