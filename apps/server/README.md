@@ -53,14 +53,17 @@ A deck has 40 to 250 cards. The rule of four copies isn't checked. Lists and car
 
 Only `seat.View` leaves the engine, and only to its own seat. Numbers can tell something too, so:
 
-- Each deck is shuffled with the system's randomness before the engine gets it. Object numbers follow the deck list.
-- Both decks share one book of cards. It always has 256 places (more only for decks that need it), the cards are in random ones, and the rest are blanks. The same goes for the numbers of abilities.
+- **No seat gets the engine's numbers for cards.** Each has names of its own ([`names.blood`](../../engine/seat/names.blood)). A card that goes to a hand or a library is hidden from the other player, so it loses its name there, and gets a new one when it is seen again. How often it had moved is counted from then on. The names are in the game's save, so an open page can go on after a restart.
+- Each deck is shuffled with the system's randomness before the engine gets it.
+- Both decks share one book of cards. It always has 256 places (more only for decks that need it), the cards are in random ones, and the rest are blanks. The same goes for the numbers of abilities. Kinds of counters are counted in the order in which a seat sees them.
 - A card's record is sent when its number is in the seat's own view for the first time.
 - The seed is random and stays in the database.
 
-[`hidden_tests.blood`](../duel/hidden_tests.blood) keeps every byte that both seats get in whole random games and compares it with the real game. Eight kinds of leak are planted in other games, and each is noticed.
+[`listen.blood`](../duel/listen.blood) keeps every byte that both seats get in a whole game and compares it with the real game. It also remembers every name, as a player with a perfect memory would. [`hidden_tests.blood`](../duel/hidden_tests.blood) does this with made-up cards, and plants ten kinds of leaks, which are all noticed. `lab listen` does it with real decks, most of them full of cards that search, scry, discard at random and return cards to hands:
 
-**What a player still can tell:** an object keeps its number. When you have seen a card and it goes back to the hand or the library, you recognise it when it is played again. That is in the engine.
+```sh
+blood run --release lab.main -- listen dist/table/cards 0 300
+```
 
 ## Limits
 

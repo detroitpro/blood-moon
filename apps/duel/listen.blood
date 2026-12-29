@@ -1,0 +1,266 @@
+/// Nobody is told what they shouldn't know. Every byte that a seat gets during a whole game is kept, taken apart and
+/// compared with the real game.
+///
+/// `hidden_tests.blood` does this with made-up cards, and `lab listen` with real ones. A leak can be planted, to see that
+/// it is noticed.
+namespace duel
+
+/// Everything one seat has been sent, and what it may know.
+struct Ear {
+    seat: u32
+    /// Every message, one after the other.
+    heard: std.bytes.Bytes
+    /// Card numbers that were in one of its views.
+    met: Vec<bool>
+    told: Vec<bool>
+    /// The objects in its last view, and every name it has ever heard.
+    last: Vec<Met>
+    names: Set<u16>
+    /// For each object of the game, the first name it had for this seat. `NOTHING` when it was never seen.
+    first: Vec<state.Obj>
+    /// How often a card came back that this seat had seen before.
+    back: u64
+    wrong: str
+}
+/// `moves` is how often it has changed zones in the real game.
+@derive(Copy) priv struct Met { name: state.Obj, object: state.Obj, moves: u32 }
+fn Ear.new(seat: u32, numbers: u64) -> Ear { Ear { seat, heard: std.bytes.Bytes.new(), met: Vec.filled<bool>(numbers, false), told: Vec.filled<bool>(numbers, false), last: [], names: Set.new(), first: [], back: 0, wrong: "" } }
+fn Ear.complain(mut e: Ear, what: str) { if e.wrong.is_empty() { e.wrong = what.clone() } }
+
+/// Every object that a question names.
+fn named_in(q: rules.Question) -> Vec<state.Obj> {
+    match q {
+        .Act { plays, .. } => {
+            let out: Vec<state.Obj> = []
+            for p in plays { match p { .Pass => {}, .Land(object) | .Cast(object) => out.push(object), .Activate { source, .. } => out.push(source), .Mana(tap) => out.push(tap.source) } }
+            out
+        }
+        .KeepHand(_) => [],
+        .Bottom { hand, .. } | .Discard { hand, .. } => hand.clone(),
+        .Sacrifice { able, .. } | .GiveUp { able, .. } => able.clone(),
+        .Crew { able, .. } => [x.object for x in able],
+        .Take { cards, .. } | .Search { cards, .. } => cards.clone(),
+        .Whom { attackers, able, .. } => { let out = attackers.clone(); for t in able { if t is .Object { object, .. } { out.push(object) } }; out }
+        .Pick { spell, able, .. } => { let out: Vec<state.Obj> = [spell]; for t in able { if t is .Object { object, .. } { out.push(object) } }; out }
+        .Modes { spell, .. } | .Number { spell, .. } | .Kick { spell, .. } => [spell],
+        .Pay { sources, .. } => [t.source for t in sources],
+        .Attack { able, .. } => able.clone(),
+        .Block { able, .. } => { let out: Vec<state.Obj> = []; for b in able { out.push(b.blocker); out.push(b.attacker) }; out }
+        .Assign { attacker, blockers, .. } => { let out: Vec<state.Obj> = [attacker]; for b in blockers { out.push(b.blocker) }; out }
+        .Target { spell, able, .. } => { let out: Vec<state.Obj> = [spell]; for t in able { if t is .Object { object, .. } { out.push(object) } }; out }
+        .Arrange { cards, .. } => cards.clone(),
+        .May { spell, .. } => [spell],
+        .Order { .. } => [],
+        .KeepOne { among, .. } => among.clone(),
+    }
+}
+
+/// Compares one message with the game as it is now. Nothing in it may be left unexplained.
+fn Ear.hear(mut e: Ear, bytes: [u8], d: Duel) {
+    e.heard.push_bytes(bytes)
+    let s = d.g.state()
+    let me = state.Seat { n: e.seat.to_u8() }
+    let n = News.load(bytes) catch { BadNews {} => return e.complain("a message that is something else, or has more behind it") }
+    let v = seat.View.load(n.view) catch { seat.BadView {} => return e.complain("a view that is something else, or has more behind it") }
+    // Written in one way only, so nothing hides in how it is written.
+    if n.save() != bytes || v.save() != n.view { e.complain("a message that is written in a strange way") }
+    let eye = d.eyes[e.seat.to_u64()].eye
+    let looking: Vec<state.Obj> = match v.question() { .Some(.Arrange { cards, .. }) | .Some(.Search { cards, .. }) | .Some(.Take { cards, .. }) => cards.clone(), _ => [] }
+    for c in v.cards() {
+        let real = eye.object(c.object)
+        if real == state.NOTHING { e.complain(if e.names.contains(c.object.n) { "a card that is recognised by its name" } else { "a name that means nothing" }); continue }
+        let o = s.object(real)
+        if o.card != c.card || o.zone != c.zone { e.complain("a card that isn't there") }
+        // An Aura or a land that comes from the library can ask something before it is there. Its owner has just chosen it.
+        let arriving = o.owner == me && match v.question() { .Some(.Target { spell, .. }) | .Some(.May { spell, .. }) => spell == c.object, _ => false }
+        if o.zone == state.Zone.Library && !arriving && !looking.contains(c.object) { e.complain("a card in a library") }
+        if o.zone == state.Zone.Hand && o.owner != me { e.complain("a card in the other hand") }
+        e.met[c.card.to_u64()] = true
+    }
+    e.recognise(v, eye, s)
+    if v.question() is .Some(q) {
+        if q.seat() != me { e.complain("the other player's question") }
+        // The same question, about the same things.
+        if d.g.asking() is .Some(real) { if [eye.object(o) for o in named_in(q)] != named_in(real) || std.EnumTag.tag(kind_of(q)) != std.EnumTag.tag(kind_of(real)) { e.complain("a question that nobody asked") } }
+        for o in named_in(q) { if !v.cards().any({ c => c.object == o }) { e.complain("a question about something hidden") } }
+    }
+    for i in 0..s.seats() {
+        let p = v.players()[i.to_u64()]
+        if p.hand.to_u64() != s.own(state.Seat { n: i }, .Hand).len() { e.complain("a wrong number of cards") }
+    }
+    for r in n.records {
+        // The view in this same message counts: the page reads the record first and then the view.
+        if !e.met[r.card.to_u64()] { e.complain("the record of a card that this seat has never seen") }
+        if r.json != d.records[r.card.to_u64()] || r.json.is_empty() { e.complain("a record that isn't this card's") }
+        if e.told[r.card.to_u64()] && !n.whole { e.complain("a record that it had already") }
+        e.told[r.card.to_u64()] = true
+    }
+    for c in v.cards() { if !e.told[c.card.to_u64()] { e.complain("a card without its record") } }
+}
+
+/// Uses names as a player with a perfect memory would: a card that comes back must look like one that was never there.
+priv fn Ear.recognise(mut e: Ear, v: seat.View, eye: seat.Eye, s: state.State) {
+    let now: Vec<Met> = []
+    // For each object, 1 + its place in the last view.
+    let place: Vec<u32> = []
+    for i in 0..e.last.len() { let k = e.last[i].object.n.to_u64(); while place.len() <= k { place.push(0) }; place[k] = (i + 1).to_u32() }
+    for c in v.cards() {
+        let object = eye.object(c.object)
+        if object == state.NOTHING { continue }
+        let moves = s.object(object).incarnation
+        now.push(Met { name: c.object, object, moves })
+        while e.first.len() <= object.n.to_u64() { e.first.push(state.NOTHING) }
+        let k = object.n.to_u64()
+        let was: Option<Met> = if k < place.len() && place[k] > 0 { .Some(e.last[place[k].to_u64() - 1]) } else { .None }
+        let known = was is .Some(x) && x.name == c.object && moves <= x.moves + 1
+        if known { continue }
+        if e.names.contains(c.object.n) { e.complain("a card that is recognised by its name") }
+        if c.incarnation != 0 { e.complain("a card that tells how often it had moved") }
+        if was is .Some(x) && moves <= x.moves + 1 { e.complain("a new name for a card that was there all the time") }
+        if e.first[object.n.to_u64()] == state.NOTHING { e.first[object.n.to_u64()] = c.object } else { e.back += 1 }
+    }
+    for x in now { let _ = e.names.insert(x.name.n) }
+    e.last = now
+}
+
+/// After the game: the names and texts of cards it never saw, and the seed, are nowhere in what it heard.
+fn Ear.finish(mut e: Ear, d: Duel, seed: u64) {
+    let all = e.heard.view_of()
+    let t = d.g.cards()
+    for n in 0..d.records.len() {
+        if e.met[n] || d.records[n].is_empty() { continue }
+        // A card says which tokens it makes. They come right before it in the book.
+        let maker = n
+        while t.card(maker.to_u16()).token { maker += 1 }
+        if e.met[maker] { continue }
+        // A real name can be a word in the text of another card: "Zombie".
+        let name = t.name(n.to_u16())
+        let explained = false
+        for k in 0..d.records.len() { if e.met[k] && d.records[k].contains(name) { explained = true } }
+        if !explained && occurs(all, std.bytes.of_str(name)) { e.complain("the name of a card that it never saw: ${t.name(n.to_u16())}") }
+    }
+    let packed_: buf<u8> = std.buf.new<u8>()
+    bind.Pack.pack(seed, mut packed_)
+    let plain = std.bytes.Bytes.new()
+    plain.push_u64_le(seed)
+    if occurs(all, Vec { items: packed_ }) || occurs(all, plain) || occurs(all, std.bytes.of_str("$seed")) { e.complain("the seed") }
+}
+fn occurs(all: [u8], what: [u8]) -> bool { what.len() > 0 && std.bytes.find(all, 0, all.len(), what) < all.len() }
+
+/// What a mistake in the server could send as well.
+@derive(Copy, Eq, Show, std.Variants)
+pub enum Leak {
+    Nothing, OtherView, EveryRecord, CardInOtherHand, NameInText, Seed, BytesBehind, BytesBehindView, OldRecordAgain
+    /// A card that comes back has the name it had before.
+    OldName
+    /// A card that is new for this seat says how often it had changed zones.
+    Moves
+}
+
+/// A view that can be changed. It has the same form as `seat.View`, which nobody can put together.
+@derive(bind.Pack) priv struct Loose { viewer: state.Seat, turn: state.Turn, players: Vec<seat.Player>, shown: Vec<seat.Card>, counters: Vec<state.Counters>, aims: Vec<state.Aim>, question: Option<rules.Question> }
+
+/// The message for this seat, with the leak in it. `.None` when there is nothing to leak now.
+fn leaky(d: Duel, e: Ear, leak: Leak, seed: u64) -> Option<Vec<u8>> {
+    let seat = e.seat
+    let s = d.g.state()
+    let other = state.Seat { n: (1 - seat).to_u8() }
+    let bytes = d.news(seat)
+    let n = News.load(bytes) ?? return .None
+    match leak {
+        .Nothing => {}
+        .OtherView => { let theirs = News.load(d.news(1 - seat)) ?? return .None; n.view = theirs.view.clone() }
+        .EveryRecord => { n.records = [d.record(i.to_u16()) for i in 0..d.records.len() if !d.records[i].is_empty()] }
+        .CardInOtherHand => {
+            for o in s.own(other, .Hand) { let k = s.object(o).card; if !d.eyes[seat.to_u64()].seen[k.to_u64()] { n.records.push(d.record(k)); return .Some(n.save()) } }
+            return .None
+        }
+        .NameInText => {
+            if n.records.is_empty() { return .None }
+            for o in s.own(other, .Library) { let k = s.object(o).card; if !d.eyes[seat.to_u64()].seen[k.to_u64()] { n.records[0].json.push(d.g.cards().name(k)); return .Some(n.save()) } }
+            return .None
+        }
+        .Seed => { if n.records.is_empty() { return .None }; n.records[0].json.push("$seed") }
+        .BytesBehind => bytes.push(0),
+        .BytesBehindView => { n.view.push(7) }
+        .OldRecordAgain => {
+            for k in 0..d.records.len() { if d.eyes[seat.to_u64()].seen[k] && !n.records.any({ r => r.card.to_u64() == k }) { n.records.push(d.record(k.to_u16())); return .Some(n.save()) } }
+            return .None
+        }
+        .OldName | .Moves => {
+            let r = bind.reader(n.view) catch { bind.TooLarge { .. } => return .None }
+            let v: Loose = bind.Pack.unpack(n.view, mut r) catch { std.Malformed { .. } => return .None }
+            let eye = d.eyes[seat.to_u64()].eye
+            for i in 0..v.shown.len() {
+                let c = v.shown[i]
+                let real = eye.object(c.object)
+                if e.names.contains(c.object.n) || real == state.NOTHING { continue }
+                let k = real.n.to_u64()
+                if leak is .OldName && k < e.first.len() && e.first[k] != state.NOTHING { v.shown[i].object = e.first[k] } else if leak is .Moves && s.object(real).incarnation > 0 { v.shown[i].incarnation = s.object(real).incarnation } else { continue }
+                let out: buf<u8> = std.buf.new<u8>()
+                bind.Pack.pack(v, mut out)
+                n.view = Vec { items: out }
+                return .Some(n.save())
+            }
+            return .None
+        }
+    }
+    .Some(if leak is .BytesBehind { bytes } else { n.save() })
+}
+
+/// The moment for the leak never came.
+pub const NEVER: str = "no leak"
+
+/// What was wrong, or empty. How many answers there were, how many bytes both seats heard, and how often a card came back.
+pub struct Heard { pub wrong: str, pub answers: u64, pub bytes: u64, pub back: u64 }
+
+/// Plays one game and listens to both seats. `player` gives an answer to a question. The leak happens once, at a random
+/// moment.
+pub fn listen_to_a_game(setup: Setup, luck: u64, leak: Leak, player: (rules.Question, mut std.Tape) -> rules.Answer) -> Heard fails { rooms.Unplayable } {
+    let bytes = setup.save()
+    let d: Duel = rooms.Game.start(bytes)?
+    let t = std.tape.fresh(luck)
+    let ears = [Ear.new(0, d.records.len()), Ear.new(1, d.records.len())]
+    for e in mut ears { e.hear(d.view(e.seat), d) }
+    let answers: u64 = 0
+    let leaked = leak is .Nothing
+    let when = 20 + luck % 40
+    while d.asked() is .Some(q) {
+        let who = q.seat().n.to_u32()
+        let a = player(q, mut t)
+        let done = d.act(who, Act.Answer(a.clone()).save())
+        if done is .Refused { return Heard { wrong: "a good answer was refused. It fits: ${rules.fits(q, a)}. $a to $q", answers, bytes: 0, back: 0 } }
+        answers += 1
+        for e in mut ears {
+            let planted: Option<Vec<u8>> = if !leaked && answers > when { leaky(d, e, leak, setup.seed) } else { .None }
+            if planted is .Some(bad) { leaked = true; e.hear(bad, d) } else { e.hear(d.news(e.seat), d) }
+            // Now and then a page is loaded again.
+            if t.pick(40) == 0 { e.hear(d.view(e.seat), d) }
+        }
+        // And sometimes the game rests, or its worker breaks.
+        if t.pick(60) == 0 { let save = d.save(); d = rooms.Game.load(bytes, save)? }
+        // The leak is out. What it was is all that counts. A game can also end while a question is open: with too many things.
+        if done is .Over(_) || answers > 6_000 || (leaked && !(leak is .Nothing)) { break }
+    }
+    let (total, back): (u64, u64) = (0, 0)
+    let wrong = ""
+    for e in mut ears { e.finish(d, setup.seed); total += e.heard.len(); back += e.back; if wrong.is_empty() && !e.wrong.is_empty() { wrong = "seat ${e.seat}: ${e.wrong}" } }
+    if !leaked { wrong = NEVER }
+    Heard { wrong, answers, bytes: total, back }
+}
+/// The question that is open now, in the words of the player who has it.
+fn Duel.asked(d: Duel) -> Option<rules.Question> {
+    let .Some(q) = d.g.asking() else { return .None }
+    match d.eyes[q.seat().n.to_u64()].eye.view().question() { .Some(x) => .Some(x.clone()), .None => .None }
+}
+
+/// Which kind of question it is, without what is in it.
+@derive(Copy, std.EnumTag) priv enum Kind { Act, KeepHand, Bottom, Pay, Attack, Pick, Whom, Block, Assign, Discard, Target, Arrange, Modes, Number, Kick, Sacrifice, GiveUp, Crew, Take, Search, May, Order, KeepOne }
+priv fn kind_of(q: rules.Question) -> Kind {
+    match q {
+        .Act { .. } => .Act, .KeepHand(_) => .KeepHand, .Bottom { .. } => .Bottom, .Pay { .. } => .Pay, .Attack { .. } => .Attack, .Pick { .. } => .Pick, .Whom { .. } => .Whom, .Block { .. } => .Block, .Assign { .. } => .Assign,
+        .Discard { .. } => .Discard, .Target { .. } => .Target, .Arrange { .. } => .Arrange, .Modes { .. } => .Modes, .Number { .. } => .Number, .Kick { .. } => .Kick, .Sacrifice { .. } => .Sacrifice, .GiveUp { .. } => .GiveUp,
+        .Crew { .. } => .Crew, .Take { .. } => .Take, .Search { .. } => .Search, .May { .. } => .May, .Order { .. } => .Order, .KeepOne { .. } => .KeepOne,
+    }
+}
+

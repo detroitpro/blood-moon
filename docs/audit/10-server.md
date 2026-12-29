@@ -37,5 +37,10 @@ The example in the README found one more: players heard that the game was over b
 ## The engine
 
 - **Fixed, with a test:** a player could tell which cards the other one had sent back in a mulligan, because those had changed zones more often (`Card.incarnation`). In 40 games it was right 25 times out of 25. A shuffle now makes all cards in the library alike.
-- **Not fixed:** an object keeps its number for the whole game. A card that was seen and goes back to the hand or library is recognised when it is played again. Giving cards new numbers when they are shuffled would solve most of it.
-- There is no way to concede. A player who leaves blocks the game.
+- **Fixed since:** an object kept its number for the whole game, so a card that was seen and went back to a hand or library was recognised when it was played again. Now each seat has names of its own, and a hidden card loses its name ([`names.blood`](../../engine/seat/names.blood)). In 1,050 games with real decks 79,552 cards came back, and none could be recognised. A view takes 0.35 µs instead of 0.15 µs for it, with a small board.
+- **Fixed since:** a player can give up at any moment (`Game.give_up`). With more than two players the others would have to go on (CR 800.4a), so there it is still refused.
+
+## Since the table plays over it
+
+- **A list of what to keep gets old.** The server kept twelve fields of each card record. The engine had learned to read four more, so modes, kickers, loyalty and "enters tapped" were silently lost in online games. Now everything is kept except a list of what nobody reads, and `lab shelve` compares both for all 12,123 cards.
+- **A click can hit something that wasn't there when the player looked.** "Back to the decks" appeared where a pass button had been, at the moment the game ended. It ignores clicks for its first second now.
