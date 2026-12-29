@@ -36,7 +36,9 @@ phase models the game as very large recursive enums. We measured `blood check`, 
 
 A 600-variant recursive enum with `Json, Eq, Hash, Show` was still checking after 5½ minutes, using 7 GB. We stopped it.
 
-**The fix is a design rule.** The same 600 variants, split into 12 enums of 50 that refer to each other through `Vec`, check in 6.6 s cold and 0.1 s after a one-line edit. So: no enum over about 60 variants; group by rules section.
+**Corrected 2026-12-28, after a second round of tests.** The cause is narrower than "recursive enums". It is a variant that holds `Vec<Self>` directly, under `@derive(Eq)`, and less so `Hash` and `Show`. At 300 variants that takes 10 s; with `Option<Box<Self>>`, or with the `Vec` inside a small struct, it takes 0.1 to 0.15 s. With the struct, 600 variants with `Eq, Hash, Show` check in 3.9 s. Reproduction and numbers: [derive-eq-vec-self.md](../upstream/derive-eq-vec-self.md).
+
+**The design rule:** never put `Vec<Self>` straight into an enum variant; wrap it in a struct. Splitting also works: the same 600 variants in 12 enums of 50 check in 6.6 s cold and 0.1 s after a one-line edit. JSON still needs splitting at this size, because its derive has a step limit (problem 5).
 
 Costs that remain for that grouped test (1,374 generated lines):
 
@@ -66,18 +68,18 @@ The restored state matched the original. `persistent` differs from Rust's `im`: 
 
 | # | Problem | Evidence | Upstream issue | What we do |
 | --- | --- | --- | --- | --- |
-| 1 | `@derive(Eq)` on a recursive enum is about N^2.4 | Table above | None found | Report it with the generator; group enums |
-| 2 | JSON derive has no `tag` + `content` | `std.json.Attrs` has 11 options, not this one | None found | Write our own deriver package |
+| 1 | `@derive(Eq)` is slow on an enum with `Vec<Self>` variants | [Reproduction](../upstream/derive-eq-vec-self.md). **A real defect** | None found | Wrap the `Vec` in a struct; report it |
+| 2 | JSON derive has no `tag` + `content`, and refuses `tag` on a recursive enum | Tested; the docs say so for `tag`. **A missing feature, not a bug** | None found | Write our own deriver package |
 | 3 | No untagged enums in JSON | Same | [#2895](https://github.com/anomalyco/blood/issues/2895), open | Same package |
-| 4 | JSON derive refuses `Box<T>`, so also `Option<Box<Self>>` | Two small tests. `Vec<Self>` works | None found | Report it; use `Vec` or an index arena |
-| 5 | JSON derive runs out of steps at 400 variants, and `@budget` above the type was refused | Test | None found | Group enums |
+| 4 | JSON derive refuses `Box<T>` | Tested. **A real gap, already reported** | [#5627](https://github.com/anomalyco/blood/issues/5627), open, with a patch | Use `Vec` in a struct, or an index arena |
+| 5 | JSON derive has a limit of 20 million steps. It depends on the fields: one 400-variant enum passed, another failed, and 600 failed | Tested. **A documented kind of limit.** `@budget` works on functions and constants only, so the hint can't be followed | [#5979](https://github.com/anomalyco/blood/issues/5979) reports the same hint for `cli.Command` | Group enums that need JSON |
 | 6 | No server side for a WebSocket connection. `http` hands over a raw socket after the upgrade; framing helpers exist | `pkg/http` source | [#7673](https://github.com/anomalyco/blood/issues/7673), open | Community: `hyper-blood` has rooms ([04](04-blood-ecosystem.md)). Not run yet |
 | 7 | The server can't accept `wss://` itself | | [#10687](https://github.com/anomalyco/blood/issues/10687), open | Caddy in front. Right choice anyway: Blood's TLS is unaudited |
 | 8 | No WebSocket compression | | [#10688](https://github.com/anomalyco/blood/issues/10688), open | Send deltas |
 | 9 | WASM stack is 1 MiB and has no setting. 4 KB frames trap between depth 250 and 500 | Test | [#2663](https://github.com/anomalyco/blood/issues/2663), open | Point `BLOOD_WASM_LD` at a two-line wrapper that adds `-z stack-size=16777216`. Then depth 3,500 works |
 | 10 | A trap ends the whole server process **[read]** | `pkg/http/README.md` | | Run games in worker processes, or as WASM, so one bad card can't end every game |
 | 11 | WASM has one thread **[read]** | `blood guide concurrency` | | Engine in a Web Worker |
-| 12 | `blood-web` main does not pass `blood check` on 0.0.26 | One test in `examples/counter` calls an export from a callback. `crud` builds: 215 kB, 89 kB gzip | None found | Small fix; offer it upstream |
+| 12 | `blood-web` main does not pass `blood check` on 0.0.26 | **Not a Blood bug.** It is pinned to 0.0.23. From 0.0.26, a dependency whose exports call each other needs `allow_ffi: true`; adding that to two example manifests fixes it | | Its library is fine as is |
 | 13 | No `dyn`, no shared pointers without a lock, no persistent collections in `std` or first-party packages | `blood guide traps`, search | None found | Measured below; not a blocker |
 | 14 | A test and a function with the same name collide | Test | | Name tests as sentences |
 

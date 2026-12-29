@@ -23,7 +23,7 @@ We are not trying to match phase. It is about 1.4 million lines of production co
 | The official site runs games in the players' browsers, and the server has no accounts ([03](audit/03-server-platform.md)) | Accounts and server-run games are our own design |
 | Supabase only backs up decks and preferences behind Discord or Google sign-in | Easy to replace |
 | Blood reruns only the tests an edit reaches, and refuses undeclared package use ([06](audit/06-blood-hands-on.md)) | No Nx needed for Blood code |
-| A 600-variant recursive enum did not finish checking in 5½ minutes. In 12 groups of 50 it took 6.6 s | Hard rule: no enum over about 60 variants |
+| An enum with `Vec<Self>` in its variants gets very slow to check: 10 s at 300 variants, over 55 s at 600. With the `Vec` in a small struct, 600 take 3.9 s | Hard rule: wrap it. Split enums that need JSON, whose derive has a step limit |
 | Copying a 400-card board and editing it takes 69 µs; save, edit and restore takes 18 µs | State copies are not a blocker |
 | The Blood project takes issues but **not outside pull requests** | What we need goes in our own packages |
 
@@ -158,15 +158,17 @@ More building blocks (200 cover 10,614 faces), the Oracle-text parser checked ag
 
 **Stop and rethink** if the card records can't be decoded at a sane compile time, or if neither web framework can drag a card smoothly. Both are Phase 0 answers.
 
-## Bugs to report upstream
+## What to report upstream
 
-Each needs a small reproduction. None is filed yet.
+An earlier version of this plan listed five bugs. We tested each one again with minimal cases on 0.0.23 and 0.0.26. **One is a new, real defect.**
 
-1. `@derive(Eq)` on a recursive enum: check time grows at about N^2.4.
-2. `std.Json` derive refuses `Box<T>`, so also `Option<Box<Self>>`.
-3. No `content` option beside `tag` in the JSON derive.
-4. The JSON derive runs out of steps at 400 variants, and the hint says to raise `@budget`, but putting it above the type was refused.
-5. `blood-web`: `examples/counter` does not pass `blood check` on 0.0.26.
+| Claim | Verdict |
+| --- | --- |
+| `@derive(Eq)` is slow on large recursive enums | **Real, and we found no existing report.** Only with `Vec<Self>` directly in a variant. [Draft issue](upstream/derive-eq-vec-self.md) |
+| JSON derive refuses `Box<T>` | Real, but already reported: [#5627](https://github.com/anomalyco/blood/issues/5627). Nothing to file |
+| JSON derive has no `content` option | Missing feature, not a bug. Could be a feature request |
+| `@budget` can't raise the JSON derive's limit | Works as documented: `@budget` is for functions and constants. The hint is misleading, which [#5979](https://github.com/anomalyco/blood/issues/5979) already reports for another derive |
+| `blood-web` example fails on 0.0.26 | Not a Blood bug. `blood-web` targets 0.0.23, and `allow_ffi: true` in two example manifests fixes it |
 
 ## Next steps
 
@@ -198,7 +200,7 @@ After Phase 0: record the framework choice in `docs/adr/`, then build the record
 - No community package has been run. They passed `blood check` on 0.0.26, most after `blood pkg update`; only some of their tests ran.
 - Card images from Scryfall inside a Blood page, and speed in a real browser.
 - How long phase's Rust engine takes to build.
-- The test programs behind audit 06 were not kept. The audit describes them well enough to write again.
+- The test programs behind audit 06 were not kept, except the slow-enum case in [docs/upstream](upstream/derive-eq-vec-self.md). The audit describes the others.
 
 ## Questions for Eric
 
@@ -208,6 +210,6 @@ None of these is answered yet.
 | --- | --- | --- | --- |
 | 1 | Start the six Phase 0 tests? | Yes | Everything |
 | 2 | Is an HTML card table right, with 3D effects later? Or a true 3D table, like Arena's? | HTML: card text, scrolling, languages and screen readers come almost free | Test 3 and the web framework |
-| 3 | May we report the bugs above from Eric's GitHub account? | Yes, one at a time. Blood takes issues but no outside pull requests | Filing them |
+| 3 | May we file the one [draft issue](upstream/derive-eq-vec-self.md) from Eric's GitHub account? | Yes. Blood takes issues but no outside pull requests | Filing it |
 | 4 | When does the repository go public? | With the first package worth installing, probably `browser` | Publishing |
 | 5 | Is MIT or Apache-2.0 the right licence, the same as phase? | Yes | Publishing |
