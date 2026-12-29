@@ -1,0 +1,113 @@
+/// Calls leave as bytes and events arrive as bytes, so a module needs no imports. Both directions use one
+/// frame: `body size u32, op u8, id u32, arg u32, body`, little-endian. The high half of `op` is the feature.
+namespace browser
+
+/// blood-web's command number for "hand these bytes to `plug` in browser.js".
+pub const WEB_COMMAND: u8 = 200
+/// blood-web's notice number for "these bytes are for `Mailbox.receive`".
+pub const WEB_NOTICE: u32 = 1000
+
+priv const HEAD: u64 = 13
+priv const SOCKETS: u8 = 0x10
+priv const STORES: u8 = 0x20
+priv const WORKERS: u8 = 0x30
+priv const PORT: u8 = 0x40
+/// The page could not run the call: its host file is not loaded, or the browser refused.
+priv const REFUSED: u8 = 15
+
+priv struct Frame { op: u8, id: u32, arg: u32, body: std.bytes.Bytes }
+
+/// What Blood knows about an open socket.
+@derive(Copy)
+priv struct Line { id: u32, unsent: u64, full: bool }
+
+/// Everything on its way to or from the page. One for each module or island, behind the handle from `open`.
+pub struct Mailbox {
+    priv last_id: u32
+    priv calls: std.bytes.Bytes
+    priv sockets: std.VecDeque<Frame>
+    priv stores: std.VecDeque<Frame>
+    priv workers: std.VecDeque<Frame>
+    priv port: std.VecDeque<Frame>
+    priv lines: Vec<Line>
+}
+
+/// Keep the handle in the app's state and give it to the `Live` layers.
+pub fn Mailbox.open() -> u64 {
+    std.hot.box_new(Mailbox {
+        last_id: 0, calls: std.bytes.Bytes.new(), sockets: std.VecDeque.new(), stores: std.VecDeque.new(),
+        workers: std.VecDeque.new(), port: std.VecDeque.new(), lines: [],
+    })
+}
+
+pub fn Mailbox.close(mail: u64) { let _ = std.hot.try_box_drop<Mailbox>(mail) }
+
+/// Takes in what the page reported. Then ask each service for its events with `next()`.
+pub fn Mailbox.receive(mail: u64, frames: [u8]) {
+    let _ = std.hot.try_with_box_mut(mail, |mut m: Mailbox| {
+        let at: u64 = 0
+        while next_frame(frames, mut at) is .Some(f) {
+            match f.op & 0xf0 {
+                SOCKETS => m.sockets.push_back(move f),
+                STORES => m.stores.push_back(move f),
+                WORKERS => m.workers.push_back(move f),
+                PORT => m.port.push_back(move f),
+                _ => {},
+            }
+        }
+    })
+}
+
+/// The calls made since the last `take`, for the page to run. For frameworks that carry bytes themselves.
+pub fn Mailbox.take(mail: u64) -> Vec<u8> {
+    let calls = std.hot.try_with_box_mut(mail, |mut m: Mailbox| -> std.bytes.Bytes {
+        for line in mut m.lines { line.unsent = 0 }
+        std.mem.replace(mut m.calls, std.bytes.Bytes.new())
+    })
+    std.bytes.Bytes.into_vec(calls.unwrap_or(std.bytes.Bytes.new()))
+}
+
+/// Like `take`, into the page's buffer. Returns the size of the calls. If that is more than `out` holds,
+/// nothing was taken, and the page asks again with a larger buffer.
+pub fn Mailbox.take_into(mail: u64, mut out: [u8]) -> u32 {
+    let waiting = std.hot.try_with_box(mail, |m: Mailbox| -> u64 { m.calls.len() })
+    let size = waiting.unwrap_or(0)
+    if size > 0 && size <= out.len() { let _ = std.slice.copy_from(mut out[0..size], Mailbox.take(mail)) }
+    size.to_u32()
+}
+
+/// A frame at `at`, which moves past it. `.None` at the end, or when the rest is cut short.
+priv fn next_frame(frames: [u8], mut at: u64) -> Option<Frame> {
+    if frames.len() < at + HEAD { return .None }
+    let end = at + HEAD + std.bytes.load_u32_le(frames, at).to_u64()
+    if frames.len() < end { return .None }
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(frames[at + HEAD..end])
+    let f = Frame { op: frames[at + 4], id: std.bytes.load_u32_le(frames, at + 5), arg: std.bytes.load_u32_le(frames, at + 9), body }
+    at = end
+    .Some(f)
+}
+
+priv fn push_frame(mut out: std.bytes.Bytes, op: u8, id: u32, arg: u32, body: [u8]) {
+    out.push_u32_le(body.len().to_u32())
+    out.push_byte(op)
+    out.push_u32_le(id)
+    out.push_u32_le(arg)
+    out.push_bytes(body)
+}
+
+priv fn call_page(mail: u64, op: u8, id: u32, arg: u32, body: [u8]) {
+    let .Some(m) = std.hot.try_box_take<Mailbox>(mail) else { return }
+    push_frame(mut m.calls, op, id, arg, body)
+    let _ = std.hot.try_box_put<Mailbox>(mail, move m)
+}
+
+/// A call that gets a new id. Ids start at 1 and are never used twice.
+priv fn request_page(mail: u64, op: u8, arg: u32, body: [u8]) -> u32 {
+    let .Some(m) = std.hot.try_box_take<Mailbox>(mail) else { return 0 }
+    m.last_id += 1
+    let id = m.last_id
+    push_frame(mut m.calls, op, id, arg, body)
+    let _ = std.hot.try_box_put<Mailbox>(mail, move m)
+    id
+}

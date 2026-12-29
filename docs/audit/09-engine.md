@@ -34,7 +34,7 @@ Neither changes a game.
 
 | Two players, milestone 1A | |
 | --- | ---: |
-| One answer, with the re-run | about 0.6 µs |
+| One answer, with the re-run | 0.24 µs. It was 0.5 before the reviews |
 | Copying the game | 0.03 µs |
 | One player's view | 0.12 µs |
 | A save | 1.7 µs |
@@ -42,6 +42,27 @@ Neither changes a game.
 | Phase, playing and recording the same games | about 650 steps a second in each process |
 
 Phase's time includes listing legal actions and writing the board, so it is not a fair race. It shows that comparing is limited by phase, not by us.
+
+## The performance reviews
+
+Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
+
+| Finding | Ruling |
+| --- | --- |
+| Each re-run builds every question again, only to throw it away (both) | **Fixed.** A rule asks `Ask.next()` first and builds its choices only when nobody has answered |
+| The answer counter is behind a lock and on the heap (both) | **Fixed** |
+| Mana looks at 63 sets of colours for a green spell (both) | **Fixed.** Only colours the cost asks for |
+| Checking blocks is slow with 200 creatures on each side (both) | **Fixed.** One pass over the possible pairs |
+| The board is copied when nothing has changed (Neon) | **Fixed** with a version number |
+| 32 keywords are not enough (Astra) | **Fixed.** 64 |
+| A loaded save trusts its answers (Astra) | **Fixed.** Each is checked again |
+| Current power, toughness and keywords are worked out at every look (both) | **To do in 1C**, together with lasting effects: work them out once for each version of the board. Measured by both on made-up boards: 5 to 50 times faster |
+| Triggers need an index by event (both) | **To do in 1C** |
+| Keep only the save of an idle game (Astra) | **To do in Phase 3:** 4.6 kB instead of 29 kB for each four-player game |
+| Reuse the lists inside questions (Astra) | **Not now.** It saves allocations but almost no time |
+| One answer for all damage splits in a combat (Astra) | **Not now.** 200 splits take 0.8 ms |
+
+**Result: 505 ns for each answer before, 235 ns after,** on the same games, and all recorded games still agree.
 
 ## What isn't covered
 

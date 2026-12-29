@@ -1,0 +1,25 @@
+# blood-web's host file, with one line added
+
+| | |
+| --- | --- |
+| Source | [anomalyco/blood-web](https://github.com/anomalyco/blood-web), `js/blood-dom.js` |
+| Commit | `49f7dca595840836a4edbdd2894113de9f5e3cd0`, the same as the `web` package in `package.lock` |
+| Licence | MIT, in [LICENSE](LICENSE) |
+
+Only this file is copied. The Blood package `web` is used unchanged from git.
+
+## Changes
+
+1. In `onCmd`, the `default` case hands commands that blood-web doesn't know to the page. Before, they were dropped.
+
+   ```js
+   getCaps()?.other?.(kind, reqId, payload, notify, (f) => cleanups.push(f));
+   ```
+
+   `plug` in `packages/browser/host/browser.js` uses it. `cleanups` runs when the island closes, so its sockets close with it.
+
+   Upstream: not offered yet. See [What to report upstream](../../docs/PLAN.md#what-to-report-upstream) in the plan.
+
+## Upgrade
+
+Copy the new `js/blood-dom.js`, add the line again, and change the commit here and in every `package.blood` that names it. Then run the island tests of `browser` in Chrome and Firefox.

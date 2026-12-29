@@ -1,0 +1,130 @@
+namespace browser
+
+@derive(Copy, Eq, Show)
+pub struct Request { pub id: u32 }
+
+@derive(Copy, Eq, Show)
+pub struct Database { pub id: u32 }
+
+@derive(Eq, Show)
+pub enum Write {
+    Put { table: str, key: str, value: Vec<u8> }
+    Delete { table: str, key: str }
+}
+
+@derive(Eq, Show)
+pub enum StoreError {
+    /// Storage is turned off, or the user or a private window refused it.
+    Unavailable { why: str }
+    QuotaExceeded
+    /// Another tab upgraded the database, so this page runs old code. Ask the user to reload.
+    Outdated
+    Failed { why: str }
+}
+
+@derive(Eq, Show)
+pub enum StoreEvent {
+    /// Not an answer yet: another tab holds an older version open. `Opened` follows once it lets go.
+    Blocked { request: Request }
+    Opened { request: Request, db: Database }
+    Read { request: Request, value: Option<Vec<u8>> }
+    /// The whole batch is stored.
+    Written { request: Request }
+    Failed { request: Request, error: StoreError }
+    /// The browser took an open database away. Not an answer to a request.
+    Lost { db: Database, error: StoreError }
+}
+
+/// Bytes by key, kept by the browser. Every request gets exactly one of `Opened`, `Read`, `Written` or `Failed`.
+/// Each call is one IndexedDB transaction, so none stays open between events.
+pub service IndexedDb {
+    /// Creates the tables that are missing when `version` is higher than the stored one.
+    fn open(name: str, version: u32, tables: [str]) -> Request
+    fn get(db: Database, table: str, key: str) -> Request
+    /// All of it or none of it.
+    fn write(db: Database, batch: [Write]) -> Request
+    /// The next event, oldest first. Call until `.None`.
+    fn next() -> Option<StoreEvent>
+}
+
+priv const CALL_DB_OPEN: u8 = 0x21
+priv const CALL_GET: u8 = 0x22
+priv const CALL_WRITE: u8 = 0x23
+
+priv const STORE_OPENED: u8 = 0x21
+priv const STORE_READ: u8 = 0x22
+priv const STORE_WRITTEN: u8 = 0x23
+priv const STORE_FAILED: u8 = 0x24
+priv const STORE_BLOCKED: u8 = 0x25
+priv const STORE_LOST: u8 = 0x26
+
+priv fn push_part(mut out: std.bytes.Bytes, part: [u8]) {
+    out.push_u32_le(part.len().to_u32())
+    out.push_bytes(part)
+}
+
+/// Four parts: one byte to put or none to delete, the table, the key, the value.
+priv fn push_change(mut out: std.bytes.Bytes, put: [u8], table: str, key: str, value: [u8]) {
+    push_part(mut out, put)
+    push_part(mut out, std.bytes.of_str(table))
+    push_part(mut out, std.bytes.of_str(key))
+    push_part(mut out, value)
+}
+
+priv fn open_store(mail: u64, name: str, version: u32, tables: [str]) -> Request {
+    let body = std.bytes.Bytes.new()
+    push_part(mut body, std.bytes.of_str(name))
+    for t in tables { push_part(mut body, std.bytes.of_str(t)) }
+    Request { id: request_page(mail, CALL_DB_OPEN, version, body.view_of()) }
+}
+
+priv fn get_from(mail: u64, db: Database, table: str, key: str) -> Request {
+    let body = std.bytes.Bytes.new()
+    push_part(mut body, std.bytes.of_str(table))
+    push_part(mut body, std.bytes.of_str(key))
+    Request { id: request_page(mail, CALL_GET, db.id, body.view_of()) }
+}
+
+priv fn write_to(mail: u64, db: Database, batch: [Write]) -> Request {
+    let body = std.bytes.Bytes.new()
+    for i in 0..batch.len() {
+        match batch[i] {
+            .Put { table, key, value } => push_change(mut body, [1], table, key, value),
+            .Delete { table, key } => push_change(mut body, [], table, key, []),
+        }
+    }
+    Request { id: request_page(mail, CALL_WRITE, db.id, body.view_of()) }
+}
+
+priv fn store_error(code: u32, move why: str) -> StoreError {
+    match code {
+        1 => .Unavailable { why },
+        2 => .QuotaExceeded,
+        3 => .Outdated,
+        _ => .Failed { why },
+    }
+}
+
+priv fn next_store_event(mail: u64) -> Option<StoreEvent> {
+    let frame = std.hot.try_with_box_mut(mail, |mut m: Mailbox| -> Option<Frame> { m.stores.pop_front() })
+    let .Some(f) = frame.unwrap_or(.None) else { return .None }
+    let Frame { op, id, arg, body } = move f
+    let request = Request { id }
+    .Some(match op {
+        STORE_OPENED => .Opened { request, db: Database { id: arg } },
+        STORE_READ => .Read { request, value: if arg == 1 { .Some(std.bytes.Bytes.into_vec(move body)) } else { .None } },
+        STORE_WRITTEN => .Written { request },
+        STORE_BLOCKED => .Blocked { request },
+        STORE_LOST => .Lost { db: Database { id }, error: store_error(arg, std.bytes.Bytes.into_str_lossy(move body)) },
+        // `REFUSED` too: then the host file is missing.
+        _ => .Failed { request, error: store_error(if op == STORE_FAILED { arg } else { 1 }, std.bytes.Bytes.into_str_lossy(move body)) },
+    })
+}
+
+/// The browser's own storage, through the mailbox that `Mailbox.open` made.
+pub layer IndexedDb.Live(mail: u64): IndexedDb {
+    fn open(name: str, version: u32, tables: [str]) -> Request { open_store(mail, name, version, tables) }
+    fn get(db: Database, table: str, key: str) -> Request { get_from(mail, db, table, key) }
+    fn write(db: Database, batch: [Write]) -> Request { write_to(mail, db, batch) }
+    fn next() -> Option<StoreEvent> { next_store_event(mail) }
+}

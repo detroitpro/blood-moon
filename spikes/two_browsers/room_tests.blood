@@ -1,0 +1,116 @@
+namespace two_browsers
+
+layer Still: realtime.Time { fn now_ns() -> u64 { 1 } }
+
+/// A page without a browser: it applies what it is sent and complains about anything out of order.
+struct Page { seat: u32, view: two_browsers_game.SeatView, stream: str, at: u64, sub: Option<realtime.Subscription<two_browsers_game.Seen>>, bytes: std.bytes.Bytes, snapshots: u32 }
+
+fn Page.new(seat: u32) -> Page {
+    Page { seat, view: two_browsers_game.SeatView.empty(seat), stream: "", at: 0, sub: .None, bytes: std.bytes.Bytes.new(), snapshots: 0 }
+}
+
+fn Page.connect(mut p: Page, mut r: Room) needs { realtime.Access, realtime.Time } fails { realtime.Error } {
+    let (sub, answer) = r.join(p.seat, if p.stream.is_empty() { "" } else { "${p.stream}:${p.at}" })?
+    p.bytes.push_str(std.json.encode(answer))
+    let .Some(hello) = answer.hello else { assert false; return }
+    p.stream = hello.stream
+    if hello.view is .Some(view) { p.view = view; p.at = hello.head; p.snapshots += 1 }
+    p.sub = .Some(sub)
+}
+
+fn Page.listen(mut p: Page, mut r: Room, most: u32) needs { realtime.Access, realtime.Time } fails { realtime.Error } {
+    let .Some(sub) = p.sub else { return }
+    for _ in 0..most {
+        let .Some(m) = r.next_for(p.seat, sub)? else { return }
+        p.bytes.push_str(std.json.encode(m))
+        let .Some(seen) = m.seen else { assert false; return }
+        assert seen.r == p.at + 1
+        p.at = seen.r
+        p.view.apply(seen.s)
+    }
+}
+
+fn Page.drop_out(mut p: Page, mut r: Room) {
+    if p.sub is .Some(sub) { r.hub.close(sub) }
+    p.sub = .None
+}
+
+fn play_one(mut r: Room, seat: u32) -> str needs { realtime.Access, realtime.Time } fails { realtime.Error } {
+    let card = r.game.view(seat).hand[0].clone()
+    let n = r.moves[seat.to_u64()] + 1
+    assert r.take(seat, two_browsers_game.Move { n, card: card.clone() })? == .Played
+    card
+}
+
+test "every move arrives once and in order while one page keeps dropping, and no hidden card is ever sent" {
+    provide { Seats, Still } {
+        let r = Room.new(5, 1, 1000)?
+        let luck = rand_compat.Rng.new(3)
+        let a = Page.new(0)
+        let b = Page.new(1)
+        a.connect(mut r)?
+        for _ in 0..3000u32 {
+            let _ = play_one(mut r, luck.below(2))?
+            a.listen(mut r, 9)?
+            if b.sub.is_none() { if luck.below(8) == 0 { b.connect(mut r)? } }
+            else { b.listen(mut r, luck.below(3))?; if luck.below(20) == 0 { b.drop_out(mut r) } }
+        }
+        if b.sub.is_none() { b.connect(mut r)? }
+        b.listen(mut r, 1000)?
+        assert a.view == r.game.view(0) && b.view == r.game.view(1)
+        assert a.snapshots == 1 && b.snapshots == 1
+        let to_a = a.bytes.to_str()?
+        let to_b = b.bytes.to_str()?
+        for card in r.game.view(0).hand { assert to_a.contains(card) && !to_b.contains(card) }
+        for card in r.game.view(1).hand { assert to_b.contains(card) && !to_a.contains(card) }
+    }
+}
+
+test "a gap that is too old gives a fresh snapshot" {
+    provide { Seats, Still } {
+        let r = Room.new(5, 1, 10)?
+        let b = Page.new(1)
+        b.connect(mut r)?
+        b.drop_out(mut r)
+        for _ in 0..10u32 { let _ = play_one(mut r, 0)? }
+        b.connect(mut r)?
+        assert b.snapshots == 1
+        b.listen(mut r, 100)?
+        b.drop_out(mut r)
+        for _ in 0..11u32 { let _ = play_one(mut r, 0)? }
+        b.connect(mut r)?
+        assert b.snapshots == 2 && b.view == r.game.view(1)
+    }
+}
+
+test "a move that is sent again counts once, and one that skips ahead is refused" {
+    provide { Seats, Still } {
+        let r = Room.new(5, 1, 10)?
+        let card = play_one(mut r, 0)?
+        assert r.take(0, two_browsers_game.Move { n: 1, card })? == .Repeated
+        assert r.take(0, two_browsers_game.Move { n: 3, card: "x" })? == .Gap
+        assert r.game.view(0).seen == 1
+        assert r.take(0, two_browsers_game.Move { n: 2, card: "a card I don't have" })? == .Played
+        assert r.game.view(0).seen == 2 && r.game.view(1).seen == 1
+    }
+}
+
+test "a position from another start of the server gives a snapshot" {
+    provide { Seats, Still } {
+        let before = Room.new(5, 100, 10)?
+        let b = Page.new(1)
+        b.connect(mut before)?
+        let after = Room.new(5, 200, 10)?
+        b.sub = .None
+        b.connect(mut after)?
+        assert b.snapshots == 2
+    }
+}
+
+test "a seat can't read the other seat's feed" {
+    provide { Seats, Still } {
+        let r = Room.new(5, 1, 10)?
+        assert (try r.hub.follow(0, r.feeds[1], "")) is .Err(.Denied)
+        assert (try r.hub.publish(0, r.feeds[0], two_browsers_game.Seen { by: 0, n: 1, played: "", drew: "" })) is .Err(.Denied)
+    }
+}

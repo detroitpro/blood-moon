@@ -1,0 +1,126 @@
+namespace browser
+
+@derive(Copy, Eq, Show)
+pub struct Socket { pub id: u32 }
+
+@derive(Copy, Eq, Show)
+pub enum Sent {
+    Queued
+    /// Over 1 MiB is waiting to be sent, so this message was not taken. `Drained` says when to go on.
+    Full
+    /// Not opened yet, or closed.
+    NotOpen
+}
+
+@derive(Eq, Show)
+pub enum SocketEvent {
+    Opened { socket: Socket }
+    Text { socket: Socket, text: str }
+    Binary { socket: Socket, data: Vec<u8> }
+    /// The connection is slower than the app. `send` answers `Full` until `Drained`.
+    Full { socket: Socket }
+    Drained { socket: Socket }
+    /// The last event of every socket. A connection that never opened gives only this, with code 1006.
+    Closed { socket: Socket, code: u32, reason: str }
+}
+
+/// Connections to a server. Several can be open at once.
+pub service WebSocket {
+    /// Connects after `delay_ms`, so a retry needs no timer. A path such as `/play` uses the page's own host,
+    /// and `wss:` on an `https:` page.
+    fn open(url: str, delay_ms: u32) -> Socket
+    fn send_text(socket: Socket, text: str) -> Sent
+    fn send(socket: Socket, data: [u8]) -> Sent
+    /// Nothing more arrives but `Closed`, with code 1000. Messages already queued are still sent.
+    fn close(socket: Socket)
+    /// The next event, oldest first. Call until `.None`.
+    fn next() -> Option<SocketEvent>
+}
+
+/// The most bytes Blood queues for a socket before the page takes them. The page has the same limit after that.
+priv const SOCKET_LIMIT: u64 = 1 << 20
+
+priv const CALL_OPEN: u8 = 0x11
+priv const CALL_TEXT: u8 = 0x12
+priv const CALL_BINARY: u8 = 0x13
+priv const CALL_CLOSE: u8 = 0x14
+priv const CALL_WATCH: u8 = 0x15
+
+priv const SOCKET_OPENED: u8 = 0x11
+priv const SOCKET_TEXT: u8 = 0x12
+priv const SOCKET_BINARY: u8 = 0x13
+priv const SOCKET_CLOSED: u8 = 0x14
+priv const SOCKET_FULL: u8 = 0x15
+priv const SOCKET_DRAINED: u8 = 0x16
+
+priv fn Mailbox.line_of(m: Mailbox, id: u32) -> Option<u64> { m.lines.find_index { l => l.id == id } }
+
+priv fn Mailbox.drop_line(mut m: Mailbox, id: u32) { m.lines.retain { l => l.id != id } }
+
+priv fn send_on(mail: u64, op: u8, socket: Socket, data: [u8]) -> Sent {
+    let .Some(m) = std.hot.try_box_take<Mailbox>(mail) else { return .NotOpen }
+    let sent = m.queue(op, socket, data)
+    let _ = std.hot.try_box_put<Mailbox>(mail, move m)
+    sent
+}
+
+priv fn Mailbox.queue(mut m: Mailbox, op: u8, socket: Socket, data: [u8]) -> Sent {
+    let .Some(i) = m.line_of(socket.id) else { return .NotOpen }
+    if m.lines[i].full { return .Full }
+    // One message larger than the limit may go alone.
+    if m.lines[i].unsent > 0 && m.lines[i].unsent + data.len() > SOCKET_LIMIT {
+        m.lines[i].full = true
+        m.sockets.push_front(Frame { op: SOCKET_FULL, id: socket.id, arg: 1, body: std.bytes.Bytes.new() })
+        push_frame(mut m.calls, CALL_WATCH, socket.id, 0, [])
+        return .Full
+    }
+    m.lines[i].unsent += data.len()
+    push_frame(mut m.calls, op, socket.id, 0, data)
+    .Queued
+}
+
+priv fn close_on(mail: u64, socket: Socket) {
+    let _ = std.hot.try_with_box_mut(mail, |mut m: Mailbox| { m.drop_line(socket.id) })
+    call_page(mail, CALL_CLOSE, socket.id, 0, [])
+}
+
+priv fn next_socket_event(mail: u64) -> Option<SocketEvent> {
+    let event = std.hot.try_with_box_mut(mail, |mut m: Mailbox| -> Option<SocketEvent> {
+        while m.sockets.pop_front() is .Some(f) {
+            let Frame { op, id, arg, body } = move f
+            let socket = Socket { id }
+            match op {
+                SOCKET_OPENED => {
+                    m.lines.push(Line { id, unsent: 0, full: false })
+                    return .Some(.Opened { socket })
+                },
+                SOCKET_TEXT => return .Some(.Text { socket, text: std.bytes.Bytes.into_str_lossy(move body) }),
+                SOCKET_BINARY => return .Some(.Binary { socket, data: std.bytes.Bytes.into_vec(move body) }),
+                SOCKET_FULL | SOCKET_DRAINED => {
+                    let .Some(i) = m.line_of(id) else { continue }
+                    let full = op == SOCKET_FULL
+                    // `arg` 1: Blood refused a message itself, and has already set `full`.
+                    if m.lines[i].full == full && arg == 0 { continue }
+                    m.lines[i].full = full
+                    return .Some(if full { .Full { socket } } else { .Drained { socket } })
+                },
+                _ => {
+                    m.drop_line(id)
+                    let code = if op == SOCKET_CLOSED { arg } else { 1006 }
+                    return .Some(.Closed { socket, code, reason: std.bytes.Bytes.into_str_lossy(move body) })
+                },
+            }
+        }
+        .None
+    })
+    event.unwrap_or(.None)
+}
+
+/// The browser's sockets, through the mailbox that `Mailbox.open` made.
+pub layer WebSocket.Live(mail: u64): WebSocket {
+    fn open(url: str, delay_ms: u32) -> Socket { Socket { id: request_page(mail, CALL_OPEN, delay_ms, std.bytes.of_str(url)) } }
+    fn send_text(socket: Socket, text: str) -> Sent { send_on(mail, CALL_TEXT, socket, std.bytes.of_str(text)) }
+    fn send(socket: Socket, data: [u8]) -> Sent { send_on(mail, CALL_BINARY, socket, data) }
+    fn close(socket: Socket) { close_on(mail, socket) }
+    fn next() -> Option<SocketEvent> { next_socket_event(mail) }
+}

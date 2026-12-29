@@ -9,7 +9,7 @@ Blood 0.0.26 on the workstation (12 threads, 61 GB). Each test has a number and 
 | 3 | HTML card table, in both frameworks | **Pass.** No late frame in either framework or browser. We use blood-web |
 | 4 | The same table in 3D | **Pass, with our own renderer.** ThreeBlood needs a changed standard library. `card_stage` shows 400 images in half a second |
 | 5 | The engine inside the page | **Pass.** About 0.01 ms per answer in Chrome and Firefox; the limit was 8 ms |
-| 6 | Two browsers, one drops and returns | Running |
+| 6 | Two browsers, one drops and returns | **Pass**, with `blood-realtime` and our `browser` package. 60 drops, no message lost or doubled |
 | 7 | A game that crashes on purpose | **Pass.** A pool of worker processes. A crash costs one answer in one game |
 
 ## Test 1: load every card
@@ -140,6 +140,42 @@ WASM: 95 kB, 35 kB gzip, 1.2 MB of memory.
 **The board must hold no text.** ADR 0001's first test copied card names and rules text with the board, and one copy took about 95 µs. Without text it takes 0.08 µs.
 
 **Keep in mind:** the test effect is simple. Real rules also recalculate lasting effects, look for triggers and check legality. There is room for about 600 times more work before a frame is at risk.
+
+## Test 6: two browsers, one keeps dropping
+
+**Question:** can a page lose its connection at any moment and come back to exactly the right game, with only Blood packages?
+
+**Answer:** yes. Chrome and Firefox played each other through 60 drops: socket killed, page refreshed, network off for up to 3.5 seconds, connection silently dead, and the server's answer lost. Every message arrived once and in order, about 7,000 to each seat. No hidden card went to the other player. A separate check read every recorded byte, and was itself tested with planted faults.
+
+The server side is [`blood-realtime`](https://github.com/bri-bytes/blood-realtime), unchanged. The page side is our new package [`browser`](../../packages/browser): WebSocket, IndexedDB and workers as Blood services, without a WebAssembly import, so it works inside blood-web. 63 checks pass in both browsers. The programs are `spikes/two_browsers*` and `spikes/browser_*`.
+
+| Measured on one machine | Chrome | Firefox |
+| --- | ---: | ---: |
+| Round trip, median / 99th percentile | 0.2 to 0.3 / 0.7 ms | 0.3 / 1.3 ms |
+| Socket killed to playing again, median | 11 ms | 297 ms |
+| Silent loss to playing again, median | 5.9 s | 5.6 s |
+
+| Server | |
+| --- | ---: |
+| Memory for an idle game: new / both connected / after 50 moves | 3 / 15 / 28 kB |
+| 2,000 idle connections | 0.5% of one core |
+| Host files of `browser`, all four | 9.7 kB |
+
+Silent loss takes five seconds because the page waits that long before it gives up. blood-web needed one added line in its host file, so we keep a copy in [`vendor/blood-web`](../../vendor/blood-web/VENDORED.md).
+
+**What `rooms` has to add in Phase 3:**
+
+- Seats with a key, where the newest connection wins. A dead one otherwise keeps its place for up to 20 seconds.
+- History that survives a restart. `blood-realtime` can't reload a feed at a given position.
+- Numbered moves, so each counts once, and a "caught up" mark in the answer to a join.
+- A heartbeat the page can see.
+- Messages over 64 kB, which is the limit for one now.
+- Its own socket loop. The library's example looks at every connection each time it wakes up.
+- Random delays before reconnecting, so a restart isn't a stampede.
+
+**Not checked:** Safari, phones, a trusted certificate, and a real bad network (a proxy played that part).
+
+**New Blood bug:** `blood build` refuses a slice of a `str` as an argument of a service call, though `blood check` accepts it. `.clone()` works around it.
 
 ## Test 7: a game that crashes on purpose
 

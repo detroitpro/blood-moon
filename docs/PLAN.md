@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 has one test left** ([audit 08](audit/08-phase-0.md)). **Phase 1 has started:** milestone 1A agrees with phase ([audit 09](audit/09-engine.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. **Phase 0 is done:** all seven tests pass ([audit 08](audit/08-phase-0.md)). **Phase 1 is under way:** milestone 1A agrees with phase, and 1B is being built ([audit 09](audit/09-engine.md)). A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -218,12 +218,12 @@ pub service Workers {
 
 | Version | Contains | Used by |
 | --- | --- | --- |
-| 0.1 | WebSocket, Worker, IndexedDB; adapters for `blood-web` and `bloodstream`; the 16 MiB linker program | Phase 0 test 6, saved games. The worker is for other projects first |
+| 0.1 | **Built.** WebSocket, Worker, IndexedDB, and one line for `blood-web` | Phase 0 test 6, saved games. The worker is for other projects first |
 | 0.2 | Images decoded by the browser and passed by handle, Cache API, online and visibility events | 3D images, Phase 2 |
 | 0.3 | Service worker, so the app installs and works offline; locks between tabs | Phase 2 or later |
 | 0.4 | WebRTC data channels | Phase 5, if we want games without a server |
 
-**Before 0.1 is done:** move IndexedDB and Worker to the import-free route that WebSocket already uses; report backpressure as an event; add an `Outdated` error for a database another tab upgraded; fix the blocked-open bug; test with real `wss://`. Host JavaScript stays under 10 kB, one file per feature, so an app ships only what it uses.
+Host JavaScript stays under 10 kB, one file per feature, so an app ships only what it uses. The `bloodstream` adapter was left out: we use blood-web.
 
 ## The 3D table
 
@@ -241,7 +241,7 @@ The gaps we found in the Blood ecosystem and the packages we expect to build. A 
 
 | # | Package | What it does | What exists today | Needed in |
 | --- | --- | --- | --- | --- |
-| 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | Nothing published. We have working tests | Phase 0 |
+| 1 | `browser` | WebSocket, worker, IndexedDB and more, as Blood services | **Built**, Phase 0 test 6 | Phase 0 |
 | 2 | `node_table` | Trees such as card effects in one flat block of numbers, read from serde-shaped JSON | **Built**, Phase 0 test 1 | Phase 0 |
 | 3 | `rand_compat` | Same numbers as Rust's `rand` 0.9 with ChaCha20 | **Built**, Phase 0 test 2 | Phase 0 |
 | 4 | `card_stage` | Hundreds of cards in 3D with one draw call: lift, tilt, foil, picking | **Built**, Phase 0 test 4 | Phase 2 |
@@ -317,6 +317,8 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 | Blood: JSON derive refuses `Box<T>` | Already reported: [#5627](https://github.com/anomalyco/blood/issues/5627) |
 | Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
 | Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
+| Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Found in Phase 0 test 6. Look for a report first |
+| `blood-web`: hand commands it doesn't know to the page | One line, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). Worth offering |
 | `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
 | ThreeBlood: large images are scrambled when an output pass runs; the source rewriter mistypes `std.f64.from_bits` | Two real bugs with one-line fixes. We don't use it any more, but the fixes are worth offering |
 
@@ -325,16 +327,15 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 **Set up**
 
 1. Work in `~/projects/active/blood-moon` on the workstation. `blood --version` should print 0.0.26. If the command isn't found, use `~/.blood/bin/blood`.
-2. Reference clones are in `~/projects/reference/`, now including `threeblood` (`23c7011`), `bloodstream` (`59bf845`), `hyper-blood` (`69b1644`) and `bloodshot`. `blood-realtime` is not there yet.
+2. Reference clones are in `~/projects/reference/`, now including `threeblood` (`23c7011`), `bloodstream` (`59bf845`), `hyper-blood` (`69b1644`) and `bloodshot`. `blood-realtime` is there too.
 3. Working test programs from audit 07 are in `~/projects/reference/blood-moon-spikes/`: the `browser` services and their tests, the linker program, the card scene, and the ThreeBlood patches. `rules-architecture/` there is the test engine of ADR 0001. Start from these instead of rewriting them.
 4. phase pins its own Rust nightly (`2026-11-19`), which is not installed. `rustup` should download it on the first build in that clone.
 
 **Then**
 
-1. Phase 0 test 6, the last one, is running.
-2. Milestone 1A is done: 1,000 recorded games agree ([audit 09](audit/09-engine.md)). Neon and Astra are reviewing its performance.
-3. Rule on their findings and fix what holds up, before more rules are written.
-4. Milestone 1B: targets, the stack with spells on it, and 15 effects.
+1. Finish milestone 1B: targets, the stack with spells on it, removal, tokens and counters.
+2. Milestone 1C: triggers, activated abilities and lasting effects, with the two designs both reviews asked for ([audit 09](audit/09-engine.md#the-performance-reviews)).
+3. Milestone 1D, then Phase 2: the table with the engine in the page.
 
 ## Questions for Eric
 
