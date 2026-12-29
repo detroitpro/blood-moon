@@ -66,6 +66,15 @@ priv struct Reading {
     picked_from: cards.Target = .Any
     /// Part of a list in the same sentence (`instruction_join: "ListSlot"`), so moved objects accumulate.
     join: bool = false
+    /// Inside a `ForEach` loop: `ScopedPlayer` resolves to `.Their` even on a follow-up step without `player_scope`.
+    in_each: bool = false
+    /// A previous step emitted `ForEach`, so `PerformedActionThisWay` can refer to `.DidIt`.
+    has_each: bool = false
+    /// Explicit actor on `ChangeZone`/`ChangeZoneAll`: chooses at resolution and binds `ScopedPlayer` inside `target`.
+    actor: Option<cards.Ref> = .None
+    actor_side: Option<cards.Side> = .None
+    /// `ChangeZone` with `origin: "Hand"`: a filter without `InZone: Hand` still means cards in hand.
+    hand_origin: bool = false
 }
 /// "Choose one or more": every ability in the list is a mode.
 priv fn modes(list: std.json.DocNode, how: std.json.DocNode, like: Reading, mut b: cards.Book) -> cards.Modes fails { Unsupported } {
@@ -113,11 +122,11 @@ priv fn aims_as_said(description: str, slots: [cards.Slot]) fails { Unsupported 
     if said > 0 && count > said { fail Unsupported { what: "more targets than it says" } }
 }
 /// One step and the ones after it.
-priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards.Book, one_step: bool = false) fails { Unsupported } {
     if a.get("condition") is .Some(x) && tag(x) == "WhenYouDo" && !r.reflex { when_you_do(a, mut r, mut b)?; return }
     let first = r.on_permanent && r.effects.len() == 0
     // `activated` reads these fields of the first step.
-    let more = if first && activated { "cost|cost_reduction|activation_restrictions|ability_tag|consumes_source|activation_zone|" } else { "" }
+    let more = if first && activated { "cost|cost_reduction|activation_restrictions|ability_tag|consumes_source|activation_zone|activator_filter|" } else { "" }
     only(a, "ability", "|kind|effect|description|sub_ability|sub_link|duration|declares_chosen_group|optional|condition|player_scope|multi_target|unless_pay|target_choice_timing|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|repeat_for|repeat_timing|$more")?
     let kind = text(at(a, "kind")?)
     if !(kind == "Activated" && first && (r.delayed || r.in_modes)) && kind != (if activated && first { "Activated" } else { "Spell" }) { fail Unsupported { what: "ability $kind" } }
@@ -128,8 +137,9 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     // A step that goes on where the one before stopped has the same condition: "you may", "if you don't".
     let goes_on: cards.If = .Always
     if r.effects.len() > 0 && link == "" { let x = r.effects[r.effects.len() - 1]; goes_on = if x.may { .Done } else if x.only == cards.If.Always { .Always } else { .AsBefore } }
-    r.scope = .None
-    if a.get("player_scope") is .Some(x) { if !x.is_null() { r.scope = .Some(each(x)?) } }
+    r.scope = if r.in_each && !is_outcome_cond(a.get("condition") ?? a) { .Some(.Their) } else { .None }
+    let loop_who: Option<cards.Ref> = .None
+    if a.get("player_scope") is .Some(x) { if !x.is_null() { r.scope = .Some(each(x, r)?) } }
     r.several = .None
     if a.get("multi_target") is .Some(x) {
         if !x.is_null() {
@@ -153,11 +163,22 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     r.later = match text_in(a, "target_choice_timing") { "" => false, "Resolution" => true, other => fail Unsupported { what: "a choice at $other" } }
     r.join = text_in(a, "instruction_join") == "ListSlot"
     r.may = yes(a, "optional")
-    r.by = .You
+    let e = at(a, "effect")?
+    let next = a.get("sub_ability")
+    if text_in(e, "selection") == "at_resolution" { r.later = true }
+    // Per-player loop for multi-player scopes that make choices, ask "may"/"unless", search, or follow up per player (CR 101.4).
+    if !r.in_each && r.scope is .Some(who) && (who is .EachPlayer || who is .EachOpponent || who is .DidIt) {
+        let has_followup = next is .Some(nx) && !nx.is_null() && text_in(nx, "sub_link") == "" && !has_field(nx, "player_scope") && is_outcome_cond(nx.get("condition") ?? nx)
+        if r.may || has_field(a, "unless_pay") || r.later || tag(e) == "SearchLibrary" || tag(e) == "ChangeZoneAll" || tag(e) == "Scry" || tag(e) == "Surveil" || who is .DidIt || has_followup {
+            loop_who = .Some(who)
+            r.scope = .Some(.Their)
+            r.in_each = true
+        }
+    }
+    r.by = if r.may && r.scope is .Some(s_) { decider(s_)? } else { .You }
     if a.get("optional_player") is .Some(x) { if !x.is_null() { if !r.may { fail Unsupported { what: "somebody else may, or must" } }; r.by = decider(somebody(x, r)?)? } }
-    if r.may && r.scope is .Some(_) { fail Unsupported { what: "each player may" } }
+    if r.may && r.scope is .Some(s_) && (s_ is .EachPlayer || s_ is .EachOpponent) { fail Unsupported { what: "each player may" } }
     r.only = goes_on
-    if text_in(at(a, "effect")?, "selection") == "at_resolution" { r.later = true }
     if a.get("condition") is .Some(x) {
         if !x.is_null() && tag(x) != "WhenYouDo" {
             if tag(x) == "AdditionalCostPaidInstead" { let kicked = b.add_condition(.Kicked); instead(kicked, mut r, mut b)? }
@@ -171,20 +192,21 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if a.get("else_ability") is .Some(x) { if !x.is_null() { otherwise(a, x, mut r, mut b)? } }
     let start = r.effects.len()
     let before = r.targets.len()
-    let e = at(a, "effect")?
-    let next = a.get("sub_ability")
+    let loop_only = r.only
+    if loop_who.is_some() { r.only = .Always }
     // A sacrifice followed by attaching the source, with a result conditional on doing both (CR 118.12).
     if tag(e) == "Attach" && r.later && r.only is .Always && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Sacrifice(_) {
         if next is .Some(then) && is_performed(then.get("condition") ?? then) { r.only = .Done }
     }
     if tag(e) == "PreventDamage" && next is .Some(then) && mentions(then, "EventContextAmount") { fail Unsupported { what: "as much as was prevented" } }
     if yes(a, "forward_result") && (tag(e) != "ChangeZone" || (next is .Some(then) && tag(then.get("effect") ?? then) == "Attach")) { fail Unsupported { what: "going on with what ${tag(e)} gives" } }
+    let group = number_in(a, "declares_chosen_group")
     if entering_characteristics(a, e, mut r, mut b)? {
         // The previous move includes this change.
     } else if tag(e) == "RevealHand" {
         // Phase shows the hand in one step, and takes the card in the next.
         let .Some(take) = next else { fail Unsupported { what: "RevealHand and nothing more" } }
-        from_hand(e, take, number_in(a, "declares_chosen_group"), mut r, mut b)?
+        from_hand(e, take, group, mut r, mut b)?
         next = take.get("sub_ability")
     } else if tag(e) == "PayCost" && r.may && next is .Some(more) && !more.is_null() && discards_too(more) is .Some(n) {
         // "You may pay {1} and discard a card": nobody is asked who can't do both.
@@ -193,7 +215,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         let extra = cards.NO_EXTRA
         let _ = extra.add(cards.Give { how: .Discard, what: cards.NO_FILTER, count: n })
         r.may = false
-        add_step(mut r, .AskToPay { who: .You, price: b.add_price(cards.Price { mana: cost(at(price, "cost")?)? ?? cards.FREE, extra }) })
+        add_step(mut r, .AskToPay { who: you(r), price: b.add_price(cards.Price { mana: cost(at(price, "cost")?)? ?? cards.FREE, extra }) })
         r.only = .Done
         next = more.get("sub_ability")
     } else if tag(e) == "SearchLibrary" && e.get("split") is .Some(how) && !how.is_null() {
@@ -201,11 +223,17 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     } else if tag(e) == "SearchLibrary" {
         let .Some(put) = next else { fail Unsupported { what: "SearchLibrary without a place" } }
         if tag(at(put, "effect")?) == "Shuffle" { find_first(e, put, mut r, mut b)?; next = at(put, "sub_ability")?.get("sub_ability") } else {
-            search(e, put, mut r, mut b)?
+            search(e, put, group, mut r, mut b)?
             next = put.get("sub_ability")
+            // Phase can repeat the found-card ChangeZone with ParentTarget right after the first one.
+            if next is .Some(dup) && !dup.is_null() && text_in(dup, "sub_link") == "" && !has_field(dup, "player_scope") && !has_field(dup, "condition") && !yes(dup, "optional") {
+                if dup.get("effect") is .Some(de) && tag(de) == "ChangeZone" && text_in(de, "origin") == "" && text_in(de, "destination") == text_in(at(put, "effect")?, "destination") && tag(de.get("target") ?? de) == "ParentTarget" {
+                    next = dup.get("sub_ability")
+                }
+            }
         }
-    } else if a.get("distribute") is .Some(how) && !how.is_null() { divided(e, how, number_in(a, "declares_chosen_group"), mut r, mut b)? }
-    else { effect(e, duration_of(a), number_in(a, "declares_chosen_group"), mut r, mut b)? }
+    } else if a.get("distribute") is .Some(how) && !how.is_null() { divided(e, how, group, mut r, mut b)? }
+    else { effect(e, duration_of(a), group, mut r, mut b)? }
     let how = tag(at(a, "condition") ?? a)
     if (how == "AdditionalCostPaidInstead" || how == "ConditionInstead") && r.targets.len() > before { fail Unsupported { what: "another target instead" } }
     if a.get("unless_pay") is .Some(x) { if !x.is_null() { unless(x, mut r, mut b)? } }
@@ -225,10 +253,32 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         r.may = false
         add_step(mut r, .Repeat { count: repeat, steps })
     }
-    if next is .Some(x) { if !x.is_null() {
+    if loop_who is .Some(who) {
+        while next is .Some(nx) && !nx.is_null() && text_in(nx, "sub_link") == "" && !has_field(nx, "player_scope") {
+            let nx_eff = tag(at(nx, "effect")?)
+            if nx_eff == "SearchLibrary" || nx_eff == "RevealHand" || nx_eff == "DamageEachPlayer" || mentions(nx, "player_filter") { break }
+            chain(nx, activated, mut r, mut b, true)?
+            next = nx.get("sub_ability")
+        }
+        if r.effects.len() == start || r.targets.len() != before { fail Unsupported { what: "a target for each player" } }
+        let steps = b.effects(r.effects.slice(start, r.effects.len()))
+        r.effects.truncate(start)
+        r.in_each = false
+        r.scope = .None
+        r.may = false
+        r.by = .You
+        r.only = loop_only
+        add_step(mut r, .ForEach { who, steps })
+        r.has_each = true
+    }
+    if !one_step { if next is .Some(x) { if !x.is_null() {
         r.repeats = text_in(x, "sub_link") == "" && (r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
         chain(x, activated, mut r, mut b)?
-    } }
+    } } }
+}
+priv fn is_outcome_cond(x: std.json.DocNode) -> bool {
+    let k = tag(x)
+    k == "EffectOutcome" || (k == "Not" && x.get("condition") is .Some(inner) && tag(inner) == "EffectOutcome")
 }
 /// A sequential repetition takes its count once and runs the same instruction each time (CR 608.2c, 608.2h).
 priv fn repetition(a: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
@@ -279,7 +329,7 @@ priv fn otherwise(a: std.json.DocNode, x: std.json.DocNode, mut r: Reading, mut 
     r.only = then
 }
 /// Whether doing this can't make a condition true that wasn't.
-priv fn is_harmless(e: cards.Effect) -> bool { e is .Damage { .. } || e is .Draw { .. } || e is .GainLife { .. } || e is .LoseLife { .. } || e is .Pump { .. } || e is .Scry(_) || e is .Lend { .. } }
+priv fn is_harmless(e: cards.Effect) -> bool { e is .Damage { .. } || e is .Draw { .. } || e is .GainLife { .. } || e is .LoseLife { .. } || e is .Pump { .. } || e is .Scry { .. } || e is .Lend { .. } }
 /// "If it was kicked, it does this instead": the step before is for when it wasn't.
 priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let last = r.effects.len()
@@ -291,12 +341,7 @@ priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fail
 /// "Unless its controller pays {1}": asks first, and then the step is for when they didn't.
 priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     only(x, "unless", "|cost|payer|")?
-    let who: cards.Ref = match tag(at(x, "payer")?) {
-        "Controller" | "OriginalController" => .You,
-        "ParentTargetController" => { if r.last is .Some(k) && k.1 == 1 { .TargetController(k.0) } else { fail Unsupported { what: "unless nobody pays" } } }
-        "TriggeringPlayer" => .ThatPlayer,
-        other => fail Unsupported { what: "unless $other pays" },
-    }
+    let who = somebody(at(x, "payer")?, r)?
     let last = r.effects.len() - 1
     let step = r.effects[last]
     if step.only != cards.If.Always { fail Unsupported { what: "unless, with a condition" } }
@@ -309,10 +354,17 @@ priv fn aims_at_player(e: std.json.DocNode) -> bool {
     for key in ["target", "player"] { if e.get(key) is .Some(x) { if tag(x) == "Player" || (is_player(x) && text_in(x, "controller") != "TargetPlayer" && text_in(x, "controller") != "TargetOpponent") { return true } } }
     false
 }
-priv fn each(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
+priv fn each(x: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match tag(x) {
         "All" => .EachPlayer, "Opponent" => .EachOpponent, "Controller" => .You, "TriggeringPlayer" => .ThatPlayer,
         "AllExcept" => { if tag(at(x, "exclude")?) == "Controller" { .EachOpponent } else { fail Unsupported { what: "all players except some" } } }
+        "PerformedActionThisWay" => {
+            only(x, "player_scope", "|type|action|relation|")?
+            let rel = tag(at(x, "relation")?)
+            if rel != "All" && rel != "Opponent" { fail Unsupported { what: "for each $rel who did it" } }
+            if !r.has_each { fail Unsupported { what: "for each who did nothing before" } }
+            .DidIt
+        }
         other => fail Unsupported { what: "for each $other" },
     }
 }
@@ -335,15 +387,71 @@ priv fn add_step(mut r: Reading, what: cards.Effect) {
 }
 priv fn you(r: Reading) -> cards.Ref { r.scope ?? .You }
 priv fn decider(who: cards.Ref) -> cards.Decider fails { Unsupported } {
-    match who { .You => .You, .ThatPlayer => .ThatPlayer, .TargetController(0) => .OfFirst, .TargetController(1) => .OfSecond, _ => fail Unsupported { what: "somebody else may" } }
+    match who {
+        .You => .You, .ThatPlayer => .ThatPlayer, .TargetController(0) => .OfFirst, .TargetController(1) => .OfSecond,
+        .Target(0) => .First, .Target(1) => .Second, .Their => .Their, .Defending => .Defending,
+        .TargetOwner(0) => .OwnerFirst, .ItsController => .ItsCtrl, .OtherController => .OtherCtrl, .HostController => .HostCtrl,
+        _ => fail Unsupported { what: "somebody else may" },
+    }
 }
-/// Another player than the one who does this: whose creature it was, or who the trigger was about.
+/// One general reader for who does an action (payer, optional player, actor, target player).
 priv fn somebody(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match tag(n) {
-        "ParentTargetController" => { if r.last is .Some(x) && x.1 == 1 { .TargetController(x.0) } else { fail Unsupported { what: "the player of no target" } } }
+        "Controller" => you(r),
+        "OriginalController" => .You,
+        "ScopedPlayer" => { if r.actor is .Some(a) { a } else if r.scope is .Some(x) { x } else if r.in_each { .Their } else if has_that_player(r) { .ThatPlayer } else { fail Unsupported { what: "ScopedPlayer may" } } }
         "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
-        "Controller" => .You,
+        "DefendingPlayer" if r.is_trigger => .Defending,
+        "SourceChosenPlayer" => .EachOpponent,
+        "ParentTarget" => {
+            if r.last is .Some(k) && k.1 == 1 { .Target(k.0) }
+            else if r.scope is .Some(x) { x }
+            else if r.in_each { .Their }
+            else if has_that_player(r) { .ThatPlayer }
+            else { fail Unsupported { what: "ParentTarget without a target" } }
+        }
+        "ParentTargetController" => parent_player(true, r)?,
+        "ParentTargetOwner" => parent_player(false, r)?,
+        "DeclaredPlayer" => {
+            let wanted = number_in(n, "group")
+            for g in r.groups { if g.0 == wanted { return .Target(g.1) } }
+            fail Unsupported { what: "a player who wasn't chosen" }
+        }
+        "Typed" if is_player(n) => {
+            match text_in(n, "controller") {
+                "ParentTargetController" => parent_player(true, r)?,
+                "ParentTargetOwner" => parent_player(false, r)?,
+                "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+                "DefendingPlayer" if r.is_trigger => .Defending,
+                "ScopedPlayer" => { if r.actor is .Some(a) { a } else if r.scope is .Some(x) { x } else if r.in_each { .Their } else if has_that_player(r) { .ThatPlayer } else { fail Unsupported { what: "ScopedPlayer may" } } }
+                "SourceChosenPlayer" => .EachOpponent,
+                other => fail Unsupported { what: "$other may" },
+            }
+        }
         other => fail Unsupported { what: "$other may" },
+    }
+}
+/// Reads `actor` from an effect (`Controller`, `LibraryPlayer`, or `{"Player": {"player": ...}}`).
+priv fn actor_of(e: std.json.DocNode, r: Reading) -> Option<cards.Ref> fails { Unsupported } {
+    let .Some(a) = e.get("actor") else { return .None }
+    if a.is_null() { return .None }
+    if a.as_str() is .Some(word) {
+        if word == "Controller" || word == "LibraryPlayer" { return .None }
+        fail Unsupported { what: "actor $word" }
+    }
+    if a.get("Player") is .Some(inner) {
+        only(inner, "actor", "|player|")?
+        return .Some(somebody(at(inner, "player")?, r)?)
+    }
+    fail Unsupported { what: "actor ${tag(a)}" }
+}
+/// Converts a single-player `Ref` into the matching filter `Side`, if one exists.
+priv fn side_of_ref(who: cards.Ref) -> Option<cards.Side> {
+    match who {
+        .You => .Some(.You), .Their => .Some(.Their), .ThatPlayer => .Some(.ThatPlayer), .Defending => .Some(.Defender),
+        .Target(n) => .Some(.Target(n)), .TargetController(n) => .Some(.TargetController(n)), .TargetOwner(n) => .Some(.TargetOwner(n)),
+        .ItsController => .Some(.ItsController), .OtherController => .Some(.OtherController), .OtherOwner => .Some(.OtherOwner),
+        .HostController => .Some(.HostController), _ => .None,
     }
 }
 priv fn is_nothing_said(duration: str) -> bool { duration == "" }
