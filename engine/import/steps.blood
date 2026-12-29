@@ -24,6 +24,8 @@ priv struct Reading {
     last: Option<(u32, u32)> = .None
     /// Phase's name for the object a per-object number is about.
     amount_on: str = ""
+    /// The choice's description distinguishes a single colour from a set.
+    many_colours: bool = false
     /// A card-count record can call this player its target even when the effect names them directly.
     counted_player: Option<cards.Ref> = .None
     /// Dice table rows can refer to a target already named by the enclosing ability.
@@ -34,6 +36,8 @@ priv struct Reading {
     /// What a trigger was about when that isn't the permanent itself: an "object", the "source" of damage, or
     /// nothing.
     event: str = ""
+    event_kind: Option<cards.When> = .None
+    condition_target: Option<u32> = .None
     /// What the "source" or the "target" of the event is, when it is on the other side of the trigger.
     other: str = ""
     /// An effect of this text put the source itself onto the battlefield, so it is another object now.
@@ -75,6 +79,7 @@ priv struct Reading {
     /// What it names is chosen when it resolves, and isn't a target.
     later: bool = false
     random_pick: bool = false
+    pick_by: cards.Ref = .You
     picked_from: cards.Target = .Any
     /// Part of a list in the same sentence (`instruction_join: "ListSlot"`), so moved objects accumulate.
     join: bool = false
@@ -167,6 +172,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         }
     }
     r.later = match text_in(a, "target_choice_timing") { "" => false, "Resolution" => true, other => fail Unsupported { what: "a choice at $other" } }
+    r.pick_by = .You
     r.random_pick = false
     if a.get("target_selection_mode") is .Some(mode) && !mode.is_null() {
         only(mode, "target selection", "|type|")?
@@ -174,18 +180,25 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         r.random_pick = true
     }
     r.join = text_in(a, "instruction_join") == "ListSlot"
+    r.many_colours = std.text.ascii_lower_str(text_in(a, "description")).contains("color or colors")
     r.may = yes(a, "optional")
     r.by = .You
     if a.get("optional_player") is .Some(x) { if !x.is_null() { if !r.may { fail Unsupported { what: "somebody else may, or must" } }; r.by = decider(somebody(x, r)?)? } }
     if r.may && r.scope is .Some(_) { fail Unsupported { what: "each player may" } }
     r.only = goes_on
     if text_in(at(a, "effect")?, "selection") == "at_resolution" { r.later = true }
+    let target_ = tag(at(a, "effect")?.get("target") ?? a)
+    let pending_target: Option<u32> = if r.last.is_none() && r.event != "object" && !r.later && !has_field(a, "else_ability") &&
+        a.get("condition") is .Some(x) && tag(x) == "TargetMatchesFilter" && !yes(x, "use_lki") && !has_field(x, "subject") && !has_field(x, "subject_slot") &&
+        (target_ == "Typed" || target_ == "StackSpell" || target_ == "Any") { .Some(r.targets.len().to_u32()) } else { .None }
+    r.condition_target = pending_target
     if a.get("condition") is .Some(x) {
         if !x.is_null() && tag(x) != "WhenYouDo" {
             if tag(x) == "AdditionalCostPaidInstead" { let kicked = b.add_condition(.Kicked); instead(kicked, mut r, mut b)? }
             else if tag(x) == "ConditionInstead" { only(x, "instead", "|type|inner|")?; let c = condition(at(x, "inner")?, r, mut b)?; instead(c, mut r, mut b)? } else if repeats { r.only = .AsBefore } else { r.only = only_if(x, r, mut b)? }
         }
     }
+    r.condition_target = .None
     // What a delayed trigger will do can't have been done or not done now.
     if (r.only is .Done || r.only is .NotDone) && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Later { .. } && a.get("condition") is .Some(x) && !x.is_null() { fail Unsupported { what: "if you did it, later" } }
     let repeat = repetition(a, r, mut b)?
@@ -241,6 +254,9 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         }
     } else if a.get("distribute") is .Some(how) && !how.is_null() { divided(e, how, number_in(a, "declares_chosen_group"), mut r, mut b)? }
     else { effect(e, duration_of(a), number_in(a, "declares_chosen_group"), mut r, mut b)? }
+    if pending_target is .Some(first) && (r.targets.len() != first.to_u64() + 1 || r.targets[first.to_u64()].what is .Player(_)) {
+        fail Unsupported { what: "condition TargetMatchesFilter without one object target" }
+    }
     if r.random_pick && !r.effects.slice(start, r.effects.len()).any({ step => step.what is .Pick { at_random: true, .. } }) {
         fail Unsupported { what: "a random selection without a resolution choice" }
     }
@@ -356,12 +372,7 @@ priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fail
 /// "Unless its controller pays {1}": asks first, and then the step is for when they didn't.
 priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     only(x, "unless", "|cost|payer|")?
-    let who: cards.Ref = match tag(at(x, "payer")?) {
-        "Controller" | "OriginalController" => .You,
-        "ParentTargetController" => { if r.last is .Some(k) && k.1 == 1 { .TargetController(k.0) } else { fail Unsupported { what: "unless nobody pays" } } }
-        "TriggeringPlayer" => .ThatPlayer,
-        other => fail Unsupported { what: "unless $other pays" },
-    }
+    let who = payer(at(x, "payer")?, r)?
     let last = r.effects.len() - 1
     let step = r.effects[last]
     if step.only != cards.If.Always { fail Unsupported { what: "unless, with a condition" } }
@@ -489,7 +500,8 @@ priv fn just_exiled_source(r: Reading) -> bool {
     if r.effects.len() <= r.branch_start { return false }
     let previous = r.effects[r.effects.len() - 1]
     previous.what is .Exile { what: .Itself, more: false } &&
-        ((!previous.may && previous.only == cards.If.Always) || r.only == cards.If.Done)
+        ((!previous.may && previous.only == cards.If.Always) ||
+        (r.only == cards.If.Done && (previous.only is .Always || previous.only is .Done || previous.only is .When(_))))
 }
 /// Whether "that card" is the one that was moved: nothing since then was about anything else.
 priv fn moved_just_now(r: Reading) -> bool {
