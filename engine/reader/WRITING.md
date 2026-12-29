@@ -50,3 +50,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - To announce the source for `PreventDamage`, use an `And` filter with a `ParentTargetSlot` for the new target's index and the source filter. For a shield in both directions, use two prevention steps that refer to the same announced target.
 - To let the owner of each affected card play it from exile, use `GrantCastingPermission` with `grantee: {"type": "ObjectOwner"}` and the linked set as its target. A permanent permission follows that exile incarnation.
 - Individual games have no teammates. Read `your team` as the controller for player and control tests in these drafts.
+- Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
+- Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
+- Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
+- Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
