@@ -1,0 +1,199 @@
+namespace reader
+
+/// The list in a phase card record that holds a parsed ability.
+@derive(Copy, Eq, Show)
+pub enum List { Abilities, Triggers, Statics, Replacements }
+
+pub fn List.key(list: List) -> str {
+    match list { .Abilities => "abilities", .Triggers => "triggers", .Statics => "static_abilities", .Replacements => "replacements" }
+}
+
+pub const LISTS: [List; 4] = [.Abilities, .Triggers, .Statics, .Replacements]
+
+/// One complete ability and the list in which it belongs.
+pub struct Part { pub list: List, pub json: str }
+
+/// The reader declines any text outside its grammar.
+@derive(Copy) struct Unknown {}
+fn need(ok: bool) fails { Unknown } { if !ok { fail Unknown {} } }
+fn tail(s: str, prefix: str) -> str fails { Unknown } { std.text.strip_prefix(s, prefix) ?? fail Unknown {} }
+fn head(s: str, suffix: str) -> str fails { Unknown } { std.text.strip_suffix(s, suffix) ?? fail Unknown {} }
+fn cut(s: str, sep: str) -> std.text.Pair fails { Unknown } { std.text.split_once(s, sep) ?? fail Unknown {} }
+fn quote(s: str) -> str { std.json.encode<str>(s) }
+fn tag(kind: str) -> str { "{\"type\":${quote(kind)}}" }
+fn fixed(n: i64) -> str { "{\"type\":\"Fixed\",\"value\":$n}" }
+
+/// Read one complete line. The card name only identifies the source of the ability.
+pub fn read(printed: str, name: str) -> Option<Part> {
+    let sentences = [normalize(x, name) for x in printed.lines()]
+    if sentences.len() > 1 {
+        // Only the instructions of a spell can span printed lines here.
+        let s = std.text.join(sentences, " ")
+        if s.starts_with("when ") || s.starts_with("whenever ") || s.starts_with("at ") || s.contains(": ") { return .None }
+        let body = std.text.strip_suffix(s, ".") ?? s.clone()
+        return try {
+            .Some(Part { list: .Abilities, json: ability(action(body, false)?, "Spell", printed, "") })
+        } catch { Unknown { .. } => .None }
+    }
+    let s = normalize(printed, name)
+    try { .Some(parse(s, printed)?) } catch { Unknown { .. } => .None }
+}
+
+/// Phase may store leading, separate cost modifiers inside a spell's record. Require
+/// every line in that record to be understood before separating them.
+pub fn read_parts(printed: str, name: str) -> Vec<Part> {
+    if read(printed, name) is .Some(one) { return [one] }
+    let lines = printed.lines()
+    if lines.len() < 2 { return [] }
+    let out: Vec<Part> = []
+    let last = lines.len() - 1
+    for i in 0..last {
+        let cost = normalize(lines[i], name)
+        let built = try cost_lines(cost, lines[i])
+        let .Ok(xs) = built else { return [] }
+        for x in xs { out.push(x.clone()) }
+    }
+    let .Some(spell) = read(lines[last], name) else { return [] }
+    if spell.list != List.Abilities || !spell.json.starts_with("{\"kind\":\"Spell\"") { return [] }
+    out.push(spell)
+    out
+}
+
+fn normalize(printed: str, name: str) -> str {
+    let text = printed.trim()
+    // Reminder text stands after a complete instruction. Embedded or nested parentheses
+    // are left for the grammar to reject.
+    if (try text.split_once(" (")) is .Ok(p) {
+        if p.before.ends_with(".") && p.after.ends_with(")") && !p.after.contains("(") && p.after.split(")").len() == 2 {
+            text = p.before
+        }
+    }
+    text = replace_name(text, name)
+    if (try name.split_once(", ")) is .Ok(p) { text = replace_name(text, p.before) }
+    std.text.ascii_lower_str(text).replace("’", "'").replace("−", "-")
+}
+
+fn replace_name(s: str, name: str) -> str {
+    if name == "" || !s.contains(name) { return s.clone() }
+    let out = ""
+    let start: u64 = 0
+    while (try s.find_from(name, start)) is .Ok(i) {
+        let end = i + name.len()
+        let left = i > 0 && word_byte(s.byte(i - 1))
+        let right = end < s.len() && word_byte(s.byte(end))
+        out.push(s[start..i])
+        if left || right { out.push(name) } else { out.push("~") }
+        start = end
+    }
+    out.push(s[start..s.len()])
+    out
+}
+
+fn word_byte(c: u8) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128
+}
+
+fn parse(s: str, printed: str) -> Part fails { Unknown } {
+    need(!s.contains("\n") && !s.contains("\r") && !s.contains("\""))?
+    let line = std.text.strip_suffix(s, ".") ?? s.clone()
+    if line.starts_with("when ") || line.starts_with("whenever ") || line.starts_with("at ") {
+        return triggered(line, printed)?
+    }
+    if (try line.split_once(": ")) is .Ok(p) {
+        let (cost, loyalty) = price(p.before)?
+        let sorcery = p.after.ends_with(". activate only as a sorcery")
+        let effects = if sorcery { head(p.after, ". activate only as a sorcery")? } else { p.after }
+        let a = action(effects, true)?
+        need(!a.mana || (!a.aims && !loyalty && !sorcery))?
+        let limits = if loyalty || sorcery { ",\"activation_restrictions\":[{\"type\":\"AsSorcery\"}]" } else { "" }
+        let mana = if a.mana { ",\"is_mana_ability\":true" } else { "" }
+        let fields = ",\"cost\":$cost$limits$mana"
+        return Part { list: .Abilities, json: ability(a, "Activated", printed, fields) }
+    }
+    if (try entry(line, printed)) is .Ok(x) { return x }
+    if (try own_price(line, printed)) is .Ok(x) { return x }
+    if (try ongoing(line, printed)) is .Ok(x) { return x }
+    Part { list: .Abilities, json: ability(action(line, false)?, "Spell", printed, "") }
+}
+
+struct Action {
+    effect: str, duration: str = "", next: str = "", optional: bool = false,
+    aims: bool = false, mana: bool = false, scope: str = "", condition: str = "",
+    multi: str = "", unless: str = ""
+}
+
+fn ability(a: Action, kind: str, printed: str, fields: str) -> str {
+    let duration = if a.duration == "" { "" } else { ",\"duration\":${quote(a.duration)}" }
+    let description = if printed == "" { "" } else { ",\"description\":${quote(printed)}" }
+    let next = if a.next == "" { "" } else { ",\"sub_ability\":${a.next}" }
+    let optional = if a.optional { ",\"optional\":true" } else { "" }
+    let scope = if a.scope == "" { "" } else { ",\"player_scope\":${tag(a.scope)}" }
+    let condition = if a.condition == "" { "" } else { ",\"condition\":${a.condition}" }
+    let multi = if a.multi == "" { "" } else { ",\"multi_target\":${a.multi}" }
+    let unless = if a.unless == "" { "" } else { ",\"unless_pay\":${a.unless}" }
+    "{\"kind\":${quote(kind)},\"effect\":${a.effect}$duration$description$next$optional$scope$condition$multi$unless$fields}"
+}
+
+/// Read each instruction before assembling the ability. A period never excuses an unknown tail.
+fn action(s: str, on_permanent: bool) -> Action fails { Unknown } {
+    let clauses = s.replace(", then ", ". then ").split(". ")
+    need(clauses.len() <= 12)?
+    let next = ""
+    let first = Action { effect: "" }
+    let destroyed = false
+    for i in 0..clauses.len() {
+        let at = clauses.len() - i - 1
+        let clause = clauses[at]
+        let sentence = if at > 0 { std.text.strip_prefix(clause, "then ") ?? clause.clone() } else { clause.clone() }
+        let a = instruction(sentence, on_permanent)?
+        if a.effect.starts_with("{\"type\":\"Destroy\"") {
+            need(!destroyed)?
+            destroyed = true
+        }
+        // An optional action followed by another instruction can bind them both.
+        need(!a.optional || next == "")?
+        need(!a.mana || at == 0)?
+        first = Action { next: next.clone(), aims: a.aims || first.aims, ..a }
+        next = ability(first, "Spell", "", ",\"sub_link\":\"SequentialSibling\"")
+    }
+    first
+}
+
+fn instruction(s: str, on_permanent: bool) -> Action fails { Unknown } {
+    if (try s.strip_prefix("if ")) is .Ok(rest) {
+        let p = cut(rest, ", ")?
+        let a = plain_instruction(p.after, on_permanent)?
+        return Action { condition: condition(p.before)?, ..a }
+    }
+    plain_instruction(s, on_permanent)?
+}
+
+fn plain_instruction(s: str, on_permanent: bool) -> Action fails { Unknown } {
+    if (try s.split_once(" unless ")) is .Ok(p) {
+        let a = effect_of(p.before, on_permanent)?
+        let (payer, cost) = if (try p.after.strip_prefix("you pay ")) is .Ok(x) {
+            ("Controller", x)
+        } else {
+            need(p.before == "counter target spell")?
+            ("ParentTargetController", tail(p.after, "its controller pays ")?)
+        }
+        return Action { unless: "{\"payer\":${tag(payer)},\"cost\":${mana_cost(cost)?}}", ..a }
+    }
+    if (try s.split_once("up to one target ")) is .Ok(p) {
+        let a = effect_of("${p.before}target ${p.after}", on_permanent)?
+        need(a.aims)?
+        return Action { multi: "{\"min\":0,\"max\":${fixed(1)}}", ..a }
+    }
+    effect_of(s, on_permanent)?
+}
+
+fn effect_of(s: str, on_permanent: bool) -> Action fails { Unknown } {
+    if (try relative(s, on_permanent)) is .Ok(a) { return a }
+    if (try player_action(s)) is .Ok(a) { return a }
+    if (try direct(s, on_permanent)) is .Ok(a) { return a }
+    if (try tap_or_move(s, on_permanent)) is .Ok(a) { return a }
+    if (try counters(s, on_permanent)) is .Ok(a) { return a }
+    if s.starts_with("create ") { return make_token(s)? }
+    if s.starts_with("add ") { return Action { effect: add_mana(tail(s, "add ")?)?, mana: true } }
+    fail Unknown {}
+}

@@ -8,6 +8,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 | --- | --- |
 | [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
 | [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
+| [`engine/reader`](../engine/reader) | Reads a card's own text where phase couldn't, and writes phase's kind of record. It has to understand the whole line, or it leaves it. `lab read CARDS.json` compares it with every part that phase did read |
 | [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it |
 | [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |
 | [`engine/replay`](../engine/replay) | Plays phase's recorded games on our engine and compares the boards |

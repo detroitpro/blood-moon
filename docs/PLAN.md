@@ -225,7 +225,7 @@ What is left after that is another kind of work:
 
 | | Cards |
 | --- | ---: |
-| **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules | 3,483 |
+| **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules. [`engine/reader`](../engine/reader) is the start: it agrees with phase on all 5,577 parts that it reads, and it doesn't know the words of 16,792 others yet | 3,483 |
 | Other formats: planes, schemes, vanguards, conspiracies, stickers | 534 |
 | Only in the digital game: conjure, seek, perpetual | 322 |
 

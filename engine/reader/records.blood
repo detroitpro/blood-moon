@@ -1,0 +1,251 @@
+namespace reader
+
+/// Read the printed line that phase associates with one part. A fragment, or a line that
+/// belongs to more than one part, cannot stand in for the whole ability.
+pub fn line(face: std.json.DocNode, old: std.json.DocNode) -> Option<str> {
+    let name = text_in(face, "name")
+    let descriptions = text_in(old, "description").lines()
+    let printed = text_in(face, "oracle_text").lines()
+    if descriptions.is_empty() || descriptions.len() > printed.len() { return .None }
+    let summary = std.text.join([comparable(x, name) for x in descriptions], "\n")
+    if summary == "" || !within_line(old, summary, name) { return .None }
+    let original = [comparable(x, name) for x in printed]
+    let found: Option<str> = .None
+    for i in 0..=printed.len() - descriptions.len() {
+        let end = i + descriptions.len()
+        let source = std.text.join(original.slice(i, end), "\n")
+        if source != summary && !masked_number(source, summary, name) { continue }
+        if found.is_some() { return .None }
+        found = .Some(std.text.join(printed.slice(i, end), "\n"))
+    }
+    found
+}
+
+fn comparable(s: str, name: str) -> str {
+    let text = normalize(s, name)
+    for kind in ["card", "creature", "artifact", "enchantment", "permanent", "land", "planeswalker", "token"] {
+        text = replace_name(text, "this $kind")
+    }
+    text
+}
+
+// Phase can mistake a leading signed number in the source name for a self reference.
+// Match the affected description here only; the grammar still reads the printed numbers.
+fn masked_number(source: str, summary: str, name: str) -> bool {
+    let .Ok(p) = try name.split_once(" ") else { return false }
+    if !(p.before.starts_with("+") || p.before.starts_with("-")) || (try signed(p.before)).is_err() { return false }
+    summary.contains("~/~") && source.replace(p.before, "~") == summary
+}
+
+fn within_line(old: std.json.DocNode, whole: str, name: str) -> bool {
+    let current = old.get("execute") ?? old
+    while current.get("sub_ability") is .Some(next) && !next.is_null() {
+        let text = comparable(text_in(next, "description"), name)
+        if text != "" && !whole.contains(text) { return false }
+        current = next
+    }
+    true
+}
+
+fn text_in(n: std.json.DocNode, key: str) -> str {
+    if n.get(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+fn unread(n: std.json.DocNode) -> bool {
+    if n.is_object() {
+        let kind = text_in(n, "type")
+        if kind == "Unimplemented" || kind == "Unrecognized" || kind == "Unknown" || n.get("Unknown").is_some() { return true }
+        let fields = n.fields()
+        while fields.next(n) is .Some(f) { if unread(f.value) { return true } }
+    } else if n.is_array() {
+        let elements = n.elems()
+        while elements.next(n) is .Some(x) { if unread(x) { return true } }
+    }
+    false
+}
+
+struct Edit { list: List, at: u64, parts: Vec<Part> }
+struct Repair { edits: Vec<Edit> = [], warnings_read: bool = false }
+
+/// Render a card with one part replaced for comparison with the original.
+pub fn replace(record: std.json.DocNode, back: bool, list: List, at: u64, move parts: Vec<Part>) -> str {
+    let changes = [Edit { list, at, parts }]
+    let edits: [Edit] = changes
+    if back {
+        if record.get("other_face") is .Some(n) { return render(record, [], render(n, edits, "")) }
+    }
+    render(record, edits, "")
+}
+
+/// Replace only explicitly unread parts. Other fields, including diagnostics for clauses
+/// that phase dropped, are copied from the source.
+pub fn mend(record: std.json.DocNode) -> Option<str> {
+    let front = repairs(record)
+    let back = if record.get("other_face") is .Some(n) {
+        let found = repairs(n)
+        if found.edits.is_empty() { "" } else { render(n, found.edits, "", found.warnings_read) }
+    } else { "" }
+    if front.edits.is_empty() && back == "" { return .None }
+    .Some(render(record, front.edits, back, front.warnings_read))
+}
+
+fn allowed(n: std.json.DocNode) -> bool {
+    if n.get("modal") is .Some(x) && !x.is_null() { return false }
+    if n.get("metadata") is .Some(m) && m.get("parse_warnings") is .Some(x) && x.len() > 0 { return false }
+    let .Some(types) = n.get("card_type") else { return false }
+    let .Some(main) = types.get("core_types") else { return false }
+    for i in 0..main.len() {
+        let word = if main.at(i) is .Some(x) { x.as_str() ?? "" } else { "" }
+        if "|Plane|Phenomenon|Scheme|Vanguard|Conspiracy|".contains("|$word|") { return false }
+    }
+    if types.get("subtypes") is .Some(all) {
+        for i in 0..all.len() { if all.at(i) is .Some(x) && (x.as_str() ?? "") == "Attraction" { return false } }
+    }
+    true
+}
+
+fn repairs(n: std.json.DocNode) -> Repair {
+    if !allowed(n) { return Repair {} }
+    let edits: Vec<Edit> = []
+    let warnings = warning_lines(n)
+    let .Some(lines) = warnings else { return Repair {} }
+    let fixed: Vec<str> = []
+    let name = text_in(n, "name")
+    for list in LISTS {
+        let .Some(all) = n.get(list.key()) else { continue }
+        let items = all.elems()
+        let at: u64 = 0
+        while items.next(all) is .Some(old) {
+            let missed = unread(old)
+            if missed || !lines.is_empty() {
+                let text = line(n, old) ?? ""
+                let warned = lines.contains(text)
+                if warned || missed {
+                    let parts = repair(n, name, list, old, text)
+                    if !parts.is_empty() {
+                        edits.push(Edit { list, at, parts })
+                        if warned { fixed.push(text.clone()) }
+                    }
+                }
+            }
+            at += 1
+        }
+    }
+    if lines.any({ x => !fixed.contains(x) }) { return Repair {} }
+    Repair { edits, warnings_read: !lines.is_empty() }
+}
+
+fn repair(n: std.json.DocNode, name: str, list: List, old: std.json.DocNode, printed: str) -> Vec<Part> {
+    if printed == "" { return [] }
+    let whole = comparable(text_in(old, "description"), name)
+    let count: u64 = 0
+    for lane in LISTS {
+        let .Some(xs) = n.get(lane.key()) else { continue }
+        let items = xs.elems()
+        while items.next(xs) is .Some(x) {
+            if comparable(text_in(x, "description"), name) == whole { count += 1 }
+        }
+    }
+    if count != 1 { return [] }
+    let parts = read_parts(printed, name)
+    // Phase stores an unread fallback as a spell even for a static ability or replacement.
+    for part in parts {
+        if part.list != list {
+            if list != List.Abilities || text_in(old, "kind") != "Spell" || old.get("cost") is .Some(cost) && !cost.is_null() { return [] }
+        } else if list == List.Abilities && (text_in(old, "kind") == "Activated") != part.json.starts_with("{\"kind\":\"Activated\"") { return [] }
+    }
+    parts
+}
+
+fn append(mut out: std.bytes.Bytes, move value: str) {
+    if out.len() > 1 { out.push_byte(',') }
+    out.push_str(value)
+}
+
+fn render(n: std.json.DocNode, edits: [Edit], back: str, warnings_read: bool = false) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        let key = f.key_str()
+        if warnings_read && key == "parse_warnings" { continue }
+        if edits.any({ x => x.list.key() == key || x.parts.any({ p => p.list.key() == key }) }) { continue }
+        if back != "" && key == "other_face" { continue }
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_str("${quote(key)}:")
+        out.push_bytes(f.value.raw_bytes())
+    }
+    for list in LISTS {
+        if edits.any({ x => x.list == list || x.parts.any({ p => p.list == list }) }) {
+            append(mut out, "${quote(list.key())}:${render_list(n, list, edits)}")
+        }
+    }
+    if back != "" { append(mut out, "\"other_face\":$back") }
+    out.push_byte('}')
+    out.to_str() ?? "{}"
+}
+
+fn render_list(n: std.json.DocNode, list: List, edits: [Edit]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    if n.get(list.key()) is .Some(all) {
+        let items = all.elems()
+        let i: u64 = 0
+        while items.next(all) is .Some(x) {
+            let edit: Option<view Edit> = for e in edits { if e.list == list && e.at == i { break .Some(e) } } else { .None }
+            if edit is .Some(e) {
+                for part in e.parts { if part.list == list { append(mut out, part.json.clone()) } }
+            } else {
+                if out.len() > 1 { out.push_byte(',') }
+                out.push_bytes(x.raw_bytes())
+            }
+            i += 1
+        }
+    }
+    for e in edits {
+        if e.list != list { for part in e.parts { if part.list == list { append(mut out, part.json.clone()) } } }
+    }
+    out.push_byte(']')
+    out.to_str() ?? "[]"
+}
+
+/// Diagnostics must name the exact bounds of a single printed line. An unknown
+/// diagnostic, unmatched index or unparsed line leaves the face untouched.
+fn warning_lines(n: std.json.DocNode) -> Option<Vec<str>> {
+    let lines: Vec<str> = []
+    let .Some(all) = n.get("parse_warnings") else { return .Some(lines) }
+    let oracle = text_in(n, "oracle_text")
+    let source = oracle.split("\n")
+    let items = all.elems()
+    while items.next(all) is .Some(w) {
+        let .Some(printed) = warning_line(w, source) else { return .None }
+        if !lines.contains(printed) { lines.push(printed) }
+    }
+    .Some(lines)
+}
+
+fn warning_line(w: std.json.DocNode, source: [str]) -> Option<str> {
+    if text_in(w, "type") != "SwallowedClause" { return .None }
+    let .Some(span) = w.get("unit_span") else { return .None }
+    if text_in(span, "precision") != "Exact" { return .None }
+    let at = index_of(w, "line_index")
+    if at >= source.len() || index_of(span, "first_line") != at || index_of(span, "last_line") != at { return .None }
+    let start: u64 = 0
+    for i in 0..at { start += source[i].len() + 1 }
+    let printed = source[at]
+    if index_of(span, "start_byte") != start || index_of(span, "end_byte") != start + printed.len() { return .None }
+    let said = text_in(w, "description")
+    if said == "" || !printed.starts_with(said) { return .None }
+    .Some(printed.clone())
+}
+
+fn index_of(n: std.json.DocNode, key: str) -> u64 {
+    if n.get(key) is .Some(x) { x.as_u64() ?? std.u64.MAX } else { std.u64.MAX }
+}
+
+/// Whether phase explicitly flagged damage to the meaning of this face's text.
+pub fn has_warnings(n: std.json.DocNode) -> bool {
+    if n.get("parse_warnings") is .Some(x) && x.len() > 0 { return true }
+    if n.get("metadata") is .Some(m) && m.get("parse_warnings") is .Some(x) && x.len() > 0 { return true }
+    false
+}
