@@ -1,0 +1,223 @@
+/// One seat, seen from a page.
+///
+/// Give it the browser's socket events and a tick every second. It joins, notices when it was cut off,
+/// joins again and asks for what is missing. It gives back the game's bytes, each change once and in
+/// order.
+namespace rooms.client
+
+/// Silence for this many ticks of a second means the connection is gone, whatever the browser believes.
+/// The server says something at least every two seconds.
+const SILENT_TICKS: u32 = 5
+const LONGEST_WAIT_MS: u64 = 8_000
+
+/// Which seat, and what opens it. The app gets this from its own server once, and keeps it.
+@derive(Eq)
+pub struct Place {
+    /// Where the server's WebSocket is. A path means the page's own host.
+    pub url: str = "/live"
+    pub room: u64
+    pub seat: u32
+    pub key: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    /// The whole view. It replaces whatever the page had.
+    Whole { view: Vec<u8> }
+    /// The next change of the view.
+    News { news: Vec<u8> }
+    /// The last act doesn't count.
+    Refused { why: rooms.Refusal }
+    Stage { stage: rooms.Stage, why: str }
+    /// Who is connected, by seat.
+    Here { here: Vec<bool> }
+    /// The connection is lost. The client is already trying again.
+    Offline
+    /// Connected, and nothing is missing any more except what follows at once.
+    Online
+    /// It's over, and trying again can't help. `Client.start` tries anyway, for a "play here" button.
+    Ended { why: rooms.Goodbye }
+}
+
+priv enum Link { Idle, Opening, Joining, Online, Ended }
+
+pub struct Client {
+    priv place: Place
+    priv luck: std.rand.Rng
+    priv socket: browser.Socket
+    priv link: Link
+    /// How many changes of the view the page has. `.None` before the first view.
+    priv at: Option<u64>
+    /// Where the server was when we joined.
+    priv head: u64
+    /// The number of the seat's last act that has an answer, as far as the page knows.
+    priv answered: u32
+    /// The act that has no answer yet.
+    priv pending: Option<Vec<u8>>
+    /// An act that this page didn't make has no answer yet: it was loaded again too soon.
+    priv open: bool
+    priv tries: u32
+    /// Ticks since the server last said something, and how many are too many.
+    priv silent: u32
+    priv patience: u32
+    priv events: std.VecDeque<Event>
+    priv told_offline: bool
+    /// For tests and curious people: connections made, and whole views received.
+    pub joins: u32
+    pub wholes: u32
+}
+
+pub fn Client.new(move place: Place) -> Client {
+    // Every seat has another key, so pages that lost the same server come back at different moments.
+    let luck = std.rand.seeded(std.hash.fnv1a_from(place.room ^ place.seat.to_u64(), place.key))
+    Client { place, luck, socket: browser.Socket { id: 0 }, link: .Idle, at: .None, head: 0, answered: 0, pending: .None, open: false, tries: 0, silent: 0, patience: SILENT_TICKS, events: std.VecDeque.new(), told_offline: true, joins: 0, wholes: 0 }
+}
+
+pub fn Client.is_online(c: Client) -> bool { c.link is .Online }
+/// Connected, and the view is as new as the server's was when we joined.
+pub fn Client.is_caught_up(c: Client) -> bool { c.link is .Online && c.at is .Some(at) && at >= c.head }
+/// An act is on its way. The next one has to wait for its answer.
+pub fn Client.is_waiting(c: Client) -> bool { c.open || c.pending is .Some(_) }
+/// How many changes of the view the page has.
+pub fn Client.position(c: Client) -> u64 { c.at ?? 0 }
+
+/// Connects. Also after `Ended`.
+pub fn Client.start(mut c: Client) needs { browser.WebSocket } {
+    if c.link is .Opening | .Joining | .Online { return }
+    c.tries = 0
+    c.open(0)
+}
+/// Leaves the seat. The page has no connection until `start`.
+pub fn Client.stop(mut c: Client) needs { browser.WebSocket } {
+    if c.link is .Opening | .Joining | .Online { browser.WebSocket.close(c.socket) }
+    c.link = .Idle
+}
+
+/// Sends what the player does. False when that isn't possible now: another act has no answer yet, or the
+/// page has no view. When the connection is down, the act is sent as soon as it is back.
+pub fn Client.act(mut c: Client, act: [u8]) -> bool needs { browser.WebSocket } {
+    if c.is_waiting() || c.at is .None || c.link is .Idle | .Ended { return false }
+    let copy: Vec<u8> = []
+    copy.push_bytes(act)
+    c.pending = .Some(copy)
+    if c.link is .Online { c.send_pending() }
+    true
+}
+
+/// Takes a socket event. False when it belongs to another socket, for an app that has more than one.
+pub fn Client.hear(mut c: Client, e: browser.SocketEvent) -> bool needs { browser.WebSocket } {
+    match e {
+        .Opened { socket } if socket == c.socket => {
+            c.link = .Joining
+            c.silent = 0
+            c.patience = SILENT_TICKS
+            c.send(.Join { version: rooms.VERSION, room: c.place.room, seat: c.place.seat, key: c.place.key.clone(), at: c.at })
+        }
+        .Binary { socket, data } if socket == c.socket => {
+            c.silent = 0
+            let m = rooms.ToPage.load(data) catch { rooms.BadMessage {} => { c.again(); return true } }
+            c.on_message(m)
+        }
+        .Closed { socket, code, .. } if socket == c.socket => c.closed(code),
+        .Text { socket, .. } | .Full { socket } | .Drained { socket } => return socket == c.socket,
+        _ => return false,
+    }
+    true
+}
+
+/// Takes every waiting socket event, for an app with only this socket.
+pub fn Client.listen(mut c: Client) needs { browser.WebSocket } {
+    while browser.WebSocket.next() is .Some(e) { let _ = c.hear(e) }
+}
+
+/// Call this once a second. A browser can take minutes to notice a dead network.
+pub fn Client.tick(mut c: Client) needs { browser.WebSocket } {
+    if c.link is .Idle | .Ended { return }
+    c.silent += 1
+    if c.silent > c.patience { c.again() }
+}
+
+/// What happened since the last call, oldest first. Call until `.None`.
+pub fn Client.next(mut c: Client) -> Option<Event> { c.events.pop_front() }
+
+priv fn Client.send(c: Client, m: rooms.ToServer) needs { browser.WebSocket } {
+    let bytes = m.save()
+    let _ = browser.WebSocket.send(c.socket, bytes)
+}
+priv fn Client.send_pending(c: Client) needs { browser.WebSocket } {
+    if c.pending is .Some(act) { c.send(.Act { n: c.answered + 1, act: act.clone() }) }
+}
+
+priv fn Client.open(mut c: Client, delay_ms: u64) needs { browser.WebSocket } {
+    c.link = .Opening
+    c.silent = 0
+    // It hasn't even begun before the delay is over.
+    c.patience = SILENT_TICKS + (delay_ms / 1000).to_u32() + 1
+    c.socket = browser.WebSocket.open(c.place.url, delay_ms.to_u32())
+}
+/// The two sides don't understand each other, or one is gone. Joining again settles it.
+priv fn Client.again(mut c: Client) needs { browser.WebSocket } {
+    browser.WebSocket.close(c.socket)
+    c.retry()
+}
+priv fn Client.retry(mut c: Client) needs { browser.WebSocket } {
+    if !c.told_offline { c.told_offline = true; c.events.push_back(.Offline) }
+    let wait = c.wait_ms()
+    c.tries += 1
+    c.open(wait)
+}
+/// At first almost at once, then up to eight seconds, and never the same for everyone.
+priv fn Client.wait_ms(mut c: Client) -> u64 {
+    if c.tries == 0 { return c.luck.below(200) }
+    let longest = std.num.min(LONGEST_WAIT_MS, 250u64 << std.num.min(c.tries, 10).to_u64())
+    longest / 2 + c.luck.below(longest / 2)
+}
+
+priv fn Client.closed(mut c: Client, code: u32) needs { browser.WebSocket } {
+    if rooms.Goodbye.of(code) is .Some(why) {
+        if why.is_final() { c.link = .Ended; c.pending = .None; c.told_offline = true; c.events.push_back(.Ended { why }); return }
+        // Everyone else is told the same at this moment.
+        c.tries = std.num.max(c.tries, if why is .Crowded { 5 } else { 1 })
+    }
+    c.retry()
+}
+
+priv fn Client.on_message(mut c: Client, move m: rooms.ToPage) needs { browser.WebSocket } {
+    match move m {
+        .Welcome { at, answered, refused, open, stage, why, here } => {
+            c.joins += 1
+            c.head = at
+            // What we sent before the drop may have its answer already.
+            if refused is .Some(why) && c.pending is .Some(_) && answered == c.answered + 1 { c.pending = .None; c.events.push_back(.Refused { why }) }
+            c.count(answered)
+            // After a restart it can be fewer than before. Then the act that waits gets a lower number.
+            c.answered = answered
+            c.open = open && c.pending is .None
+            c.link = .Online
+            c.tries = 0
+            c.told_offline = false
+            c.events.push_back(.Online)
+            c.events.push_back(.Stage { stage, why })
+            c.events.push_back(.Here { here })
+            c.send_pending()
+        }
+        .Whole { at, answered, view } => { c.at = .Some(at); c.wholes += 1; c.count(answered); c.events.push_back(.Whole { view }) }
+        .News { at, answered, news } => {
+            // Anything else than the next change means that one was lost. That can't happen, but
+            // showing the wrong game would be worse than asking again.
+            if c.at is .None || c.position() + 1 != at { c.at = .None; return c.again() }
+            c.at = .Some(at)
+            c.count(answered)
+            c.events.push_back(.News { news })
+        }
+        .Refused { n, why } => {
+            if n == c.answered + 1 && c.pending is .Some(_) { c.pending = .None; c.events.push_back(.Refused { why }) }
+            c.count(n)
+        }
+        .Stage { stage, why } => c.events.push_back(.Stage { stage, why }),
+        .Here { here } => c.events.push_back(.Here { here }),
+        .Beat => {}
+    }
+}
+/// The server has answered this many of our acts. News from before a drop can say less than we know.
+priv fn Client.count(mut c: Client, answered: u32) { if answered > c.answered { c.answered = answered; c.pending = .None; c.open = false } }
