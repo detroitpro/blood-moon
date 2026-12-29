@@ -1,0 +1,86 @@
+/// The way in, for the HTTP side of the app. HTTP runs in another task than the rooms.
+namespace rooms.server
+
+priv linear struct Arrival { conn: http.DetachedConn, from: u64 }
+
+/// The rooms of one server. Any task can use it. Close it in the end: it holds sockets, so forgetting that
+/// does not compile.
+pub struct Server {
+    priv hall: std.sync.Mutex<Hall>
+    priv arrivals: std.sync.Channel<Arrival>
+    priv rings: std.sync.Channel<u64>
+    priv waker: std.sys.Waker
+    priv stopping: std.sync.Atomic<bool>
+}
+
+/// `seats` is how many each room has.
+pub fn open(seats: u32, workers: Workers = Workers {}, limits: Limits = Limits {}) -> Server needs { std.sys.Poll } fails { std.sys.IoError } {
+    let hall = new_hall(seats, workers.clone(), limits.clone())?
+    let waker = hall.waker.share()
+    Server { hall: std.sync.Mutex.new(move hall), arrivals: std.sync.Channel.new<Arrival>(4_096), rings: std.sync.Channel.unbounded<u64>(), waker, stopping: std.sync.Atomic.new(false) }
+}
+
+/// Runs the rooms until `Server.stop`. Give it a task of its own, beside the one for HTTP. When it stops, every
+/// page is told that the server restarts. Nothing needs saving then: it is all in the database already.
+pub fn Server.run<G: rooms.Game + std.Storable>(s: Server)
+    needs { Store, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let ended = s.hall.with { mut h => try h.run<G>(s) }
+    ended?
+}
+pub fn Server.stop(s: Server) { s.stopping.store(true, .Release); s.waker.wake() }
+
+pub fn Server.close(move s: Server) needs { std.sys.Net, std.sys.Poll } {
+    let Server { hall, arrivals, rings, waker, stopping: _ } = move s
+    let h = std.sync.Mutex.into_inner(move hall)
+    h.close()
+    for a in move arrivals.into_vec() { let Arrival { conn, from: _ } = move a; conn.close() }
+    rings.release()
+    waker.release()
+}
+
+/// The answer to `GET /live`: a WebSocket, or a refusal. `from` is a number for the visitor's address, for the
+/// limit of connections per address (`address_number`).
+///
+/// Another site's page must not play with this visitor's connection, so the `Origin` has to be our own.
+pub fn Server.upgrade(_s: Server, req: http.Request, from: u64) -> http.Outcome {
+    let host = req.header("Host") ?? ""
+    if req.header("Origin") is .Some(origin) && origin != "http://$host" && origin != "https://$host" { return .Reply(http.Response.status(403)) }
+    let protocol = req.header("Upgrade") ?? ""
+    let accept = http.websocket_accept_key(req.header("Sec-WebSocket-Key") ?? "")
+    if !protocol.eq_ignore_ascii_case("websocket") || (req.header("Sec-WebSocket-Version") ?? "") != "13" || accept.is_empty() { return .Reply(http.Response.status(400)) }
+    let head = http.ResponseHead.new(101)
+    head.headers.set("Connection", "Upgrade") ?? return .Abort
+    head.headers.set("Upgrade", "websocket") ?? return .Abort
+    head.headers.set("Sec-WebSocket-Accept", accept) ?? return .Abort
+    .Upgrade { head, flight: http.FlightId.new(from) }
+}
+
+/// For `http.Exchange.on_upgrade`: takes the connection over.
+pub fn Server.arrive(s: Server, flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
+    match s.arrivals.try_send(Arrival { conn, from: flight.raw() }) {
+        .Ok(_) => { s.waker.wake(); .None }
+        .Err(e) => match move e { .Full { item } | .Closed { item } => { let Arrival { conn: back, from: _ } = move item; .Some(move back) } },
+    }
+}
+
+/// Tells the rooms that something about this one was changed in the database: it is ready, somebody took a
+/// seat, or a seat has a new key.
+pub fn Server.ring(s: Server, room: u64) { let _ = s.rings.try_send(room); s.waker.wake() }
+
+/// A number for an address, which only this process can predict. `address` is what your proxy says, or
+/// empty: then everybody counts as one, and only the limit of all connections matters.
+pub fn address_number(key: std.crypto.SipKey, address: str) -> u64 { if address.is_empty() { 0 } else { std.num.max(key.hash13(std.bytes.of_str(address)), 1) } }
+
+/// Adds the WebSocket at `/live` to the app's own pages.
+pub layer Live(server: view Server): http.Exchange needs { http.Exchange } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.Exchange.routes(mut b)?; b.add_stream(.Get, "/live", LIVE)? }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id == LIVE { server.upgrade(req, 0) } else { http.Exchange.handle(meta, mut req, body) }
+    }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
+        if meta.route_id == LIVE { server.arrive(flight, move conn) } else { http.Exchange.on_upgrade(meta, flight, move conn) }
+    }
+    ..
+}
+/// The number of the `/live` route. Yours can be anything else.
+pub const LIVE: u32 = 0x4C49_5645

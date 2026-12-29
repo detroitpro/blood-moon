@@ -1,0 +1,325 @@
+/// One turn of the loop after another. `hall.blood` says what everything is.
+namespace rooms.server
+
+fn token(id: u64) -> std.sys.Token { std.sys.Token { raw: id } }
+
+fn Hall.loop_(mut h: Hall, server: Server, lanes: Vec<std.sync.Channel<Job>>, done: std.sync.Channel<Done>, failed: std.sync.Atomic<bool>)
+    needs { Store, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    while !server.stopping.load(.Acquire) {
+        if failed.load(.Acquire) { fail std.sys.IoError { kind: .NotFound, path: "a worker process" } }
+        let _ = std.sys.Poll.wait(mut h.poller, mut events, .Some(h.until_due(now_ms())))?
+        let now = now_ms()
+        h.welcome(server, now)
+        for e in events { if e.token.raw != std.sys.WAKE_TOKEN.raw { h.serve(e.token.raw, now, e.hangup || e.error) } }
+        while server.rings.try_recv() is .Ok(room) { h.refresh(room, now) }
+        let reports: Vec<Done> = []
+        if done.drain(mut reports) > 0 { h.write_down(move reports, now) }
+        h.do_what_is_due(now, lanes)
+        while h.touched.len() > 0 { for room in std.mem.take(mut h.touched) { h.move_on(room, now, lanes) } }
+    }
+    for i in 0..h.peers.len_linear() { if !h.peers[i].leaving { say_goodbye(mut h.peers[i].line, .Restarting) } }
+}
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// Nanoseconds until something has to be looked at.
+priv fn Hall.until_due(h: Hall, now: u64) -> u64 {
+    let next = now + BEAT_MS
+    if h.beats.front() is .Some(d) { next = std.num.min(next, d.at) }
+    if h.pauses.front() is .Some(d) { next = std.num.min(next, d.at) }
+    if h.rests.front() is .Some(d) { next = std.num.min(next, d.at) }
+    // Rounded up, or it would wake just before the time and find nothing.
+    (next.saturating_sub(now) * 1_000_000).saturating_add(if next > now { 1_000_000 } else { 0 })
+}
+
+/// Takes over new connections from the HTTP side.
+priv fn Hall.welcome(mut h: Hall, server: Server, now: u64) needs { Store, std.Log, std.sys.Net, std.sys.Poll } {
+    let fresh = Vec.new_linear<Arrival>()
+    let _ = server.arrivals.drain(mut fresh)
+    for a in move fresh {
+        let Arrival { conn, from } = move a
+        let line = open_line(move conn, now)
+        let same = h.from.lookup(from) ?? 0
+        let crowded = h.peers.len_linear() >= h.limits.connections || (from != 0 && same >= h.limits.connections_from_one_address)
+        h.last_id += 1
+        let id = h.last_id
+        let watched = try std.sys.Poll.register_fd(mut h.poller, line.fd.borrow(), token(id), std.sys.Interest.of(.Readable))
+        if watched is .Err(_) { hang_up(move line); continue }
+        h.from.insert(from, same + 1)
+        h.at.insert(id, h.peers.len_linear())
+        let pace = ratelimit.Limiter.new(ratelimit.Config.per_second(h.limits.messages_a_second, h.limits.burst))
+        h.peers.push_linear(Peer { id, line, from, room: 0, seat: 0, since: now, beats: 0, spoke: false, writing: false, watched: true, paused: false, leaving: false, pace })
+        h.beats.push_back(Due { at: now + BEAT_MS, id })
+        if crowded { h.part(id, .Crowded, now) }
+        // A page can say who it is in the same breath as the upgrade.
+        else if !h.peers[h.at.lookup(id) ?? 0].line.rx.is_empty() { h.serve(id, now, false) }
+    }
+}
+
+/// Takes what a page sent. `broken` means that the kernel says so.
+priv fn Hall.serve(mut h: Hall, id: u64, now: u64, broken: bool) needs { Store, std.Log, std.sys.Net, std.sys.Poll } {
+    // One page can't keep the others waiting for more than this.
+    for _ in 0..32u32 {
+        let .Some(i) = h.at.lookup(id) else { return }
+        if h.peers[i].paused && !broken { break }
+        match (try next_message(mut h.peers[i].line, now, h.limits.message)) {
+            .Err(.Broken) => { h.remove(id); return }
+            .Err(.Said(why)) => { h.part(id, why, now); return }
+            .Ok(.None) => break,
+            .Ok(.Some(bytes)) => {
+                if h.peers[i].leaving { continue }
+                // This message still counts, but the next ones have to wait.
+                let fast = h.peers[i].pace.reserve(now * 1_000_000, 60_000_000_000) is .Reserved(r) && r.wait_ns > 0
+                if (try h.obey(id, i, bytes, now)) is .Err(why) { h.part(id, match why { .Said(g) => g, .Broken => .BadMessage }, now); return }
+                if fast { h.pause(id, now) }
+            }
+        }
+    }
+    let .Some(i) = h.at.lookup(id) else { return }
+    if h.peers[i].room != 0 { h.touch(h.peers[i].room) } else { h.push_out(id, now) }
+}
+
+priv fn Hall.obey(mut h: Hall, id: u64, i: u64, bytes: [u8], now: u64) needs { Store, std.Log, std.sys.Net, std.sys.Poll } fails { Lost } {
+    let m = rooms.ToServer.load(bytes) catch { rooms.BadMessage {} => fail .Said(.BadMessage) }
+    match m {
+        .Join { version, room, seat, key, at } => {
+            if version != rooms.VERSION { fail .Said(.OldPage) }
+            if h.peers[i].room != 0 { fail .Said(.BadMessage) }
+            if !h.find(room, now) { fail .Said(.NoSeat) }
+            let p = h.rooms.index_of_opt(room) ?? fail .Said(.NoSeat)
+            let all = h.rooms.values_view_mut()
+            if !all[p].room.opens(seat, key) { fail .Said(.NoSeat) }
+            let before = all[p].room.sit(seat, id, at)
+            all[p].used_at = now
+            h.peers[i].room = room
+            h.peers[i].seat = seat
+            // The newest connection gets the seat. The old one may be a page that lost its network without
+            // anyone noticing.
+            if before != 0 { h.part(before, .Taken, now) }
+        }
+        .Act { n, act } => {
+            let room = h.peers[i].room
+            let p = h.rooms.index_of_opt(room) ?? fail .Said(.BadMessage)
+            let all = h.rooms.values_view_mut()
+            all[p].used_at = now
+            if !all[p].room.act(h.peers[i].seat, n, act) { fail .Said(.OutOfStep) }
+        }
+    }
+}
+
+/// Makes sure that the room is in memory. False when there is none.
+priv fn Hall.find(mut h: Hall, room: u64, now: u64) -> bool needs { Store, std.Log } {
+    if h.rooms.contains(room) { return true }
+    let found = Store.find(room) catch { e => { std.Log.error("rooms: can't read a room: $e", []); return false } }
+    let .Some(kept) = found else { return false }
+    h.next_lane += 1
+    h.rooms.insert(room, Place { room: rooms.Room.open(kept, h.limits.history), lane: h.next_lane, used_at: now, touched: false, step: "", act: [] })
+    h.rests.push_back(Due { at: now + h.limits.rest_after_ms, id: room })
+    true
+}
+priv fn Hall.refresh(mut h: Hall, room: u64, now: u64) needs { Store, std.Log } {
+    if !h.rooms.contains(room) { return }
+    let found = Store.find(room) catch { e => { std.Log.error("rooms: can't read a room: $e", []); return } }
+    if found is .Some(kept) { let p = h.rooms.index_of_opt(room) ?? return; let all = h.rooms.values_view_mut(); all[p].room.refresh(kept); all[p].used_at = now; h.touch(room) }
+}
+
+fn Hall.touch(mut h: Hall, room: u64) {
+    let p = h.rooms.index_of_opt(room) ?? return
+    let all = h.rooms.values_view_mut()
+    if !all[p].touched { all[p].touched = true; h.touched.push(room) }
+}
+
+/// Everything the benches finished since the last turn: into the database first, then to the players.
+priv fn Hall.write_down(mut h: Hall, move reports: Vec<Done>, now: u64) needs { Store, std.Log } {
+    let changes: Vec<Change> = []
+    for d in move reports {
+        let Done { room, report } = move d
+        let p = h.rooms.index_of_opt(room) ?? continue
+        let all = h.rooms.values_view_mut()
+        let crash: Option<Crash> = if report is .Broke(said) {
+            std.Log.error("rooms: a game broke during ${all[p].step}: $said", [])
+            let save: Vec<u8> = []
+            save.push_bytes(all[p].room.save())
+            .Some(Crash { step: all[p].step.clone(), act: all[p].act.clone(), save, said: said.clone() })
+        } else { .None }
+        if all[p].room.hear(report) is .Some(progress) { changes.push(Change { room, progress, crash }) }
+        h.touch(room)
+    }
+    if changes.is_empty() { return }
+    let written = try { Store.keep(changes)?; true } catch { e => { std.Log.error("rooms: can't write ${changes.len()} changes down: $e", []); false } }
+    for c in changes {
+        let p = h.rooms.index_of_opt(c.room) ?? continue
+        let all = h.rooms.values_view_mut()
+        all[p].room.settle(written)
+        all[p].used_at = now
+    }
+}
+
+/// Sends what the room has to say, and gives its bench the next thing to do.
+priv fn Hall.move_on(mut h: Hall, room: u64, now: u64, lanes: Vec<std.sync.Channel<Job>>) needs { Store, std.Log, std.sys.Net, std.sys.Poll } {
+    let p = h.rooms.index_of_opt(room) ?? return
+    let before = h.rooms.values_view_mut()
+    before[p].touched = false
+    for seat in 0..before[p].room.seats() { h.push_out(h.holder(room, seat), now) }
+    let q = h.rooms.index_of_opt(room) ?? return
+    let all = h.rooms.values_view_mut()
+    let .Some(step) = all[q].room.step() else { return }
+    let lane = all[q].lane % lanes.len_linear()
+    all[q].act = []
+    let order: Option<rooms.Order> = match step {
+        .Look => { all[q].step = "a look"; .Some(.Look(room)) }
+        .Act { seat, act } => { all[q].step = "an act of seat $seat"; all[q].act = act.clone(); .Some(.Act { room, seat, act: act.clone() }) }
+        .Start | .Load => {
+            all[q].step = if step is .Start { "the start" } else { "loading" }
+            let save: Vec<u8> = []
+            save.push_bytes(all[q].room.save())
+            let setup: Option<Vec<u8>> = try { .Some(Store.setup(room)?) } catch { e => { std.Log.error("rooms: can't read a setup: $e", []); .None } }
+            if setup is .Some(bytes) { .Some(if step is .Start { .Start { room, setup: bytes } } else { .Load { room, setup: bytes, save } }) } else { .None }
+        }
+    }
+    if order is .Some(o) { let _ = lanes[lane].send(Job { order: o }) } else {
+        // The database doesn't answer. The room gives up until someone joins again.
+        if all[q].room.hear(.Broke { said: "" }) is .Some(_) { all[q].room.settle(false) }
+        h.touch(room)
+    }
+}
+
+priv fn Hall.holder(h: Hall, room: u64, seat: u32) -> u64 {
+    let p = h.rooms.index_of_opt(room) ?? return 0
+    let all = h.rooms.values_view()
+    all[p].room.holder(seat)
+}
+
+/// Fills a connection with what its seat should hear, as far as the network takes it.
+priv fn Hall.push_out(mut h: Hall, id: u64, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    if h.peers[i].leaving { return }
+    let more = true
+    while more {
+        more = false
+        if h.peers[i].room != 0 && h.rooms.index_of_opt(h.peers[i].room) is .Some(p) {
+            let all = h.rooms.values_view_mut()
+            while h.peers[i].line.tx.len() < BACKLOG {
+                let .Some(m) = all[p].room.next_for(h.peers[i].seat) else { break }
+                push_message(mut h.peers[i].line, m)
+                h.peers[i].spoke = true
+                more = true
+            }
+        }
+        if (try flush(mut h.peers[i].line, now)) is .Err(_) { h.remove(id); return }
+        if !h.peers[i].line.tx.is_empty() { break }
+    }
+    let writing = !h.peers[i].line.tx.is_empty()
+    if writing != h.peers[i].writing { h.peers[i].writing = writing; h.watch(id) }
+}
+
+/// Asks the kernel for exactly what we want to know about this connection. When that fails the connection is gone,
+/// and so is its place in the list: look it up again after calling this.
+priv fn Hall.watch(mut h: Hall, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    // Waiting for nothing at all is refused, so a page that is paused isn't watched.
+    let quiet = h.peers[i].paused && !h.peers[i].writing
+    let want = if h.peers[i].paused { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
+    if h.peers[i].writing { want = want.with(.Writable) }
+    let done = if quiet { try std.sys.Poll.deregister_fd(mut h.poller, h.peers[i].line.fd.borrow()) } else if h.peers[i].watched {
+        try std.sys.Poll.modify_fd(mut h.poller, h.peers[i].line.fd.borrow(), token(id), want)
+    } else { try std.sys.Poll.register_fd(mut h.poller, h.peers[i].line.fd.borrow(), token(id), want) }
+    h.peers[i].watched = !quiet
+    if done is .Err(_) { h.remove(id) }
+}
+
+/// Stops reading from a page that sends too much, for a moment. Nothing is lost: it waits in the network. The queue
+/// has to stay in order, so a long pause is several short ones.
+priv fn Hall.pause(mut h: Hall, id: u64, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    if h.peers[i].paused { return }
+    h.peers[i].paused = true
+    h.pauses.push_back(Due { at: now + PAUSE_MS, id })
+    h.watch(id)
+}
+priv const PAUSE_MS: u64 = 50
+
+priv fn Hall.do_what_is_due(mut h: Hall, now: u64, lanes: Vec<std.sync.Channel<Job>>) needs { Store, std.Log, std.sys.Net, std.sys.Poll } {
+    while h.pauses.front() is .Some(d) {
+        if d.at > now { break }
+        let id = d.id
+        let _ = h.pauses.pop_front()
+        let i = h.at.lookup(id) ?? continue
+        h.peers[i].paused = false
+        h.watch(id)
+        h.serve(id, now, false)
+    }
+    while h.beats.front() is .Some(d) {
+        if d.at > now { break }
+        let id = d.id
+        let _ = h.beats.pop_front()
+        let i = h.at.lookup(id) ?? continue
+        // It had its time to close the connection.
+        if h.peers[i].leaving { h.remove(id); continue }
+        if h.peers[i].room == 0 && now >= h.peers[i].since + JOIN_MS { h.part(id, .Silent, now); continue }
+        if (try check(h.peers[i].line, now)) is .Err(why) { if why is .Said(g) { h.part(id, g, now) } else { h.remove(id) }; continue }
+        h.peers[i].beats += 1
+        if h.peers[i].beats % PING_EVERY == 0 { http.ws_encode_frame_into(mut h.peers[i].line.tx, true, http.WS_OPCODE_PING, [], .None) }
+        if !h.peers[i].spoke && h.peers[i].room != 0 { push_message(mut h.peers[i].line, rooms.ToPage.Beat.save()) }
+        h.peers[i].spoke = false
+        h.beats.push_back(Due { at: now + BEAT_MS, id })
+        h.push_out(id, now)
+    }
+    while h.rests.front() is .Some(d) {
+        if d.at > now { break }
+        let room = d.id
+        let _ = h.rests.pop_front()
+        let p = h.rooms.index_of_opt(room) ?? continue
+        let all = h.rooms.values_view_mut()
+        let quiet = now - all[p].used_at
+        if quiet >= h.limits.rest_after_ms && all[p].room.rest() { let _ = lanes[all[p].lane % lanes.len_linear()].send(Job { order: .Drop(room) }) }
+        if quiet >= h.limits.forget_after_ms && all[p].room.is_empty() && !all[p].room.is_busy() && !all[p].touched { let _ = h.rooms.remove(room); continue }
+        h.rests.push_back(Due { at: now + h.limits.rest_after_ms, id: room })
+    }
+}
+
+/// Ends a connection with a reason that the page can read. Look its place up again after calling this.
+///
+/// It leaves its seat now, but the socket stays
+/// until the page has closed it too, or for one more beat. Closing at once could throw the reason away.
+fn Hall.part(mut h: Hall, id: u64, why: rooms.Goodbye, _now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    if h.peers[i].leaving { return }
+    h.leave_seat(i)
+    h.peers[i].leaving = true
+    h.peers[i].paused = false
+    h.peers[i].writing = false
+    say_goodbye(mut h.peers[i].line, why)
+    h.watch(id)
+}
+priv fn Hall.leave_seat(mut h: Hall, i: u64) {
+    let room = h.peers[i].room
+    h.peers[i].room = 0
+    let p = h.rooms.index_of_opt(room) ?? return
+    let all = h.rooms.values_view_mut()
+    all[p].room.leave(h.peers[i].seat, h.peers[i].id)
+    h.touch(room)
+}
+
+priv fn Hall.remove(mut h: Hall, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i = h.at.lookup(id) ?? return
+    h.leave_seat(i)
+    let _ = h.at.remove(id)
+    let p = h.peers.swap_remove(i) catch { NotFound {} => return }
+    if i < h.peers.len_linear() { h.at.insert(h.peers[i].id, i) }
+    let Peer { line, from, .. } = move p
+    let left = (h.from.lookup(from) ?? 1) - 1
+    if left == 0 { let _ = h.from.remove(from) } else { h.from.insert(from, left) }
+    // The kernel forgets a closed descriptor anyway.
+    std.sys.Poll.deregister_fd(mut h.poller, line.fd.borrow()) ?? ()
+    hang_up(move line)
+}
+
+fn Hall.close(move h: Hall) needs { std.sys.Net, std.sys.Poll } {
+    let Hall { poller, peers, lanes, done, waker, .. } = move h
+    for p in move peers { let Peer { line, .. } = move p; hang_up(move line) }
+    waker.release()
+    for l in move lanes { l.release() }
+    done.release()
+    let _ = try std.sys.Poll.close(mut poller)
+}
