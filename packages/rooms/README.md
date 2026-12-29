@@ -24,7 +24,7 @@ blood new rps && cd rps
 blood toolchain use 0.0.26
 ```
 
-Then name the packages in `package.blood`, as the example below does. Blood asks you to allow each package what it uses, and the lines there are complete. In your own project `blood pkg add github:detroitpro/blood-moon@v0.1.0 --name rooms.server --path packages/rooms_server` prints what is still to add.
+Then name the packages in `package.blood`, as the example below does. Blood asks you to allow each package what it uses, and the lines there are complete. In your own project `blood pkg add github:detroitpro/blood-moon@v0.1.1 --name rooms.server --path packages/rooms_server` prints what is still to add.
 
 You need Clang 16 or newer, like every Blood program. Tested on Linux only.
 
@@ -41,11 +41,11 @@ Package {
     src: "."
     entry: "rps.main"
     deps: [
-        Dep { name: "rooms", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/rooms" }, caps: [] }
-        Dep { name: "rooms.client", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/rooms_client" }, caps: [] }
-        Dep { name: "rooms.server", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/rooms_server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
-        Dep { name: "browser", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/browser" }, caps: [] }
-        Dep { name: "browser.native", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.0", path: "packages/browser_native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "rooms", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/rooms" }, caps: [] }
+        Dep { name: "rooms.client", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/rooms_client" }, caps: [] }
+        Dep { name: "rooms.server", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/rooms_server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "browser", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/browser" }, caps: [] }
+        Dep { name: "browser.native", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/browser_native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }

@@ -6,8 +6,8 @@ Runs the WebSockets of a [`browser`](../browser) program without a browser, on r
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/browser
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --name browser.native --path packages/browser_native
+blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/browser
+blood pkg add github:detroitpro/blood-moon@v0.1.1 --name browser.native --path packages/browser_native
 ```
 
 The second one answers with the capabilities to allow, because it opens sockets. The `package.blood` in the README of [`rooms`](../rooms) has them.

@@ -6,7 +6,7 @@ Works out where cards go: rows that shrink to fit, hands held as a fan, and pile
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/card_layout
+blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/card_layout
 ```
 
 ## Example
@@ -40,7 +40,7 @@ A place is the centre of a card, its size before it's turned, its rotation in de
 
 ## Speed
 
-130 cards in rows take a few microseconds: `blood bench -k card_layout`.
+130 cards in rows take a few microseconds. [`examples/card_bench`](../../examples/card_bench/layout.blood) measures it.
 
 ## Limits
 

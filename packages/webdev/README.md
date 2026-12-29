@@ -4,16 +4,31 @@ A development server for web apps in Blood: it builds the WebAssembly, serves th
 
 ## Install
 
-```sh
-blood toolchain use 0.0.26
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/webdev --caps Clock,Env,Fs,Net,Process,Random,Scheduler,Stdio --allow-ffi
-```
+Give your app a small program of its own, with this `package.blood`. A development server uses files, processes and the network, so Blood wants to see each of these lines.
 
-The file watcher calls the system directly. So your package needs `ffi: Ffi {}` and the same capabilities, as in [this example](../../examples/app_dev/package.blood).
+```blood
+Package {
+    name: "app_dev"
+    toolchain: "0.0.26"
+    entry: "app_dev.main"
+    deps: [
+        Dep { name: "webdev", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/webdev" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        // Only `webdev` uses these. Named here, they need no grants.
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+    ]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {}
+}
+```
 
 ## Use
 
-Give your app a small program of its own:
+The program itself, in the same folder:
 
 ```blood
 namespace app_dev

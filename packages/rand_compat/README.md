@@ -6,7 +6,7 @@ The same random numbers as Rust's `rand` 0.9 with `ChaCha20Rng`. Use it to repla
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/rand_compat
+blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/rand_compat
 ```
 
 ## Example

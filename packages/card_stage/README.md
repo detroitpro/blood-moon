@@ -6,7 +6,7 @@ Draws hundreds of flat cards in 3D: they lie on a table that leans away, stand u
 
 ```sh
 blood toolchain use 0.0.26
-blood pkg add github:detroitpro/blood-moon@v0.1.0 --path packages/card_stage
+blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/card_stage
 ```
 
 `card-stage.js` in the same folder is the browser's half. `blood pkg info card_stage` says after `cached:` where it is. Serve it beside the page.
