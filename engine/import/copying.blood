@@ -19,6 +19,10 @@ priv fn copying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             cast_copy_effect(e, group, mut r, mut b)?
             true
         }
+        "BecomeCopy" => {
+            become_copy_effect(e, how_long, group, mut r, mut b)?
+            true
+        }
         _ => false,
     }
 }
@@ -91,20 +95,144 @@ priv fn cast_copy_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
     add_step(mut r, .CastNow { offer: cards.CastOffer { what, free, count, copy: true, replace_mana } })
 }
 
+/// "Becomes a copy of target permanent" (CR 707.2, layer 1).
+priv fn become_copy_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "BecomeCopy", "|type|target|duration|additional_modifications|recipient|")?
+    let dur = duration_of(e)
+    let raw_dur = if dur != "" { dur } else { how_long }
+    let until: cards.Until = match raw_dur {
+        "" | "Permanent" => .Always,
+        "UntilEndOfTurn" => .EndOfTurn,
+        "UntilEndOfCombat" => .EndOfCombat,
+        "UntilYourTurn" => .YourTurn,
+        other => fail Unsupported { what: "BecomeCopy with duration $other" },
+    }
+    let onto: cards.Ref = .Itself
+    let each = cards.NO_FILTER
+    if e.get("recipient") is .Some(rec) && !rec.is_null() {
+        match tag(rec) {
+            "Source" => {}
+            "Target" => {
+                only(rec, "BecomeCopy recipient", "|type|filter|")?
+                onto = about(at(rec, "filter")?, 0, mut r, mut b)?
+            }
+            "Untargeted" => {
+                only(rec, "BecomeCopy recipient", "|type|filter|")?
+                each = on_board(at(rec, "filter")?, r, mut b)?
+            }
+            other => fail Unsupported { what: "BecomeCopy recipient $other" },
+        }
+    }
+    let what = about(at(e, "target")?, group, mut r, mut b)?
+    let x = cards.Loan {}
+    if e.get("additional_modifications") is .Some(all) { copy_modifications(all, mut x, r, mut b)? }
+    let loan = if x == (cards.Loan {}) { cards.NO_LOAN } else { b.add_loan(x) }
+    add_step(mut r, .BecomeCopy { what, onto, each, loan, until })
+}
+
+/// "You may have this enter as a copy of any creature on the battlefield" (CR 707.5).
+priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fails { Unsupported } {
+    only(n, "entering as a copy", "|kind|effect|description|")?
+    let e = at(n, "effect")?
+    if tag(e) != "BecomeCopy" { fail Unsupported { what: "optional entering with ${tag(e)}" } }
+    only(e, "BecomeCopy", "|type|target|duration|additional_modifications|")?
+    let until: cards.Until = match duration_of(e) {
+        "" | "Permanent" => .Always,
+        "UntilEndOfTurn" => .EndOfTurn,
+        other => fail Unsupported { what: "entering as a copy with duration $other" },
+    }
+    let r = Reading { on_permanent: true }
+    let what = on_board(at(e, "target")?, r, mut b)?
+    let x = cards.Loan {}
+    let out = cards.EnterCopy { what, until }
+    if e.get("additional_modifications") is .Some(all) && !all.is_null() {
+        for i in 0..all.len() {
+            let m = item(all, i)
+            if tag(m) == "AddCounterOnEnter" {
+                only(m, "AddCounterOnEnter", "|type|counter_type|count|if_type|")?
+                let cname = text_in(m, "counter_type")
+                let kind = if cname == "loyalty" { cards.LOYALTY } else { counter_kind(cname, mut b)? }
+                let count = amount(at(m, "count")?, r, mut b)?
+                let if_kind: u32 = if m.get("if_type") is .Some(ft) && !ft.is_null() {
+                    let .Some(k) = kind_named(text(ft)) else { fail Unsupported { what: "AddCounterOnEnter if_type ${text(ft)}" } }
+                    cards.Kinds.of([k]).bits
+                } else { 0 }
+                if out.extra_count == cards.NO_AMOUNT {
+                    out.extra_kind = kind
+                    out.extra_count = count
+                    out.extra_if_kind = if_kind
+                } else if out.extra2_count == cards.NO_AMOUNT {
+                    out.extra2_kind = kind
+                    out.extra2_count = count
+                    out.extra2_if_kind = if_kind
+                } else {
+                    fail Unsupported { what: "entering as a copy with more than two counter additions" }
+                }
+            } else {
+                one_copy_modification(m, mut x, r, mut b)?
+            }
+        }
+    }
+    out.loan = if x == (cards.Loan {}) { cards.NO_LOAN } else { b.add_loan(x) }
+    out
+}
+
 /// Copy exceptions shared by CopyTokenOf, CopySpell and BecomeCopy (CR 707.9).
 priv fn copy_modifications(all: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards.Book) fails { Unsupported } {
-    for i in 0..all.len() {
-        let m = item(all, i)
-        let kind = tag(m)
-        if becomes(m, mut x, r, mut b)? { continue }
-        match kind {
-            "AddKeyword" => { only(m, kind, "|type|keyword|")?; x.gains = x.gains | lent_word(m)? }
-            "SetColor" => { only(m, kind, "|type|colors|")?; x.colours = (if m.get("colors") is .Some(list) { colours(list)? } else { 0 }).to_u32() }
-            "AddType" => { only(m, kind, "|type|core_type|")?; x.kinds = x.kinds | cards.Kinds.of([added_kind(m)?]).bits }
-            "RemoveSupertype" => { if text_in(m, "supertype") != "Legendary" { fail Unsupported { what: "a copy without ${text_in(m, "supertype")}" } }; x.common = true }
-            "RemoveManaCost" => { x.no_cost = true }
-            other => fail Unsupported { what: "a copy with $other" },
+    if all.is_null() { return }
+    for i in 0..all.len() { one_copy_modification(item(all, i), mut x, r, mut b)? }
+}
+priv fn one_copy_modification(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let kind = tag(m)
+    if becomes(m, mut x, r, mut b)? { return }
+    match kind {
+        "AddKeyword" => { only(m, kind, "|type|keyword|")?; x.gains = x.gains | lent_word(m)? }
+        "SetColor" => {
+            only(m, kind, "|type|colors|")?
+            if x.flags & cards.LOAN_ADD_COLOURS != 0 { fail Unsupported { what: "a copy that both sets and adds colours" } }
+            x.colours = (if m.get("colors") is .Some(list) { colours(list)? } else { 0 }).to_u32()
         }
+        "AddColor" => {
+            only(m, kind, "|type|color|")?
+            if x.colours != cards.SAME_COLOURS && x.flags & cards.LOAN_ADD_COLOURS == 0 { fail Unsupported { what: "a copy that both sets and adds colours" } }
+            let bit = 1u32 << std.EnumTag.tag(colour(text_in(m, "color"))?).to_u32()
+            x.colours = (if x.colours == cards.SAME_COLOURS { 0 } else { x.colours }) | bit
+            x.flags = x.flags | cards.LOAN_ADD_COLOURS
+        }
+        "AddType" => {
+            only(m, kind, "|type|core_type|")?
+            if x.flags & cards.LOAN_ONLY_KINDS != 0 { fail Unsupported { what: "a copy that both sets and adds card types" } }
+            x.kinds = x.kinds | cards.Kinds.of([added_kind(m)?]).bits
+        }
+        "SetCardTypes" => {
+            only(m, kind, "|type|core_types|")?
+            if x.kinds != 0 && x.flags & cards.LOAN_ONLY_KINDS == 0 { fail Unsupported { what: "a copy that both sets and adds card types" } }
+            let all = at(m, "core_types")?
+            let bits: u32 = 0
+            for i in 0..all.len() {
+                let .Some(k) = kind_named(text(item(all, i))) else { fail Unsupported { what: "a copy with card type ${text(item(all, i))}" } }
+                bits = bits | cards.Kinds.of([k]).bits
+            }
+            x.kinds = bits
+            x.flags = x.flags | cards.LOAN_ONLY_KINDS
+        }
+        "RemoveSupertype" => { if text_in(m, "supertype") != "Legendary" { fail Unsupported { what: "a copy without ${text_in(m, "supertype")}" } }; x.common = true }
+        "AddSupertype" => { if text_in(m, "supertype") != "Legendary" { fail Unsupported { what: "a copy with supertype ${text_in(m, "supertype")}" } }; x.flags = x.flags | cards.LOAN_LEGENDARY }
+        "RemoveManaCost" => { x.no_cost = true }
+        "SetName" => { only(m, kind, "|type|name|")?; x.name = b.add_name(text_in(m, "name")) }
+        "RetainPrintedAbilityFromSource" => {
+            only(m, kind, "|type|source_ability_index|")?
+            if x.ability != 0 { fail Unsupported { what: "a copy retaining two abilities" } }
+            x.ability = number_in(m, "source_ability_index").to_u32() + 1
+            x.flags = x.flags | cards.LOAN_RETAIN_ABILITY
+        }
+        "RetainPrintedTriggerFromSource" => {
+            only(m, kind, "|type|source_trigger_index|")?
+            if x.trigger != 0 { fail Unsupported { what: "a copy retaining two triggers" } }
+            x.trigger = number_in(m, "source_trigger_index").to_u32() + 1
+            x.flags = x.flags | cards.LOAN_RETAIN_TRIGGER
+        }
+        other => fail Unsupported { what: "a copy with $other" },
     }
 }
 
