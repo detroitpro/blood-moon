@@ -2,7 +2,10 @@
 //! compared with it. Players choose at random from the legal actions.
 //!
 //! `recorder CARDS.json OUT FIRST_SEED COUNT` writes `OUT/<seed>.jsonl`: a header line, then one line for
-//! each action, with the board after it. `recorder CARDS.json - FIRST COUNT` only prints a digest per game.
+//! each action, with the board after it. With `-` for `OUT` it only prints a digest per game.
+//!
+//! A fifth argument is a file with card names, one per line (`lab cards` makes it). Decks then come from
+//! those cards. Without it they are creatures with nothing but printed numbers and combat keywords.
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -17,7 +20,7 @@ use engine::game::object_reads::Reader;
 use engine::game::engine::{apply, start_game_with_starting_player};
 use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{GameState, StackEntry, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::player::PlayerId;
 use rand::{rngs::StdRng, seq::IndexedRandom, Rng, SeedableRng};
@@ -30,10 +33,33 @@ const MAX_STEPS: usize = 6000;
 const COLOURS: [(&str, &str); 5] =
     [("White", "Plains"), ("Blue", "Island"), ("Black", "Swamp"), ("Red", "Mountain"), ("Green", "Forest")];
 
-/// Milestone 1A: creatures with nothing but printed numbers and combat keywords, by colours needed.
-struct Pool(Vec<(String, Vec<usize>)>);
+/// The cards decks are made of, by the colours they need. Creatures and other spells are apart, so
+/// every deck gets some of both.
+struct Pool {
+    creatures: Vec<(String, Vec<usize>)>,
+    spells: Vec<(String, Vec<usize>)>,
+}
+
+/// The colours in a card's cost. `None` when it needs something else, such as {X}.
+fn needs(card: &Value) -> Option<Vec<usize>> {
+    let shards = card["mana_cost"]["shards"].as_array()?;
+    shards.iter().map(|s| COLOURS.iter().position(|c| s == c.0)).collect()
+}
 
 impl Pool {
+    fn named(cards: &BTreeMap<String, Value>, names: &str) -> Pool {
+        let wanted: std::collections::HashSet<&str> = names.lines().collect();
+        let mut pool = Pool { creatures: Vec::new(), spells: Vec::new() };
+        for (key, card) in cards.iter().filter(|(_, c)| c["name"].as_str().is_some_and(|n| wanted.contains(n))) {
+            let kinds = card["card_type"]["core_types"].as_array().unwrap();
+            if let Some(needs) = needs(card).filter(|_| !kinds.contains(&json!("Land"))) {
+                let list = if kinds.contains(&json!("Creature")) { &mut pool.creatures } else { &mut pool.spells };
+                list.push((key.clone(), needs));
+            }
+        }
+        pool
+    }
+
     fn read(cards: &BTreeMap<String, Value>) -> Pool {
         const KEYWORDS: [&str; 14] = [
             "Flying", "Vigilance", "Reach", "Trample", "Haste", "Deathtouch", "Lifelink", "FirstStrike", "DoubleStrike",
@@ -54,28 +80,30 @@ impl Pool {
         };
         let mut pool = Vec::new();
         for (name, card) in cards.iter().filter(|(_, c)| plain(c)) {
-            let shards = card["mana_cost"]["shards"].as_array().unwrap();
-            let needs: Option<Vec<usize>> =
-                shards.iter().map(|s| COLOURS.iter().position(|c| s == c.0)).collect();
-            if let Some(needs) = needs {
+            if let Some(needs) = needs(card) {
                 pool.push((name.clone(), needs));
             }
         }
         let elf = "llanowar elves".to_string();
         pool.extend(std::iter::repeat_n((elf, vec![4]), 12));
-        Pool(pool)
+        Pool { creatures: pool, spells: Vec::new() }
     }
 
-    /// 60 cards in two colours: 24 basic lands and three each of 12 creatures.
+    /// 60 cards in two colours: 24 basic lands and three each of 12 cards.
     fn deck(&self, rng: &mut StdRng) -> Vec<String> {
         let a = rng.random_range(0..5);
         let b = (a + rng.random_range(1..5)) % 5;
-        let fits: Vec<&String> = self.0.iter().filter(|c| c.1.iter().all(|n| *n == a || *n == b)).map(|c| &c.0).collect();
+        let fits = |list: &'_ [(String, Vec<usize>)]| -> Vec<String> {
+            list.iter().filter(|c| c.1.iter().all(|n| *n == a || *n == b)).map(|c| c.0.clone()).collect()
+        };
+        let (creatures, spells) = (fits(&self.creatures), fits(&self.spells));
         let mut deck = vec![COLOURS[a].1.to_string(); 12];
         deck.extend(vec![COLOURS[b].1.to_string(); 12]);
         // Three of each, so the same card, and the same legend, meets itself.
         while deck.len() < 60 {
-            let card = fits.choose(rng).unwrap().to_string();
+            // With other spells in the pool, 5 creatures and 7 of those.
+            let from = if spells.is_empty() || deck.len() < 39 { &creatures } else { &spells };
+            let card = from.choose(rng).unwrap().to_string();
             deck.extend(vec![card; 3]);
         }
         deck
@@ -134,6 +162,7 @@ fn view(state: &GameState) -> Value {
                     v[name] = value;
                 }
             };
+            put("token", if o.is_token { json!(o.name) } else { json!(false) });
             put("t", json!(o.tapped));
             put("dmg", json!(o.damage_marked(Reader::Outside)));
             put("sick", json!(o.summoning_sick));
@@ -159,7 +188,19 @@ fn view(state: &GameState) -> Value {
             })
         })
         .collect();
-    let stack: Vec<Value> = state.stack.iter().map(|e| json!([e.source_id.0, e.controller.0])).collect();
+    let targets = |e: &StackEntry| match &e.kind {
+        StackEntryKind::Spell { ability: Some(a), .. } => {
+            // Each part of a spell keeps its own targets.
+            let (mut all, mut part) = (Vec::new(), Some(a));
+            while let Some(p) = part {
+                all.extend(p.targets.iter().map(|t| serde_json::to_value(t).unwrap()));
+                part = p.sub_ability.as_ref();
+            }
+            json!(all)
+        }
+        _ => json!([]),
+    };
+    let stack: Vec<Value> = state.stack.iter().map(|e| json!([e.source_id.0, e.controller.0, targets(e)])).collect();
     json!({
         "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
         "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
@@ -195,6 +236,15 @@ fn legal_for(state: &GameState, who: PlayerId) -> Vec<GameAction> {
     legal
 }
 
+/// What phase waits for, without its own bookkeeping.
+fn asks(state: &GameState) -> Value {
+    let mut asks = serde_json::to_value(&state.waiting_for).unwrap();
+    if let Some(data) = asks["data"].as_object_mut() {
+        data.remove("pending_cast");
+    }
+    asks
+}
+
 struct Played {
     lines: Vec<String>,
     turns: u32,
@@ -216,7 +266,7 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
     cards.sort_unstable();
     let mut lines = vec![json!({
         "phase": "2111541", "seed": seed, "decks": decks, "first": first.0, "rng": state.rng.get_word_pos() as u64, "cards": cards, "view": view(&state),
-        "asks": serde_json::to_value(&state.waiting_for).unwrap(),
+        "asks": asks(&state),
     })
     .to_string()];
     while lines.len() < MAX_STEPS && state.turn_number <= MAX_TURNS && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
@@ -234,7 +284,7 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
         let result = apply(&mut state, who, action.clone());
         let mut line = json!({
             "who": who.0, "do": serde_json::to_value(&action).unwrap(), "legal": names, "view": view(&state),
-            "asks": serde_json::to_value(&state.waiting_for).unwrap(),
+            "asks": asks(&state),
         });
         if let Err(error) = result {
             line["refused"] = json!(error.to_string());
@@ -248,18 +298,25 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
 
 fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [cards, out, first, count] = &args[..] else {
-        eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT");
-        std::process::exit(2);
+    let (cards, out, first, count, names) = match &args[..] {
+        [a, b, c, d] => (a, b, c, d, None),
+        [a, b, c, d, e] => (a, b, c, d, Some(e)),
+        _ => {
+            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES]");
+            std::process::exit(2);
+        }
     };
     let bytes = std::fs::read(cards).expect("card file");
     let raw: BTreeMap<String, Value> = serde_json::from_slice(&bytes).expect("card JSON");
-    let pool = Pool::read(&raw);
+    let pool = match names {
+        Some(file) => Pool::named(&raw, &std::fs::read_to_string(file).expect("names file")),
+        None => Pool::read(&raw),
+    };
     drop(raw);
     let db = Arc::new(CardDatabase::from_export_bytes(bytes).expect("card database"));
     let first: u64 = first.parse().expect("seed");
     let count: u64 = count.parse().expect("count");
-    eprintln!("{} cards in the pool", pool.0.len());
+    eprintln!("{} creatures and {} other spells in the pool", pool.creatures.len(), pool.spells.len());
     let start = std::time::Instant::now();
     let (mut steps, mut ended) = (0, 0);
     for seed in first..first + count {
