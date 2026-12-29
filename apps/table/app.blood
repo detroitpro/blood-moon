@@ -1,0 +1,273 @@
+/// The page: choosing decks, loading cards, playing, saving.
+namespace table
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Table { msg: table_ui.Msg }
+    /// Player `player` takes the ready-made deck `deck`.
+    Choose { player: u32, deck: u32 }
+    /// Their list was changed by hand.
+    Typed { player: u32 }
+    /// Who starts: 0, 1, or 2 for chance.
+    First { who: u32 }
+    Start
+    Resume
+    Forget
+}
+
+/// What the page waits for before a game can begin.
+@derive(Copy, Eq, Show) pub enum Waiting { Nothing, New, Resuming }
+
+pub struct App {
+    priv mail: u64
+    priv db: Option<browser.Database>
+    /// The request that brings the saved game, and the one that brings the settings.
+    priv ask_game: browser.Request
+    priv ask_settings: browser.Request
+    /// The game on the table, at most one. A list, because it is changed in place.
+    pub playing: Vec<Playing>
+    /// The game in storage.
+    pub saved: Option<Saved>
+    pub settings: table_ui.Settings
+    pub texts: Vec<str>
+    pub titles: Vec<str>
+    pub first: u32
+    /// What is wrong with each list, and with the page.
+    pub wrong: Vec<Vec<str>>
+    pub notice: str
+    pub waiting: Waiting
+    priv library: decks.Library
+    /// Card files on their way.
+    priv coming: Vec<u32>
+    priv seed: Option<u64>
+    priv width: f32
+    priv height: f32
+}
+const TABLE: str = "table"
+const GAME: str = "game"
+const SETTINGS: str = "settings"
+
+// Which answer of the page is which. Card files have their shelf added.
+const ASK_WINDOW: u32 = 1
+const ASK_KEYS: u32 = 2
+const ASK_CLOCK: u32 = 3
+const ASK_FILE: u32 = 1000
+
+pub fn App.new() -> App {
+    let texts: Vec<str> = [decks.READY[0].list.trim(), decks.READY[1].list.trim()]
+    App {
+        mail: browser.Mailbox.open(), db: .None, ask_game: browser.Request { id: 0 }, ask_settings: browser.Request { id: 0 }, playing: [], saved: .None, settings: table_ui.Settings {},
+        texts, titles: [decks.READY[0].title.clone(), decks.READY[1].title.clone()], first: 2, wrong: [[], []], notice: "", waiting: .Nothing, library: decks.Library.new(), coming: [], seed: .None, width: 1280.0, height: 720.0,
+    }
+}
+pub fn App.close(a: App) { browser.Mailbox.close(a.mail) }
+
+/// Hands the calls to the browser package over to the page.
+fn App.hand_over(a: App, mut c: web.Cmds<Msg>) {
+    let calls = browser.Mailbox.take(a.mail)
+    if calls.len() > 0 { c.push_host_bin(browser.WEB_COMMAND, 0, calls) }
+}
+
+pub fn begin(mut a: App, mut c: web.Cmds<Msg>) {
+    provide { browser.IndexedDb.Live(a.mail) } { let _ = browser.IndexedDb.open("blood-moon-table", 1, [TABLE]) }
+    c.measure(ASK_WINDOW, "window")
+    c.subscribe(ASK_WINDOW, "resize")
+    c.subscribe(ASK_KEYS, "keydown")
+    a.hand_over(mut c)
+}
+
+pub fn on(mut a: App, move msg: Msg, e: web.Event, mut c: web.Cmds<Msg>) -> bool {
+    let changed = provide { browser.IndexedDb.Live(a.mail) } { a.obey(msg, e.value, mut c) }
+    a.finish(mut c)
+    changed
+}
+priv fn App.obey(mut a: App, msg: Msg, value: str, mut c: web.Cmds<Msg>) -> bool needs { browser.IndexedDb } {
+    match msg {
+        .Table(m) => {
+            if a.playing.len() == 0 { return false }
+            let changed = a.playing[0].table.on(m)
+            a.after_table() || changed
+        }
+        .Choose { player, deck } => {
+            a.texts[player.to_u64()] = decks.READY[deck.to_u64()].list.trim()
+            a.titles[player.to_u64()] = decks.READY[deck.to_u64()].title.clone()
+            a.wrong[player.to_u64()].clear()
+            true
+        }
+        .Typed(player) => {
+            a.texts[player.to_u64()] = value.clone()
+            a.titles[player.to_u64()] = "Your own deck"
+            a.wrong[player.to_u64()].clear()
+            true
+        }
+        .First(who) => { a.first = who; true }
+        .Start => { a.ask_for_cards(.New, mut c); true }
+        .Resume => { a.ask_for_cards(.Resuming, mut c); true }
+        .Forget => { a.forget(); true }
+    }
+}
+
+/// Fetches what the decks need. The game begins when everything is there.
+priv fn App.ask_for_cards(mut a: App, why: Waiting, mut c: web.Cmds<Msg>) {
+    a.notice = ""
+    a.wrong = [[], []]
+    let .Some(lists) = a.lists_for(why) else { return }
+    a.waiting = why
+    a.seed = .None
+    c.clock(ASK_CLOCK)
+    for shelf in a.library.missing(lists) {
+        if a.coming.contains(shelf) { continue }
+        a.coming.push(shelf)
+        c.fetch_get(ASK_FILE + shelf, "cards/${decks.file_of(shelf)}")
+    }
+}
+/// The two deck lists. `.None` when one of them can't be read: then `wrong` says so.
+priv fn App.lists_for(mut a: App, why: Waiting) -> Option<Vec<Vec<decks.Line>>> {
+    if why == Waiting.Resuming { return if a.saved is .Some(s) { .Some(s.lists.clone()) } else { .None } }
+    let out: Vec<Vec<decks.Line>> = []
+    for i in 0..a.texts.len() { try { out.push(decks.read(a.texts[i])?) } catch { decks.BadDeck { why: said } => a.wrong[i].push(said) } }
+    if out.len() == a.texts.len() { .Some(out) } else { .None }
+}
+
+/// Begins the game when all files and the clock are there.
+priv fn App.maybe_begin(mut a: App) needs { browser.IndexedDb } {
+    if a.waiting == Waiting.Nothing || a.coming.len() > 0 { return }
+    let .Some(seed) = a.seed else { return }
+    let why = std.mem.replace(mut a.waiting, .Nothing)
+    let .Some(lists) = a.lists_for(why) else { return }
+    try {
+        let c = a.library.open(lists)?
+        if why == Waiting.Resuming {
+            if a.saved is .Some(s) { let p = s.resume(c, a.settings, a.width, a.height)?; a.playing.push(p) }
+        } else {
+            let first = if a.first < 2 { a.first } else { (seed >> 7).to_u32() & 1 }
+            a.playing.push(Playing.start(c, lists, a.titles, state.Seat { n: first.to_u8() }, seed, a.settings, a.width, a.height))
+        }
+        let _ = a.after_table()
+    } catch {
+        decks.Unplayable { problems } => {
+            for x in problems { a.wrong[x.deck.to_u64()].push("${x.name}: ${x.why}") }
+            if why == Waiting.Resuming { a.notice = "The saved game can't go on: some of its cards can't be played any more." }
+        }
+        Unreadable { why: said } => { a.forget(); a.notice = "The saved game can't be used. $said It was removed, so you can start a new one." }
+    }
+}
+
+/// The table was used: lets the game go on, and keeps it. Returns whether it did.
+priv fn App.after_table(mut a: App) -> bool needs { browser.IndexedDb } {
+    if a.playing.len() == 0 { return false }
+    let next = a.playing[0].go_on()
+    let settings = a.playing[0].table.settings
+    if next == Next.Save {
+        // A finished game has nothing to go on with.
+        if a.playing[0].table.is_over() { a.forget() } else { let s = a.playing[0].save(); a.put(GAME, s.write()); a.saved = .Some(s) }
+    }
+    if next == Next.Leave { a.playing.clear() }
+    if settings != a.settings {
+        a.settings = settings
+        let out: buf<u8> = std.buf.new<u8>()
+        bind.Pack.pack(settings, mut out)
+        a.put(SETTINGS, Vec { items: out })
+    }
+    next != Next.Nothing
+}
+priv fn App.put(a: App, key: str, move value: Vec<u8>) needs { browser.IndexedDb } {
+    if a.db is .Some(db) { let _ = browser.IndexedDb.write(db, [.Put { table: TABLE, key: key.clone(), value }]) }
+}
+priv fn App.forget(mut a: App) needs { browser.IndexedDb } {
+    a.saved = .None
+    if a.db is .Some(db) { let _ = browser.IndexedDb.write(db, [.Delete { table: TABLE, key: GAME }]) }
+}
+
+/// Sends what is left to the browser: calls of the storage, and where the keyboard goes.
+priv fn App.finish(mut a: App, mut c: web.Cmds<Msg>) {
+    for p in mut a.playing {
+        if p.table.refocus { c.focus_sel_no_scroll("#${table_ui.spot_id(p.table.spot)}") }
+        p.table.refocus = false
+    }
+    a.hand_over(mut c)
+}
+
+/// Something the page reports: a size, a key, a file, the time.
+pub fn heard(mut a: App, e: web.HostEvent, mut c: web.Cmds<Msg>) -> bool {
+    let changed = provide { browser.IndexedDb.Live(a.mail) } { a.hear(e, mut c) }
+    a.finish(mut c)
+    changed
+}
+priv fn App.hear(mut a: App, e: web.HostEvent, mut c: web.Cmds<Msg>) -> bool needs { browser.IndexedDb } {
+    match e {
+        .Measure(_, r) => a.resize(r.width.to_f32(), r.height.to_f32()),
+        .WindowResize(r) => a.resize(r.width.to_f32(), r.height.to_f32()),
+        .WindowKey(_, k) => {
+            let arrow = k.key.starts_with("Arrow")
+            if k.in_editable || k.composing || (k.repeat && !arrow) || k.mods & (web.MOD_CTRL | web.MOD_ALT | web.MOD_META) != 0 { return false }
+            if a.playing.len() == 0 { return false }
+            let used = a.playing[0].table.key(k.key)
+            if used { c.prevent_default(); let _ = a.after_table() }
+            used
+        }
+        .Clock(_, t) => {
+            // Mixed, so that games started one after the other don't look alike.
+            a.seed = .Some(mixed(t.epoch_ms.to_u64()))
+            a.maybe_begin()
+            true
+        }
+        .FetchOk(id, reply) => { if reply.status == 200 { a.library.put(id - ASK_FILE, reply.body.clone()) }; a.arrived(id - ASK_FILE); true }
+        .FetchErr(id, _) => { a.arrived(id - ASK_FILE); true }
+        _ => false,
+    }
+}
+priv fn App.arrived(mut a: App, shelf: u32) needs { browser.IndexedDb } {
+    a.coming.retain { x => x != shelf }
+    a.maybe_begin()
+}
+priv fn App.resize(mut a: App, width: f32, height: f32) -> bool {
+    a.width = width
+    a.height = height
+    for p in mut a.playing { p.table.resize(width, height) }
+    a.playing.len() > 0
+}
+/// SplitMix64.
+@overflow(wrap)
+priv fn mixed(x: u64) -> u64 {
+    let z = x + 0x9e3779b97f4a7c15
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z ^ (z >> 31)
+}
+
+/// The storage answered.
+pub fn stored(mut a: App, frames: [u8], mut c: web.Cmds<Msg>) -> bool {
+    browser.Mailbox.receive(a.mail, frames)
+    let changed = false
+    provide { browser.IndexedDb.Live(a.mail) } {
+        while browser.IndexedDb.next() is .Some(e) {
+            match e {
+                .Opened { db, .. } => {
+                    a.db = .Some(db)
+                    a.ask_game = browser.IndexedDb.get(db, TABLE, GAME)
+                    a.ask_settings = browser.IndexedDb.get(db, TABLE, SETTINGS)
+                }
+                .Read { request, value: .Some(bytes) } => {
+                    changed = true
+                    if request == a.ask_settings { a.settings = try { let r = bind.reader(bytes)?; let s: table_ui.Settings = bind.Pack.unpack(bytes, mut r)?; s } catch { std.Malformed { .. } | bind.TooLarge { .. } => table_ui.Settings {} } }
+                    if request == a.ask_game { try { a.saved = .Some(Saved.read(bytes)?) } catch { Unreadable { why } => { a.forget(); a.notice = "The saved game can't be used. $why It was removed, so you can start a new one." } } }
+                }
+                .Failed { error, .. } | .Lost { error, .. } => { a.trouble(error); changed = true }
+                .Read { .. } | .Written { .. } | .Blocked { .. } => {}
+            }
+        }
+    }
+    a.finish(mut c)
+    changed
+}
+priv fn App.trouble(mut a: App, error: browser.StoreError) {
+    let why = match error {
+        .Unavailable { .. } => "This browser doesn't let the page store anything.",
+        .QuotaExceeded => "The browser's storage is full.",
+        .Outdated => "This page is open in another tab with a newer version. Load it again.",
+        .Failed { .. } => "The browser couldn't store it.",
+    }
+    a.notice = "Games aren't being saved. $why"
+    if a.playing.len() > 0 { a.playing[0].table.problem = a.notice.clone() }
+}
