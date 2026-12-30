@@ -1472,3 +1472,99 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Demonic Tourist Laser. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Development. per-player or per-target repeated choice: repeat three times letting any opponent have you draw a card instead of creating a token
 - Dinosaur Headdress. remember choices or objects across steps: choose an exiled creature card used to craft this Equipment and make equipped creature copy it
+
+## Batch 13 (names 1,771 to 1,876)
+
+- Eldrazi Guacamole Tightrope. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Elemental Time Flamingo. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Emissary's Ploy. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Enduring Angel. conditional or compound replacement effect: replace lethal life loss with transforming and setting life to 3 or losing the game
+- Eternal Acrobat Toast. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Expensive Taste. turn permanent face down or track face-down state: exile opponent's top two cards face down while allowing controller to look at and play them
+- Eye of Ojer Taq. custom or unparsed keyword mechanic: craft with two cards sharing a card type across battlefield and graveyard
+- Fall. remember choices or objects across steps: target player reveals two random hand cards and discards each nonland card revealed this way
+- Falling Star. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Familiar Beeble Mascot. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Flameshape. turn permanent face down or track face-down state: exile top two cards face down playable while you control a Wizard
+- Flamethrower Sonata. remember choices or objects across steps: reflexive trigger on discarding an instant or sorcery dealing its mana value in damage
+- Flesh. remember choices or objects across steps: put counters on a second target equal to the power of the creature card exiled from a graveyard
+- Geek Lotus Warrior. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Giant Mana Cake. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Gideon, Battle-Forged. combat declaration or attack and block requirements: force target opponent creature to attack specifically this planeswalker next turn
+- Goblin Coward Parade. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Happy Dead Squirrel. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Hauken's Insight. turn permanent face down or track face-down state: once per turn cast or play a card exiled face down with this permanent free
+- Holy Frazzle-Cannon. remember choices or objects across steps: put counters on equipped creature and each other creature you control sharing a creature type with it
+- Invasion of Arcavios. unmodeled zone or card property: search library, graveyard, or outside the game for an instant or sorcery card
+- Invasion of Gobakhan. cost modification from target or activation condition: increase the cast cost by 2 specifically for the card exiled by this trigger
+- Invasion of Tarkir. remember choices or objects across steps: reveal any number of Dragon cards from hand for a reflexive damage trigger scaling with reveal count
+- Jacob Hauken, Inspector. turn permanent face down or track face-down state: exile from hand face down with look permission and optional transform payment
+- Jetpack Death Seltzer. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Jetsam. per-player or per-target repeated choice: cast up to one free spell from each opponent's graveyard with exile-on-graveyard replacement
+- Jeweled Bird. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Kaldring, the Rimestaff. conditional or compound replacement effect: play target snow permanent card from graveyard this turn with an enters-tapped rider
+- Living Breakthrough. remember choices or objects across steps: block opponents from casting spells matching the triggering spell's mana value until your next turn
+- Marchesa, Resolute Monarch. track turn or game history: check at upkeep whether you have been dealt combat damage since your last turn
+- Megatron, Destructive Force. redirect damage replacement: redirect excess damage from a reflexive artifact-sacrifice trigger to creature's controller and convert
+- Metzali, Tower of Triumph. remember choices or objects across steps: choose and destroy a creature at random that attacked this turn
+- Misty Salon. unmodeled zone or card property: count unlocked doors across Room enchantments you control for token power and toughness
+- Misunderstood Trapeze Elf. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Muzzio's Preparations. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Mystic Doom Sandwich. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Narrow-Minded Baloney Fireworks. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Night Brushwagg Ringmaster. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Notorious Sliver War. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- O-Kagachi Made Manifest. per-player or per-target repeated choice: defending player chooses a nonland card in your graveyard to return and buff power by its mana value
+- Path of Mettle. combat declaration or attack and block requirements: count attackers sharing any of four keywords to trigger transform
+- Phyrexian Midway Bamboozle. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Playable Delusionary Hydra. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Polluted Cistern. remember choices or objects across steps: count distinct card types among the batch of cards just milled from library
+- Power Play. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Primal Elder Kitty. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Prowl, Stoic Strategist. rare trigger event or condition: trigger whenever a player plays a card exiled with this permanent
+- Rebirth. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Revel in Silence. limit or prevent game actions: prohibit opponents from activating planeswalkers' loyalty abilities this turn
+- Rise. remember choices or objects across steps: split card with Fall whose other half needs random reveal and conditional discard
+- Sassy Gremlin Blood. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Shahrazad. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Slimy Burrito Illusion. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Snazzy Aether Homunculus. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Sovereign's Realm. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Space Fungus Snickerdoodle. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Spooky Clown Mox. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Squid Fire Knight. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Squishy Sphinx Ninja. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Sticky Kavu Daredevil. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Sundering Titan. per-player or per-target repeated choice: choose one land of each basic land type on enter or leave and destroy them
+- Suppression Ray. remember choices or objects across steps: pay any amount of energy to put stun counters on up to that many creatures actually tapped this way
+- Tempest Efreet. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- The Enigma Jewel. mana spending restriction: spend mana only to activate abilities plus craft with four nonlands having activated abilities
+- The Great Synthesis. per-player or per-target repeated choice: cast any number of spells from hand without paying mana costs during chapter resolution
+- Throne of the Grim Captain. custom or unparsed keyword mechanic: craft with four specific creature types across battlefield and graveyard
+- Time Vault. conditional or compound replacement effect: optionally skip your turn while tapped to untap this artifact
+- Timmerian Fiends. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Toralf's Hammer. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that unattaches and bounces this Equipment
+- Toralf, God of Fury. rare trigger event or condition: trigger on excess noncombat damage to an opponent's creature or planeswalker and redirect excess to another target
+- Trade Secrets. per-player or per-target repeated choice: opponent may repeat mutual draws arbitrarily many times
+- Trained Blessed Mind. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Trendy Circus Pirate. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Turntimber Symbiosis. conditional or compound replacement effect: add three +1/+1 counters on entry only if the creature put onto battlefield from Dig has mana value 3 or less
+- Unassuming Gelatinous Serpent. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unexpected Potential. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unglued Pea-Brained Dinosaur. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unhinged Beast Hunt. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unique Charmed Pants. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unsanctioned Ancient Juggler. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Unstable Glyphbridge. per-player or per-target repeated choice: for each player choose a creature with power 2 or less to spare before destroying all others
+- Unstable Robot Dragon. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Urza's Dark Cannonball. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Uvilda, Dean of Perfection. copy or grant abilities referencing the granting permanent: grant an exiled card custom upkeep counter-removal and discounted cast triggers
+- Vampire Champion Fury. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Weird Angel Flame. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Werewolf Lightning Mage. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Wild Ogre Bupkis. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Worldknit. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Wretched Bonemass. copy or grant abilities referencing the granting permanent: sum power and copy keywords including protection from exiled cards used to craft this
+- Wrinkly Monkey Shenanigans. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Yawgmoth Merfolk Soul. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
+- Zombie Cheese Magician. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
