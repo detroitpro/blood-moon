@@ -5,7 +5,7 @@ Works out where cards go: rows that shrink to fit, hands held as a fan, and pile
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/card_layout
 ```
 

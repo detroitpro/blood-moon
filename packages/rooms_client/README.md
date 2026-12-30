@@ -5,7 +5,7 @@ The page's half of [`rooms`](../rooms): it keeps one seat's view right while the
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --name rooms.client --path packages/rooms_client
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/browser
 ```

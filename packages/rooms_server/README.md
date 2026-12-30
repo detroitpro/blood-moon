@@ -5,7 +5,7 @@ The server's half of [`rooms`](../rooms): WebSockets, games in worker processes,
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --name rooms.server --path packages/rooms_server
 ```
 
