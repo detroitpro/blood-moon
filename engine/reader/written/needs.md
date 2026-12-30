@@ -1620,7 +1620,9 @@ against independent drafts. The [second drafts](second-6.json) cover
 | --- | --- | --- |
 | Bowie Base One | CR 701.15a, 702.14a | The player to the left follows seating order. Announce the creature target and grant islandwalk until the turn ends. |
 | Every Hope Shall Vanish | CR 101.4, 701.9a, 701.20a | Reveal all opposing hands before choosing any cards. The filter includes every nonland card and the choices are discarded together. |
+| Grixis | CR 113.6, 702.1a, 702.84a | Grant unearth to the controller's qualifying creature cards and use each card's own mana cost. |
 | Ketria | CR 608.2c, 608.2d, 701.11a | Exile the cards one by one. Offer both destinations only for the matching card that reached exile. |
+| Stormcage Containment Facility | CR 118.9, 702.1a, 702.138a | Use the card's own mana cost and exile three other cards from the caster's graveyard. |
 | TARDIS Bay | CR 702.85a, 901.6 | Use the current planar controller and their first qualifying cast on their turn. |
 | The Maelstrom | CR 303.4g, 608.2d, 701.20a | Both choices apply to the same revealed card. Put it on the bottom if it remains in the library. |
 | The Western Cloud | CR 111.2, 120.4b | Each Treasure actually created is a source in one batch of damage. |
@@ -1631,8 +1633,6 @@ I Call on the Ancient Magics needs the other players to search
 simultaneously, followed by the controller's search and then all shuffles.
 I Call for Slaughter needs triggered abilities on the created tokens and a
 damage increase that also applies to sources gained during the turn.
-Grixis and Stormcage Containment Facility also need the reader and engine to
-apply the card's own mana cost to the granted graveyard ability.
 The Pit needs each player to choose a token before the chosen tokens
 are created together.
 Edge of Malacol needs an untap replacement that puts counters on the
