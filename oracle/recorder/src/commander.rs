@@ -17,6 +17,7 @@ struct Card {
     creature: bool,
     land: bool,
     commander: bool,
+    focused: bool,
 }
 
 pub struct CommanderPool {
@@ -32,8 +33,9 @@ fn identity(record: &Value) -> Option<u8> {
 }
 
 impl CommanderPool {
-    pub fn new(records: &BTreeMap<String, Value>, names: Option<&str>) -> Result<Self, &'static str> {
+    pub fn new(records: &BTreeMap<String, Value>, names: Option<&str>, focus: Option<&str>) -> Result<Self, &'static str> {
         let wanted: Option<BTreeSet<&str>> = names.map(|list| list.lines().collect());
+        let focused: BTreeSet<&str> = focus.into_iter().flat_map(str::lines).collect();
         let excluded: BTreeSet<&str> = include_str!("../phase-is-wrong.txt")
             .lines()
             .filter_map(|line| line.split_once(" | ").map(|pair| pair.0))
@@ -64,7 +66,7 @@ impl CommanderPool {
             let commander = identity != 0 && creature && record["is_commander"] == true &&
                 record["card_type"]["supertypes"].as_array().is_some_and(|all| all.iter().any(|s| s == "Legendary"));
             unique.entry(name.to_lowercase()).or_insert(Card {
-                name: name.into(), identity, creature, land, commander,
+                name: name.into(), identity, creature, land, commander, focused: focused.contains(name),
             });
         }
         let cards: Vec<_> = unique.into_values().collect();
@@ -90,6 +92,12 @@ impl CommanderPool {
             .partition(|card| card.creature);
         creatures.shuffle(rng);
         spells.shuffle(rng);
+        // The first focused card after a shuffle is uniform among eligible focused cards.
+        for list in [&mut creatures, &mut spells] {
+            if let Some(i) = list.iter().position(|card| card.focused) {
+                list.swap(0, i);
+            }
+        }
         let ordinary = creatures.len().min(NONLANDS.div_ceil(2)).max(NONLANDS.saturating_sub(spells.len()));
         let nonlands = creatures.into_iter().take(ordinary)
             .chain(spells.into_iter().take(NONLANDS - ordinary));
