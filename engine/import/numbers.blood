@@ -172,8 +172,14 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         "BattlefieldEntriesThisTurn" => {
             only(q, "BattlefieldEntriesThisTurn", "|type|player|filter|")?
-            if tag(at(q, "player")?) != "Controller" || at(q, "player")?.get("aggregate") is .Some(_) { fail Unsupported { what: "what entered for ${tag(at(q, "player")?)}" } }
-            this_turn(.Entered, .You, q.get("filter"), r, mut b)?
+            let player = at(q, "player")?
+            only(player, "whose battlefield entries", "|type|")?
+            let who: cards.Side = match tag(player) {
+                "Controller" => .You,
+                "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+                other => fail Unsupported { what: "what entered for $other" },
+            }
+            this_turn(.Entered, who, q.get("filter"), r, mut b)?
         }
         "TokensCreatedThisTurn" => {
             only(q, "TokensCreatedThisTurn", "|type|player|filter|")?
@@ -212,8 +218,11 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         "ZoneChangeCountThisTurn" => {
             only(q, "ZoneChangeCountThisTurn", "|type|from|to|filter|")?
-            let did: cards.Did = match (text_in(q, "from"), text_in(q, "to")) { ("Battlefield", "Graveyard") => .Died, ("Battlefield", "") => .Left, (from, to) => fail Unsupported { what: "what went from $from to $to this turn" } }
-            this_turn(did, .Anyone, q.get("filter"), r, mut b)?
+            match (text_in(q, "from"), text_in(q, "to")) {
+                ("Battlefield", "Graveyard") if !mentions(q, "Owned") => this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?,
+                ("Battlefield", "") if !mentions(q, "Owned") => this_turn(.Left, .Anyone, q.get("filter"), r, mut b)?,
+                _ => cards_moved_this_turn(q, r)?,
+            }
         }
         "SpellsCast" => {
             if text_in(q, "window") == "LastTurn" {
@@ -362,7 +371,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
                 // "You may pay. If you do, that many counters": paying isn't a number.
                 match r.effects[r.effects.len() - 1].what { .Pay { .. } => .Event, .Discard { .. } | .RollDie { .. } | .FlipCoins { .. } | .SacrificeSome { .. } => .Before, _ => fail Unsupported { what: "that much, after another effect" } }
             } }
-        "CostXPaid" => { only(q, "CostXPaid", "|type|")?; if r.reflex { fail Unsupported { what: "X, when you do" } }; .X }
+        "CostXPaid" => { only(q, "CostXPaid", "|type|")?; read_paid_x(r)? }
         "AdditionalCostPaymentCountFor" => {
             only(q, "AdditionalCostPaymentCountFor", "|type|origin|origin_ordinal|")?
             let orig = text_in(q, "origin")
@@ -370,7 +379,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if number_in(q, "origin_ordinal") != 0 { fail Unsupported { what: "amount AdditionalCostPaymentCountFor ordinal" } }
             .KickerCount
         }
-        "Variable" => { if text_in(q, "name") != "X" { fail Unsupported { what: "amount ${text_in(q, "name")}" } }; if r.reflex { fail Unsupported { what: "X, when you do" } }; .X }
+        "Variable" => { if text_in(q, "name") != "X" { fail Unsupported { what: "amount ${text_in(q, "name")}" } }; read_paid_x(r)? }
         "ObjectManaValue" => {
             let scope = at(q, "scope")?
             if follows_discover(r) && tag(scope) == "CostPaidObject" {
@@ -528,6 +537,52 @@ priv fn this_turn(did: cards.Did, who: cards.Side, filter_: Option<std.json.DocN
     }
     .Happened { did, who, what: b.add_filter(what), before_event }
 }
+/// Moves into a private zone or a graveyard count by the new card's characteristics.
+priv fn cards_moved_this_turn(q: std.json.DocNode, r: Reading) -> cards.Amount fails { Unsupported } {
+    let from = text_in(q, "from")
+    let to = text_in(q, "to")
+    let what = at(q, "filter")?
+    let refused = "what went from $from to $to this turn"
+    if !((from == "Graveyard" && to == "") || (from == "Battlefield" && to == "Hand") || to == "Graveyard") || tag(what) != "Typed" {
+        fail Unsupported { what: refused }
+    }
+    only(what, "a historical card filter", "|type|type_filters|controller|properties|")?
+    if text_in(what, "controller") != "" { fail Unsupported { what: refused } }
+    let types = at(what, "type_filters")?
+    if types.len() > 1 { fail Unsupported { what: refused } }
+    let kind: cards.MovedCardKind = match if types.len() == 0 { "" } else { text(item(types, 0)) } {
+        "" if types.len() == 0 => .Any,
+        "Permanent" if from == "Battlefield" && to == "Hand" => .Any,
+        "Permanent" if to == "Graveyard" => .Permanent,
+        "Creature" if to == "Graveyard" => .Creature,
+        _ => fail Unsupported { what: refused },
+    }
+    let owner: cards.Side = .Anyone
+    let non_token = false
+    let properties = at(what, "properties")?
+    for i in 0..properties.len() {
+        let p = item(properties, i)
+        match tag(p) {
+            "NonToken" => { only(p, "a nontoken card", "|type|")?; non_token = true }
+            "Owned" if owner is .Anyone => {
+                only(p, "the card's owner", "|type|controller|")?
+                owner = match text_in(p, "controller") {
+                    "You" => .You,
+                    "TargetPlayer" => {
+                        let .Some(index) = r.their else { fail Unsupported { what: refused } }
+                        if index == EACH_OPPONENT { fail Unsupported { what: refused } }
+                        .Target(index)
+                    }
+                    _ => fail Unsupported { what: refused },
+                }
+            }
+            _ => fail Unsupported { what: refused },
+        }
+    }
+    if owner is .Anyone { fail Unsupported { what: refused } }
+    .CardsMovedThisTurn { from: history_zone(from)?, to: history_zone(to)?, owner, kind, non_token }
+}
+
 /// Alternatives must all be decidable from the event, even if its object changes later.
 priv fn known_in_history(f: cards.Filter, did: cards.Did, b: cards.Book) -> bool {
     match f {
@@ -557,6 +612,12 @@ priv fn scoped(q: std.json.DocNode, r: Reading) -> cards.Side fails { Unsupporte
         other => fail Unsupported { what: "this turn, for $other" },
     }
 }
+priv fn read_paid_x(r: Reading) -> cards.Amount fails { Unsupported } {
+    if r.reflex_paid_x { return .Event }
+    if r.reflex { fail Unsupported { what: "X, when you do" } }
+    .X
+}
+
 /// A total over the current turn, optionally combined over several players.
 priv fn turn_total(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
     let kind = tag(q)
