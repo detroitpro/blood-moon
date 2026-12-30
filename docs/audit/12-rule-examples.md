@@ -195,7 +195,7 @@ command-zone activation (CR 902.3 to 902.7).
 145. **700.7** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 146. **700.14** Tested in [trigger_events_tests.blood](../../engine/rulebook/trigger_events_tests.blood).
 147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-148. **701.20c** Partial in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A card already shown to pay a spell cost can pay another reveal cost before the first spell resolves. Continuous hand revelation remains unavailable.
+148. **701.20c** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A visible hand card can pay a reveal cost while a static effect or another spell's payment keeps it visible.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
 150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
 151. **701.23f** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood). The player may find cards only in the allowed portion and still shuffles the whole library.
