@@ -1,5 +1,190 @@
 namespace import
 
+/// Replace one player's life gain with zero for the rest of the turn (CR 614.1a).
+priv fn grant_no_life(e: std.json.DocNode, duration: str, r: Reading) -> cards.Effect fails { Unsupported } {
+    only(e, "a life gain replacement", "|type|duration|replacement|")?
+    turn_replacement_duration(e, duration)?
+    let rule = at(e, "replacement")?
+    only(rule, "a life gain replacement", "|event|mode|execute|valid_player|")?
+    let mode = at(rule, "mode")?
+    let player = at(rule, "valid_player")?
+    let step = at(rule, "execute")?
+    let edit = at(step, "effect")?
+    only(mode, "the life gain replacement mode", "|type|")?
+    only(player, "the player who would gain life", "|type|")?
+    only(step, "the replacement instruction", "|kind|effect|")?
+    only(edit, "the new life gain amount", "|type|amount|")?
+    let n = at(edit, "amount")?
+    only(n, "zero life gain", "|type|value|")?
+    if tag(mode) != "Mandatory" || tag(player) != "TargetPlayerOrTargetController" || text_in(step, "kind") != "Spell" ||
+        tag(edit) != "SetLifeGainAmount" || tag(n) != "Fixed" || at(n, "value")?.as_u64() != .Some(0) {
+        fail Unsupported { what: "a life gain replacement with another recipient or amount" }
+    }
+    let .Some((slot, 1u32)) = r.last else { fail Unsupported { what: "life gain replaced without its announced recipient" } }
+    let who: cards.Ref = match r.targets[slot.to_u64()].what {
+        .Player(_) | .PermanentOrPlayer { .. } | .Any | .AnyOther | .Permanent(_) => .TargetController(slot),
+        _ => fail Unsupported { what: "life gain replaced for the controller of another kind of target" },
+    }
+    .ProtectPlayer { who, until: .EndOfTurn, keyword: .ReplaceGainWithZero }
+}
+
+priv fn turn_replacement_duration(e: std.json.DocNode, duration: str) fails { Unsupported } {
+    let expiry = text_in(e, "duration")
+    if (expiry != "" && expiry != "UntilEndOfTurn") || (duration != "" && duration != "UntilEndOfTurn") ||
+        (expiry == "" && duration == "") {
+        fail Unsupported { what: "a replacement with a different duration" }
+    }
+}
+
+/// A temporary replacement of damage installed by a resolving instruction (CR 614.1a, 614.9).
+priv fn grant_damage_replacement(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, mut b: cards.Book, chosen_source: bool = false) -> cards.Effect fails { Unsupported } {
+    only(e, "a temporary damage replacement", "|type|replacement|duration|")?
+    turn_replacement_duration(e, duration)?
+    let rule = at(e, "replacement")?
+    let mode = at(rule, "mode")?
+    only(mode, "the damage replacement mode", "|type|")?
+    if tag(mode) != "Mandatory" { fail Unsupported { what: "a temporary optional damage replacement" } }
+    let step = at(rule, "execute")?
+    only(step, "the damage replacement instruction", "|kind|effect|")?
+    if text_in(step, "kind") != "Spell" { fail Unsupported { what: "a different damage replacement instruction" } }
+    let edit = at(step, "effect")?
+    if tag(edit) == "SetDamageAmount" { return set_each_damage_amount(rule, edit)? }
+    if tag(edit) != "RedirectDamage" { fail Unsupported { what: "a temporary replacement with a different damage result" } }
+
+    only(rule, "a temporary damage redirection", "|event|mode|execute|valid_target|valid_source|damage_source_filter|combat_scope|next_event_only|next_simultaneous_event_only|capture_recipient|require_redirect_recipient_present|")?
+    only(edit, "a temporary damage redirection", "|type|from_recipient|to|remaining_amount|require_creature_recipient|")?
+    let original = at(edit, "from_recipient")?
+    let saved_host = tag(original) == "EnchantedAtResolution" && r.attaches == 1
+    if rule.get("valid_target") is .Some(check) && !is_same(original, check) {
+        fail Unsupported { what: "a damage redirection with a different recipient filter" }
+    }
+    if yes(rule, "capture_recipient") != saved_host { fail Unsupported { what: "a damage redirection with a different saved recipient" } }
+    let includes_controller = tag(original) == "Or"
+    let to = if includes_controller {
+        only(original, "two recipients for a redirection", "|type|filters|")?
+        let parts = at(original, "filters")?
+        if parts.len() != 2 || tag(item(parts, 0)) != "SelfRef" || tag(item(parts, 1)) != "Controller" ||
+            !r.on_permanent || !yes(rule, "next_simultaneous_event_only") {
+            fail Unsupported { what: "a redirection from a different group of recipients" }
+        }
+        only(item(parts, 0), "one recipient of a redirection", "|type|")?
+        only(item(parts, 1), "one recipient of a redirection", "|type|")?
+        cards.Ref.Itself
+    } else if saved_host {
+        only(original, "the enchanted recipient", "|type|")?
+        cards.Ref.Host
+    } else { redirection_recipient(original, group, mut r, mut b)? }
+    if has_field(rule, "valid_source") && has_field(rule, "damage_source_filter") {
+        fail Unsupported { what: "a redirection with two source filters" }
+    }
+    let source_node = if has_field(rule, "valid_source") { rule.get("valid_source") } else { rule.get("damage_source_filter") }
+    let (from, by_it, source, choose_source) = if chosen_source {
+        (cards.Ref.Itself, false, cards.NO_FILTER, true)
+    } else if source_node is .Some(src) && !src.is_null() {
+        damage_filter(src, group, mut r, mut b)?
+    } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
+    let combat = match text_in(rule, "combat_scope") {
+        "" | "Any" => false,
+        "CombatOnly" => true,
+        other => fail Unsupported { what: "redirection of $other damage" },
+    }
+    let once = yes(rule, "next_event_only") || yes(rule, "next_simultaneous_event_only")
+    let destination = redirection_recipient(at(edit, "to")?, group, mut r, mut b)?
+    if yes(rule, "require_redirect_recipient_present") && destination != cards.Ref.Itself {
+        fail Unsupported { what: "a saved redirection recipient other than the source object" }
+    }
+    let kinds = if yes(edit, "require_creature_recipient") {
+        let .Target(slot) = destination else { fail Unsupported { what: "required creature recipient without a target slot" } }
+        if !(r.targets[slot.to_u64()].what is .Permanent(_)) { fail Unsupported { what: "required creature recipient outside the battlefield" } }
+        cards.Kinds.of([.Creature]).bits
+    } else { redirection_destination_kinds(destination, r, b) }
+    let limit = if edit.get("remaining_amount") is .Some(amount_) { amount(amount_, r, mut b)? } else { cards.NO_AMOUNT }
+    if once && limit != cards.NO_AMOUNT { fail Unsupported { what: "limited damage redirection from one event" } }
+    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, includes_controller, exact: true,
+        side: .Anyone, subject: cards.NO_FILTER, scope: .Any, combat, destination, redirect: .Chosen, destination_kinds: kinds, once, limit })
+}
+
+/// The source of a redirection can be chosen as its replacement is created (CR 609.7).
+priv fn choose_source_for_redirect(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "choosing a damage source", "|type|chooser|save_as|")?
+    let chooser = at(e, "chooser")?
+    only(chooser, "who chooses a damage source", "|type|")?
+    only(then, "the chosen source's redirection", "|kind|effect|duration|sub_ability|")?
+    let grant = at(then, "effect")?
+    let rule = at(grant, "replacement")?
+    let src = at(rule, "valid_source")?
+    only(src, "the saved damage source", "|type|id|")?
+    if tag(chooser) != "Controller" || at(e, "save_as")?.as_u64() != .Some(0) ||
+        text_in(then, "kind") != "Spell" || tag(grant) != "GrantReplacement" || text_in(rule, "event") != "DamageDone" ||
+        tag(at(at(rule, "execute")?, "effect")?) != "RedirectDamage" || tag(src) != "ChosenDamageSource" ||
+        at(src, "id")?.as_u64() != .Some(0) || r.may || r.scope.is_some() || r.later {
+        fail Unsupported { what: "a damage source choice without one following redirection" }
+    }
+    let step = grant_damage_replacement(grant, duration_of(then), 0, mut r, mut b, true)?
+    add_step(mut r, step)
+}
+
+/// Some targets list the damageable permanent kinds explicitly (CR 614.9).
+priv fn redirection_destination_kinds(who: cards.Ref, r: Reading, b: cards.Book) -> u32 {
+    let .Target(slot) = who else { return 0 }
+    let .PermanentOrPlayer { what, .. } = r.targets[slot.to_u64()].what else { return 0 }
+    let .Either(options) = b.filter(what) else { return 0 }
+    if options.count != 2 { return 0 }
+    let kinds = 0u32
+    for i in 0..options.count {
+        let .Is { all_of, none_of: 0, side: .Anyone, tests } = b.either(options, i) else { return 0 }
+        if all_of.popcount() != 1 || tests.count != 0 { return 0 }
+        kinds = kinds | all_of
+    }
+    if kinds == cards.Kinds.of([.Creature, .Planeswalker]).bits { kinds } else { 0 }
+}
+
+priv fn redirection_recipient(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    match tag(n) {
+        "SourceOwner" if r.on_permanent => { only(n, "the source owner", "|type|")?; return .SourceOwner }
+        "SelfRef" | "Controller" | "ParentTarget" => only(n, "a fixed damage recipient", "|type|")?,
+        "ParentTargetSlot" => (),
+        other => fail Unsupported { what: "a fixed damage recipient of $other" },
+    }
+    let before = r.targets.len()
+    let who = about(n, group, mut r, mut b)?
+    if (who is .Target(_) || who is .Itself || who is .You || who is .SourceOwner) && r.targets.len() == before { return who }
+    fail Unsupported { what: "a temporary damage redirection without a single recipient" }
+}
+
+priv fn set_each_damage_amount(rule: std.json.DocNode, e: std.json.DocNode) -> cards.Effect fails { Unsupported } {
+    only(rule, "a temporary damage amount replacement", "|event|mode|execute|condition|valid_target|")?
+    only(e, "setting a damage amount", "|type|amount|")?
+    let target = at(rule, "valid_target")?
+    only(target, "all recipients of damage", "|type|filters|")?
+    let filters = at(target, "filters")?
+    let permanent = item(filters, 0)
+    let player = item(filters, 1)
+    only(permanent, "damage to any permanent", "|type|type_filters|")?
+    only(player, "damage to any player", "|type|")?
+    if tag(target) != "Or" || filters.len() != 2 || tag(permanent) != "Typed" ||
+        size_in(permanent, "type_filters") != 1 || !has_word(permanent, "type_filters", "Permanent") || tag(player) != "Player" {
+        fail Unsupported { what: "setting the damage amount only for certain recipients" }
+    }
+    let condition = at(rule, "condition")?
+    only(condition, "the proposed damage is positive", "|type|lhs|comparator|rhs|")?
+    let amount_ = at(condition, "lhs")?
+    only(amount_, "the proposed damage", "|type|qty|")?
+    let qty = at(amount_, "qty")?
+    only(qty, "the proposed damage", "|type|")?
+    let threshold = at(condition, "rhs")?
+    only(threshold, "the positive threshold", "|type|value|")?
+    if tag(condition) != "QuantityCheck" || tag(amount_) != "Ref" || tag(qty) != "EventContextAmount" ||
+        text_in(condition, "comparator") != "GE" || tag(threshold) != "Fixed" || at(threshold, "value")?.as_u64() != .Some(1) {
+        fail Unsupported { what: "a different threshold for a damage replacement" }
+    }
+    let fixed = at(e, "amount")?
+    only(fixed, "the new damage amount", "|type|value|")?
+    let n = at(fixed, "value")?.as_u64() ?? std.u64.MAX
+    if tag(fixed) != "Fixed" || n > std.i32.MAX.to_u64() { fail Unsupported { what: "a variable replacement damage amount" } }
+    .ChangeDamage { how: .Set(n.to_u32()), source: cards.NO_FILTER, until: .EndOfTurn }
+}
+
 /// A resolved restriction can affect all damage or damage from this source (CR 615.12).
 priv fn forbid_prevention(n: std.json.DocNode, duration: str, r: Reading) -> cards.Effect fails { Unsupported } {
     only(n, "prevention restriction", "|type|source|expiry|scope|")?
