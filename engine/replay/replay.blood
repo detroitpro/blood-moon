@@ -84,6 +84,9 @@ pub struct Walk {
     priv phyrexian_life: Option<i32> = .None
     /// Activated ability with `OneOf` cost waiting on `ChooseActivationCostBranch`.
     priv one_of_activate: Option<(state.Obj, u64)> = .None
+    priv activation_cost_offers: u64 = 0
+    /// The permanent that granted the activated ability selected by the recording.
+    priv ability_giver: Option<(state.Obj, state.Obj)> = .None
     /// Ordinary mana left in the recording after the previous action.
     priv recorded_mana: Vec<(state.Seat, cards.Mana)> = []
 }
@@ -205,6 +208,9 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     if kind != "SubmitPhyrexianChoices" && !(kind == "ChooseTarget" && w.g.asking() is .Some(.Target { .. })) { w.given.clear() }
     let asked_before = std.mem.replace(mut w.asked, "${text(field(field(line, "asks"), "type"))}${if text(field(field(field(field(line, "asks"), "data"), "kind"), "type")) == "TapCreatures" { "Taps" } else { "" }}")
+    let cost_offers = std.mem.replace(mut w.activation_cost_offers, if w.asked == "ActivationCostOneOfChoice" {
+        size(field(field(asks, "data"), "costs"))
+    } else { 0 })
     let arranged_tokens = std.mem.replace(mut w.arranged_tokens, false)
     if arranged_tokens && kind == "SelectCards" && w.g.asking() is .Some(.Arrange { seat, cards, .. }) {
         // They saw only tokens. None of the library's cards were reordered.
@@ -219,6 +225,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.tapped.clear()
         w.parts.clear()
         w.phyrexian_life = .None
+        w.ability_giver = .None
     }
     if kind == "CastSpell" || returns_creature || kind == "CastPreparedCopy" || kind == "ActivateAbility" { w.gone.clear() }
     if kind != "PassPriority" { w.early_passes = 0 }
@@ -373,9 +380,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if (kind == "CastSpell" || kind == "PlayLand") && WAYS.contains("|$next|") { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
     // For what it costs they ask after the targets. The rules want to know it before (CR 601.2b).
     if kind == "CastSpell" && (next == "TargetSelection" || next == "OptionalCostChoice") && other_cost(w.g.asking(), object(w.ours, field(data, "object_id"))) is .Some(_) { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
-    if kind == "CancelCast" && w.one_of_activate.is_some() { w.one_of_activate = .None; return 0 }
-    if kind == "ActivateAbility" && next == "ActivationCostOneOfChoice" {
-        w.one_of_activate = .Some((object(w.ours, field(data, "source_id")), number(field(data, "ability_index"))))
+    if kind == "CancelCast" && w.one_of_activate.is_some() { w.one_of_activate = .None; w.early.clear(); return 0 }
+    if kind == "ActivateAbility" && (next == "ActivationCostOneOfChoice" || next == "TargetSelection") {
+        let source = object(w.ours, field(data, "source_id"))
+        let place = number(field(data, "ability_index"))
+        if next == "ActivationCostOneOfChoice" || activation_branches(w, source, place).len() > 1 {
+            w.one_of_activate = .Some((source, place))
+            return 0
+        }
+    }
+    if kind == "ChooseTarget" && w.one_of_activate.is_some() {
+        w.early_target(field(data, "target"))
         return 0
     }
     if kind == "CancelCast" && w.choosing is .Some(_) { w.choosing = .None; w.early.clear(); return 0 }
@@ -976,8 +991,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "ChooseActivationCostBranch" => {
             let (source, place) = std.mem.replace(mut w.one_of_activate, .None) ?? fail Differs { step: at, what: "activation cost branch without ability" }
             let idx = number(field(data, "index"))
-            let printed = if source == state.NOTHING { cards.NONE } else { rules.printed(w.g.cards(), w.g.state(), source).abilities }
-            let matches: Vec<u32> = [k for k in printed.first..printed.first + printed.count if w.g.cards().ability(k).place.to_u64() == place]
+            let matches = activation_branches(w, source, place)
+            if cost_offers != 0 && cost_offers != matches.len() && q is .Act { plays, .. } {
+                // Phase only lists costs its payer can afford. Preserve the printed order of those branches.
+                let offered = [ability for ability in matches if plays.contains(.Activate { source, ability })]
+                if offered.len() == cost_offers && idx < offered.len() { matches = offered }
+            }
             if idx >= matches.len() { fail Differs { step: at, what: "activation cost branch $idx out of range" } }
             .Play(.Activate { source, ability: matches[idx] })
         }
@@ -1047,9 +1066,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             // One that something else gives it comes after its own.
             if found is .None && q is .Act { plays, .. } {
                 let given = rules.given_to(w.g.cards(), w.g.state(), source)
-                let mine = [p for p in plays if p is .Activate { source: o, ability } && o == source && (w.g.cards().ability(ability).place == GIVEN || given.contains(ability))]
+                let mine = [p for p in plays if p is .Activate { source: o, ability } && o == source &&
+                    (w.g.cards().ability(ability).place == GIVEN || given.any({ pair => pair.0 == ability }))]
                 let own = if silent { 0 } else { printed_end }
-                for p in mine { if p is .Activate { ability, .. } { if place >= own && place - own < given.len() && given[place - own] == ability { found = .Some(p) } } }
+                if place >= own && place - own < given.len() {
+                    let (ability, giver) = given[place - own]
+                    let play = rules.Play.Activate { source, ability }
+                    if mine.contains(play) {
+                        found = .Some(play)
+                        if w.g.cards().ability(ability).needs_giver { w.ability_giver = .Some((source, giver)) }
+                    }
+                }
                 if found is .None && mine.len() > 0 { found = .Some(mine[0]) }
                 // Phase can number an Equip ability after its static bonus.
                 if found.is_none() && printed.count == 1 && w.g.cards().ability(printed.first).equip {
@@ -1317,6 +1344,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     w.remember_order(line)
     answers += w.catch_up(line, at)?
     let passed = pass_without_attackers(mut w.g, at)?
+    // Skipping an empty combat can put end-of-combat triggers on the stack.
+    if passed > 0 && w.g.asking() is .Some(.Order { .. }) { answers += w.catch_up(line, at)? }
     w.meet_tokens(after)
     answers + passed
 }
@@ -1324,6 +1353,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
 priv fn provisional_cast(asks: str) -> bool {
     asks == "ChooseXValue" || asks == "TargetSelection" || asks == "ManaPayment" || asks == "ManaSourceSelection" ||
         asks == "PayCost" || asks == "ModeChoice" || asks == "OptionalCostChoice" || asks == "SpliceOffer"
+}
+
+priv fn activation_branches(w: Walk, source: state.Obj, place: u64) -> Vec<u32> {
+    if source == state.NOTHING { return [] }
+    let t = w.g.cards()
+    let printed = rules.printed(t, w.g.state(), source).abilities
+    [k for k in printed.first..printed.first + printed.count if t.ability(k).place.to_u64() == place]
 }
 
 priv fn asks_to_draw_some(g: game.Game, spell: state.Obj) -> bool {
@@ -1851,6 +1887,12 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             able.all({ x => x is .Object { object, .. } && w.g.state().object(object).zone is .Hand })
         } else { false }
         let a: rules.Answer = match q {
+            .Pick { spell, announcing: true, least: 1, most: 1, able, .. } if w.ability_giver is .Some((source, _)) && spell == source => {
+                let (_, giver) = std.mem.replace(mut w.ability_giver, .None) ?? (state.NOTHING, state.NOTHING)
+                let chosen = w.g.state().thing(giver)
+                if !able.contains(chosen) { fail Differs { step: at, what: "the recorded ability giver is unavailable" } }
+                .Things([chosen])
+            }
             .Choose { of: .SearchZones, .. } if theirs == "Priority" => .Number(1),
             // They can skip a defending seat when its only pair is an illegal block.
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
