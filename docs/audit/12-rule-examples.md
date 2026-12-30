@@ -326,7 +326,17 @@ The numbers in this section are example numbers. Within each group, the first ex
 
 ## Additional findings
 
+Unearth returns the card with haste, makes it leave for exile, and creates a delayed trigger for the next end step (CR 702.84). Exploit sees its own sacrifice (CR 702.110). Transmute reveals only the chosen card (CR 702.53). The same file covers scavenge, recover, and web-slinging (CR 702.97, 702.59, 702.188). [Keyword tests](../../engine/rulebook/zone_keywords_tests.blood)
+
+A characteristic-defining ability from a lower component can set a mutated creature's size (CR 604.3, 702.140e). [Mutation tests](../../engine/rulebook/mutate_tests.blood)
+
 The ability lookup now uses the recipients determined in the first applicable layer (CR 613.6). Two regressions cover an activated ability whose recipient stops matching the original filter and a triggered ability whose source loses its abilities after the first layer. [Layer tests](../../engine/rulebook/layers_tests.blood)
+
+An attack-time exert condition is checked before the exert cost is paid (CR 508.1g, 701.43d). [Combat tests](../../engine/rulebook/combat_tests.blood)
+
+Two searches of the same library before a shuffle trigger once and preserve hidden cards (CR 701.23b, 701.23e, 701.23h). Countering a spell can trigger based on the controller of the spell or ability that countered it (CR 701.6a, 109.5). [Trigger tests](../../engine/rulebook/trigger_events_tests.blood)
+
+An activated ability that mills as a cost uses the stack (CR 605.1a, 701.17b). A station striation contributes possible mana colours only while its counter threshold is met (CR 106.7, 722.2a). [Mana tests](../../engine/rulebook/mana_tests.blood)
 
 ## Card rulings
 
