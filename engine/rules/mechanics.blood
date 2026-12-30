@@ -4,7 +4,7 @@ namespace rules
 /// Rolls `count` `sides`-sided dice (CR 706), applies any modifier, fires triggers, and runs matching table rows.
 priv fn do_roll_die(t: cards.Book, count: cards.AmountId, sides: u32, rows: cards.RollRows, add: cards.AmountId, sub: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let n = count_of(t, s, count, r)
-    if n == 0 { amount_done(mut r, 0); r.done = false; return }
+    if n == 0 { r.rolls = []; amount_done(mut r, 0); r.done = false; return }
     let rolled: Vec<u32> = []
     let total: i32 = 0
     for _i in 0..n {
@@ -14,6 +14,7 @@ priv fn do_roll_die(t: cards.Book, count: cards.AmountId, sides: u32, rows: card
         rolled.push(value)
         total += value.to_i32()
     }
+    r.rolls = rolled.clone()
     if anyone_hears(t, s, cards.When.RolledDie.bit()) {
         tell_all(t, [News { on: .RolledDie, object: state.NOTHING, who: r.eye.you, amount: v } for v in rolled], mut s)
     }
@@ -232,9 +233,14 @@ priv fn do_start_your_engines(who: cards.Ref, r: Resolving, mut s: state.State) 
 
 /// Sets day (1) or night (2) and immediately transforms all disagreeing daybound/nightbound permanents (CR 730, 702.145).
 priv fn set_day_night(t: cards.Book, to: u8, mut s: state.State) {
-    if s.day_night() == to { return }
+    let was = s.day_night()
+    if was == to { return }
     state.commit(mut s, .DayNight { to })
     let _ = sync_day_night(t, mut s)
+    // CR 730.2: triggers only when day becomes night or night becomes day, not when neither becomes day/night.
+    if was != 0 && anyone_hears(t, s, cards.When.DayNightChanges.bit()) {
+        tell(t, News { on: .DayNightChanges, object: state.NOTHING, who: s.turn().active }, mut s)
+    }
 }
 
 /// Transforms any daybound/nightbound permanents whose face disagrees with the current day/night designation (CR 702.145c, 702.145f).
@@ -356,4 +362,97 @@ priv fn do_manifest_dread(t: cards.Book, mut r: Resolving, mut s: state.State) n
     r.created = made.clone()
     r.moved = made
     r.done = chosen.len() > 0
+}
+
+/// Removes each permanent in `what` from combat (CR 506.4).
+priv fn do_remove_from_combat(what: cards.Ref, r: Resolving, mut s: state.State) {
+    for o in objects(what, r, s) {
+        if s.object(o).zone == state.Zone.Battlefield { state.commit(mut s, .RemoveFromCombat { object: o }) }
+    }
+}
+
+/// Makes each target suspected or no longer suspected (CR 701.60).
+priv fn do_suspect(t: cards.Book, what: cards.Ref, all: cards.FilterId, on: bool, r: Resolving, mut s: state.State) {
+    let targets_: Vec<state.Obj> = if all != cards.NO_FILTER { every(t, s, all, r.eye) } else { objects(what, r, s) }
+    for o in targets_ {
+        if s.object(o).zone != state.Zone.Battlefield { continue }
+        if on && has(t, s, o, .CantBecomeSuspected) { continue }
+        state.commit(mut s, .Mark { object: o, flag: state.SUSPECTED, on })
+    }
+}
+
+/// Endure N: put N +1/+1 counters on `what` or create an N/N white Spirit creature token (CR 701.63a).
+priv fn do_endure(t: cards.Book, what: cards.Ref, count: cards.AmountId, card: u32, sized_loan: cards.LoanId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let n = count_of(t, s, count, r)
+    if n == 0 { return }
+    let all = objects(what, r, s)
+    let live = all.len() > 0 && s.object(all[0]).zone == state.Zone.Battlefield
+    let seat = if live {
+        s.object(all[0]).controller
+    } else if what is .It && r.about_was.seen {
+        r.about_was.controller
+    } else if what is .Itself && r.source_was.seen {
+        r.source_was.controller
+    } else { r.eye.you }
+    if s.player(seat).out { return }
+    let put_counters = live && ((Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes)
+    if put_counters {
+        add_counters(t, all[0], cards.PLUS, n, mut s, true, .Some(seat))?
+    } else {
+        let m = more_tokens(t, s, seat, 1)?
+        if m == 0 { return }
+        let entry_rules = entry_sources(t, s)
+        for _i in 0..m { state.commit(mut s, .Make { card: card.to_u16(), seat, tapped: false }) }
+        let field = s.battlefield()
+        let new: Vec<state.Obj> = [field[i] for i in field.len() - m.to_u64()..field.len()]
+        for tok in new {
+            state.commit(mut s, .Boost { boost: state.Boost { on: tok, loan: sized_loan, until: .Always, seat, chosen: n } })
+        }
+        token_entry(t, new, false, entry_rules, mut s)?
+        r.created = [s.thing(o) for o in new]
+        arrived(t, new, mut s, true)
+    }
+}
+
+/// Clash with an opponent: compare top-of-library mana values, then each may put their card on bottom (CR 701.30).
+priv fn do_clash(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let opps = players(.EachOpponent, r, s)
+    if opps.len() == 0 { amount_done(mut r, 0); r.done = false; return }
+    let opp = opps[0]
+    if opps.len() > 1 {
+        let able: Vec<state.Thing> = [.Player(o) for o in opps]
+        if (Ask.next() ?? fail Paused { question: .Pick { seat: you, spell: r.eye.spell, able, least: 1, most: 1 } }) is .Things(chosen) {
+            if chosen.len() > 0 && chosen[0] is .Player(p) { opp = p }
+        }
+    }
+    let my_top = top_of(s, you, 1)
+    let opp_top = top_of(s, opp, 1)
+    let my_mv: Option<i32> = if my_top.len() > 0 { .Some(value_of(t, s, my_top[0])) } else { .None }
+    let opp_mv: Option<i32> = if opp_top.len() > 0 { .Some(value_of(t, s, opp_top[0])) } else { .None }
+    let you_won = match (my_mv, opp_mv) { (.Some(a), .Some(b)) => a > b, (.Some(_), .None) => true, _ => false }
+    let opp_won = match (my_mv, opp_mv) { (.Some(a), .Some(b)) => b > a, (.None, .Some(_)) => true, _ => false }
+    // Ask in APNAP order whether each player puts their revealed card on the bottom (CR 701.30a, 101.4).
+    let order: Vec<state.Seat> = []
+    let cur = still(s, s.turn().active)
+    for _i in 0..s.still_in() {
+        if cur == you || cur == opp { order.push(cur) }
+        cur = s.after(cur)
+    }
+    let to_bottoms: Vec<state.Obj> = []
+    for seat in order {
+        let cards_ = if seat == you { my_top.clone() } else { opp_top.clone() }
+        if cards_.len() == 0 { continue }
+        let .Piles { rest, .. } = Ask.next() ?? fail Paused { question: .Arrange { seat, cards: cards_, to_graveyard: false } } else { return }
+        for o in rest { to_bottoms.push(o) }
+    }
+    for o in to_bottoms { to_bottom(o, mut s)? }
+    if anyone_hears(t, s, cards.When.Clashed.bit()) {
+        tell_all(t, [
+            News { on: .Clashed, object: state.NOTHING, who: you, amount: if you_won { 1 } else { 0 } },
+            News { on: .Clashed, object: state.NOTHING, who: opp, amount: if opp_won { 1 } else { 0 } },
+        ], mut s)
+    }
+    amount_done(mut r, if you_won { 1 } else { 0 })
+    r.done = you_won
 }
