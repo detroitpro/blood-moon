@@ -161,7 +161,9 @@ Three small-board storm outliers from the earlier campaign (9799329, 9794252 and
 
 The historical build at `c07be65` reproduced game 9619884. The storm's card pool has since changed, so the comparison kept the original decks and seed. Both builds reached 196,016 permanents. Answer 1734 doubled the board to 196,015 and took 8.416 s before and 537 ms with the speed changes and the third damage-rules merge. Answer 1778 took 2.494 s before and 983 ms after. It was the longest answer in the newer run, which completed all 1,784 answers.
 
-After the damage-rules merge, the best of three `lab stress` runs took 530 ms to resolve 5,747 abilities, with a longest setup answer of 11 ms and a longest resolution answer of 310 µs in that run. The fastest 10,000-attacker combat had a longest answer of 4.381 ms. Growing to 16,384 Squirrels had a longest answer of 5.713 ms. The 262,144-Squirrel run reached 166 ms in a separate probe.
+After the multiplayer merge, the best of three `lab stress` runs took 662 ms to resolve 5,747 abilities, with a longest setup answer of 13 ms and a longest resolution answer of 1.371 ms in that run. The best longest answer in the 10,000-attacker combat was 4.595 ms. Growing to 16,384 Squirrels had a best longest answer of 9.246 ms, and growing to 262,144 took 169 ms at best.
+
+On the same pinned CPU, the multiplayer-merged build's best `play 60` time was 1,491 ns per answer. The exact original B4 build measured 1,944 ns and the afternoon reference `ba3b098` measured 1,299 ns in the same twelve alternating runs. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
 
 ## The performance reviews
 
