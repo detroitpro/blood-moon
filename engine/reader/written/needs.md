@@ -882,3 +882,109 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Storyweave. attach an extra entry counter rider to every member of a single subsequent entering batch
 - Arzakon. a Vanguard-related record needs format eligibility and life-reset rules
 - Wicker Picker. sticker kicker is outside the supported formats
+
+## Batch 08 (names 1,021 to 1,170)
+
+- Captured by the Consulate. change or redirect targets: force single-target opponent spell onto the enchanted creature
+- Chief Montgomery Scott. conditional or compound replacement effect: vary entry counter kinds by the entering permanent's type
+- Kami of Jealous Thirst. cost modification from target or activation condition: reduce an activated ability's cost from cards drawn this turn
+- Sabertooth Cobra. delayed trigger or lasting effect on exiled or tracked card: pay mana before a player's next upkeep to stop a delayed poison trigger
+- Fortunate Few. per-player or per-target repeated choice: each player picks an unchosen permanent they do not control before destroying the rest
+- Ghostfire Blade. cost modification from target or activation condition: reduce an equip cost when targeting a colorless creature
+- Resolute Veggiesaur. track turn or game history: trigger on the third die rolled each turn
+- Guild Feud. remember choices or objects across steps: track creatures put onto the battlefield from two separate reveals and make them fight
+- Dreams of Steel and Oil. remember choices or objects across steps: combine a choice from an opponent's revealed hand with a choice from their graveyard
+- Lullmage's Domination. cost modification from target or activation condition: reduce a spell's cost from the target controller's graveyard size
+- Arcanum Wings. custom or unparsed keyword mechanic: aura swap exchanges this Aura with an Aura card in hand
+- Psychogenic Probe. rare trigger event or condition: trigger when a spell or ability causes a player to shuffle
+- Soul of Emancipation. per-player or per-target repeated choice: create a token for each destroyed target's controller
+- Keen-Eared Sentry. limit or prevent game actions: limit opponents to venturing into the dungeon once each turn
+- Revival Experiment. per-player or per-target repeated choice: return up to one card of each permanent type from graveyard
+- Swirl the Mists. change text or color words: replace all color words in spells and permanents with a chosen color word
+- Halls of Mist. track turn or game history: stop creatures that attacked during their controller's last turn from attacking
+- Write into Being. turn permanent face down or track face-down state: manifest one of two looked-at cards and put the other on top or bottom
+- Sharkey, Tyrant of the Shire. copy or grant abilities referencing the granting permanent: gain nonmana activated abilities of opponents' lands and spend mana of any type
+- Cultivator Drone. mana spending restriction: spend produced colorless mana only on colorless spells, abilities, or colorless costs
+- Piracy. mana spending restriction: tap opponents' lands for mana usable only to cast spells
+- Suncleanser. limit or prevent game actions: stop a chosen creature or opponent from getting counters while host remains
+- Nivea, Beloved Battlemage. named card token with printed characteristics: create a token that is a named legendary creature card with mana cost
+- Phyrexian Portal. divide cards into piles: opponent separates top ten library cards into two face-down piles and controller searches one
+- Swallow Whole. remember choices or objects across steps: put a counter on the specific creature tapped to pay the spell's additional cost
+- Covenant of Minds. unmodeled zone or card property: target opponent chooses whether revealed top cards go to hand or graveyard
+- Tolabow, Loch Rascal. commander deck-building rule: alter Commander color identity rules for instant and sorcery cards
+- Sivvi's Valor. redirect damage replacement: redirect all damage dealt to target creature this turn to the spell's controller
+- Combadge. unmodeled zone or card property: check for an attached permanent with a specific artifact subtype
+- Elemental Resonance. add mana matching a card's mana cost: produce mana equal to the enchanted permanent's mana cost
+- Magma Pummeler. conditional or compound replacement effect: prevent damage by removing counters and fire a reflexive damage trigger
+- Artificer's Hex. unmodeled zone or card property: destroy the creature attached to the enchanted Equipment
+- Magnetic Web. combat declaration or attack and block requirements: require all creatures with magnet counters to attack or block together
+- Defensive Formation. redirect damage replacement: defender assigns combat damage of attacking creatures among their blockers
+- Phyrexian Purge. cost modification from target or activation condition: increase spell life cost per chosen target
+- Ninja's Kunai. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that sacrifices the Equipment as its cost
+- Treacherous Link. redirect damage replacement: redirect all damage dealt to the enchanted creature to its controller
+- Miss Highwater. rare trigger event or condition: track a contract counter on an opponent and trigger when that player loses the game
+- Serene Sleuth. remove a single subtype or goad status: remove goad status from all creatures you control
+- Casting of Bones. remember choices or objects across steps: discard one specifically from the three cards just drawn
+- Mangara's Tome. turn permanent face down or track face-down state: exile five cards in a face-down pile and replace next draw with top of that pile
+- Rowen. conditional or compound replacement effect: reveal the first card drawn each turn and trigger on revealing a basic land
+- Ion Storm. choose from a set of keywords or counter kinds: remove either a +1/+1 counter or a charge counter from a permanent as an activation cost
+- Tyrannical Pitlord. remember choices or objects across steps: track another chosen creature for a continuous buff and a leave-the-battlefield sacrifice
+- Balefang the Unslayable. named card token with printed characteristics: create a named creature card token that is goaded for the rest of the game
+- Goblin Goon. combat declaration or attack and block requirements: compare your creature count with defending or attacking player's creature count
+- Lava Burst. conditional or compound replacement effect: damage to a creature cannot be prevented or redirected
+- Welcome to the Fold. cast variant or alternative cost condition: check whether a spell's madness cost was paid
+- Kaervek's Torch. cost modification from target or activation condition: spells that target this spell on the stack cost more
+- Ice Cave. per-player or per-target repeated choice: let any other player pay a spell's exact mana cost to counter it
+- Grinning Totem. delayed trigger or lasting effect on exiled or tracked card: move an unplayed exiled card to its owner's graveyard at next upkeep
+- Sands of Time. conditional or compound replacement effect: simultaneously swap the tapped and untapped states of artifacts, creatures, and lands
+- Wumpus Aberration. unmodeled zone or card property: target opponent may put a creature card from their hand onto the battlefield
+- Beamsplitter Mage. change or redirect targets: copy a spell that targeted only this creature and retarget the copy to another chosen creature
+- Niko Defies Destiny. mana spending restriction: spend mana only to foretell cards or cast spells with foretell
+- Dancing Sword. remove a single subtype or goad status: remove only the Equipment subtype when animating
+- The Space Family Goblinson. track turn or game history: check whether three or more dice were rolled this turn
+- Elkin Lair. delayed trigger or lasting effect on exiled or tracked card: put an unplayed card exiled from hand into graveyard at end step
+- Maze's Mantle. keyword-kind check for parameterized keyword: check whether the enchanted creature has any Toxic value
+- Disciple of Caelus Nin. limit or prevent game actions: each player picks five permanents to keep before phasing out the rest, and permanents cannot phase in
+- Meddle. change or redirect targets: retarget a spell with one creature target to another creature
+- Shrouded Lore. remember choices or objects across steps: repeat an opponent's graveyard choice without repeats and return the last chosen card
+- Primitive Justice. cast variant or alternative cost condition: pay two different optional additional costs any number of times with separate targets
+- Polymorphous Rush. cost modification from target or activation condition: strive cost per extra target combined with choosing a copy template
+- Jester's Scepter. turn permanent face down or track face-down state: look at cards exiled face down by this artifact and put one into graveyard as a cost
+- Meletis Charlatan. per-player or per-target repeated choice: have a target spell's controller copy it and choose new targets
+- Master of the Veil. turn permanent face down or track face-down state: turn target creature with morph face down
+- Withering Wisps. limit or prevent game actions: cap activations per turn to the number of snow Swamps controlled
+- Turf War. per-player or per-target repeated choice: put a contested counter on one target land per player and steal one on combat damage
+- Blue, Loyal Raptor. choose from a set of keywords or counter kinds: copy every kind of counter currently on this creature onto entering Dinosaurs
+- Loxodon Peacekeeper. exchange control or temporary mass control swap: give control to the player with the lowest life total, choosing among ties
+- Open Communications. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
+- Rayami, First of the Fallen. copy or grant abilities referencing the granting permanent: check blood-counter exiled creature cards for a list of keywords including protection
+- Touch of Moonglove. track turn or game history: delayed trigger whenever a creature dealt damage by the target creature dies this turn
+- Spatial Binding. limit or prevent game actions: prevent a target permanent from phasing out until next upkeep
+- Nether Shadow. unmodeled zone or card property: check graveyard card order for three or more creature cards above this card
+- Laccolith Rig. combat declaration or attack and block requirements: enchanted creature deals power damage to target creature and assigns no combat damage
+- Blazing Torch. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that sacrifices the Equipment as its cost
+- Watchers of the Dead. per-player or per-target repeated choice: each opponent chooses two graveyard cards to keep and exiles the rest
+- Rasputin Dreamweaver. track turn or game history: check whether this permanent started the turn untapped and enforce a counter cap
+- Casey & Raph, Hotheads. modal targeting across different players or targets: require each chosen mode to target a different player
+- Clandestine Chameleon. excluded format or silver-border mechanic: stickers and ability stickers are outside supported paper rules
+- Scotty, Miracle Worker. custom or unparsed keyword mechanic: grant beam me up from graveyard with a self-return restriction
+- Mindbender Spores. copy or grant abilities referencing the granting permanent: grant blocked creature a conditional untap lock and upkeep counter removal
+- Aven Shrine. remember choices or objects across steps: count cards in all graveyards sharing the triggering spell's name
+- Charmed Pendant. add mana matching a card's mana cost: add one mana for each colored mana symbol in the card milled as cost
+- Darigaaz, the Igniter. remember choices or objects across steps: count cards of a chosen color in an opponent's just-revealed hand
+- Soldevi Sentry. rare trigger event or condition: delayed trigger on actual regeneration bound to a chosen opponent
+- There's Coffee in that Nebula. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
+- Spoils of the Vault. remember choices or objects across steps: count only the exiled cards from a reveal-until effect to lose life
+- Split the Spoils. divide cards into piles: separate exiled graveyard cards into two piles for an opponent to choose
+- Molten Sentry. conditional or compound replacement effect: flip a coin as this enters to choose between two base stat and keyword profiles
+- Motion Sickness. excluded format or silver-border mechanic: Attraction visits are outside supported paper rules
+- Bewitching Leechcraft. conditional or compound replacement effect: replace untapping during untap step with removing a +1/+1 counter
+- Soldevi Digger. unmodeled zone or card property: move specifically the top card of a graveyard to the bottom of the library
+- Valko Indorian. commander deck-building rule: alter Commander color identity rules for Phyrexian cards
+- Aladdin's Lamp. conditional or compound replacement effect: replace next draw with looking at top X cards, bottoming X minus 1, and drawing
+- Twist Allegiance. exchange control or temporary mass control swap: simultaneously swap control of all creatures between two players until end of turn
+- Rampaging Geoderm. combat declaration or attack and block requirements: check whether a target attacking creature is attacking a battle
+- Overgrown Pest. unmodeled zone or card property: filter looked-at cards for a land or double-faced card
+- Phyrexian Splicer. choose from a set of keywords or counter kinds: choose one of four keywords in cost and move it between two target creatures
+- Dimensional Breach. delayed trigger or lasting effect on exiled or tracked card: track all exiled permanents for an upkeep return trigger while any remain exiled
+- Damping Engine. limit or prevent game actions: compare permanent counts against all other players and allow sacrificing a permanent to ignore the lock
