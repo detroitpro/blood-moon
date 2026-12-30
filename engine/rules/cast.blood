@@ -13,13 +13,14 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
     // "Any time you could cast a sorcery" (CR 307.5).
     let slow = s.is_active(seat) && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
     if slow && s.planar_controller() == .Some(seat) && can_roll_planar(t, s, seat, sources) { out.push(.RollPlanarDie) }
-    let flash = may_have_flash(t, s)
-    let grants = if s.permits().is_empty() && !t.has_play_rules() { [] } else { available_grants(t, s, seat, slow) }
+    let play_rules = if t.has_play_rules() { active_play_rules(t, s, seat) } else { [] }
+    let flash = !slow && (!s.next_discounts().is_empty() || !s.guards().is_empty() || play_rules.any({ x => x.rule.access is .Flash }))
+    let grants = if s.permits().is_empty() && play_rules.is_empty() { [] } else { available_grants(t, s, seat, slow, play_rules) }
     for object in s.own(seat, .Hand) {
         let p = t.card_view(s.card_of(object))
         if p.is(.Land) {
             if slow && may_play_land(t, s, seat) { out.push(.Land(object)) }
-        } else if slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_flash(t, s, seat, object)) {
+        } else if slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_listed_flash(t, s, seat, object, play_rules)) {
             if p.cost is .Some(cost) {
                 // shortcut: WithoutPayingManaCost zeroes the normal cast cost automatically (CR 118.9a).
                 let eff_cost = if (next_spell_grants(t, s, seat, object) & state.NEXT_FREE) != 0 { cards.FREE } else { cost }
@@ -41,7 +42,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
             if (from is .Graveyard || from is .FieldOrGraveyard) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
         }
         if p.flashback is .Some(cost) {
-            if flashback_available(t, s, object, p) && (slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_flash(t, s, seat, object))) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
+            if flashback_available(t, s, object, p) && (slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_listed_flash(t, s, seat, object, play_rules))) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
                 out.push(if has_paid_permit(grants, object) { .As { object, way: FLASHBACK_WAY } } else { .Cast(object) })
             }
         }
@@ -53,7 +54,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         for object in s.command() {
             if s.object(object).owner != seat || !s.is_commander(object) { continue }
             let p = t.card_view(s.card_of(object))
-            if slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_flash(t, s, seat, object)) {
+            if slow || p.is(.Instant) || p.keywords.has(.Flash) || (flash && cast_with_listed_flash(t, s, seat, object, play_rules)) {
                 if p.cost is .Some(cost) {
                     let eff_cost = if (next_spell_grants(t, s, seat, object) & state.NEXT_FREE) != 0 { cards.FREE } else { cost }
                     if can_cast(t, s, seat, object, p, eff_cost, p.extra, sources, has_restricted, pool) { out.push(.Cast(object)) }
@@ -84,7 +85,12 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
             let x = s.object(source)
             let ours = x.controller == seat
             // The same ability from two of the same Aura is one thing to do.
-            if tr.gives { for ability in given_by(t, s, sources_of_more, source, false) { if !out.contains(.Activate { source, ability }) && !t.ability(ability).quick && can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source, ability }) } } }
+            if tr.gives {
+                for (ability, giver) in given_by(t, s, sources_of_more, source, false) {
+                    if !out.contains(.Activate { source, ability }) && !t.ability(ability).quick &&
+                        can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool, giver) { out.push(.Activate { source, ability }) }
+                }
+            }
             let all = card_abilities(t, s, source, .Activated)
             if (all.at == all.end && all.below.is_empty()) || (tr.silences && look(t, s, source).silent) { continue }
             while next_card_ability(mut all) is .Some(ability) {
@@ -643,8 +649,9 @@ priv fn changed(cost: cards.Cost, by: i32) -> cards.Cost {
     c
 }
 
-priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, slow: bool, all: [Tap], has_restricted: bool, pool: cards.Mana) -> bool {
+priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, slow: bool, all: [Tap], has_restricted: bool, pool: cards.Mana, giver: state.Obj = state.NOTHING) -> bool {
     let a = t.ability(ability)
+    if a.needs_giver && giver == state.NOTHING { return false }
     let controller = s.object(source).controller
     if a.activator == cards.Side.You && controller != seat { return false }
     if a.activator == cards.Side.Opponent && s.teammates(controller, seat) { return false }
@@ -657,6 +664,13 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     }
     let crew_kind: u8 = if a.is_crew { 1 } else if a.is_saddle { 2 } else { 0 }
     if (a.slow && !slow) || (!extra.needs_x() && !can_give_up(t, s, extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap, true, crew_kind)) { return false }
+    if a.giver_cost.is_some() {
+        let x = s.object(giver)
+        if x.zone != state.Zone.Battlefield || x.controller != seat { return false }
+        if giver == source && (a.tap || keeps_source(a)) { return false }
+        if a.giver_cost is .Some(.Tap) && x.tapped { return false }
+        if a.giver_cost is .Some(.Sacrifice) && tr.forbids && forbid_pay_sac(t, s, seat, giver) { return false }
+    }
     let forbid_life = (tr.forbids || !s.guards().is_empty()) && forbid_pay_life(t, s, seat)
     if forbid_life && extra.life > 0 { return false }
     if a.sacrifice && tr.forbids && forbid_pay_sac(t, s, seat, source) { return false }
@@ -687,7 +701,10 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     let check_mana = if a.min_x > 0 && mana.xs > 0 { cost_at_x(mana, a.min_x.to_u32()) } else { mana }
     let e = Eye { you: seat, source, source_inc: std.num.min(s.object(source).incarnation, 65534u32).to_u16(), spell: state.NOTHING }
     let cap: Option<u32> = if a.counters is .X { .Some(s.counters(source, a.kind)) } else { .None }
-    let available: [Tap] = if a.tap || keeps_source(a) { [x for x in all if x.is_counter_cost() || x.source != source || (!a.tap && !x.is_gone())] } else { all }
+    let available: [Tap] = if a.tap || keeps_source(a) || a.giver_cost.is_some() {
+        [x for x in all if x.is_counter_cost() || ((x.source != source || (!a.tap && (!keeps_source(a) || !x.is_gone()))) &&
+            (x.source != giver || !(a.giver_cost is .Some(.Tap) || (a.giver_cost.is_some() && x.is_gone()))))]
+    } else { all }
     if !extra.needs_x() && !has_restricted && !a.waterbend && s.special_mana().len() == 0 && !check_mana.has_flexible() {
         if check_mana != cards.FREE {
             let (left, _) = use_pool(check_mana, pool)
@@ -760,6 +777,7 @@ priv fn price_now(t: cards.Book, s: state.State, seat: state.Seat, source: state
 priv fn amount_uses_target(t: cards.Book, id: cards.AmountId) -> bool {
     match t.amount(id) {
         .ColoursOf(what) | .PowerOf(what) | .ToughnessOf(what) | .ValueOf(what) | .CountersOn { what, .. } => what is .Target(_),
+        .PoisonOf(who) | .ExperienceOf(who) | .EnergyOf(who) | .PlayerCounters { who, .. } => who is .Target(_) || who is .TargetController(_),
         .Times { a, .. } | .Half { a, .. } | .AtLeast { a, .. } => amount_uses_target(t, a),
         .Sum { a, b } | .Difference { a, b } | .Greatest { a, b } => amount_uses_target(t, a) || amount_uses_target(t, b),
         _ => false,
@@ -816,7 +834,7 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
         let turn = s.turn()
         let slow = s.is_active(seat) && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
         let in_gy = s.object(object).zone == state.Zone.Graveyard
-        let grants = if in_gy { available_grants(t, s, seat, slow) } else { [] }
+        let grants = if in_gy { available_grants(t, s, seat, slow, active_play_rules(t, s, seat)) } else { [] }
         let printed_fb = way == FLASHBACK_WAY || (way == NO_WAY && in_gy && flashback_available(t, s, object, p) && !has_paid_permit(grants, object))
         let granted_fb = false
         let fb_override: u32 = 0
@@ -843,7 +861,7 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
     if t.has_exile_cast_rules() && s.object(object).zone == state.Zone.Exile {
         let turn = s.turn()
         let slow = s.is_active(seat) && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
-        for grant in available_grants(t, s, seat, slow) {
+        for grant in available_grants(t, s, seat, slow, active_play_rules(t, s, seat)) {
             if grant.front && grant.permit.card == s.thing(object) { price.any_mana = std.num.max(price.any_mana, grant.permit.any_mana) }
         }
     }
@@ -1079,7 +1097,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
 
 priv fn cast_news(t: cards.Book, object: state.Obj, seat: state.Seat, from: state.Zone, crime: bool, mut s: state.State) {
     let n = News { on: .Casts, object, who: seat, origin: from }
-    if crime { tell_all(t, [n, crime_news(seat)], mut s) }
+    if crime { let committed = crime_news(t, seat, mut s); tell_all(t, [n, committed], mut s) }
     else { tell(t, n, mut s) }
 }
 
@@ -1103,7 +1121,12 @@ priv fn targets_an_opponent(t: cards.Book, s: state.State, e: Eye) -> bool {
     false
 }
 
-priv fn crime_news(seat: state.Seat) -> News { News { on: .CommitsCrime, object: state.NOTHING, who: seat } }
+priv fn crime_news(t: cards.Book, seat: state.Seat, mut s: state.State) -> News {
+    if t.history() & cards.Did.CommittedCrime.bit() != 0 {
+        state.note_history(mut s, state.Happened { did: .CommittedCrime, object: state.NOTHING, card: 0, seat, kinds: cards.Kinds.of([]) })
+    }
+    News { on: .CommitsCrime, object: state.NOTHING, who: seat }
+}
 
 /// The mana has been paid. Each threshold crossed this turn can trigger only once (CR 700.14).
 priv fn note_expend(t: cards.Book, seat: state.Seat, mana: cards.Mana, mut s: state.State) {
@@ -1322,7 +1345,9 @@ priv fn choose_targets(t: cards.Book, texts: Vec<cards.Spell>, e: Eye, mut s: st
             if able.len() == 0 && !x.optional && s.ability(e.spell) is .Some(trigger) && trigger.triggered { state.commit(mut s, .Aim { spell: e.spell, at: .Nothing }); continue }
             let impossible = able.len() == 0 && !x.optional
             let opponent: Option<state.Seat> = if x.for_opponent == 0 { .None } else { .Some(state.Seat { n: (x.for_opponent - 1).to_u8() }) }
-            let q = Question.Target { seat: e.you, spell: e.spell, slot, able, optional: x.optional, opponent }
+            let chooser = match x.chooser { .ThatPlayer => e.who, .Defending => defending_seat(s, e) ?? e.you, _ => e.you }
+            if chooser != e.you { chooser = replace_chooser(s, e, chooser)? }
+            let q = Question.Target { seat: chooser, spell: e.spell, slot, able, optional: x.optional, opponent }
             if impossible { fail Paused { question: q } }
             let a = Ask.next() ?? fail Paused { question: q }
             if a is .Nothing { enough = x.group } else { chosen_total += 1 }
@@ -1416,6 +1441,22 @@ priv fn activate(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, 
 }
 priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
     let a = t.ability(text)
+    let giver = state.NOTHING
+    if a.needs_giver {
+        let turn = s.turn()
+        let slow = turn.active == seat && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
+        let mana = mana_sources(t, s, seat)
+        let restricted = mana.any({ x => x.is_restricted() || (x.is_pays() && x.hurts > 0) })
+        let able: Vec<state.Thing> = []
+        for (k, from) in given_by(t, s, givers(t, s), source, false) {
+            if k == text && !able.contains(s.thing(from)) && can_activate(t, s, seat, source, k, slow, mana, restricted, s.player(seat).mana, from) {
+                able.push(s.thing(from))
+            }
+        }
+        if able.is_empty() { return }
+        let .Object { object: from, .. } = first_personal_choice(seat, able, source, true)? else { return }
+        giver = from
+    }
     let extra = if a.equip && traits(t, s).changes_costs && free_keyword(t, s, seat, 1) { cards.NO_EXTRA } else { a.extra }
     if a.commander_life {
         let .Some(life) = commander_life(s, seat) else { return }
@@ -1426,6 +1467,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     note_ability(t, mut s, active, .Activated)
     after_event(t, mut s)
     let object = top_of_stack(s)
+    if giver != state.NOTHING { state.commit(mut s, .TrackOther { ability: object, other: s.thing(giver), was: as_it_was(t, s, giver) }) }
     if a.from is .Hand && !a.discards && !a.exiles && !a.extra.gives.any({ g => g.how.reveals() }) {
         state.commit(mut s, .ShowFor { card: source, spell: object })
     }
@@ -1434,6 +1476,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let e = Eye { you: seat, source, source_inc: std.num.min(s.object(source).incarnation, 65534u32).to_u16(), spell: object }
     let cap: Option<u32> = if a.counters is .X { .Some(s.counters(source, a.kind)) } else { .None }
     let promised: Vec<(state.Obj, cards.How)> = if keeps_source(a) { [(source, .Sacrifice)] } else { [] }
+    if a.giver_cost is .Some(cost) { promised.push((giver, cost)) }
     choose_modes(t, mut s, a.modes, e, mut c)?
     let helping: Option<cards.Keywords> = if a.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
     let base_cost = price_now(t, s, seat, source, a, true)
@@ -1473,6 +1516,11 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
         after_event(t, mut s)
     }
     give_up(t, extra, given, seat, object, mut s, source, s.object(source).incarnation)?
+    if a.giver_cost is .Some(.Tap) { tap_down(t, giver, mut s) }
+    if a.giver_cost is .Some(.Sacrifice) {
+        remember_paid(t, object, giver, mut s)
+        move_all(t, [giver], .Graveyard, mut s, true)?
+    }
     if (a.is_crew || a.is_saddle) && given.len() > 0 {
         if given[0].len() > 32 {
             state.note_crew_batch(mut s, given[0], source, a.is_saddle)
@@ -1501,7 +1549,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     if a.exiles { let snap = paid_of(t, s, source); move_all(t, [source], .Exile, mut s)?; save_paid(object, snap, mut s) }
     if a.returns { let snap = paid_of(t, s, source); move_all(t, [source], .Hand, mut s)?; save_paid(object, snap, mut s) }
     if a.to_bottom { move_all(t, [source], .Library, mut s, false, 0)? }
-    if crime { tell(t, crime_news(seat), mut s) }
+    if crime { let committed = crime_news(t, seat, mut s); tell(t, committed, mut s) }
 }
 /// shortcut: when a permanent has several kinds of counters, removing "a counter" takes +1/+1 first, then the first kind present.
 priv fn remove_any_counters(t: cards.Book, o: state.Obj, count: u32, mut s: state.State) -> u32 {
