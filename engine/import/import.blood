@@ -10,7 +10,7 @@ namespace import
 priv const FOR_PEOPLE: str = "|name|oracle_text|scryfall_oracle_id|legalities|printings|metadata|rarities|rulings|color_identity|is_commander|brawl_commander|is_oathbreaker|bracket_signals|non_ability_text|flavor_name|"
 // `parse_warnings` isn't one of them: then phase didn't understand all of the text, and what it says is wrong.
 /// Fields that `card` reads.
-priv const READ: str = "|mana_cost|card_type|power|toughness|keywords|abilities|color_override|triggers|static_abilities|replacements|additional_cost|modal|loyalty|defense|layout|face_index|other_face|casting_options|casting_restrictions|cleave_variant|named_token_cards|deck_copy_limit|strive_cost|"
+priv const READ: str = "|mana_cost|card_type|power|toughness|keywords|abilities|color_override|triggers|static_abilities|replacements|additional_cost|modal|loyalty|defense|layout|face_index|other_face|casting_options|casting_restrictions|cleave_variant|named_token_cards|deck_copy_limit|strive_cost|solve_condition|"
 
 /// Adds a card to the book and says what its number is. `n` is its record, with its other face in it if it has one
 /// (`Backs.whole`). The number before a card's own are the tokens it makes and its other face. When it fails, parts of
@@ -233,6 +233,24 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
             if !does_more.triggers.any({ tr => is_siege_trigger(tr, b) }) { g.leave("Siege without its defeat trigger")? }
         }
     } else if has_field(n, "defense") { g.leave("defense outside a battle")? }
+    if n.get("solve_condition") is .Some(sc) && !sc.is_null() {
+        try {
+            let cond = match tag(sc) {
+                "Condition" => { only(sc, "solve_condition", "|type|condition|")?; condition(at(sc, "condition")?, Reading { on_permanent: true }, mut b)? }
+                other => fail Unsupported { what: "solve_condition $other" },
+            }
+            let has_solved = does_more.abilities.any({ a => uses_solved(b, a.only) })
+                || does_more.statics.any({ s => uses_solved(b, s.only) })
+                || does_more.triggers.any({ tr => uses_solved(b, tr.only) })
+                || does_more.play_rules.any({ pr => uses_solved(b, pr.only) })
+            if !has_solved { fail Unsupported { what: "Case without a solved ability" } }
+            let prev = if does_more.rare.entry_and_turn_up != 0 {
+                let id = b.add_rare(does_more.rare)
+                b.entry_and_turn_up(id)
+            } else { cards.EntryAndTurnUp {} }
+            does_more.rare.entry_and_turn_up = b.add_entry_and_turn_up(cards.EntryAndTurnUp { solve_condition: cond, has_solve: true, ..prev })
+        } catch { Unsupported { what } => g.leave(what)? }
+    }
     let extra = cards.NO_EXTRA
     if n.get("strive_cost") is .Some(sc) && !sc.is_null() {
         try {
@@ -249,7 +267,6 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     let rebound: u32 = 0
     let miracle: u32 = 0
     let duplicate_buyback: Option<u64> = .None
-    let life_for_x = false
     try {
     for i in 0..words_on_it.len() {
         let word = item(words_on_it, i)
@@ -277,11 +294,10 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
             let data = at(x, "data")?
             match tag(x) {
                 "Required" => {
-                    if life_cost_is_x(data, mut b)? { life_for_x = true }
-                    else if tag(data) == "Waterbend" {
+                    if tag(data) == "Waterbend" {
                         only(data, "cost Waterbend", "|type|cost|")?
                         waterbend_add = cost(at(data, "cost")?)?
-                    } else { given_up(data, mut extra, mut b)? }
+                    } else { given_up(data, mut extra, mut b, 0, true)? }
                 }
                 "Choice" => { cast_costs = read_cast_costs(data, .Required, mut b)? }
                 "Kicker" => {
@@ -327,7 +343,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     } catch { Unsupported { what } => g.leave(what)? }
     if link_cost_exile && extra.count == 1 && extra.gives[0].how is .Exile {
-        extra.linked_exile = 1
+        extra.flags |= 1
     }
     let restriction = CastRestriction {}
     let splice = 0u32
@@ -343,6 +359,9 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         }
     }
     if mode_costs.any() && (cast_costs.choice != cards.CostChoice.None || buyback > 0 || kicker.is_some()) { g.leave("mode costs with another optional casting cost")? }
+    if extra.needs_x() && (choices.count > 0 || cast_costs.choice != cards.CostChoice.None || buyback > 0 || kicker.is_some() || extra.count > 1) {
+        g.leave("an X casting cost with other choices of what to pay")?
+    }
     try { if n.get("casting_restrictions") is .Some(xs) { restriction = cast_restriction(xs, mut b)? } }
     catch { Unsupported { what } => g.leave(what)? }
     let hears: u64 = 0
@@ -364,6 +383,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     try {
         ways = other_ways(n, words_on_it, price, extra, does, mut b)?
     } catch { Unsupported { what } => g.leave(what)? }
+    if extra.needs_x() && !ways.is_empty() { g.leave("an X additional cost with another printed way to cast")? }
     if n.get("color_override") is .Some(list) { if !list.is_null() { has = colours(list)? } }
     let words_known = cards.Keywords.of([])
     let marks: Vec<cards.Mark> = []
@@ -433,12 +453,8 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     if marks.contains(.Cipher) { let _ = b.ensure_cipher_trigger() }
     let variable_price = kicker.is_some() || buyback > 0 || cast_costs.choice != cards.CostChoice.None || mode_costs.any()
-    if life_for_x {
-        if variable_price || choices.count > 0 || ways.len() > 0 || gift || splice > 0 || marks.contains(.Assist) ||
-            (price ?? cards.FREE).xs != 0 || (price ?? cards.FREE).has_phyrexian() ||
-            (does is .Some(id) && b.spell(id).by_x) {
-            g.leave("life paid for X with another choice of casting cost or targets")?
-        } else { marks.push(.LifeForX) }
+    if extra.needs_x() && (mode_costs.any() || gift || splice > 0 || marks.contains(.Assist)) {
+        g.leave("an X additional cost with another way to pay")?
     }
     if marks.contains(.Assist) && (variable_price || ways.len() > 0 || (price ?? cards.FREE).xs > 0 || (price ?? cards.FREE).has_two_or() || (price ?? cards.FREE).has_phyrexian()) {
         g.leave("Assist with a variable or alternative cost")?
@@ -454,9 +470,14 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     let commander = try { commander_card(n, words_on_it, mut b)? } catch { Unsupported { what } => { g.leave(what)?; cards.CommanderCard {} } }
     if deck_rule is .Some(rule) { commander.deck_type = b.add_name(rule.tribe) }
     let bestow_subtypes = if bestows { b.subtypes([b.aura()]) } else { cards.Subtypes { at: 0, count: 0 } }
-    let allows_top = does_more.play_rules.any({ x => x.access is .Top })
-    let sees_top = does_more.play_rules.any({ x => (x.access is .LookAtTop || x.access is .RevealTop) && x.only == cards.ALWAYS })
-    if allows_top && !sees_top { g.leave("play from the top without permission to see it")? }
+    let unseen_top = for x in does_more.play_rules {
+        if !(x.access is .Top) { continue }
+        let seen = for y in does_more.play_rules {
+            if (y.access is .LookAtTop || y.access is .RevealTop) && (y.only == cards.ALWAYS || (x.only != cards.ALWAYS && b.condition(y.only) == b.condition(x.only))) { break true }
+        } else { false }
+        if !seen { break true }
+    } else { false }
+    if unseen_top { g.leave("play from the top without permission to see it")? }
     does_more.rare.play_rules = b.add_play_rules(does_more.play_rules)
     if !does_more.grave_statics.is_empty() || does_more.flashback_only != cards.ALWAYS {
         let statics = b.statics(does_more.grave_statics)
@@ -466,6 +487,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         if flashback.is_some() { g.leave("conditional flashback in addition to printed flashback")? }
         flashback = .Some(cost)
     }
+    if does_more.cant_be_copied { marks.push(.CantBeCopied) }
     let printed = b.add(cards.Printed {
         name, kinds, keywords: cards.Keywords { bits: words_known.bits | does_more.keywords }, marks: cards.Marks.of(marks), cost: price,
         power: sizes[0], toughness: sizes[1], taps_for, gone_for, makes, power_is: does_more.power_is, toughness_is: does_more.toughness_is, colours: if does_more.colourless { 0 } else { has }, basic, legendary, spell: does, subtypes: b.subtypes(words), enters, extra, modes: choices, kicker, flashback, quick: does_more.quick, gives: does_more.gives, changes_types: does_more.changes_types, controls: does_more.controls, chapters: does_more.chapters, silences: does_more.silences, changes_costs: does_more.changes_costs, forbids: does_more.forbids, rare: b.add_rare(does_more.rare), snow, hurts_for, hurts, called: b.add_name(std.text.lower(text(at(n, "name")?))),
@@ -479,16 +501,6 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         }
     }
     printed
-}
-
-/// X is announced even though it is absent from the mana cost (CR 107.3a).
-priv fn life_cost_is_x(n: std.json.DocNode, mut b: cards.Book) -> bool fails { Unsupported } {
-    if tag(n) != "PayLife" { return false }
-    let value = at(n, "amount")?
-    if tag(value) != "Ref" && tag(value) != "Variable" { return false }
-    if !(worked_out(value, Reading {}, mut b)? is .X) { return false }
-    only(n, "life to pay for X", "|type|amount|")?
-    true
 }
 
 /// The words that this card lets its player choose from: "Khans or Dragons".
@@ -653,7 +665,14 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
             out.push(cards.Way { kind: .Bestow, cost: mana_of(c)?, spell: .Some(spell) })
         }
         if x.get("Overload") is .Some(c) { out.push(overload(c, does, mut b)?) }
-        if x.get("Evoke") is .Some(c) { out.push(cards.Way { kind: .Evoke, cost: mana_of(c)? }) }
+        if x.get("Evoke") is .Some(c) {
+            if tag(c) == "NonMana" {
+                let pr = b.price(turn_up_price(c, "Evoke", mut b)? - 1)
+                out.push(cards.Way { kind: .Evoke, cost: pr.mana, extra: pr.extra })
+            } else {
+                out.push(cards.Way { kind: .Evoke, cost: mana_of(c)? })
+            }
+        }
         if x.get("Dash") is .Some(c) {
             let home = delayed_instruction(.Bounce(.Itself), mut b)
             out.push(cards.Way { kind: .Dash, cost: mana_of(c)?, loan: b.add_loan(cards.Loan { gains: haste }), later: home })
@@ -664,19 +683,13 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
             let gone = delayed_instruction(.Sacrifice(.Itself), mut b)
             out.push(cards.Way { kind: .Blitz, cost: mana_of(c)?, loan: b.add_loan(cards.Loan { gains: haste, trigger: dies.first + 1 }), later: gone })
         }
-        if x.get("Morph") is .Some(c) {
-            let cost_ = mana_of(c)?
-            if cost_.xs > 0 { fail Unsupported { what: "Morph with {X}" } }
+        if x.get("Morph") is .Some(_) {
             out.push(cards.Way { kind: .Morph, cost: cards.Cost { generic: 3, coloured: cards.NO_MANA } })
         }
-        if x.get("Megamorph") is .Some(c) {
-            let cost_ = mana_of(c)?
-            if cost_.xs > 0 { fail Unsupported { what: "Megamorph with {X}" } }
+        if x.get("Megamorph") is .Some(_) {
             out.push(cards.Way { kind: .Morph, cost: cards.Cost { generic: 3, coloured: cards.NO_MANA } })
         }
-        if x.get("Disguise") is .Some(c) {
-            let cost_ = mana_of(c)?
-            if cost_.xs > 0 { fail Unsupported { what: "Disguise with {X}" } }
+        if x.get("Disguise") is .Some(_) {
             out.push(cards.Way { kind: .Disguise, cost: cards.Cost { generic: 3, coloured: cards.NO_MANA } })
         }
     }
@@ -760,13 +773,16 @@ priv fn more_keywords(list: std.json.DocNode, mut out: Text, mut b: cards.Book) 
         if x.get("Firebending") is .Some(val) { out.triggers.push(firebending(val, out.triggers.len(), mut b)?) }
         if x.get("Toxic") is .Some(n) { out.rare.toxic += (n.as_u64() ?? 0).to_u8() }
         if x.get("Morph") is .Some(c) {
+            if out.attaches == 1 { fail Unsupported { what: "Morph on an Aura without its turn-up attachment" } }
             out.rare.turn_up = turn_up_price(c, "Morph", mut b)?.to_u16()
         }
         if x.get("Megamorph") is .Some(c) {
+            if out.attaches == 1 { fail Unsupported { what: "Megamorph on an Aura without its turn-up attachment" } }
             out.rare.turn_up = turn_up_price(c, "Megamorph", mut b)?.to_u16()
             out.rare.megamorph = true
         }
         if x.get("Disguise") is .Some(c) {
+            if out.attaches == 1 { fail Unsupported { what: "Disguise on an Aura without its turn-up attachment" } }
             out.rare.turn_up = turn_up_price(c, "Disguise", mut b)?.to_u16()
         }
         if x.get("Protection") is .Some(from) {
@@ -788,13 +804,24 @@ priv fn more_keywords(list: std.json.DocNode, mut out: Text, mut b: cards.Book) 
         }
     }
 }
+/// Whether a condition tree references `SourceIsSolved` (CR 719.3).
+priv fn uses_solved(b: cards.Book, id: cards.ConditionId) -> bool {
+    if id == cards.ALWAYS { return false }
+    match b.condition(id) {
+        .SourceIsSolved => true,
+        .Not { what } => uses_solved(b, what),
+        .Both { a, b: c } | .AnyOf { a, b: c } => uses_solved(b, a) || uses_solved(b, c),
+        _ => false,
+    }
+}
+
 /// Reads a Morph, Megamorph, or Disguise turn-face-up cost (mana or non-mana, CR 702.37, 702.168).
 priv fn turn_up_price(c: std.json.DocNode, name: str, mut b: cards.Book) -> u32 fails { Unsupported } {
     if tag(c) == "NonMana" {
         only(c, "$name NonMana", "|type|data|")?
         let a = cards.Ability { does: cards.SpellId { at: 0 } }
         price(at(c, "data")?, mut a, mut b)?
-        if a.tap || a.untap || a.sacrifice || a.is_loyalty || !(a.counters is .None) || a.put_counters > 0 || a.to_bottom || a.discards || a.exiles || a.returns || a.mana.xs > 0 {
+        if a.tap || a.untap || a.sacrifice || a.is_loyalty || !(a.counters is .None) || a.put_counters > 0 || a.to_bottom || a.discards || a.exiles || a.returns || a.unattaches || a.exerts || a.mana.xs > 0 {
             fail Unsupported { what: "$name with unsupported non-mana cost" }
         }
         return b.add_price(cards.Price { mana: a.mana, extra: a.extra }) + 1

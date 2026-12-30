@@ -85,6 +85,7 @@ pub struct Walk {
     priv phyrexian_life: Option<i32> = .None
     /// Activated ability with `OneOf` cost waiting on `ChooseActivationCostBranch`.
     priv one_of_activate: Option<(state.Obj, u64)> = .None
+    priv activation_costs_offered: u64 = 0
     /// Ordinary mana left in the recording after the previous action.
     priv recorded_mana: Vec<(state.Seat, cards.Mana)> = []
 }
@@ -218,7 +219,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
         return 0
     }
-    if kind != "SubmitPhyrexianChoices" && !(kind == "ChooseTarget" && w.g.asking() is .Some(.Target { .. })) { w.given.clear() }
+    // Phase can record the objects to give up before its final mana selection.
+    let waiting_for_cost = kind != "CancelCast" &&
+        (w.g.asking() is .Some(.Discard { .. }) || w.g.asking() is .Some(.Sacrifice { .. }) || w.g.asking() is .Some(.GiveUp { .. }))
+    if !waiting_for_cost && kind != "SubmitPhyrexianChoices" && !(kind == "ChooseTarget" && w.g.asking() is .Some(.Target { .. })) { w.given.clear() }
     let asked_before = std.mem.replace(mut w.asked, "${text(field(field(line, "asks"), "type"))}${if text(field(field(field(field(line, "asks"), "data"), "kind"), "type")) == "TapCreatures" { "Taps" } else { "" }}")
     let arranged_tokens = std.mem.replace(mut w.arranged_tokens, false)
     if arranged_tokens && kind == "SelectCards" && w.g.asking() is .Some(.Arrange { seat, cards, .. }) {
@@ -263,7 +267,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     if kind == "SubmitPhyrexianChoices" {
         let chosen = field(data, "choices")
-        w.phyrexian_life = .Some(2 * [i for i in 0..size(chosen) if text(field(item(chosen, i), "type")) == "PayLife"].len().to_i32())
+        let pay_life_n = [i for i in 0..size(chosen) if text(field(item(chosen, i), "type")) == "PayLife"].len().to_u32()
+        if w.g.asking() is .Some(.Number { seat, purpose: .Phyrexian, .. }) {
+            give(mut w.g, seat, .Number(pay_life_n), at)?
+            w.remember_order(line)
+            return 1 + w.catch_up(line, at)?
+        }
+        w.phyrexian_life = .Some(2 * pay_life_n.to_i32())
     }
     // Paying in several steps, when something could be sacrificed for mana, or choosing Phyrexian life/mana. Afterwards we see what was used.
     if (asked_before == "ManaPayment" || asked_before == "ManaSourceSelection" || kind == "SubmitPhyrexianChoices") && kind != "CancelCast" {
@@ -286,7 +296,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.remember_order(line)
         return w.catch_up(line, at)?
     }
-    if kind == "SelectCards" && asked_before == "BlightChoice" && w.g.asking() is .Some(.Target { .. }) {
+    if kind == "SelectCards" && (asked_before == "BlightChoice" || asked_before == "BeholdChoice") && w.g.asking() is .Some(.Target { .. }) {
         w.given = objects(w.ours, field(data, "cards"), false)
         return w.catch_up(line, at)?
     }
@@ -304,6 +314,9 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let team_combat = (kind == "DeclareAttackers" || kind == "DeclareBlockers") && w.g.state().archenemy().is_some()
     // Phase takes drafts from the teammates before publishing a combined declaration (CR 805.10).
     if team_combat && next == kind { return 0 }
+    let activation_costs_offered = std.mem.replace(mut w.activation_costs_offered, if next == "ActivationCostOneOfChoice" {
+        size(field(field(asks, "data"), "costs"))
+    } else { 0 })
     let damage_source = w.damage_source
     let question_data = field(field(line, "asks"), "data")
     let costs = field(question_data, "costs")
@@ -381,6 +394,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if kind == "SelectModes" && size(field(data, "indices")) == 0 && !(w.g.asking() is .Some(.Modes { .. })) {
         return w.catch_up(line, at)?
     }
+    // Phase can ask for a branch even when only one is possible and we have already applied it.
+    if kind == "ChooseBranch" && asked_before == "ChooseOneOfBranch" && next == "Priority" &&
+        w.g.asking() is .Some(.Act { during: false, .. }) {
+        return w.catch_up(line, at)?
+    }
     // Phase also asks for an empty object selection when there are no eligible objects (CR 608.2d).
     if kind == "SelectTargets" && asked_before == "ChooseObjectsSelection" && size(field(data, "targets")) == 0 &&
         w.g.asking() is .Some(.Act { during: false, .. }) {
@@ -391,9 +409,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if (kind == "CastSpell" || kind == "PlayLand") && WAYS.contains("|$next|") { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
     // For what it costs they ask after the targets. The rules want to know it before (CR 601.2b).
     if kind == "CastSpell" && (next == "TargetSelection" || next == "OptionalCostChoice") && other_cost(w.g.asking(), object(w.ours, field(data, "object_id"))) is .Some(_) { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
-    if kind == "CancelCast" && w.one_of_activate.is_some() { w.one_of_activate = .None; return 0 }
-    if kind == "ActivateAbility" && next == "ActivationCostOneOfChoice" {
-        w.one_of_activate = .Some((object(w.ours, field(data, "source_id")), number(field(data, "ability_index"))))
+    if kind == "CancelCast" && w.one_of_activate.is_some() { w.one_of_activate = .None; w.early.clear(); return 0 }
+    if kind == "ActivateAbility" && (next == "ActivationCostOneOfChoice" || next == "TargetSelection") {
+        let source = object(w.ours, field(data, "source_id"))
+        let place = number_in(data, "ability_index")
+        if next == "ActivationCostOneOfChoice" || activation_branches(w.g, source, place).len() > 1 {
+            w.one_of_activate = .Some((source, place))
+            return 0
+        }
+    }
+    if kind == "ChooseTarget" && w.one_of_activate.is_some() && (next == "TargetSelection" || next == "ActivationCostOneOfChoice") {
+        w.early_target(field(data, "target"))
         return 0
     }
     if kind == "CancelCast" && w.choosing is .Some(_) { w.choosing = .None; w.early.clear(); return 0 }
@@ -476,8 +502,15 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.unavailable = .Some(at)
         return 0
     }
+    // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 730.1).
+    if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" &&
+        w.g.asking() is .Some(.Target { .. }) && size(field(after, "stack")) < w.g.state().stack().len() {
+        try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unaffordable target is $why" } }
+        w.prune_tokens()
+        return 0
+    }
     // The rules have X and additional costs before targets (CR 601.2b and c). Phase asks for them later.
-    if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. }) || w.g.asking() is .Some(.Pick { announcing: true, .. })) {
+    if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { purpose: .Casting, .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. }) || w.g.asking() is .Some(.Pick { announcing: true, .. })) {
         w.early_target(field(data, "target"))
         return w.catch_up(line, at)?
     }
@@ -995,8 +1028,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "ChooseActivationCostBranch" => {
             let (source, place) = std.mem.replace(mut w.one_of_activate, .None) ?? fail Differs { step: at, what: "activation cost branch without ability" }
             let idx = number(field(data, "index"))
-            let printed = if source == state.NOTHING { cards.NONE } else { rules.printed(w.g.cards(), w.g.state(), source).abilities }
-            let matches: Vec<u32> = [k for k in printed.first..printed.first + printed.count if w.g.cards().ability(k).place.to_u64() == place]
+            let matches = activation_branches(w.g, source, place)
+            // The recorder numbers only the branches it offered.
+            if q is .Act { plays, .. } {
+                let available = [k for k in matches if plays.contains(.Activate { source, ability: k })]
+                if available.len() == activation_costs_offered { matches = available }
+            }
             if idx >= matches.len() { fail Differs { step: at, what: "activation cost branch $idx out of range" } }
             .Play(.Activate { source, ability: matches[idx] })
         }
@@ -1168,6 +1205,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             }
         }
         "ChooseX" => .Number(number(field(data, "value")).to_u32()),
+        "SubmitPayAmount" if asked_before == "PayAmountChoice" && q is .Number { .. } => .Number(number(field(data, "amount")).to_u32()),
         "PayUnlessCost" => { if field(data, "pay").as_bool() ?? false { .Yes } else { .No } }
         // "Pay 3 life, or it enters tapped."
         "ChooseReplacement" => { if number(field(data, "index")) == 0 { .Yes } else { .No } }
@@ -1361,6 +1399,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
 priv fn provisional_cast(asks: str) -> bool {
     asks == "ChooseXValue" || asks == "TargetSelection" || asks == "ManaPayment" || asks == "ManaSourceSelection" ||
         asks == "PayCost" || asks == "ModeChoice" || asks == "OptionalCostChoice" || asks == "SpliceOffer"
+}
+
+priv fn activation_branches(g: game.Game, source: state.Obj, place: u64) -> Vec<u32> {
+    if source == state.NOTHING { return [] }
+    let t = g.cards()
+    let printed = rules.printed(t, g.state(), source).abilities
+    [k for k in printed.first..printed.first + printed.count if t.ability(k).place.to_u64() == place]
 }
 
 priv fn asks_to_draw_some(g: game.Game, spell: state.Obj) -> bool {
@@ -1827,12 +1872,13 @@ priv fn automatic_cost(w: Walk, spell: state.Obj, seat: state.Seat, able: u32, a
         let p = if spec.choice is .Bargain {
             if i == 0 { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { t.price(spec.prices.first) }
         } else { t.price(spec.prices.first + i) }
-        if asks == "PayCost" || asks == "BlightChoice" {
+        if asks == "PayCost" || asks == "BlightChoice" || asks == "BeholdChoice" {
             if p.extra.count > 0 {
                 let matches = match p.extra.gives[0].how {
                     .Sacrifice => kind == "Sacrifice", .Discard | .DiscardRandom => kind == "Discard",
-                    .Exile | .ExileFromGraveyard | .ExileFromHand => kind == "Exile", .Tap => kind == "TapCreatures", .Return => kind == "ReturnToHand",
+                    .Exile | .ExileFromGraveyard | .ExileFromHand => kind == "Exile", .Tap | .Untap => kind == "TapCreatures", .Return => kind == "ReturnToHand",
                     .Blight | .Process => asks == "BlightChoice",
+                    .Behold => asks == "BeholdChoice" || kind == "Behold",
                     .Reveal | .RevealSharedColour => kind == "Reveal",
                     .Mill => kind == "Mill",
                 }
@@ -1876,7 +1922,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             } else { false }
         } else { false }
         if (theirs == "PayCost" && !earlier && !first && !cast_cost && !picked) || (theirs == "ManaPayment" && !cast_cost) || theirs == "ManaSourceSelection" ||
-            theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "BlightChoice" && !picked && !cast_cost) ||
+            theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || ((theirs == "BlightChoice" || theirs == "BeholdChoice") && !picked && !cast_cost) ||
             theirs == "UnlessBlightChoice" || ((theirs == "DistributeAmong" || theirs == "OptionalCostChoice" ||
                 theirs == "UnlessPayment" || theirs == "ModeChoice") && q is .Pay { .. }) { break }
         if theirs == "SpliceOffer" { break }
@@ -1899,11 +1945,23 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
             .Pick { .. } if skipped_splice => .Things([]),
-            .Choose { spell, of: .CastingCosts(able), .. } if theirs == "Priority" || theirs == "PayCost" || theirs == "BlightChoice" || theirs == "ManaPayment" ||
+            .Choose { spell, of: .CastingCosts(able), .. } if theirs == "Priority" || theirs == "PayCost" || theirs == "BlightChoice" || theirs == "BeholdChoice" || theirs == "ManaPayment" ||
                 (theirs == "OrderTriggers" && able.popcount() == 1) || map_target => {
                 let cost = field(field(field(line, "asks"), "data"), "kind")
                 let .Some(branch) = automatic_cost(w, spell, seat, able, theirs, text(field(cost, "type")), after) else { break }
                 .Number(branch)
+            }
+            .Number { only, purpose: .Phyrexian, .. } => {
+                let want: Option<u32> = if w.phyrexian_life is .Some(pl) {
+                    w.phyrexian_life = .None
+                    .Some((pl / 2).to_u32())
+                } else {
+                    let after_life = number_in(item(field(after, "players"), seat.n.to_u64()), "life").to_i32()
+                    let lost = w.g.state().player(seat).life - after_life
+                    if lost >= 2 && lost % 2 == 0 { .Some((lost / 2).to_u32()) } else { .None }
+                }
+                let pick = if want is .Some(k) && only.contains(k) { k } else { only[0] }
+                .Number(pick)
             }
             .Crew { .. } => { if w.given.len() > 0 { .Cards(std.mem.replace(mut w.given, [])) } else { break } }
             .Sacrifice { able: from, count, .. } | .Discard { hand: from, count, .. } | .GiveUp { able: from, count, .. } => {
@@ -2284,7 +2342,7 @@ priv fn Walk.prune_tokens(mut w: Walk) {
     w.tokens = [t for t in w.tokens if !(t is .Object { object, incarnation } && (object.n.to_u64() >= count || s.object(object).incarnation < incarnation))]
 }
 
-/// Matches new tokens by controller and name, in creation order within each group.
+/// Matches tokens by name and controller. Simultaneous tokens can be assigned IDs in different orders.
 priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
     w.meet_supplements(view)
     let board = field(view, "board")
