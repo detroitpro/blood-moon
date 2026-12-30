@@ -62,6 +62,11 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
             state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
             return
         }
+        if a.triggered && a.text == ENCORE_SACRIFICE {
+            sacrifice_encore(t, a.group, mut s)?
+            state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
+            return
+        }
         if a.triggered && a.text >= RING_LIFE && a.text <= RING_LOOT {
             ring_resolution(t, a, mut s)?
             state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
@@ -130,6 +135,18 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
         if s.turn().stage is .Over { return }
         // "Exile this spell": it can be gone already.
         if s.object(object).incarnation != r_incarnation { return }
+        // Cipher (CR 702.99a): if this spell card is represented by a card (not a copy/token), you may exile it encoded on a creature you control.
+        if resolved && p.keywords.has(.Cipher) && !s.object(object).token {
+            let creatures = [s.thing(o) for o in s.battlefield() if s.object(o).controller == you && is(t, s, o, .Creature)]
+            if !creatures.is_empty() {
+                let a = Ask.next() ?? fail Paused { question: .Pick { seat: you, spell: object, able: creatures, least: 0, most: 1 } }
+                if a is .Things(picked) && picked.len() == 1 && picked[0] is .Object { object: host, incarnation: host_inc } {
+                    move_group(t, [object], .Exile, mut s)
+                    state.commit(mut s, .Encode { encoded: state.Encoded { card: object, incarnation: s.object(object).incarnation, on: host, on_incarnation: host_inc } })
+                    return
+                }
+            }
+        }
         // An Adventure goes on in exile (CR 716.3d).
         let goes_on = resolved && p.shape is .Adventure && p.is_back
         // An Omen goes back into the library (CR 721.3d). Phase shuffles twice, and only so our libraries are the same.
@@ -258,7 +275,8 @@ priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.St
     let path: Option<cards.Effects> = if now && step.what is .Branch { when, yes, no } { .Some(if may_proceed(t, s, when, r) { yes } else { no }) } else { .None }
     r.went = now
     // "If you do" after something that wasn't even tried isn't true.
-    if !now { if step.may || step.only is .When(_) { r.done = false }; no_result(step, mut r); return }
+    // Skipping an `.Otherwise` branch means the prior alternative ran and keeps its moved/reported result.
+    if !now { if step.may || step.only is .When(_) { r.done = false }; if !(step.only is .Otherwise) { no_result(step, mut r) }; return }
     // Nobody is asked to do what they can't (CR 608.2d).
     if step.may || step.what is .Pay { .. } || step.what is .PayLife(_) || step.what is .PayEnergy(_) {
         let possible = if path is .Some(body) { body.count > 0 && is_possible(t, s, t.effect(body, 0).what, r) } else { is_possible(t, s, step.what, r) }
@@ -463,7 +481,16 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             n
         }
         .Excess => r.excess,
-        .Moved { step, query } => { for x in r.move_totals { if x.step == step && x.query == query { return x.count } }; 0 }
+        .Moved { step, query } => {
+            let per_seat = t.move_counts(step)[query.to_u64()].per_seat
+            for x in r.move_totals {
+                if x.step == step && x.query == query {
+                    if per_seat && r.eye.their != NOBODY && r.eye.their.n.to_u64() < COUNTED_SEATS { return x.by_seat[r.eye.their.n.to_u64()] }
+                    return x.count
+                }
+            }
+            0
+        }
         .Sum { a, b } => amount(t, s, a, r) + amount(t, s, b, r),
         .Greatest { a, b } => std.num.max(amount(t, s, a, r), amount(t, s, b, r)),
         .Difference { a, b } => {
@@ -890,6 +917,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .CopySpell { what, copier, count, loan, may_retarget } => copy_spell(t, what, copier, count, loan, may_retarget, r, mut s)?,
         .ChangeTargets { what, scope, forced } => change_targets(t, what, scope, forced, r, mut s)?,
         .BecomeCopy { what, onto, each, loan, until } => become_copy(t, what, onto, each, loan, until, r, mut s),
+        .Encore { haste, must_attack } => encore(t, haste, must_attack, mut r, mut s)?,
         .OneOf(options) => {
             let a = Ask.next() ?? fail Paused { question: .Modes { seat: r.eye.you, spell: r.eye.spell, able: [i for i in 0..options.count], least: 1, most: 1 } }
             if a is .Modes(chosen) {
@@ -1488,15 +1516,29 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     _ => objects(of, r, s),
                 }
             }
-            let cards_: Vec<(state.Obj, u16, bool)> = [(o, s.card_of(o), true) for o in originals]
+            let cards_: Vec<(state.Obj, u16, bool)> = if each == cards.NO_FILTER && of is .Itself && s.object(r.eye.source).incarnation != r.incarnation {
+                let card = if r.source_was.seen { r.source_was.card } else { s.card_of(r.eye.source) }
+                [(r.eye.source, card, false)]
+            } else {
+                [(o, s.card_of(o), true) for o in originals]
+            }
             // A token that is gone is remembered by the trigger that saw it go.
             if each == cards.NO_FILTER && r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card, false)] }
             r.created = []
-            for seat in players(who, r, s) {
-                let new: Vec<state.Obj> = []
-                let copy_extras: Vec<(state.Obj, Vec<EnteringCount>)> = []
-                let entry_rules = entry_sources(t, s)
-                for (original, card, live) in cards_ { for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
+            let entry_rules = entry_sources(t, s)
+            let all_new: Vec<state.Obj> = []
+            let copy_extras: Vec<(state.Obj, Vec<EnteringCount>)> = []
+            let each_owner = each != cards.NO_FILTER && who is .ItsController
+            let jobs: Vec<(state.Seat, state.Obj, u16, bool)> = []
+            if each_owner {
+                for (original, card, live) in cards_ { jobs.push((s.object(original).controller, original, card, live)) }
+            } else {
+                for seat in players(who, r, s) {
+                    for (original, card, live) in cards_ { jobs.push((seat, original, card, live)) }
+                }
+            }
+            for (seat, original, card, live) in jobs {
+                for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
                     let host = state.NOTHING
                     if t.card(card).is_permanent() && t.card(card).spell is .Some(id) {
                         // An Aura that isn't cast (CR 303.4f). With nothing to enchant there is no token (CR 303.4g).
@@ -1512,7 +1554,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     }
                     state.commit(mut s, .Make { card: body, seat, tapped })
                     let o = s.battlefield()[s.battlefield().len() - 1]
-                    new.push(o)
+                    all_new.push(o)
                     if host != state.NOTHING { state.commit(mut s, .Attach { object: o, to: host }) }
                     let entries: Vec<state.Copied> = if live {
                         snapshot_copy(t, s, original, o, loan, .Always, seat, r.eye.source, r.eye.spell)
@@ -1523,16 +1565,19 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     if body != card || entries.len() > 1 || (entries.len() == 1 && (entries[0].loan != cards.NO_LOAN || entries[0].token_power.is_some() || entries[0].token_toughness.is_some())) {
                         for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
                     }
-                    let copying = choose_entry_copy(t, s, o, seat, printed(t, s, o), new)?
+                    let copying = choose_entry_copy(t, s, o, seat, printed(t, s, o), all_new)?
                     for c in copying.copies { state.commit(mut s, .CopyEffect { copied: c }) }
+                    if copying.tapped { state.commit(mut s, .Tap { object: o, tapped: true }) }
                     if !copying.counters.is_empty() { copy_extras.push((o, copying.counters)) }
                     let p = printed(t, s, o)
                     if p.enters.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat, spell: o, of } }) is .Number(n) { state.commit(mut s, .Remember { remembered: state.Remembered { on: o, memo: of.memo(), what: n } }) } }
-                } }
-                token_entry(t, new, tapped, entry_rules, mut s, true, copy_extras)?
-                for o in new { r.created.push(s.thing(o)) }
-                if attacking { join_attack(t, new, mut s)? }
-                arrived(t, new, mut s, true)
+                }
+            }
+            if !all_new.is_empty() {
+                token_entry(t, all_new, tapped, entry_rules, mut s, true, copy_extras)?
+                for o in all_new { r.created.push(s.thing(o)) }
+                if attacking { join_attack(t, all_new, mut s)? }
+                arrived(t, all_new, mut s, true)
             }
         }
         .FromHand { who, what, least, most, to, revealed } => {
@@ -1917,6 +1962,7 @@ priv fn destroy(t: cards.Book, step: u32, all: [state.Obj], no_shield: bool, mut
     for object in regenerated { state.commit(mut s, .Regenerate { object }) }
     move_all(t, going, .Graveyard, mut s)?
     after_moves(t, s, step, kept, mut r)
+    if step != 0 { r.moved = [s.thing(o) for o in going if s.object(o).zone != state.Zone.Battlefield] }
 }
 
 /// The player chooses, unless everything has to go anyway (CR 701.9b). For a cost we ask even then: it is
