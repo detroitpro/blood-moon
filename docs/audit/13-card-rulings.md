@@ -175,7 +175,7 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 167 | 45 | Constructed Contraption decks have a size and singleton restriction. | Format. Contraptions are unavailable. |
 | 168 | 45 | Limited Contraption decks can use any number of eligible cards in the pool. | Format. Contraptions are unavailable. |
 | 169 | 45 | Contraption games initialize the crank counter on a starting sprocket. | Format. Contraptions are unavailable. |
-| 170 | 45 | A noncreature permanent can explore. | Open. Explore can be applied to a permanent. The noncreature case needs a game test. |
+| 170 | 45 | A noncreature permanent can explore. | Tested. A noncreature artifact explores and receives a counter. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
 | 171 | 45 | Repeated exploration can reveal the same nonland more than once. | Tested. The second explore can send the same card to the graveyard after the first leaves it on top. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 172 | 45 | A split card cast normally uses one half. | Partial. Casting either selected half is exercised. This does not cover fuse or other special cast permissions. [test file](../../engine/rulebook/actions_tests.blood) |
 | 173 | 45 | Assembled Contraptions are permanents and their separate deck is outside the battlefield. | Format. Contraptions are unavailable. |
@@ -226,33 +226,33 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 218 | 38 | Max-speed text only grants its abilities while its controller is at maximum speed. | Open. A threshold test for gaining a particular ability requires a separate case. |
 | 219 | 38 | Several instances of shadow have the same effect as one. | Open. Shadow is stored as a single keyword bit. A test that adds and removes two instances needs separate coverage. |
 | 220 | 38 | Gaining shadow after blockers are declared does not undo an existing block. | Tested. Combat damage still happens between the attacker and its declared blocker. [test file](../../engine/rulebook/interactions_tests.blood) |
-| 221 | 38 | Casting with escape follows the usual uninterrupted casting process. | Partial. Normal casting tests exercise the same process. Escape has no separate timing regression. [test file](../../engine/rulebook/stack_tests.blood) |
+| 221 | 38 | Casting with escape follows the usual uninterrupted casting process. | Tested. The spell moves to the stack and asks for its additional cost before priority returns. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 222 | 38 | Starting engines when controlling the required permanent is a state-based action. | Partial. The engine test exercises the start and speed increase. The stack must be inspected separately when the permanent enters. [test file](../../engine/rules/mechanics_tests.blood) |
 | 223 | 38 | Speed does not increase without an effect or the inherent opponent-life-loss trigger. | Tested. Life loss triggers speed on the player's turn and subsequent instances obey the once-per-turn limit. [test file](../../engine/rules/mechanics_tests.blood) |
 | 224 | 37 | A double-faced card normally enters with its front face up. | Tested. Exiling and returning a transformed creature returns it front-face up. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 225 | 37 | Only battlefield objects are permanents, including tokens and lands. | Tested. An emblem in command and a permanent in play have different zones and available interactions. [test file](../../engine/rules/mechanics_tests.blood) |
 | 226 | 37 | A player can have only one current dungeon. | Engine gap. Dungeons are unavailable. |
-| 227 | 37 | Station is an activated ability that taps another creature and uses its power. | Engine gap. Station is unavailable. |
+| 227 | 37 | Station is an activated ability that taps another creature and uses its power. | Tested. The tapped creature can change power in response. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 228 | 37 | A copy token of a transforming permanent can itself transform. | Tested. The copy and original change faces at night while a single-faced copy stays put. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 229 | 37 | Countering a spell leaves its triggered ability on the stack. | Tested. A cascade ability resolves after its source was countered. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 230 | 37 | Venture choices during resolution give players no new priority. | Engine gap. Dungeons are unavailable. |
 | 231 | 37 | Dungeons are available outside the player's deck and sideboard. | Engine gap. Dungeons are unavailable. |
-| 232 | 37 | Completion removes a dungeon as a state-based action. | Engine gap. Dungeons are unavailable. |
+| 232 | 37 | Completion removes a dungeon as a state-based action. | Tested. The final ability can resolve without changing the board and the dungeon still completes. [test file](../../engine/rules/dungeons_tests.blood) |
 | 233 | 37 | A transforming card uses its front characteristics outside the battlefield, subject to stack exceptions. | Tested. Returning a transformed card uses its front characteristics. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 234 | 37 | Station symbols divide text into groups at different thresholds. | Engine gap. Station is unavailable. |
 | 235 | 37 | A station threshold gives its associated abilities while the permanent has enough counters. | Engine gap. Station is unavailable. |
-| 236 | 37 | Escape does not change a spell's ordinary timing. | Open. Escape uses normal casting access. A graveyard sorcery during combat needs a case. |
+| 236 | 37 | Escape does not change a spell's ordinary timing. | Tested. A sorcery can escape during the main phase and cannot during combat. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 237 | 37 | Reaching a station's final threshold does not disable its station activation. | Engine gap. Station is unavailable. |
 | 238 | 37 | A stationed creature's attack eligibility depends on how long its permanent was controlled. | Engine gap. Station is unavailable. |
 | 239 | 37 | A copy can have its original's printed station abilities but receives none of its counters. | Engine gap. Station is unavailable. |
 | 240 | 37 | Station adds no counters if the creature has negative power. | Engine gap. Station is unavailable. |
 | 241 | 37 | Venturing again can advance a dungeon whose previous room ability is still on the stack. | Engine gap. Dungeons are unavailable. |
-| 242 | 37 | Entering a new dungeon room causes that room's ability to trigger. | Engine gap. Dungeons are unavailable. |
-| 243 | 37 | A dungeon completes after its last pending room ability leaves the stack. | Engine gap. Dungeons are unavailable. |
+| 242 | 37 | Entering a new dungeon room causes that room's ability to trigger. | Tested. The room trigger waits after the initiative ability resolves. [test file](../../engine/rules/dungeons_tests.blood) |
+| 243 | 37 | A dungeon completes after its last pending room ability leaves the stack. | Tested. The dungeon remains until the ability leaves. A new venture can complete it early. [test file](../../engine/rules/dungeons_tests.blood) |
 | 244 | 37 | A back face can use a color indicator to define its color. | Tested. Back-face color contributes to a commander's identity. [test file](../../engine/rulebook/commander_tests.blood) |
 | 245 | 37 | A player with no current dungeon chooses which dungeon to enter. | Engine gap. Dungeons are unavailable. |
 | 246 | 37 | A player who already has a dungeon chooses an available next room. | Engine gap. Dungeons are unavailable. |
-| 247 | 37 | Station uses the tapped creature's power at resolution or its last known power. | Engine gap. Station is unavailable. |
+| 247 | 37 | Station uses the tapped creature's power at resolution or its last known power. | Tested. The creature gains power after being tapped and may then leave. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 248 | 37 | Venture follows the dungeon's forward paths. | Engine gap. Dungeons are unavailable. |
 | 249 | 36 | Roles from different players can remain attached to the same permanent. | Engine gap. Generic Auras work, but the Role-specific state-based action is unavailable. |
 | 250 | 36 | A creature with two party types fills only one slot, and the party is made as large as possible. | Open. A fixture with one flexible creature and one single-type creature needs a test. |
@@ -261,9 +261,74 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 253 | 36 | Another effect can animate a station without enabling its station abilities. | Engine gap. Station is unavailable. |
 | 254 | 36 | The threshold beside a station card's printed size makes it a creature as well as granting the associated abilities. | Engine gap. Station is unavailable. |
 | 255 | 36 | Simultaneously attached Roles need a timestamp order to determine which survives. | Engine gap. The Role-specific state-based action is unavailable. |
-| 256 | 36 | Escape excludes other alternative costs but allows applicable additional costs. | Partial. Alternative cost exclusivity has a general test. A case with escape and an additional cost is needed. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 256 | 36 | Escape excludes other alternative costs but allows applicable additional costs. | Tested. The player chooses escape or flashback, and a printed sacrifice cost still applies to escape. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 257 | 36 | A Role cannot be created attached to a permanent it cannot legally enchant. | Engine gap. Generic Aura entry is available. The creation of a Role already attached needs an engine case. |
 | 258 | 36 | Role tokens have the Aura and Role subtypes and enchant creatures. | Illustration. This group describes the token definitions. The Role-specific state-based action is unavailable. |
 | 259 | 36 | A targeted spell that fails all targets creates no Food tokens. | Partial. Target failure is tested with other effects and the Food subtype has tests. The combined case is open. [test file](../../engine/rulebook/rulings_tests.blood) |
 
 Explore reveals the examined card to each player and uses the permanent's last controller when it leaves (CR 701.44a, 701.44c). Players order their simultaneous explorers in turn order starting with the active player. Each completed explore can trigger abilities, even when the library was empty (CR 701.44b, 701.44d).
+
+## Rulings from newly supported cards
+
+The fifth pass uses the 200 newly supported cards with the most copies in 9,154 recorded game headers. Recorded deck use is a proxy for play frequency. The recordings deliberately sample some sets of cards more often than others. The workbench keeps the ranked list and ruling sources. Counts in this part are distinct cards within that sample. Earlier rows cover repeated rulings on flashback, cost modifiers, kicker, convoke, landfall, and energy.
+
+| Rank | Cards | Ruling | Result |
+| ---: | ---: | --- | --- |
+| 260 | 7 | A freshly milled jump-start card can be cast at the active player's next priority when timing permits. | Tested with a sorcery milled during the main phase. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 261 | 7 | A spell cast with jump-start goes to exile when it leaves the stack. | Tested on countering and normal resolution. [test file](../../engine/rulebook/casting_rulings_tests.blood), [test file](../../engine/rules/casting_ways_tests.blood) |
+| 262 | 7 | A separate alternative cost can apply to jump-start and the discard is still required. | Open. The jump-start fixture requires a discard and uses the printed mana cost. |
+| 263 | 7 | Jump-start keeps the timing of the spell's type. | Tested with the same sorcery in a main phase and during combat. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 264 | 6 | Retrace casts a card from the graveyard and requires discarding a land as a cost. | Tested by paying with a land and checking its destination. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 265 | 6 | The active player can retrace a spell again before the opponent gets priority. | Tested after a counterspell returns the retrace spell to the graveyard with an unused land in hand. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 266 | 6 | Retrace keeps the timing of the spell's type. | Tested with a sorcery offered during the main phase and unavailable during combat. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 267 | 6 | Surge checks whether the caster or a teammate has already cast a spell. | Partial. The two-player fixture distinguishes the caster from an opponent. Team games are unavailable. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 268 | 6 | A spell copy keeps the fact that its original was cast for surge. | Open. A copy of a spell with a surge-dependent effect needs a case. |
+| 269 | 6 | Surge leaves a spell's printed cost and mana value intact. | Open. Escape exercises this difference. Surge needs a separate case. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 270 | 6 | The earlier cast used by surge can still be on the stack or have been countered. | Open. The existing surge fixture records an earlier cast directly. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 271 | 5 | An animated permanent uses the time its controller has controlled the permanent to determine whether it can attack or tap to pay a cost. | Tested with two artifacts animated at the same time. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 272 | 5 | Exhaust can be used again when a permanent returns as a new object. | Tested. The same card can activate the ability again after returning from hand. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 273 | 5 | A trigger for activating an exhaust ability goes on the stack above that ability. | Open. An exhaust-specific trigger needs a case. |
+| 274 | 5 | Retrace can be used again after the spell resolves or is countered and returns to the graveyard. | Tested for normal resolution and countering. [test file](../../engine/rulebook/casting_rulings_tests.blood), [test file](../../engine/rules/casting_ways_tests.blood) |
+| 275 | 5 | An escaped nonpermanent returns to the graveyard on resolution. An escaped permanent enters the battlefield. | Partial. The nonpermanent case is tested. The permanent's later death needs a case. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 276 | 5 | When both flashback and escape are available, the player chooses which way to cast the card. | Tested. The two choices have different destinations after resolution. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 277 | 5 | When an escape card reaches the graveyard, the active player can cast it at the next legal opportunity. | Tested. After the sorcery is milled, the next priority belongs to the active player and the spell is offered. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 278 | 5 | Spectacle checks whether an opponent lost life, even if the opponent later gained it back. | Tested. Life loss by the caster alone fails the check. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 279 | 5 | Spectacle does not scale with the amount of life lost or the number of opponents that lost it. | Open. A three-player case should compare the costs offered with different loss totals. |
+| 280 | 5 | An opponent who lost life before leaving the game can still satisfy spectacle. | Open. A game test must have the opponent leave before the spell is cast. |
+| 281 | 3 | Mayhem applies to an eligible card that its caster discarded this turn while it remains in the graveyard. | Tested. The fixture checks a turn change and a zone change followed by a return. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 282 | 3 | A copy of a spell with a chosen X keeps that value. | Tested. The game also distinguishes that copy from a new cast. [test file](../../engine/rules/copies_tests.blood) |
+| 283 | 2 | Copying a modal spell keeps the chosen mode even if its targets change. | Tested. The chosen mode is carried over and a new target is legal. [test file](../../engine/rulebook/copies_tests.blood) |
+| 284 | 2 | A copy can use information about the original spell's paid sacrifice without a second payment. | Tested. The copy deals damage using the sacrificed creature's power. [test file](../../engine/rulebook/copies_tests.blood) |
+| 285 | 2 | A creature that phases out during combat is removed from combat. | Tested with an attacker that phases out before damage. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 286 | 2 | Effects that count creatures on the battlefield or destroy them omit phased-out creatures. | Tested with a draw based on the creature count and a mass destruction effect. [test file](../../engine/rulebook/keywords_tests.blood) |
+| 287 | 2 | A permanent's entry choice survives phasing. | Tested with a remembered color and a counter. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 288 | 2 | A permanent phases in immediately before the appropriate untap and keeps its counters. | Tested. Phasing for a different player leaves the permanent out. [test file](../../engine/rules/outcomes_tests.blood) |
+| 289 | 2 | An attachment phases out and back in with the permanent it is attached to. | Tested with a creature and its Equipment. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 290 | 2 | Phasing does not trigger battlefield departure or entry abilities. | Tested with listeners for both events. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 291 | 1 | Effects that allow extra blocks can cumulatively increase one creature's blocking limit. | Tested with one blocker and two effects adding a block each. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 292 | 1 | Removing an effect that allowed an extra block leaves the declared blocks in place. | Tested by destroying an Equipment after blocks are declared. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 293 | 1 | A multi-blocker's controller divides its damage among the creatures it blocks. | Tested. The game rejects giving the blocker's full power to each attacker. [test file](../../engine/rulebook/combat_tests.blood) |
+| 294 | 1 | Multiple additional land permissions in a turn add together. | Tested. The permissions accumulate and later expire at cleanup. [test file](../../engine/rules/keyword_actions_tests.blood) |
+| 295 | 1 | Putting a land onto the battlefield without playing it leaves the player's available land plays alone. | Tested. The game distinguishes the two actions. [test file](../../engine/rules/keyword_batch_tests.blood) |
+| 296 | 1 | Mana restricted against casting nonartifact spells can still pay permitted non-spell costs. | Tested through the mana permission for artifact spells and non-spell payments. [test file](../../engine/rules/keyword_batch_tests.blood) |
+| 297 | 1 | A copied permanent's intrinsic entry rules also apply to its token copy. | Tested with entry tapped and entry counters from the copied text. [test file](../../engine/rulebook/copies_tests.blood) |
+| 298 | 1 | A token copy of an existing copy uses the copied characteristics. | Tested with chained copy exceptions and separate counters and boosts. [test file](../../engine/rulebook/copies_tests.blood) |
+| 299 | 1 | A token can no longer return from exile even within the same effect. | Tested with an exile and return instruction. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 300 | 1 | An Equipment can make a creature modified even when another player controls that Equipment. | Tested with a foreign Equipment and a foreign Aura. [test file](../../engine/rules/look_tests.blood) |
+| 301 | 1 | A counter can make a creature modified regardless of the counter's kind. | Partial. The fixture uses a +1/+1 counter. A non-size counter needs a case. [test file](../../engine/rules/look_tests.blood) |
+| 302 | 1 | An Aura controlled by a different player does not make a creature modified. | Tested with a creature enchanted by an opponent's Aura. [test file](../../engine/rules/look_tests.blood) |
+| 303 | 1 | An unrelated effect exiling an Adventure card gives no permission to cast it as a permanent. | Tested by exiling it without resolving the Adventure. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 304 | 1 | The copy of an Adventure goes to exile on resolution and then ceases to exist. | Tested by resolving the copy and checking state-based actions. [test file](../../engine/rules/copies_tests.blood) |
+| 305 | 1 | A countered Adventure grants no permission to cast the permanent. | Tested by countering the spell and checking the graveyard and permissions. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 306 | 1 | An adventurer card in a graveyard has its permanent characteristics. | Tested with creature and sorcery filters. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 307 | 1 | An adventurer copy can have the copied Adventure until the copy changes zones. | Tested. Once the object changes zones it loses the copied Adventure. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 308 | 1 | Putting a card from a library into a graveyard does not discard it. | Tested with mill and discard effects and a discard listener. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 309 | 1 | Plot allows a free cast at sorcery timing beginning on a later turn. | Tested against the same turn, the opponent's turn, and the caster's later turn. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 310 | 1 | Using plot from hand is a special action that leaves the stack empty. | Tested. The spell is offered for a later cast. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 311 | 1 | Cleave changes which instructions and targets the spell uses. | Tested. The target and effect come from the cleaved spell. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 312 | 1 | Lifelink can offset damage that the same creature deals to its controller. | Tested with one life and simultaneous damage to both players. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 313 | 1 | Rebound offers the spell at the caster's next upkeep and never offers it again after it is cast. | Tested. The spell goes to the graveyard after the second cast resolves. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 314 | 1 | Declining a madness cast puts the discarded card from exile into the graveyard. | Tested with both accepting and declining the cast. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 315 | 1 | Discarding to pay a cost can trigger madness before the paid spell or ability resolves. | Partial. The discard sends the card to exile and creates a trigger. The relative stack order needs a game test. [test file](../../engine/rules/cast_from_exile_tests.blood) |
+| 316 | 2 | Countering a rebound spell prevents a later cast opportunity. | Tested. The spell goes to the graveyard and no delayed ability is created. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 317 | 1 | Control exchange fails for both permanents if one becomes an illegal target. | Tested. One creature is destroyed, and the other creature's controller stays the same. [test file](../../engine/rulebook/actions_tests.blood) |

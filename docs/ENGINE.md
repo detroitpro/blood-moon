@@ -50,6 +50,8 @@ Use `bots.position` with `hand`, `field`, `grave` and `library` placements to st
 
 Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule number and outcome in the [example audit](audit/12-rule-examples.md).
 
+`lab storm dist/cards.json FROM TO pairs SEATS` checks three games per pair of mechanics in the given range. Use a single pair number and the same seat count to reproduce an anomaly. The log includes the seed of each game.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.

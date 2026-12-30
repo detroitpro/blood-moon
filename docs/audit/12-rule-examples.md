@@ -170,7 +170,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 144. **700.5a** Engine gap. Devotion is available but adding to each colour and colour pair is unavailable.
 145. **700.7** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 146. **700.14** Engine gap. Expend and the crossing of a total mana-spent threshold are unavailable.
-147. **701.12a** Engine gap. Control exchange is unavailable.
+147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 148. **701.20c** Engine gap. Reveal-to-pay and continuous revelation of another player's hand cannot be combined.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
 150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
@@ -186,7 +186,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 160. **701.42c** Engine gap. Meld is unavailable.
 161. **701.67b** Engine gap. Waterbend is unavailable.
 162. **702.1a** Engine gap. The engine cannot grant scavenge dynamically to cards in graveyards.
-163. **702.1b** Engine gap. The engine does not support echo costs determined dynamically from life at resolution.
+163. **702.1b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). The life total falls after the ability triggers and the payment uses the lower total.
 164. **702.1b** Engine gap. The tested snapshot cannot grant a split spell a flashback cost equal to the chosen half's own cost.
 165. **702.1c** Engine gap. No rule dynamically gathers and redistributes each distinct landwalk and protection ability.
 166. **702.14d** Engine gap. Basic landwalk exists, but snow-qualified landwalk is unavailable.
