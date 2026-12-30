@@ -74,6 +74,10 @@ $B speed                   # one answer before and now, and what takes more time
 $B done                    # everything, before you report
 ```
 
+After `bench build`, `bench speed point NAME` gives a tab-separated row for the speed chart. The fields are the name, fastest nanoseconds per answer, ratio to the fixed `ba3b098` build, allocations per answer, and three times in milliseconds. The last three fields are the time to double to 8,192 Squirrels, the whole combat for 1,000 attackers and 1,000 blockers, and the time to resolve 1,000 abilities already on the stack.
+
+The command alternates the order of 150 pairs of 200-game runs on the same CPU and takes the median of their ratios. It uses `lab play-work` for allocations and the fastest of three stress runs for each large case. The fixed executable lives in the workbench at `work/p/lab.ba3b098`.
+
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
 
 The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
