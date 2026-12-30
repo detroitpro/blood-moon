@@ -573,6 +573,41 @@ Where the two disagreed, the printed text, the rulings and these rules decided.
 | Jaya's Phoenix | The delayed trigger waits for one loyalty ability this turn. The return works only from the graveyard and is chosen on resolution (CR 113.6, 603.7b, 606.1). |
 | Plasma Caster | The chosen creature is a target, so the text "choose target" and the coin stand in one ability (CR 115.1c, 705.2). |
 
+## Batch 23
+
+The second writer drafted 52 of the 60 records from the printed text before reading the first drafts.
+The two agreed on all but one reading. Twenty-five of them still wait for a rule.
+
+| Card | Review decision |
+| --- | --- |
+| Breach the Multiverse | The controller chooses one card for each player after all have milled. All chosen cards enter together, and the creatures that are there then become Phyrexians for good (CR 101.4, 608.2d, 611.2c). |
+| Kambal, Profiteering Mayor | The trigger keeps every token of its batch and makes one tapped copy of each. Only the first ability is limited to one time each turn (CR 603.2c, 603.2h, 707.2). |
+| Twinning Staff | Each instruction to copy a spell makes one copy more, and only that one may always have new targets. Copies of abilities don't change (CR 614.1a, 707.10). |
+| The Chain Veil | Any loyalty ability counts for the first ability, also of a planeswalker that is gone. The second one also reaches planeswalkers that arrive later in the turn (CR 606.3 and the ruling of 2014-07-18). |
+| Expropriate | Votes for time are handled first, then those for money. The controller chooses the permanents without targets and keeps them (CR 608.2c, 611.2a, 701.38). |
+| Nalfeshnee | The copy has haste and the trigger from the start. On an instant or sorcery they do nothing (CR 113.6, 608.3f, 707.10f). |
+| Boseiju, Who Shelters All | The mana remembers what it does, and only on an instant or sorcery spell (CR 106.6). |
+| Wyll's Reversal | The spell or ability must have a target when it is chosen and again on resolution. New targets are optional both times (CR 115.7d, 608.2b, 706.2). |
+| Invigorate | The caster chooses the opponent, and the life is gained as a cost before the spell is cast (CR 118.9, 601.2h). |
+| Phyresis Outbreak | Each creature is measured by the counters of its own controller, after the new ones, once as the spell resolves (CR 608.2c, 608.2h). |
+| Barrowgoyf | The number of milled cards is the damage. The card is chosen from the milled ones only when any were milled (CR 608.2c, 701.17). |
+| Mirror March | The flips end with the first loss. The tokens that are still there are exiled together at the next end step (CR 603.7c, 705.2). |
+| Tivit, Seller of Secrets | The controller may vote twice. Each vote gives one Clue or one Treasure (CR 701.38d). |
+| The Millennium Calendar | The step is checked only as the permanents untap, because the trigger resolves in the upkeep. The last ability triggers on the state (CR 502.3, 603.8). |
+| V.A.T.S. | The creatures are targets with equal toughness when chosen. One that changed is no longer legal together with the others (CR 601.2c, 608.2b). |
+| Earthshape | The power of the land is read after its counters. If the land isn't there any more, its last power counts (CR 608.2c, 608.2h). |
+| Erebos's Intervention | The second mode takes from none to twice X cards, from any graveyards (CR 601.2c, 107.3a). |
+| Curse of Fool's Wisdom | An Aura on a player. Each card drawn is an event of its own (CR 121.2, 303.4, 702.35). |
+| Needle Drop | Any target that was dealt damage this turn, players too. A creature that was dealt damage and became something else later still counts (CR 115.4, 120.6). |
+| Fumiko the Lowblood | Attackers are counted as the ability resolves, those of all players (CR 608.2h, 702.45). |
+| Desertion | The countered card goes straight onto the battlefield, so it was never in a graveyard. A token copy of a spell ceases to exist (CR 614.6, 701.6a, 707.10a). |
+| Chain Assassination | The creature that this spell destroys doesn't count, others that died earlier this turn do (CR 608.2c, 700.4). |
+| Battle for Bretagard | The chosen tokens must all have different names. Each one is copied once (CR 201.2, 608.2d). |
+| Discerning Financier | "Another player" also means a teammate, so the first draft's opponent was too narrow. The player is chosen on resolution, the Treasure is a target (CR 102.3, 608.2d). |
+| Obeka, Brute Chronologist | The active player decides on resolution (CR 608.2d, 725.1). |
+| Jin-Gitaxias | The hand size rule lasts while the same player controls the Saga. The last chapter returns the front face (CR 402.2, 611.2b). |
+| The Kami War | The defending player chooses a nonland card in the attacker's graveyard. Its mana value is read from the card also after it moved (CR 400.7j, 508.5, 608.2h). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
