@@ -3,7 +3,7 @@ namespace replay
 /// The first thing that differs between our board and their view, or an empty text.
 ///
 /// Only call it when both engines wait for the same thing.
-pub fn difference(s: state.State, t: cards.Book, ours: Map<u64, state.Obj>, view: std.json.DocNode, trigger_aliases: [(state.Obj, u32, u64)] = [], turn_offset: u64 = 0) -> str {
+pub fn difference(s: state.State, t: cards.Book, ours: Map<u64, state.Obj>, view: std.json.DocNode, trigger_aliases: [(state.Obj, u32, u64)] = [], blockers_pending: bool = false, turn_offset: u64 = 0) -> str {
     let turn = s.turn()
     if turn.number.to_u64() + turn_offset != number(field(view, "turn")) { return "turn ${turn.number}, theirs ${number(field(view, "turn"))}" }
     let step = step_name(turn.step)
@@ -15,6 +15,7 @@ pub fn difference(s: state.State, t: cards.Book, ours: Map<u64, state.Obj>, view
         let p = s.player(seat)
         let x = item(players, n)
         let life = field(x, "life").as_i64() ?? 0
+        if p.out != (field(x, "out").as_bool() ?? false) { return "whether seat $n is still in the game" }
         if p.life.to_i64() != life { return "life of seat $n is ${p.life}, theirs $life" }
         if x.get("poison") is .Some(them) && p.poison.to_u64() != number(them) { return "seat $n has ${p.poison} poison counters, theirs ${number(them)}" }
         if x.get("energy") is .Some(them) && p.energy.to_u64() != number(them) { return "seat $n has ${p.energy} energy, theirs ${number(them)}" }
@@ -66,7 +67,13 @@ pub fn difference(s: state.State, t: cards.Book, ours: Map<u64, state.Obj>, view
         for a in s.attackers() {
             if a.object == o {
                 attacking = true
-                if a.blocked != (field(x, "atk").as_bool() ?? false) { return "whether $id is blocked" }
+                // Phase marks a block as soon as each player answers. We apply them together (CR 802.4).
+                if !blockers_pending && a.blocked != (field(x, "atk").as_bool() ?? false) { return "whether $id is blocked" }
+                if x.get("defender") is .Some(target) {
+                    let data = field(target, "data")
+                    let same = if text(field(target, "type")) == "Player" { a.at == state.NOTHING && a.defender.n.to_u64() == number(data) } else { a.at == object(ours, data) }
+                    if !same { return "whom $id attacks" }
+                }
             }
         }
         if attacking != (x.get("atk") is .Some(_)) { return "whether $id attacks" }
@@ -115,7 +122,40 @@ pub fn difference(s: state.State, t: cards.Book, ours: Map<u64, state.Obj>, view
     }
     let exile = field(view, "exile")
     // Its order never matters.
-    if !same_set([o for o in s.exile()], exile, ours) { return "exile" }
+    let ours_exile = [o for o in s.exile()]
+    let their_exile: Vec<state.Obj> = []
+    for i in 0..size(exile) {
+        let o = object(ours, item(exile, i))
+        // Phase stores a departed player's cards in its exile list (CR 800.4a).
+        if s.seats() > 2 && o != state.NOTHING && s.object(o).zone == state.Zone.Nowhere && s.player(s.object(o).owner).out { continue }
+        their_exile.push(o)
+    }
+    if their_exile.len() != ours_exile.len() || !their_exile.all({ o => ours_exile.contains(o) }) { return "exile" }
+    if view.get("command") is .Some(command) {
+        // Dungeon markers and emblems have their own representation in each engine.
+        let their_commanders = [o for o in objects(ours, command, false) if s.is_commander(o)]
+        let our_commanders = [o for o in s.command() if s.is_commander(o)]
+        if their_commanders.len() != our_commanders.len() || !their_commanders.all({ o => our_commanders.contains(o) }) { return "commanders in the command zone" }
+        let casts = field(view, "commander_casts")
+        let damage = field(view, "commander_damage")
+        for c in s.commanders() {
+            if c.object == state.NOTHING { continue }
+            let count = 0u64
+            for i in 0..size(casts) {
+                let x = item(casts, i)
+                if object(ours, item(x, 0)) == c.object { count = number_at(x, 1); break }
+            }
+            if c.casts.to_u64() != count { return "how often commander ${c.object.n} was cast" }
+            for n in 0..s.seats() {
+                let dealt = 0u64
+                for i in 0..size(damage) {
+                    let x = item(damage, i)
+                    if object(ours, item(x, 0)) == c.object && number_at(x, 1) == n.to_u64() { dealt = number_at(x, 2); break }
+                }
+                if c.damage_to(state.Seat { n }).to_u64() != dealt { return "combat damage by commander ${c.object.n} to seat $n" }
+            }
+        }
+    }
     ""
 }
 
@@ -207,12 +247,14 @@ priv fn other_choices(g: game.Game, q: rules.Question, asks: std.json.DocNode, o
         .Divide { total, .. } => { if kind != "DistributeAmong" { "we divide something, theirs asks $kind" } else if number(field(data, "total")) != total.to_u64() { "we divide $total" } else { "" } }
         .Modes { .. } => { if kind == "ChooseOneOfBranch" || kind == "ModeChoice" || kind == "AbilityModeChoice" { "" } else { "we ask for modes, theirs asks $kind" } }
         .Number { most, .. } => {
+            // Phase can choose targets before choosing X (CR 601.2b, c).
+            if kind == "TargetSelection" { return "" }
             if kind != "ChooseXValue" { return "we ask for X, theirs asks $kind" }
             if most.to_u64() == number(field(data, "max")) { "" } else { "X can be up to $most, theirs ${number(field(data, "max"))}" }
         }
         .Kick { .. } => "",
         .Choose { of: .CastingCosts(_), .. } => { if kind == "OptionalCostChoice" || kind == "TargetSelection" { "" } else { "we ask for a casting cost, theirs asks $kind" } }
-        .Choose { of, .. } => { if kind == "NamedChoice" || (kind == "VoteChoice" && of is .Label(_)) { "" } else { "we ask for a choice, theirs asks $kind" } }
+        .Choose { of, .. } => { if kind == "NamedChoice" || (kind == "VoteChoice" && (of is .Label(_) || of is .LabelForPlayer { .. })) || (of is .Dungeon { .. } && (kind == "ChooseDungeon" || kind == "ChooseDungeonRoom")) { "" } else { "we ask for a choice, theirs asks $kind" } }
         .Pick { able, .. } => {
             if kind == "ClashChooseOpponent" { return "" }
             let theirs = field(data, if kind == "ProliferateChoice" { "eligible" } else { "cards" })
@@ -230,7 +272,7 @@ priv fn other_choices(g: game.Game, q: rules.Question, asks: std.json.DocNode, o
             if kind != "SearchChoice" { return "we search a library, theirs asks $kind" }
             if same_set(cards, field(data, "cards"), ours) { "" } else { "what can be found" }
         }
-        .May { unblocked, .. } => { if kind == "ReplacementChoice" || kind == "OptionalEffectChoice" || kind == "UnlessPayment" || kind == "ExertChoice" || kind == "ChooseOneOfBranch" || (unblocked && kind == "AssignCombatDamage") { "" } else { "we ask whether to do it, theirs asks $kind" } }
+        .May { unblocked, .. } => { if kind == "ReplacementChoice" || kind == "OptionalEffectChoice" || kind == "UnlessPayment" || kind == "ExertChoice" || kind == "ChooseOneOfBranch" || kind == "CommanderZoneChoice" || (unblocked && kind == "AssignCombatDamage") { "" } else { "we ask whether to do it, theirs asks $kind" } }
         .Order { .. } => { if kind == "OrderTriggers" { "" } else { "we ask for an order, theirs asks $kind" } }
         .Replace { .. } => { if kind == "ReplacementChoice" { "" } else { "we ask for a replacement effect, theirs asks $kind" } }
         .Discard { hand, count, .. } => {
@@ -294,8 +336,9 @@ pub fn Walk.after(mut w: Walk, line: std.json.DocNode, mut compared: u64) -> str
         .Some(.Block { .. }) => asks == "DeclareBlockers",
         .Some(.May { unblocked: true, .. }) => asks == "AssignCombatDamage",
         .Some(.Assign { .. }) => asks == "AssignCombatDamage" || asks == "AssignBlockerDamage",
+        .None if asks == "GameOver" && view.get("command").is_some() => true,
         .None => { return if asks == "GameOver" || asks == "UnlessPayment" || asks == "ReplacementChoice" { "" } else { "our game is over, theirs asks $asks" } }
         _ => false,
     }
-    if same { compared += 1; difference(w.g.state(), w.g.cards(), w.ours, view, w.trigger_aliases, offset) } else { "" }
+    if same { compared += 1; difference(w.g.state(), w.g.cards(), w.ours, view, w.trigger_aliases, asks == "DeclareBlockers", offset) } else { "" }
 }
