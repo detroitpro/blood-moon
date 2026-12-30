@@ -1226,3 +1226,120 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Friendly Fire. remember choices or objects across steps: target creature's controller reveals a random hand card and deals its mana value to creature and player
 - Even the Odds. limit or prevent game actions: cast-time restriction requiring fewer creatures than each opponent
 - Pale Moon. conditional or compound replacement effect: replace mana produced by nonbasic lands with colorless mana until end of turn
+
+## Batch 11 (names 1,471 to 1,620)
+
+- Combo Attack. combat declaration or attack and block requirements: two target creatures controlled by your team each deal power damage to target creature
+- Rebound. change or redirect targets: retarget a spell that targets only a player to another player
+- Razor Boomerang. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that unattaches and bounces this Equipment
+- Energize. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
+- Chromatic Armor. cost modification from target or activation condition: constrain activation X to sleight counters and update the remembered chosen color
+- Heat Wave. combat declaration or attack and block requirements: blocking tax requiring 1 life per blocking creature controlled by defending player
+- Dispossess. remember choices or objects across steps: restrict chosen name to artifact card names and exile all matching cards from three zones
+- Grenzo's Rebuttal. per-player or per-target repeated choice: each player chooses an artifact, creature, and land controlled by the player to their left
+- Impelled Giant. remember choices or objects across steps: read the power of the creature tapped to pay an activation cost
+- Aquamorph Entity. conditional or compound replacement effect: choose 5/1 or 1/5 base stats as this enters or turns face up
+- Rock Hydra. conditional or compound replacement effect: prevent each 1 damage by removing a +1/+1 counter per point of damage
+- Drought. cost modification from target or activation condition: add a Swamp-sacrifice tax per black mana symbol in spell and activation costs
+- Glass Asp. delayed trigger or lasting effect on exiled or tracked card: pay mana before next draw step to avoid delayed life loss
+- Hooded Horror. combat declaration or attack and block requirements: check whether defending player controls the most or tied for most creatures
+- Coral Fighters. unmodeled zone or card property: look at top card of defending player's library and optionally put it on the bottom
+- Search for Survivors. unmodeled zone or card property: reorder graveyard at random and have an opponent choose a random graveyard card to return or exile
+- Samite Ministration. conditional or compound replacement effect: choose a damage source to prevent and trigger life gain when preventing damage from a black or red source
+- Cloak of Confusion. combat declaration or attack and block requirements: optional assign-no-combat-damage to make defending player discard at random
+- Scalpelexis. remember choices or objects across steps: repeat exiling top four cards whenever two or more cards in that batch share a name
+- Ydwen Efreet. combat declaration or attack and block requirements: coin flip on block removing blocker and making sole-blocked attackers unblocked
+- Barrin's Spite. per-player or per-target repeated choice: choose two targets controlled by the same player so that player sacrifices one and bounces the other
+- Tourach's Chant. track turn or game history: trigger on which player puts a Forest onto the battlefield with a creature counter payment
+- Delif's Cube. combat declaration or attack and block requirements: delayed trigger on target creature attacking unblocked to assign no damage and add a counter
+- Reviving Vapors. remember choices or objects across steps: reveal top three, put one in hand, gain life equal to that chosen card's mana value, bin the rest
+- Lost in Thought. limit or prevent game actions: let enchanted creature's controller exile three graveyard cards to ignore the Aura's lock for the turn
+- Goblin Airbrusher. excluded format or silver-border mechanic: stickers and art stickers are outside supported paper rules
+- Lightning Surge. conditional or compound replacement effect: prevent damage prevention for a single spell's damage event under threshold
+- Thought Dissector. remember choices or objects across steps: reveal until an artifact card or X cards, put artifact under your control, sacrifice source
+- Krovikan Vampire. track turn or game history: reanimate creatures dealt damage by this creature that died this turn and sacrifice them when you lose control
+- Clockwork Beast. limit or prevent game actions: cap total counters on this creature at seven during an X-cost activated ability
+- Scarwood Bandits. per-player or per-target repeated choice: let any opponent pay mana to stop a control-change activation
+- Ertai's Familiar. limit or prevent game actions: prevent this permanent from phasing out until next upkeep
+- Soldevi Sage. remember choices or objects across steps: draw three cards then discard one specifically from those three cards
+- Forgotten Lore. remember choices or objects across steps: repeat an opponent's graveyard choice without repeats and return the last chosen card
+- Flaming Gambit. redirect damage replacement: target player or planeswalker's controller may redirect spell damage to a creature they control
+- The Prismatic Piper. commander deck-building rule: choose a color before the game begins when this is your commander
+- Tahngarth's Glare. per-player or per-target repeated choice: rearrange top three of opponent's library while opponent rearranges top three of yours
+- Candles of Leng. remember choices or objects across steps: check whether the revealed top library card shares a name with any card in your graveyard
+- Kai Winn, Faithless Leader. remember choices or objects across steps: restrict chosen name to nonland names and trigger on opponent activations of sources with that name
+- Arcum's Sleigh. combat declaration or attack and block requirements: activation restriction checking whether defending player controls a snow land
+- Mind Extraction. remember choices or objects across steps: discard all cards sharing any color with the creature sacrificed as additional cost
+- Foul Emissary. rare trigger event or condition: trigger specifically when sacrificed while casting a spell with emerge
+- False Dawn. mana spending restriction: replace all colored mana you produce with white mana and allow spending white mana as any color
+- Spoils of War. cost modification from target or activation condition: constrain X to artifact and creature cards in one opponent's graveyard and distribute counters
+- Malignant Growth. remember choices or objects across steps: count cards actually drawn from this draw-step trigger to deal damage to that opponent
+- Halfdane. delayed trigger or lasting effect on exiled or tracked card: set base power and toughness to target creature's stats until end of next upkeep
+- Guard Dogs. remember choices or objects across steps: choose a permanent you control and prevent combat damage from target creature if they share a color
+- Keldon Battlewagon. remember choices or objects across steps: read the power of the creature tapped to pay an activation cost
+- Pure Intentions. rare trigger event or condition: delayed trigger returning cards discarded by opponent spells or abilities back to hand
+- Tusk and Whiskers. excluded format or silver-border mechanic: ability stickers and stickers are outside supported paper rules
+- Barrow Ghoul. unmodeled zone or card property: upkeep sacrifice unless you exile specifically the top creature card of your graveyard
+- Tidal Flats. per-player or per-target repeated choice: for each attacking nonflying creature, its controller may pay mana or its blockers gain first strike
+- Death-Mask Duplicant. copy or grant abilities referencing the granting permanent: copy a list of keywords including landwalk and protection from imprinted graveyard cards
+- Clockwork Avian. limit or prevent game actions: cap total counters on this creature at four during an X-cost activated ability
+- Retribution. per-player or per-target repeated choice: choose two targets controlled by the same opponent so they sacrifice one and the other gets a counter
+- Backdraft. track turn or game history: read total damage dealt by a specific sorcery spell an opponent cast earlier this turn
+- Karona's Zealot. redirect damage replacement: redirect all damage that would be dealt to this creature this turn to target creature
+- Gurzigost. conditional or compound replacement effect: upkeep sacrifice unless putting two graveyard cards on library bottom plus assign combat damage unblocked
+- Frankenstein's Monster. choose from a set of keywords or counter kinds: choose +2/+0, +1/+1, or +0/+2 separately for each creature card exiled on entry
+- Merseine. cost modification from target or activation condition: allow only enchanted creature's controller to activate by paying enchanted creature's mana cost
+- Dead Ringers. remember choices or objects across steps: compare the exact sets of colors of two target nonblack creatures
+- Consuming Ferocity. copy or grant abilities referencing the granting permanent: have enchanted creature itself deal damage equal to its power to its controller
+- Shapeshifter. remember choices or objects across steps: choose a number 0 to 7 on entry and upkeep to set power and 7 minus that number as toughness
+- Veteran's Voice. copy or grant abilities referencing the granting permanent: tap enchanted creature as an activation cost and exclude that tapped creature from targeting
+- Sworn Defender. combat declaration or attack and block requirements: set power to target combat partner's toughness minus 1 and toughness to its power plus 1
+- Voodoo Doll. cost modification from target or activation condition: constrain X in an activation cost to equal the number of pin counters on this artifact
+- Scrounge. per-player or per-target repeated choice: target opponent chooses an artifact card in their graveyard to put onto battlefield under your control
+- Eye of Yawgmoth. remember choices or objects across steps: reveal a number of top library cards equal to the sacrificed creature's power, keep one, exile rest
+- Acidic Dagger. delayed trigger or lasting effect on exiled or tracked card: two linked delayed triggers on target creature dealing combat damage and leaving battlefield
+- Kill-Suit Cultist. conditional or compound replacement effect: replace the next damage that would be dealt to target creature this turn with destroying it
+- Phyrexian Grimoire. unmodeled zone or card property: opponent chooses one of specifically the top two cards of your graveyard to exile while the other goes to hand
+- Alloy Golem. change text or color words: set this permanent's color to the chosen color overwriting prior colors
+- Chain of Silence. per-player or per-target repeated choice: target creature's controller may sacrifice a land to copy the spell with new targets
+- Firestorm Phoenix. delayed trigger or lasting effect on exiled or tracked card: keep returned card revealed in hand and unplayable until owner's next turn
+- Vexing Arcanix. per-player or per-target repeated choice: target player chooses a card name and reveals top library card to branch hand vs graveyard and damage
+- Butcher Orgg. redirect damage replacement: divide combat damage freely among defending player and any number of creatures they control
+- Cyclopean Tomb. delayed trigger or lasting effect on exiled or tracked card: track which lands received mire counters from this artifact for rest-of-game upkeep removal
+- Arsenal Thresher. remember choices or objects across steps: optionally reveal any number of artifact cards from hand on entry and enter with that many counters
+- Adarkar Unicorn. mana spending restriction: spend produced mana only to pay cumulative upkeep costs
+- Aether Searcher. excluded format or silver-border mechanic: draft-time reveal and name noting are outside supported paper rules
+- Ring of Ma'rûf. unmodeled zone or card property: replace next draw with putting a card you own from outside the game into your hand
+- Farrel's Mantle. combat declaration or attack and block requirements: enchanted creature's controller may deal power plus 2 damage and assign no combat damage
+- Call to Arms. track turn or game history: check whether chosen color is strictly the most common color among a chosen opponent's nontoken permanents
+- Spiritual Focus. rare trigger event or condition: trigger specifically when a spell or ability an opponent controls causes you to discard
+- Nafs Asp. delayed trigger or lasting effect on exiled or tracked card: pay mana before next draw step to avoid delayed life loss
+- Harvest Mage. conditional or compound replacement effect: replace mana produced by tapping your lands this turn with one mana of any color
+- Wand of Ith. remember choices or objects across steps: target player reveals a random hand card and discards it unless paying life equal to 1 or its mana value
+- Melee. combat declaration or attack and block requirements: controller chooses all blockers and blocking assignments plus unblocked combat removal
+- Reflecting Mirror. cost modification from target or activation condition: constrain X to twice the target single-target spell's mana value and retarget to a player
+- Sealed Fate. unmodeled zone or card property: look at top X cards of target opponent's library, exile one, and reorder the rest on top
+- Escaped Shapeshifter. copy or grant abilities referencing the granting permanent: copy protection from any color along with keywords from opponents' creatures
+- Thelon's Chant. track turn or game history: trigger on which player puts a Swamp onto the battlefield with a creature counter payment
+- Rhystic Syphon. conditional or compound replacement effect: skip both target player life loss and controller life gain if target player pays mana
+- Urza's Miter. rare trigger event or condition: trigger on an artifact dying only if it was not sacrificed
+- Transporter Malfunction. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
+- Wee Champion. excluded format or silver-border mechanic: stickers and art stickers are outside supported paper rules
+- Azra Bladeseeker. per-player or per-target repeated choice: each player on your team may discard and draw
+- Giant Albatross. track turn or game history: iterate every creature that dealt damage to this creature this turn with per-controller life payment
+- Balduvian Shaman. change text or color words: replace all instances of one color word with another on target white enchantment
+- Common Cause. remember choices or objects across steps: check whether all nonartifact creatures on the battlefield share a common color
+- Clockwork Swarm. limit or prevent game actions: cap total counters on this creature at four during an X-cost activated ability
+- Mount Velus Manticore. remember choices or objects across steps: reflexive trigger dealing damage equal to the number of card types of the discarded card
+- Sword-Swallowing Seraph. excluded format or silver-border mechanic: name stickers are outside supported paper rules
+- City in a Bottle. excluded format or silver-border mechanic: filtering cards by original printing expansion is outside supported paper rules
+- Deep Water. conditional or compound replacement effect: replace mana produced by tapping your lands this turn with blue mana
+- Dwarven Sea Clan. combat declaration or attack and block requirements: activate only before the end of combat step and check target controller's Island
+- Autumn Willow. limit or prevent game actions: allow only one chosen player's spells and abilities to ignore shroud on this creature
+- Pick the Brain. remember choices or objects across steps: search three zones for cards sharing the name of the card just exiled from hand
+- Zero, Incorporeal Sensate. cost modification from target or activation condition: increase the cast cost by 2 specifically for the card exiled by this trigger
+- Heart of Bogardan. rare trigger event or condition: trigger when a player does not pay cumulative upkeep and scale damage by age counters minus 2
+- Floodtide Serpent. combat declaration or attack and block requirements: attack tax requiring bouncing an enchantment you control as attackers are declared
+- Taste of Paradise. cast variant or alternative cost condition: pay an optional additional cost any number of times scaling life gained
+- Stromgald Spy. combat declaration or attack and block requirements: optional assign-no-combat-damage to make defending player reveal hand while host stays
+- War Historian. combat declaration or attack and block requirements: check whether this creature attacked a battle earlier this turn
