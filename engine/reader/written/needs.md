@@ -1612,6 +1612,8 @@ are in [accepted.json](accepted.json).
 
 [Corrections](part-i-round2-corrected.json) and
 [new first drafts](part-i-round3-first.json) await independent writing.
+[Two more corrections](part-i-round3-corrected.json) keep the creature
+choice at resolution and count the tokens that were actually created.
 Grixis and Stormcage Containment Facility also need the reader and engine to
 apply the card's own mana cost to the granted graveyard ability.
 TARDIS Bay needs cascade on the first matching cast during the controller's
