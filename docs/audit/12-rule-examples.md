@@ -11,7 +11,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 - Graveyard move destinations and other replacements (59, 134, 141, 189). Battlefield moves and competing destinations share the rule tested in examples 138, 155 and 222. The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) also check moves from hand, library, stack and exile.
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
 - Mana pools, payments, and mana counts (4, 25, 90, 144, 161, 187, 215). Part E has work on mana doubling and waterbend.
-- Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
+- Entry changes and casting restrictions (27, 70, 74, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
 - Combat and declarations (170, 171). Example 56 also has a related partial test for effects of crewing a Vehicle.
 - Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
@@ -33,7 +33,7 @@ command-zone activation (CR 902.3 to 902.7).
 
 ## Chapter 1
 
-1. **101.2** Engine gap. Engine has additional land plays but no rule that forbids playing lands.
+1. **101.2** Tested in [permission_rulings_tests.blood](../../engine/rulebook/permission_rulings_tests.blood).
 2. **101.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood) and [choice_order_tests.blood](../../engine/rulebook/choice_order_tests.blood). Players choose discards or sacrifices in turn order before any card moves.
 3. **106.5** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 4. **106.6** Engine gap. The engine has restricted mana but no effect for doubling an existing pool.
@@ -151,7 +151,7 @@ command-zone activation (CR 902.3 to 902.7).
 101. **608.2i** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 102. **608.2j** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 103. **608.2k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-104. **608.3e** Engine gap. The baseline has no effect that forbids lands from entering the battlefield.
+104. **608.3e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 105. **609.2** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 107. **609.4a** Engine gap. The engine has no permission to use an opponent's graveyard as if it were your own.
