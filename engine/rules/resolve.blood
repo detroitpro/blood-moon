@@ -746,7 +746,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let shielded = Set.new<state.Obj>()
             let hits = player_counts(t, s, hit_players(to, r, s), amount, mut r)
             for o in objects(to, r, s) { deal(t, source, n, o, mut wounds, mut shielded, mut s)? }
-            for (seat, much) in hits { deal_player(t, source, much, seat, false, mut wounds, mut s)? }
+            for (seat, much) in hits { deal_to(t, source, much, seat, state.NOTHING, false, mut wounds, mut shielded, mut s)? }
             count_wounds(wounds, mut r)
             after_damage(t, wounds, mut s)?
         }
@@ -754,12 +754,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let source = dealer(t, s, r)
             let wounds: Vec<Wound> = []
             let shielded = Set.new<state.Obj>()
-            for a in r.aimed { if a.legal { match a.at { .Object { object, .. } => deal(t, source, a.share, object, mut wounds, mut shielded, mut s)?, .Player(seat) => deal_player(t, source, a.share, seat, false, mut wounds, mut s)?, .Nothing => {} } } }
+            for a in r.aimed { if a.legal { match a.at { .Object { object, .. } => deal(t, source, a.share, object, mut wounds, mut shielded, mut s)?, .Player(seat) => deal_to(t, source, a.share, seat, state.NOTHING, false, mut wounds, mut shielded, mut s)?, .Nothing => {} } } }
             count_wounds(wounds, mut r)
             after_damage(t, wounds, mut s)?
         }
         .ShareCounters(kind) => { for a in r.aimed { if a.legal { if a.at is .Object { object, .. } { add_counters(t, object, kind, a.share, mut s, true, .Some(r.eye.you))? } } } }
-        .Prevent { to, each, anyone, from, by_it, amount, combat, until } => {
+        .Prevent(plan) => {
+            let cards.Prevention { to, each, anyone, from, by_it, amount, combat, until, source, once } = t.prevention(plan)
             if !host_still_there(s, until, r) { return }
             let left = if amount == cards.NO_AMOUNT { state.ALL_OF_IT } else { count_of(t, s, amount, r) }
             let sources: Vec<state.Thing> = if by_it { [s.thing(o) for o in objects(from, r, s)] } else { [.Nothing] }
@@ -771,7 +772,32 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             for f in sources { for x in on {
                 let seat = if until is .Untap && x is .Object { object, .. } { s.object(object).controller } else { r.eye.you }
-                state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left, combat, issuer: r.eye.source, until, seat } })
+                state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left, combat, issuer: r.eye.source, until, seat, source, once, controller: if source == cards.NO_FILTER { NOBODY } else { r.eye.you } } })
+            } }
+        }
+        .RedirectDamage(plan) => {
+            let cards.Redirection { from, by_it, source, to, exact, side, subject, scope, combat, destination, redirect, once } = t.redirection(plan)
+            let route: state.GuardRedirect = match redirect {
+                .You => .To(.Player(r.eye.you)),
+                .DealerController => .DealerController,
+                .Host => if s.object(r.eye.source).host == state.NOTHING { return } else { .To(s.thing(s.object(r.eye.source).host)) },
+                .Itself => if itself(r, s) is .Some(o) { .To(s.thing(o)) } else { return },
+                .Chosen => {
+                    let all = objects(destination, r, s)
+                    let ps = hit_players(destination, r, s)
+                    if all.len() + ps.len() != 1 { return }
+                    .To(if all.is_empty() { .Player(ps[0]) } else { s.thing(all[0]) })
+                }
+            }
+            let sources: Vec<state.Thing> = if by_it { [s.thing(o) for o in objects(from, r, s)] } else { [.Nothing] }
+            let recipients: Vec<state.Thing> = []
+            if exact {
+                for o in objects(to, r, s) { recipients.push(s.thing(o)) }
+                for seat in hit_players(to, r, s) { recipients.push(.Player(seat)) }
+            } else { recipients.push(.Nothing) }
+            for f in sources { for x in recipients {
+                state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left: state.ALL_OF_IT, combat,
+                    issuer: r.eye.source, source, controller: r.eye.you, once, redirect: route, side, subject, scope } })
             } }
         }
         .ExileTop { who, count } => {
@@ -845,7 +871,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let sizes = for_all(t, s, all, amount, mut r)
             // "Half that player's life total" is another number for each of them. All of them are known before anyone is hit.
             let hits = if who is .Some(ref_) { player_counts_for(t, s, ref_, amount, mut r) } else { [] }
-            for (seat, much) in hits { deal_player(t, source, much, seat, false, mut wounds, mut s)? }
+            for (seat, much) in hits { deal_to(t, source, much, seat, state.NOTHING, false, mut wounds, mut shielded, mut s)? }
             for i in 0..all.len() { deal(t, source, std.num.max(sizes[i], 0).to_u32(), all[i], mut wounds, mut shielded, mut s)? }
             count_wounds(wounds, mut r)
             after_damage(t, wounds, mut s)?
@@ -1748,11 +1774,21 @@ priv fn count_wounds(wounds: [Wound], mut r: Resolving) {
 /// Deals damage to a creature, a planeswalker, or something that is both (CR 120.3). The caller gives
 /// `wounds` to `after_damage`, once for everything that happens at the same time.
 priv fn deal(t: cards.Book, from: Dealer, whole: u32, on: state.Obj, mut wounds: Vec<Wound>, mut shielded: Set<state.Obj>, mut s: state.State, in_combat: bool = false) needs { Ask } fails { Paused } {
-    if whole == 0 || shielded.contains(on) || is_protected(t, s, on, from.object) { return }
-    let (amount, spent_shield) = damage_with_shield(t, from.object, whole, s.object(on).controller, on, in_combat, mut s)?
+    deal_to(t, from, whole, s.object(on).controller, on, in_combat, mut wounds, mut shielded, mut s)?
+}
+priv fn deal_to(t: cards.Book, from: Dealer, whole: u32, seat: state.Seat, on: state.Obj, combat: bool, mut wounds: Vec<Wound>, mut shielded: Set<state.Obj>, mut s: state.State) needs { Ask } fails { Paused } {
+    if whole == 0 || (on == state.NOTHING && s.player(seat).out) || shielded.contains(on) { return }
+    let result = damage_with_shield(t, from.object, whole, seat, on, combat, mut s, .Some(from.colours), from.controller, .Some(from.incarnation))?
     // One shield counter protects against damage dealt at the same moment (CR 122.1c, 510.2).
-    if spent_shield { let _ = shielded.insert(on) }
-    if amount == 0 { return }
+    if result.shield { let _ = shielded.insert(result.object) }
+    if result.amount == 0 || shielded.contains(result.object) { return }
+    if result.object == state.NOTHING {
+        mark_player_damage(t, from, result.amount, result.seat, combat, mut wounds, mut s)?
+    } else {
+        mark_object_damage(t, from, result.amount, result.object, combat, mut wounds, mut s)?
+    }
+}
+priv fn mark_object_damage(t: cards.Book, from: Dealer, amount: u32, on: state.Obj, in_combat: bool, mut wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
     let kinds = look(t, s, on).kinds
     let lost: Option<News> = if kinds.has(.Planeswalker) { take_counter_event(on, cards.LOYALTY, amount, mut s) } else { .None }
     // Damage by infect or wither is -1/-1 counters (CR 702.90c, 702.80a).
@@ -1763,9 +1799,10 @@ priv fn deal(t: cards.Book, from: Dealer, whole: u32, on: state.Obj, mut wounds:
     wounds.push(Wound { from, on: s.thing(on), amount, in_combat, loyalty_before, loyalty_removed })
 }
 priv fn deal_player(t: cards.Book, from: Dealer, whole: u32, seat: state.Seat, in_combat: bool, mut wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
-    if s.player(seat).out { return }
-    let amount = damage_now(t, from.object, whole, seat, state.NOTHING, in_combat, mut s, .Some(from.colours))?
-    if amount == 0 { return }
+    let shielded = Set.new<state.Obj>()
+    deal_to(t, from, whole, seat, state.NOTHING, in_combat, mut wounds, mut shielded, mut s)?
+}
+priv fn mark_player_damage(t: cards.Book, from: Dealer, amount: u32, seat: state.Seat, in_combat: bool, mut wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
     let infect = from.keywords.has(.Infect)
     if !infect { lose_life(t, seat, amount, mut s)? }
     let toxic = if in_combat && !look(t, s, from.object).silent { t.rare(printed(t, s, from.object).rare).toxic.to_u32() } else { 0 }
