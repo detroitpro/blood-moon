@@ -25,11 +25,12 @@ pub struct Walk {
     priv trigger_aliases: Vec<(state.Obj, u32, u64)> = []
     /// An order they gave before we asked for it.
     priv ordered: Option<TriggerOrder>
-    /// A player who passed before it was their turn to. When a player who isn't the active one chooses a
-    /// trigger's target, phase gives that player priority. It should be the active player (CR 117.3b).
-    priv passed: Option<state.Seat>
+    /// Players who passed early. Phase can start priority with the player who chose a trigger's target.
+    priv early_passes: u8 = 0
     /// What they asked last, and what a player gave up for a cost. Phase asks for that at another moment.
     priv asked: str
+    priv asked_commander: state.Obj = state.NOTHING
+    priv commander_returns: Vec<(state.Obj, bool)> = []
     priv offered: Vec<str>
     priv opponent_choice: bool = false
     priv vote_candidates: Vec<state.Obj> = []
@@ -82,7 +83,7 @@ pub fn card_names(header: std.json.DocNode) -> Vec<str> {
 
 /// A game that starts where the recording starts: hands dealt, nobody has decided to keep yet.
 /// `numbers` says where each of `card_names` is in the book.
-pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>) -> Walk {
+pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>) -> Walk fails { game.BadCommanderDeck } {
     let names = card_names(header)
     let name_of: Map<u64, str> = Map.new()
     let all = field(header, "cards")
@@ -90,6 +91,8 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
     let ours: Map<u64, state.Obj> = Map.new()
     let decks: Vec<Vec<u16>> = []
     let order: Vec<Vec<u32>> = []
+    let leaders: Vec<Vec<u16>> = []
+    let commanders = header.get("commanders")
     let next: u32 = 0
     let view = field(header, "view")
     let players = field(view, "players")
@@ -113,11 +116,25 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
             deck.push(numbers[place_of(names, name_of.lookup(id) ?? "")])
         }
         decks.push(deck)
-        order.push([(ours.lookup(id) ?? state.NOTHING).n - first_object for id in from_top])
+        let shuffled = [(ours.lookup(id) ?? state.NOTHING).n - first_object for id in from_top]
+        if commanders is .Some(commanders) {
+            let designated = item(commanders, n)
+            let cards: Vec<u16> = []
+            for i in 0..size(designated) {
+                let id = number_at(designated, i)
+                ours.insert(id, state.Obj { n: next })
+                shuffled.push(next - first_object)
+                next += 1
+                cards.push(numbers[place_of(names, name_of.lookup(id) ?? "")])
+            }
+            leaders.push(cards)
+        }
+        order.push(shuffled)
     }
     let first = state.Seat { n: number(field(header, "first")).to_u8() }
-    let g = game.Game.new(game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))), dealt_order: order })
-    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: .None, passed: .None, asked: "", offered: [], replacement_choices: [], replacement_order: false, replacements_waiting: [], choosing: .None, futile: false, doubtful: false, given: [], early: [], parts: [], gone: [], partly: [], tapped: [] }
+    let setup = game.Setup { book, decks, first, seed: number(field(header, "seed")), shuffled_at: .Some(number(field(header, "rng"))), dealt_order: order }
+    let g = if commanders.is_some() { game.Game.commander(setup, leaders)? } else { game.Game.new(setup) }
+    Walk { g, ours, put_back: [], tokens: [], listed: [], ordered: .None, asked: "", offered: [], replacement_choices: [], replacement_order: false, replacements_waiting: [], choosing: .None, futile: false, doubtful: false, given: [], early: [], parts: [], gone: [], partly: [], tapped: [] }
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
@@ -131,6 +148,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let data = field(action, "data")
     let who = state.Seat { n: number(field(line, "who")).to_u8() }
     let after = field(line, "view")
+    let asks = field(line, "asks")
+    let commander = std.mem.replace(mut w.asked_commander, object(w.ours, field(field(asks, "data"), "commander_id")))
     let before_mana = std.mem.replace(mut w.recorded_mana, recorded_mana(after))
     let answers: u64 = 0
     if kind == "SelectCards" && w.g.state().turn().stage == state.Stage.Dealing && !(w.g.asking() is .Some(.Bottom { .. })) {
@@ -146,7 +165,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.phyrexian_life = .None
     }
     if kind == "CastSpell" || kind == "CastPreparedCopy" || kind == "ActivateAbility" { w.gone.clear() }
-    if kind != "PassPriority" { w.passed = .None }
+    if kind != "PassPriority" { w.early_passes = 0 }
     // The words to choose from, when that is what they ask.
     let words = field(field(field(line, "asks"), "data"), "options")
     let offered = std.mem.replace(mut w.offered, if w.asked == "NamedChoice" || w.asked == "VoteChoice" { [text(item(words, i)).clone() for i in 0..size(words)] } else { [] })
@@ -258,8 +277,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.g.asking() is .Some(.Act { .. }) && w.g.state().stack().len() == size(field(after, "stack")) {
         return w.catch_up(line, at)?
     }
-    // The rules have the kicker before the targets (CR 601.2b and c). Phase asks for it after them.
-    if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. })) {
+    // The rules have X and additional costs before targets (CR 601.2b and c). Phase asks for them later.
+    if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. })) {
         w.early_target(field(data, "target"))
         return w.catch_up(line, at)?
     }
@@ -333,6 +352,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if kind == "DeclareAttackers" && !(w.g.asking() is .Some(.Attack { .. })) && size(field(data, "attacks")) == 0 { let n = w.catch_up(line, at)?; return n + pass_without_attackers(mut w.g, at)? }
     // We don't ask for none of the cards.
     if kind == "SelectCards" && asked_before == "SearchChoice" && !(w.g.asking() is .Some(.Search { .. })) { return w.catch_up(line, at)? }
+    // The owner makes a commander decision in turn order (CR 101.4). Phase may ask about the cards in a different order.
+    if kind == "DecideOptionalEffect" && asked_before == "CommanderZoneChoice" && commander != state.NOTHING {
+        w.commander_returns.push((commander, field(data, "accept").as_bool() ?? false))
+        w.remember_order(line)
+        return w.catch_up(line, at)?
+    }
     // We don't ask about something that can't be done.
     if kind == "DecideOptionalEffect" && w.g.asking() is .Some(.Pick { seat, spell, able, least: 0, most: 1 }) && chooses_pair(w, spell) {
         // Phase asks whether to pair first, then asks for a partner only if the player accepts.
@@ -459,7 +484,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     let .Some(q) = w.g.asking() else { fail Differs { step: at, what: "our game is over, theirs goes on with $kind" } }
     if kind == "PassPriority" && w.asked == "ChooseLegend" && q is .KeepOne { .. } { return 0 }
-    if kind == "PassPriority" && q is .Act { .. } && q.seat() != who { w.passed = .Some(who); return 0 }
+    if kind == "PassPriority" && q is .Act { .. } && q.seat() != who {
+        w.early_passes |= 1u8 << who.n
+        return 0
+    }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
     if q is .Act { plays, during: false, .. } && !kind.starts_with("Choose") {
         let legal = field(line, "legal")
@@ -540,6 +568,15 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             }
             // They give a copy of a token what the token can do once more.
             if found is .None && printed.count == 1 && w.g.state().object(source).token { found = .Some(.Activate { source, ability: printed.first }) }
+            // A predefined token ability can occupy a different slot from the same ability on its card.
+            // Once phase has paid, the board says whether it sacrificed the source as a cost.
+            if next == "Priority" && source != state.NOTHING && w.g.state().object(source).token && printed.count > 1 && q is .Act { plays, .. } {
+                let id = number_in(data, "source_id")
+                let board = field(after, "board")
+                let stayed = for i in 0..size(board) { if number_in(item(board, i), "id") == id { break true } } else { false }
+                let same = [p for p in plays if p is .Activate { source: o, ability } && o == source && w.g.cards().ability(ability).sacrifice != stayed]
+                if same.len() == 1 { found = .Some(same[0]) }
+            }
             if next == "TargetSelection" && source != state.NOTHING && q is .Act { plays, .. } {
                 let available = if found is .Some(play) { plays.contains(play) } else { false }
                 if !available {
@@ -635,6 +672,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             if bearer == state.NOTHING { fail Differs { step: at, what: "they name an unknown Ring-bearer" } }
             .Things([w.g.state().thing(bearer)])
         }
+        "ChooseDungeon" => .Number(match text(field(data, "dungeon")) {
+            "Undercity" => 0,
+            "LostMineOfPhandelver" => 1,
+            "DungeonOfTheMadMage" => 2,
+            "TombOfAnnihilation" => 3,
+            other => fail Differs { step: at, what: "dungeon choice $other" },
+        }),
+        "ChooseDungeonRoom" => .Number(number_in(data, "room_index").to_u32()),
         "ChooseExert" => if field(data, "exert").as_bool() ?? false { .Yes } else { .No },
         "ChooseEntryAttackTarget" => {
             let .Whom { attackers, able, .. } = q else { fail Differs { step: at, what: "they choose entry attack target, we ask $asked" } }
@@ -651,7 +696,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
                 blocks.push(state.Block { blocker: object(w.ours, item(x, 0)), attacker: object(w.ours, item(x, 1)) })
             }
             // Phase asks even when no block is possible.
-            if blocks.len() == 0 && !(q is .Block { .. }) { return answers }
+            if blocks.len() == 0 && (!(q is .Block { .. }) || q.seat() != who) { return answers }
             .Blocks(blocks)
         }
         "ChooseOption" => {
@@ -1088,6 +1133,9 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "BlightChoice" && !picked) ||
             theirs == "UnlessBlightChoice" || ((theirs == "DistributeAmong" || theirs == "OptionalCostChoice") && q is .Pay { .. }) { break }
         let army: Option<state.Thing> = if q is .Pick { able, least, most, .. } && least == 1 && most == 1 && theirs == "Priority" { w.more_counters(able, field(after, "board")) } else { .None }
+        let commander_return: Option<u64> = if q is .May { spell, .. } {
+            for i in 0..w.commander_returns.len() { if w.commander_returns[i].0 == spell { break .Some(i) } } else { .None }
+        } else { .None }
         let a: rules.Answer = match q {
             .Choose { spell, of: .CastingCosts(able), .. } if theirs == "Priority" || theirs == "PayCost" || theirs == "ManaPayment" || map_target => {
                 let cost = field(field(field(line, "asks"), "data"), "kind")
@@ -1102,6 +1150,9 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             }
             // They choose the Army themselves. It has more counters afterwards.
             .Pick { .. } if army is .Some(_) => .Things([army ?? .Nothing]),
+            .May { spell, .. } if commander_return.is_some() => {
+                if (w.commander_returns.remove_copy(commander_return ?? 0) ?? (spell, false)).1 { .Yes } else { .No }
+            }
             .May { to_top, .. } if to_top != state.NOTHING => {
                 let place = for i in 0..w.discard_replacements.len() { if w.discard_replacements[i].0 == seat { break i } } else { w.discard_replacements.len() }
                 if place == w.discard_replacements.len() { break }
@@ -1258,18 +1309,32 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 continue
             }
             .Whom { able, attackers, .. } => {
-                if text(field(field(line, "do"), "type")) != "DeclareAttackers" { break }
-                let all = field(field(field(line, "do"), "data"), "attacks")
                 let out: Vec<state.Thing> = []
-                for attacker in attackers {
-                    for i in 0..size(all) {
-                        let pair = item(all, i)
-                        if object(w.ours, item(pair, 0)) == attacker {
-                            out.push(recorded_defender(w, item(pair, 1), able[0]))
-                            break
+                if text(field(field(line, "do"), "type")) == "DeclareAttackers" {
+                    let all = field(field(field(line, "do"), "data"), "attacks")
+                    for attacker in attackers {
+                        for i in 0..size(all) {
+                            let pair = item(all, i)
+                            if object(w.ours, item(pair, 0)) == attacker {
+                                out.push(recorded_defender(w, item(pair, 1), able[0]))
+                                break
+                            }
+                        }
+                    }
+                } else if theirs != "ChooseEntryAttackTarget" {
+                    // Phase may have assigned an entering token without asking. The board records its defender.
+                    let board = field(after, "board")
+                    for attacker in attackers {
+                        for i in 0..size(board) {
+                            let entry = item(board, i)
+                            if object(w.ours, field(entry, "id")) == attacker && entry.get("defender") is .Some(defender) {
+                                out.push(recorded_defender(w, defender, able[0]))
+                                break
+                            }
                         }
                     }
                 }
+                if out.len() != attackers.len() { break }
                 .Things(out)
             }
             // A recorded zone move or counter change identifies an automatic choice.
@@ -1317,7 +1382,12 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 let .Some(play) = chosen else { break }
                 .Play(play)
             }
-            .Act { .. } => { if w.passed != .Some(seat) { break }; w.passed = .None; .Play(.Pass) }
+            .Act { .. } => {
+                let bit = 1u8 << seat.n
+                if w.early_passes & bit == 0 { break }
+                w.early_passes &= ~bit
+                .Play(.Pass)
+            }
             _ => { break }
         }
         give(mut w.g, seat, a, at)?
@@ -1523,8 +1593,8 @@ priv fn choice_of(t: cards.Book, of: cards.Choice, word: str, theirs: Vec<str>) 
             for i in 0..theirs.len() { if theirs[i] == word && others.len() > 0 { return .Some(others[i % others.len()]) } }
             .None
         }
-        .Label(_) => { for i in 0..theirs.len() { if theirs[i] == word { return .Some(i.to_u32()) } }; .None }
-        .Number { .. } | .CastingCosts(_) => { let n: Option<u64> = try std.num.parse_u64(word); if n is .Some(x) { .Some(x.to_u32()) } else { .None } }
+        .Label(_) | .LabelForPlayer { .. } => { for i in 0..theirs.len() { if theirs[i] == word { return .Some(i.to_u32()) } }; .None }
+        .Number { .. } | .CastingCosts(_) | .Dungeon { .. } => { let n: Option<u64> = try std.num.parse_u64(word); if n is .Some(x) { .Some(x.to_u32()) } else { .None } }
     }
 }
 priv fn has_tribe(t: cards.Book, n: u32) -> bool {
