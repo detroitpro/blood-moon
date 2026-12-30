@@ -144,7 +144,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 107. **609.4a** Engine gap. The engine has no permission to use an opponent's graveyard as if it were your own.
 108. **610.3d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-109. **611.2b** Engine gap. The engine has host-dependent loans but cannot give a control change that depends on retaining control of the source.
+109. **611.2b** Tested in [durations_tests.blood](../../engine/rules/durations_tests.blood). Control ends when its source changes hands or untaps, according to the duration.
 110. **611.2c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 111. **611.2c** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). Damage from newly entered and newly animated creatures is prevented. The same artifact dealt damage before becoming a creature.
 112. **611.2e** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
