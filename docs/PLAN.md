@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 25,908 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 26,150 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -226,10 +226,10 @@ What is left after that is another kind of work:
 | | Cards |
 | --- | ---: |
 | **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules. [`engine/reader`](../engine/reader) agrees with phase on all 8,355 parts that it reads, so it checks phase's data. See below for the cards themselves | 3,483 |
-| Other formats: planes, schemes, vanguards, conspiracies, stickers | 534 |
-| Only in the digital game: conjure, seek, perpetual | 322 |
+| **I. Planes, schemes, vanguards** (Planechase, Archenemy, Vanguard). In the plan since 2026-12-30. Without Un-cards and avatars that only existed online | 464 |
+| Left out, by Eric's decision of 2026-12-30: Conspiracy, the Un-sets with stickers and attractions, and what exists only in the digital game (conjure, seek, perpetual) | about 390 |
 
-- **Real cards count.** 33,517 of the names are allowed in Vintage, Commander or another paper format, and on the evening of 2026-12-29 we play 25,501 of those. The others are jokes, playtest cards and digital cards: the table above still has them.
+- **Real cards count.** 33,517 of the names are allowed in Vintage, Commander or another paper format, and on 2026-12-30 we play 25,740 of those. The others are jokes, playtest cards and digital cards: the table above still has them.
 - **Part H works with written records.** Of the unread cards 1,876 are real, and each says something unusual. A grammar for sentences that occur once doesn't pay: the reader completed 31 faces in two rounds. So two models write the record of such a card, independently, and a program compares what both mean. Only where they agree the card gets in ([how](../engine/reader/WRITING.md)). The trial with the 120 most played ones took 17 minutes. 47 of them say nothing new, only in a way that phase can't read: those get in as soon as the engine knows their parts. After 1,020 cards 154 are written with words that exist, and the importer accepts 39 of them today. For each of the others [one line](../engine/reader/written/needs.md) says what the engine would have to learn. Many of those lines ask for the same thing, so the next step is to build what several cards share, together with their records.
 - **The order** is what unlocks the most, and A helps all the others. 2,151 of its cards have nothing new in them at all: only things we play, in a combination that the importer doesn't accept. There are 390 reasons for that, so it isn't one fix. It is why A means **one reader for each kind of word that works everywhere**, and not more accepted shapes.
 - **The tail is long.** About 1,000 of the 2,500 words are used by one or two cards each. They come last.
