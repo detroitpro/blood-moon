@@ -1599,23 +1599,61 @@ Each card is listed once under its main blocker. These notes describe the missin
 ## Paper supplementary cards
 
 [First drafts](part-i-first.json) and [the next set of drafts](part-i-round2-first.json)
-record the proposed rules. Eleven entries with matching independent records are in
-[accepted.json](accepted.json). Three comparisons disagree on the encounter trigger
-for Chaotic Aether, the redirection limit for Eladamri, or the players and cards
-involved in Your Mistake Is My Triumph. [Corrections](part-i-round2-corrected.json)
-cover records that Phase read incorrectly and await independent writing.
-These records still need a representation or a rule before a complete first
-draft can be checked.
+record the proposed rules. Fourteen entries with reviewed independent records
+are in [accepted.json](accepted.json).
+
+- Chaotic Aether uses the encounter of this phenomenon by the planar controller
+  (CR 312.5 and 901.6).
+- Eladamri redirects a fixed point of damage from the chosen creature
+  (CR 614.9).
+- Your Mistake Is My Triumph mills for all players first. Its controller then
+  chooses from the permanent cards moved by that milling
+  (CR 608.2c, 701.17a and 110.4a).
+
+[Corrections](part-i-round2-corrected.json),
+[first drafts](part-i-round3-first.json), and
+[two scheme corrections](part-i-round3-corrected.json) were checked
+against independent drafts. The [second drafts](second-6.json) cover
+29 cards. Another 18 were checked with the round 7 drafts.
+
+| Card | Rules | Decision |
+| --- | --- | --- |
+| Bowie Base One | CR 701.15a, 702.14a | The player to the left follows seating order. Announce the creature target and grant islandwalk until the turn ends. |
+| Every Hope Shall Vanish | CR 101.4, 701.9a, 701.20a | Reveal all opposing hands before choosing any cards. The filter includes every nonland card and the choices are discarded together. |
+| Ketria | CR 608.2c, 608.2d, 701.11a | Exile the cards one by one. Offer both destinations only for the matching card that reached exile. |
+| TARDIS Bay | CR 702.85a, 901.6 | Use the current planar controller and their first qualifying cast on their turn. |
+| The Maelstrom | CR 303.4g, 608.2d, 701.20a | Both choices apply to the same revealed card. Put it on the bottom if it remains in the library. |
+| The Western Cloud | CR 111.2, 120.4b | Each Treasure actually created is a source in one batch of damage. |
+| Windriddle Palaces | CR 121.2, 305.1, 601.2, 901.6 | Reveal each player's top card and grant only the planar controller the permission to play it at the normal time. |
+| Your Own Face Mocks You | CR 608.2b, 614.1a, 707.2 | Copy the legal targets together. Determine the number of remaining tokens after the copy event. |
+
+I Call on the Ancient Magics needs the other players to search
+simultaneously, followed by the controller's search and then all shuffles.
+I Call for Slaughter needs triggered abilities on the created tokens and a
+damage increase that also applies to sources gained during the turn.
+Grixis and Stormcage Containment Facility also need the reader and engine to
+apply the card's own mana cost to the granted graveyard ability.
+The Pit needs each player to choose a token before the chosen tokens
+are created together.
+Edge of Malacol needs an untap replacement that puts counters on the
+creature in the untap event.
+
+The following cards still need a representation or a rule before a complete
+first draft can be checked.
 
 | Needed | Cards |
 | --- | --- |
-| Phasing effects that expire at a planeswalk | Unyaro |
-| Suspending a chosen card and granting unearth from a mana cost | Amy's Home, Grixis, Talon Gates |
+| Phasing effects that expire at a planeswalk | The Doctor's Childhood Barn, Unyaro |
+| Granted foretell with a cost based on the card's mana cost | Singing Towers of Darillium |
+| Suspend a card with a specified number of time counters | Amy's Home, Talon Gates |
 | Attacks against each other opponent, sacrifices chosen by the opposing team, or a trigger for exactly two attackers | Kharasha Foothills, My Forces Are Innumerable, Valor's Reach |
-| A randomly announced target, linked control exchange, or different mana values in one choice | Furnace Layer, Glen Elendra, Running Is Useless |
+| A randomly announced target, linked control exchange, different mana values in one choice, or control of the cards left after a second selection | Furnace Layer, Glen Elendra, My Will Is Irresistible, Running Is Useless |
 | A copy for every legal target | Glimmervoid Basin |
-| Several distinct announced opponents with separate prohibitions | Know Evil |
-| Continued moves that retain each player's card group | Grand Ossuary, Morphic Tide, Nature Demands an Offering |
-| Public draw identities and permissions across more than one library | Sea of Sand, Skybreen, Windriddle Palaces |
+| Several distinct announced opponents with separate prohibitions, or per-opponent targets with a tap restriction | Know Evil, Ood Sphere |
+| Distributed counters chosen by the creature's controller | Grand Ossuary |
+| Continued moves that retain each owner's card group | Morphic Tide, Nature Demands an Offering |
+| Public draws and testing spell types against visible library tops | Sea of Sand, Skybreen |
 | Linked permissions and triggers on a land play or cast from the linked set | The Matrix of Time |
-| Adding demonstrate and resolving a token choice separately for each player | Strixhaven, The Pit |
+| A granted cast keyword, or a choice for each card type an opponent controls | Only I Know What Awaits, Strixhaven |
+| Replacing the mana types produced by a land | Mirri |
+| The first damage event from each creature each turn | Stensia |
