@@ -161,7 +161,7 @@ The remaining Conduit of Storms comparison differs on when the mana trigger expi
 | Well of Knowledge, Breaking Wave, Morgue Burst, and Heretic's Punishment | Both drafts compile to the same rules. |
 | Foul Renewal | Keep the condition that a card actually returned to hand. A legal battlefield target does not make an illegal graveyard target supply a toughness (CR 608.2b, 608.2h). |
 | Prowl, Stoic Strategist | A Vehicle need not currently have the artifact card type. Keep the subtype alone with the tap and distinctness restrictions (CR 205.3g, 613.1d). The linked-play trigger still needs importer support. |
-| Sands of Time | Both drafts toggle the same permanents in the same event. The static step skip still needs importer support (CR 500.11, 608.2f). |
+| Sands of Time | Both drafts toggle the same permanents in the same event. The static effect skips each untap step while it applies (CR 500.11, 608.2f). |
 | Aurora Champion, Bull-Rush Bruiser, Khorvath Brightflame, and Sickle Dancer | Match the specified subtype across the team, including noncreature permanents with that subtype. The three attack triggers check the condition at trigger time and again at resolution (CR 102.3, 205.3m, 603.4). |
 | Regna, the Redeemer | Count any teammate's life gain during the turn, with the intervening check at both trigger and resolution (CR 102.3, 603.4). |
 | Azra Bladeseeker | Each teammate makes a separate discard choice. Draw after that round only for players who actually discarded (CR 101.4, 608.2c). |
