@@ -326,7 +326,12 @@ priv fn look_at_everything(t: cards.Book, s: state.State) -> Map<u64, Vec<state.
     traits.hears = traits.hears | traits.granted_triggers
     if t.state_zones() != 0 && state_sources_elsewhere(t, s) { traits.hears |= cards.When.StateMatches.bit() }
     s.set_traits(traits)
-    let sources: Vec<state.Obj> = if statics { [o for o in s.by_age_with_command() if has_card_ability(t, s, o, .Static)] } else { [] }
+    let sources: Vec<state.Obj> = []
+    if statics {
+        for o in s.battlefield() { if has_card_ability(t, s, o, .Static) { sources.push(o) } }
+        for o in s.command() { if !s.is_commander(o) && has_card_ability(t, s, o, .Static) { sources.push(o) } }
+        s.sort_by_age(mut sources, true)
+    }
     let types: Vec<state.Obj> = if traits.changes_types {
         if components { [o for o in sources if printed(t, s, o).changes_types] }
         else { [o for o in sources if t.changes_types(s.card_of(o))] }
@@ -527,17 +532,22 @@ priv fn givers(t: cards.Book, s: state.State) -> Givers {
     if !board.gives && !board.silences { return Givers {} }
     let sources: Vec<state.Obj> = []
     let keeps = false
-    for o in s.by_age_with_command() {
-        let p = printed(t, s, o)
-        if !p.gives && !p.silences { continue }
-        let all = card_abilities(t, s, o, .Static)
-        let retained = false
-        while next_card_ability(mut all) is .Some(i) {
-            if t.static_of(i).change is .Be(id) && keeps_ability_recipients(t.loan(id)) { retained = true; break }
+    for zone in [state.Zone.Battlefield, .Command] {
+        let candidates = if zone is .Battlefield { s.battlefield() } else { s.command() }
+        for o in candidates {
+            if zone is .Command && s.is_commander(o) { continue }
+            let p = printed(t, s, o)
+            if !p.gives && !p.silences { continue }
+            let all = card_abilities(t, s, o, .Static)
+            let retained = false
+            while next_card_ability(mut all) is .Some(i) {
+                if t.static_of(i).change is .Be(id) && keeps_ability_recipients(t.loan(id)) { retained = true; break }
+            }
+            keeps = keeps || retained
+            if retained || p.silences || !board.silences || !look(t, s, o).silent { sources.push(o) }
         }
-        keeps = keeps || retained
-        if retained || p.silences || !board.silences || !look(t, s, o).silent { sources.push(o) }
     }
+    s.sort_by_age(mut sources, true)
     // All recipients in this lookup share one layer evaluation. Ordinary grants need only the cached board.
     if keeps && fresh { affected = look_at_everything(t, s) }
     Givers { sources, affected }
@@ -732,6 +742,7 @@ priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.O
                 }
             } else if a.change.layer() != layer { continue }
             if silenced { continue }
+            if layer == 8 && shared_creature_bonus(t, s, source, a) { continue }
             // This is a large record. Only what has something to do on this layer builds one, and nothing clones it.
             let r = resolving_static(s, source, x)
             let per_object = reads_recipient(t, a.only)
@@ -763,6 +774,82 @@ priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.O
     }
     while next < boosts.len() { lend(t, s, boosts[next], layer); next += 1 }
 }
+priv struct CreatureTypeCount {
+    all: bool
+    types: Vec<node_table.Text>
+    count: i32
+}
+
+priv fn overlap(a: CreatureTypeCount, b: CreatureTypeCount) -> bool {
+    a.all || b.all || a.types.any({ name => b.types.contains(name) })
+}
+
+/// Recognizes a fixed amount or a count of other creatures sharing a creature type with this recipient.
+priv fn shared_creature_amount(t: cards.Book, id: cards.AmountId) -> Option<(i32, i32)> {
+    match t.amount(id) {
+        .Fixed(n) => .Some((n, 0)),
+        .Count { what, times, zone: 0 } => {
+            let .Is { all_of, none_of: 0, side: .Anyone, tests } = t.filter(what) else { return .None }
+            if all_of != cards.Kinds.of([.Creature]).bits || tests.count != 2 { return .None }
+            let first = t.test(tests, 0)
+            let second = t.test(tests, 1)
+            let shares = cards.Test.Shares { by: .CreatureType, with: .On }
+            if (first == cards.Test.Another && second == shares) || (second == cards.Test.Another && first == shares) {
+                .Some((0, times))
+            } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+/// In the size layer, each creature with the same types shares with the same set of creatures.
+@cold priv fn shared_creature_bonus(t: cards.Book, s: state.State, source: state.Obj, a: cards.Static) -> bool {
+    let .Fits(recipients) = a.whose else { return false }
+    // A static source can pick its subtype recipients by power. Copy effects and boosts have fixed recipients.
+    if a.only != cards.ALWAYS || s.type_source_count() != 0 { return false }
+    let .Plus { power, toughness } = a.change else { return false }
+    let .Some((base_power, per_power)) = shared_creature_amount(t, power) else { return false }
+    let .Some((base_toughness, per_toughness)) = shared_creature_amount(t, toughness) else { return false }
+    if per_power == 0 && per_toughness == 0 { return false }
+    let .Is { all_of, none_of: 0, side: .Anyone, tests } = t.filter(recipients) else { return false }
+    if all_of != cards.Kinds.of([.Creature]).bits || tests.count != 0 { return false }
+
+    let groups: Vec<CreatureTypeCount> = []
+    let subjects: Vec<(state.Obj, u64)> = []
+    let source_group: Option<u64> = .None
+    for o in s.battlefield() {
+        if !s.seen(o).kinds.has(.Creature) { continue }
+        let (all, types) = creature_types_of(t, s, o, false)
+        if !all && types.is_empty() {
+            let l = s.seen(o)
+            s.see(o, state.Look { power: l.power + base_power, toughness: l.toughness + base_toughness, ..l })
+            continue
+        }
+        let group = for i in 0..groups.len() {
+            if groups[i].all == all && groups[i].types == types { break i }
+        } else { groups.len() }
+        if group == groups.len() { groups.push(CreatureTypeCount { all, types, count: 0 }) }
+        groups[group].count += 1
+        subjects.push((o, group))
+        if o == source { source_group = .Some(group) }
+    }
+    let counts: Vec<(i32, bool)> = []
+    for group in groups {
+        let matches: i32 = 0
+        for other in groups { if overlap(group, other) { matches += other.count } }
+        let includes_source = if source_group is .Some(index) { overlap(group, groups[index]) } else { false }
+        counts.push((matches, includes_source))
+    }
+    for (o, group) in subjects {
+        let (matches, includes_source) = counts[group]
+        // Both the recipient and the source fail the "another" test.
+        let others = matches - (if o != source && includes_source { 2 } else { 1 })
+        let l = s.seen(o)
+        s.see(o, state.Look { power: l.power + base_power + others * per_power, toughness: l.toughness + base_toughness + others * per_toughness, ..l })
+    }
+    true
+}
+
 /// Whether the condition of a static ability is true for one of those that it reaches.
 priv fn holds_on(t: cards.Book, s: state.State, only: cards.ConditionId, source: state.Obj, x: state.Object, o: state.Obj) -> bool {
     let r = resolving_static(s, source, x)
