@@ -214,6 +214,7 @@ priv fn activated(n: std.json.DocNode, place: u64, mut out: Text, mut b: cards.B
     if a.counters is .AnyNumber && a.mana.xs > 0 { fail Unsupported { what: "two separately chosen numbers in a cost" } }
     a.cycles = a.discards && tag(at(n, "ability_tag") ?? n) == "Cycling"
     a.equip = tag(at(n, "ability_tag") ?? n) == "Equip"
+    a.boast = tag(at(n, "ability_tag") ?? n) == "Boast"
     if n.get("activation_mana_payment_restriction") is .Some(x) && !x.is_null() {
         if text(x) == "OnlySourceChosenColor" { a.only_chosen_colour = true } else { fail Unsupported { what: "ability mana payment ${text(x)}" } }
     }
@@ -815,6 +816,20 @@ priv fn static_size_amount(n: std.json.DocNode, r: Reading, mut b: cards.Book) -
 priv fn becomes(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     let kind = tag(m)
     match kind {
+        "AddSupertype" => {
+            only(m, kind, "|type|supertype|")?
+            let flag = match text_in(m, "supertype") {
+                "Legendary" => cards.LOAN_LEGENDARY, "Snow" => cards.LOAN_SNOW, "Basic" => cards.LOAN_BASIC,
+                other => fail Unsupported { what: "adding supertype $other" },
+            }
+            x.flags = x.flags | flag
+        }
+        "AssignDamageFrom" => {
+            only(m, kind, "|type|basis|")?
+            if text_in(m, "basis") != "Toughness" { fail Unsupported { what: "assigning combat damage using ${text_in(m, "basis")}" } }
+            x.flags = x.flags | cards.LOAN_TOUGHNESS_DAMAGE
+        }
+        "AssignDamageAsThoughUnblocked" => { only(m, kind, "|type|")?; x.flags = x.flags | cards.LOAN_UNBLOCKED_DAMAGE }
         "SetPower" => { only(m, kind, "|type|value|")?; x.base_power = b.add_amount(.Fixed(number(m))) }
         "SetToughness" => { only(m, kind, "|type|value|")?; x.base_toughness = b.add_amount(.Fixed(number(m))) }
         "AddSubtype" => {
@@ -1013,13 +1028,13 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, until: cards.Until
 priv fn plus(a: cards.AmountId, more: cards.AmountId, mut b: cards.Book) -> cards.AmountId { if a == cards.NO_AMOUNT { more } else { b.add_amount(.Sum { a, b: more }) } }
 
 /// "Enters tapped", "enters with two +1/+1 counters": what phase calls replacements. Others are refused.
-priv fn entry(list: std.json.DocNode, mut rare: cards.Rare, mut b: cards.Book) -> cards.Entry fails { Unsupported } {
+priv fn entry(list: std.json.DocNode, attaches: u8, mut rare: cards.Rare, mut b: cards.Book) -> cards.Entry fails { Unsupported } {
     let out = cards.PLAIN_ENTRY
     let replacements: Vec<cards.Replacement> = []
     for i in 0..list.len() {
         let x = item(list, i)
         let event = text_in(x, "event")
-        let instead: Option<cards.Replacement> = if amount_replacement(x, mut b)? is .Some(rule) { .Some(rule) }
+        let instead: Option<cards.Replacement> = if amount_replacement(x, attaches, mut b)? is .Some(rule) { .Some(rule) }
             else if entry_replacement(x, mut b)? is .Some(rule) { .Some(rule) }
             else if draw_replacement(x, mut b)? is .Some(rule) { .Some(rule) }
             else if discard_replacement(x)? is .Some(rule) { .Some(rule) }
@@ -1075,13 +1090,24 @@ priv fn entry(list: std.json.DocNode, mut rare: cards.Rare, mut b: cards.Book) -
                 if !otherwise.tapped || otherwise.counters != cards.NO_AMOUNT { fail Unsupported { what: "entering in another way" } }
                 out.unless_life = fixed(price, "amount")?.to_u8()
             }
-            // "You may have this enter as a copy of ..." (CR 707.5).
+            // An optional replacement may put counters on it or copy another permanent.
             "Optional" => {
                 only(mode, "replacement", "|type|decline|")?
-                if (mode.get("decline") is .Some(d) && !d.is_null()) || (x.get("condition") is .Some(c) && !c.is_null()) || rare.copy_as != 0 {
+                let execute = at(x, "execute")?
+                if tag(at(execute, "effect")?) == "PutCounter" && !has_field(x, "condition") {
+                    let counters = cards.PLAIN_ENTRY
+                    enters_so(execute, mut counters, mut b)?
+                    if out.counters != cards.NO_AMOUNT || counters.counters == cards.NO_AMOUNT { fail Unsupported { what: "more than one entry counter instruction" } }
+                    out.counters = counters.counters
+                    out.kind = counters.kind
+                    out.optional_counters = true
+                    if has_field(mode, "decline") { out.instead_of_counters = entry_counter_fallback(at(mode, "decline")?, mut b)? }
+                    continue
+                }
+                if has_field(mode, "decline") || has_field(x, "condition") || rare.copy_as != 0 {
                     fail Unsupported { what: "optional replacement with condition or decline" }
                 }
-                let ec = enter_copy(at(x, "execute")?, mut b)?
+                let ec = enter_copy(execute, mut b)?
                 rare.copy_as = b.add_enter_copy(ec)
             }
             other => fail Unsupported { what: "replacement $other" },
@@ -1089,6 +1115,23 @@ priv fn entry(list: std.json.DocNode, mut rare: cards.Rare, mut b: cards.Book) -
     }
     rare.replacements = b.replacements(replacements)
     out
+}
+/// Riot's alternative is a lasting grant, not an ability of the printed card (CR 702.136).
+priv fn entry_counter_fallback(n: std.json.DocNode, mut b: cards.Book) -> cards.LoanId fails { Unsupported } {
+    let e = at(n, "effect")?
+    let all = at(e, "static_abilities")?
+    if tag(e) != "GenericEffect" || duration_of(n) != "Permanent" || all.len() != 1 || has_field(e, "target") || has_field(n, "sub_ability") {
+        fail Unsupported { what: "another effect instead of entry counters" }
+    }
+    let a = item(all, 0)
+    let changes = at(a, "modifications")?
+    if text_in(a, "mode") != "Continuous" || tag(at(a, "affected")?) != "SelfRef" || changes.len() != 1 || has_field(a, "condition") {
+        fail Unsupported { what: "a conditional effect instead of entry counters" }
+    }
+    let m = item(changes, 0)
+    if tag(m) != "AddKeyword" || text_in(m, "keyword") != "Haste" { fail Unsupported { what: "an entry counter alternative other than haste" } }
+    only(m, "entry counter alternative", "|type|keyword|")?
+    b.add_loan(cards.Loan { gains: bit(.Haste) })
 }
 /// "You may reveal an Island or Swamp card from your hand. If you don't, it enters tapped."
 priv fn shown(n: std.json.DocNode, mut b: cards.Book) -> Option<cards.FilterId> fails { Unsupported } {
