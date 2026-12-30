@@ -214,6 +214,8 @@ Each change is the median of the paired ratios. The two-player runs stayed below
 
 The fixed-deck game 9619884 still reached 196,016 permanents with Blood 0.0.27 and finished in 1,784 answers. Answer 1738 selected 97,985 creatures to crew. Validation now uses an ID set for large crew choices. The best thread CPU time for the answer across two runs of each build fell from 6.463 s to 4.475 s. In 24 paired ordinary-play rounds the median ratio was 1.002.
 
+Large crew payments now check each helper against one index of the turn's crew history. They record helpers in choice order and advance the version for each helper as before. In two runs of the same fixed deck, the best thread CPU time for answer 1738 fell from 4.475 s to 187 ms. Answer 1778 was then the longest, at 957 ms in the faster run for that answer. The game still finished in 1,784 answers. The median paired ratio in 24 ordinary-play rounds was 0.994.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
