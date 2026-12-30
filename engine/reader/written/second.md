@@ -189,3 +189,119 @@ An independent pass drafted all 34 names before comparing records. Initially, 21
 | Conduit of Storms | The attack creates one delayed trigger for its controller's next main phase that turn. If no such main phase occurs, the trigger expires. The front gives one red mana, and the back gives two colorless mana (CR 603.7a, 603.7b, 113.7a). |
 | Tropical Storm | Calculate both contributions before dealing damage. Blue creatures without flying take one damage, and blue creatures with flying take one more than the chosen X in the same event (CR 608.2c, 120.4b). |
 | Sphere of Annihilation | Use the source's counters and select the whole exile batch before moving any of its members. The source and all qualifying permanents and creature cards move together. Phase's original record split this into two events. The approved correction replaces that trigger (CR 608.2f, 608.2h, 113.7a). |
+
+## Second writer 7
+
+The independent draft is `second-7.json`. All 91 records cover their printed lines. The first comparison found 12 matching pairs, 15 compiled differences, and 64 pairs for which at least one record needed a different encoding or engine support. After reviewing the rules, 28 more records compiled with the agreed behavior. One of these was already accepted upstream. The other 51 are still open.
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Choose Your Champion | CR 115.1d, 608.2d | Name the opponent as a target when the trigger goes on the stack and let that opponent choose any player on resolution. |
+| City of the Daleks | CR 111.2, 508.1d, 603.7b | Create the tokens together, give each its own defender and haste, and sacrifice the group at the next end step. |
+| Crovax | CR 603.2c | The combined recipient filter counts each creature or player dealt damage by a creature you control. |
+| Dennick, Pious Apprentice | CR 108.2b, 603.2c | Use the first draft's nontoken condition because a token reaching a graveyard does not count as a creature card. |
+| For Each of You, a Gift | CR 111.2, 508.1d | Use the batched creation effect so the tokens enter together and each keeps its own defender requirement. |
+| I Am Untouchable | CR 314.4, 904.11 | Use the scheme's command-zone scope for both hexproof effects and abandon it only after the combat damage trigger resolves. |
+| Interplanar Tunnel | CR 608.2c, 312.7 | Browse until five planes are found, keep one on top and randomize the bottom group, including revealed phenomena. |
+| Invoke Despair | CR 115.1a, 608.2c | Both readings target an opponent and check the sacrifice result separately for each of the three types. |
+| Linessa, Zephyr Mage | CR 601.2h, 608.2d | Keep the full card name in the discard cost and let the targeted player make the four choices in order as the ability resolves. |
+| Maelstrom Djinn | CR 702.63b, 603.2c | Grant both vanishing triggers, using the counter-removal event for the last counter so a counter added later cannot stop the sacrifice. |
+| Mortal Flesh Is Weak | CR 119.5, 608.2h | Apply the life adjustment to all opponents in one event, using the minimum from before any life totals change. |
+| New Argive | CR 700.6, 608.2c | The first draft explicitly filters for historic cards in the library and places the rest on the bottom in random order. |
+| Norn's Seedcore | CR 101.1, 901.11 | The browse effect walks to the found plane while leaving all current planes face up. |
+| Pay Tribute to Me | CR 101.4, 608.2c | Each sacrifice round gathers all opponents' choices, and the land count belongs to the archenemy at the start of the second round. |
+| Perilous Predicament | CR 101.4, 701.21a | Use a single distinct sacrifice so opponents choose both required permanents before any are moved. |
+| Pools of Becoming | CR 608.2c, 901.7 | Order the hand before drawing the same number, then use the planar browse effect separately for chaos on the revealed planes. |
+| Rotted Ones, Lay Siege | CR 111.2, 508.1d | Create all tokens together and keep a lasting defender requirement on each token. |
+| Sentinel | CR 608.2h, 613.4b | Use the first draft's two-way combat relation and set base toughness from the target's power at resolution. |
+| Spatial Merging | CR 101.1, 901.11 | Use one planar browse effect to enter both found planes together and let the controller order the remaining revealed cards. |
+| Structural Collapse | CR 101.4c, 701.21a | Choose two distinct permanents if possible, sacrifice them together, and deal damage to the announced player afterward. |
+| The Fertile Lands of Saulvinia | CR 605.1b, 901.7 | Keep the land's mana trigger and use the browse effect to cause chaos on the found plane before ordering the bottom group. |
+| To the Slaughter | CR 608.2c, 701.21a | Use one instead condition and the distinct sacrifice for the two requirements, so the first sacrifice cannot turn on delirium during the ability. |
+| Venser, Visionary Traveler | CR 115.1c, 400.7d, 614.12 | Keep the entry replacement, and use one optional nonland target slot for each opponent for the last loyalty ability. |
+| Which of You Burns Brightest? | CR 115.1d, 608.2g | Announce the opponent or planeswalker before resolution, then apply one damage event only after the resolving payment. |
+| You Are Unworthy of Mercy | CR 101.4, 608.2c | Check the land count once to select one batch of one or three sacrifices per opponent. |
+| Conduit of Storms | CR 505.1, 603.7b | Use the available current-turn gate with the next main phase on both faces, including during turns with more than one combat. |
+| Sphere of Annihilation | CR 608.2c, 608.2h | The merged correction snapshots the counter count and exiles the whole set together, which agrees with the independent draft. |
+| Tropical Storm | CR 120.4, 608.2c | Use one damage event with the blue-creature bonus added before applying damage to each recipient. |
+
+### Open records
+
+| Card | Rule | Work still needed |
+| --- | --- | --- |
+| All Hallow's Eve | CR 113.6b, 603.4, 608.2c | Put counters on the spell as it moves to exile and support an exile upkeep trigger that returns all graveyard creatures in one event. |
+| Cheering Fanatic | CR 201.4, 601.2f | Choose a card name and give all players a turn-long cost reduction tied to that particular choice. |
+| Cosima, God of the Voyage | CR 400.7j, 603.4, 608.2h | The front needs a granted trigger on the exile incarnation and a saved pre-return count, and the back needs a permission to play only lands from that exile group. |
+| Darigaaz Reincarnated | CR 113.6b, 603.4, 614.1a | Support upkeep from exile, including checking the counter condition when the ability triggers and resolves. |
+| Darksteel Garrison | CR 301.6, 702.67a | Recognize fortify and the attached land as both the recipient of indestructible and the source of the tap event. |
+| Disorder | CR 120.4, 608.2h | Snapshot which players control a white creature and deal the damage to those players and the creatures in one event. |
+| Dragonlord's Prerogative | CR 113.6g, 601.2b, 601.2h | Preserve both the reveal payment and Dragon control at casting time for the stack restriction. |
+| Drana and Linvala | CR 113.1, 602.2, 613.1f | Grant the source the opposing creatures' activated abilities and allow any color of mana only for those abilities. |
+| Durnan of the Yawning Portal | CR 400.7g, 702.125a | Carry undaunted onto the spell cast using the long-lived permission. |
+| Ensign Pavel Chekov | CR 101.4, 400.7j, 608.2d | Save the exiled cards by opponent, choose at most one land for each owner, and give permission only for those choices. |
+| Essence of the Wild | CR 614.12, 707.5 | Apply an entry copy replacement to other creatures before they enter. |
+| Etched Host Doombringer, Portent Tracker | CR 310.8, 608.2d | Test who protects the announced battle at resolution and apply just the matching counter instruction. |
+| Glamorous Outlaw, Masked Bandits, Rakish Revelers, Shattered Seraph, Spara's Adjudicators | CR 400.7j, 611.2a | Give a land a mana ability that ends when the particular exiled card is cast from exile. |
+| Grave Scrabbler | CR 400.7d, 702.35a | Retain the madness casting choice for the creature's enters trigger. |
+| Inspired Idea | CR 514.1, 702.148a | Change maximum hand size for the rest of the game when using the ordinary spell text. |
+| Jegantha, the Wellspring | CR 107.4b, 106.6 | Restrict the produced mana to nongeneric payments. |
+| Kang, Suspicious Captain | CR 611.2b, 701.15a | Tie both goad effects to control of the source and batch attackers from any player for the second trigger. |
+| Kosei, Penitent Warlord | CR 603.2c, 608.2h, 613.1f | Use the same combat damage amount for the card draw and the damage to the other opponents. |
+| Monastery Raid | CR 702.173a, 608.2c | Read the freerunning cost and bind the exile count to the chosen X only when that cost was paid. |
+| Monstrous War-Leech | CR 400.7d, 614.12 | Mill before the creature enters, using the kicker payment from the spell. |
+| Moonhold | CR 305.1, 601.2h, 611.2a | Add a targeted land-play restriction alongside the spell restriction, each gated by its own color of mana spent. |
+| Mungha Wurm | CR 502.3 | Limit the lands selected for untapping during the controller's untap step. |
+| Nicol Bolas, Dragon-God | CR 606.2, 608.2d, 613.1f | Grant other planeswalkers' loyalty abilities and let each opponent choose between a hand card and a permanent for the first loyalty ability. |
+| Nine-Lives Familiar | CR 400.7e, 603.7c, 608.2h, 614.12 | Record the casting condition and carry the counter count from before death to the delayed return. |
+| Otherworldly Escort | CR 400.7j, 603.10a, 613.1d | Check the creature's former subtype, set the returned object's subtypes and filter the target by damage to the activator. |
+| Overlaid Terrain | CR 614.12, 701.21a | Sacrifice the lands together as the enchantment enters. |
+| Pendant of Prosperity | CR 110.2, 608.2c, 608.2d | Give the activator and the owner separate draws and land choices, even if they are the same player. |
+| Persecute, Void | CR 608.2c, 701.9a | Discard every matching card after revealing the target's hand, and bind Void's single number to both of its affected groups. |
+| Pharika's Spawn | CR 400.7d, 702.138c | Apply the escape entry counters and use the same casting fact for the sacrifice trigger. |
+| Ral, Monsoon Mage | CR 400.7j, 712.11a | Verify the optional transformed return and grant free casts for the union of instants and sorceries on the back face. |
+| Rescuer Sphinx | CR 614.12, 614.12a | Offer the bounce before the Sphinx enters and add the counter only if that move was chosen. |
+| Reverse Polarity | CR 120.4, 608.2h | Filter this turn's damage history by artifact source and total actual damage to the controller. |
+| Rocket Launcher | CR 113.7a, 603.7c | Check continuous control through the latest turn boundary and destroy the same incarnation at the next end step. |
+| Sarkhan's Whelp | CR 602.2, 603.2 | Trigger on an ability activation by the controller from a planeswalker with the Sarkhan subtype. |
+| Scaleguard Sentinels | CR 400.7d, 601.2h, 614.12 | Retain the reveal payment or Dragon control at cast time to decide the entry counter. |
+| Shadowgrange Archfiend | CR 101.4, 608.2h, 702.35a | Use simultaneous choices and pre-sacrifice power for the life gain, and accept a madness cost with life and mana. |
+| Sheltered Valley | CR 201.5, 614.12, 701.21a | Sacrifice all other controlled permanents of the same name as part of the entry replacement. |
+| Sorcerer Class | CR 106.6, 717.2 | Allow the granted mana only for instant and sorcery spells or paying to gain a Class level. |
+| Soul Separator | CR 608.2h, 707.9 | Read the exiled card's power and toughness separately for the Zombie and preserve the copy exceptions for the Spirit. |
+| Soulquake | CR 400.7, 608.2c | Return graveyard cards and battlefield creatures in one event so simultaneous zone interactions see both groups. |
+| Titania, Rugged Rumbler | CR 601.2b, 702.21a | Keep the alternative payment choices both as an additional casting cost and in the ward trigger. |
+| Transmutation Font | CR 201.3a, 601.2h | Require three artifact tokens with different names in one activation cost. |
+| Veiled Serpent | CR 205.1a, 508.1c, 611.2a | Replace the enchantment type for that incarnation and retain the defender's Island restriction. |
+| Void Stalker | CR 400.7j, 608.2c | Move both creatures to their owners' libraries together and shuffle each affected library once. |
+| Watcher of Hours | CR 113.6b, 603.2, 702.62a | Support suspend timing and watch for actual time counter removals by the controller while the card is exiled. |
+
+## Supplementary follow-up
+
+Of the 47 queued names, 18 were already drafted and accepted in round 7. The other 29 independent drafts are in `second-6.json`. Ten pairs compiled to the same rules, six differed, and thirteen could not be compared. Fifteen additional records passed review. Fourteen are open, including one matching pair with an engine behavior gap.
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Every Last Vestige Shall Rot | CR 115.1d, 608.2g | Announce the player before resolution and apply the paid X to the group the player controls when the ability resolves. |
+| Mount Keralia | CR 113.7a, 608.2h, 901.11b | The departing plane deals the damage using its last known pressure counter count, and the prevention matches planes with that name. |
+| Orzhova | CR 101.4, 115.1d, 901.11b | Return the graveyard creatures together and bind each optional exile target to a different opponent's graveyard. |
+| Prime Minister's Cabinet Room | CR 102.3, 115.1d, 701.38 | Keep separate slots for the copiable creature and the optional recipient, and let the vote include any creature outside the controller's control. |
+| The Hippodrome | CR 115.1d, 608.2d, 608.2h | The target may be any creature and the controller decides whether to destroy it only if its power qualifies at resolution. |
+| The Wilds | CR 608.2h, 701.21a | Count the actual sacrifice for the first Food and use the sacrificed object's last known toughness to decide whether to make the second. |
+| My Followers Ascend | CR 115.1d, 608.2d | Choose a controlled creature during resolution and grant both keywords to that creature, or choose the token branch when none is controlled. |
+
+| Open card | Rule | Work still needed |
+| --- | --- | --- |
+| Bowie Base One | CR 701.15a, 702.14a | Bind the target's controller to the next player in turn order and grant islandwalk through end of turn. |
+| Every Hope Shall Vanish | CR 101.4, 701.9a, 701.20a | Reveal all opponents' hands before choosing a card in each, then discard the choices together. |
+| I Call for Slaughter | CR 111.2, 120.4b | Give the tokens their own death triggers and haste, and attach a damage increase to every source controlled by the archenemy for the turn. |
+| I Call on the Ancient Magics | CR 701.23d, 701.23i, 701.24 | Make the other players' searches simultaneous and leave all shuffles until after the scheme controller's search. |
+| Ketria | CR 608.2c, 701.11a | Keep the last card distinct from the other exiled cards and let the controller choose its destination. |
+| The Maelstrom | CR 608.2d, 701.20a | Keep the same revealed top card through both decisions, and bottom it if it was revealed and stayed in the library. |
+| The Western Cloud | CR 111.2, 120.4b | Use every created Treasure as a distinct source in the single damage event. |
+| Windriddle Palaces | CR 305.1, 601.2, 701.20a | Let the planar controller play the visible top card of any player's library with normal timing. |
+| Grixis | CR 113.6, 702.84a | Grant unearth to qualifying creature cards in the planar controller's graveyard and use each card's own mana cost. |
+| Stormcage Containment Facility | CR 118.9, 702.138a | Grant escape in the planar controller's graveyard, using each card's own mana cost and three other cards for payment. |
+| Edge of Malacol | CR 502.3, 614.1a | Replace the turn-based untap of the planar controller's creatures with counters and preserve ordinary untap effects. |
+| TARDIS Bay | CR 702.85a, 901.6 | Both drafts compile, but casting permissions must follow the planar controller when a new player takes control. |
+| The Pit | CR 101.4, 111.2, 603.2 | Gather every player's token choice before simultaneous creation, and give each Demon its own upkeep trigger. |
+| Your Own Face Mocks You | CR 608.2b, 614.1a, 707.2 | Copy the legal targets together, then use the number of tokens actually created after replacement effects to determine the remaining tokens. |
