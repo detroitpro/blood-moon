@@ -151,3 +151,4 @@ The remaining Conduit of Storms comparison differs on when the mana trigger expi
 | Impatience | Count casts by the end step's player. The October 2004 ruling counts a cast even if the spell was countered. |
 | Mad Dog | The intervening condition needs both attack history and control history for the same incarnation. |
 | Predatory Advantage | As confirmed by the May 2009 ruling, count the triggering opponent's creature casts at the end step and again as the ability resolves. |
+| Alex Wilder, Runaway | Keep the trigger for the source or another creature you control. Test who originally cast that permanent before checking its casting zone. |
