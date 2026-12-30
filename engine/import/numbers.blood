@@ -244,31 +244,11 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if how is .Some(how) { .AcrossPlayers { who, value: b.add_amount(.LandPlays { who: .Their }), how } }
             else { .LandPlays { who } }
         }
-        "DamageDealtThisTurn" => {
-            only(q, "DamageDealtThisTurn", "|type|source|target|aggregate|damage_kind|channel|window|")?
-            let src = at(q, "source")?
-            let to = at(q, "target")?
-            only(src, "any damage source", "|type|")?
-            only(to, "the damaged player", "|type|")?
-            let aggr = text_in(q, "aggregate")
-            let kind = text_in(q, "damage_kind")
-            let channel = text_in(q, "channel")
-            let turn = text_in(q, "window")
-            if tag(src) != "Any" || (aggr != "" && aggr != "Sum") || (kind != "" && kind != "Any") ||
-                (channel != "" && channel != "Total") || (turn != "" && turn != "ThisTurn") {
-                fail Unsupported { what: "a filtered amount of earlier damage" }
-            }
-            let who: cards.Ref = match tag(to) {
-                "Controller" => .You,
-                "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
-                "ParentTarget" => {
-                    let .Some(k) = r.last else { fail Unsupported { what: "earlier damage without a target" } }
-                    if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "earlier damage to a nonplayer target" } }
-                    .Target(k.0)
-                }
-                other => fail Unsupported { what: "earlier damage to $other" },
-            }
-            .DamageReceived { who }
+        "DamageDealtThisTurn" => damage_history_amount(q, r)?,
+        "DescendedThisTurn" => { only(q, "DescendedThisTurn", "|type|")?; .Descended },
+        "CrimesCommittedThisTurn" => {
+            only(q, "CrimesCommittedThisTurn", "|type|")?
+            .Happened { did: .CommittedCrime, who: .You, what: cards.NO_FILTER }
         }
         "ObjectCountDistinct" => {
             only(q, "ObjectCountDistinct", "|type|filter|qualities|")?
@@ -539,6 +519,84 @@ priv fn known_in_history(f: cards.Filter, did: cards.Did, b: cards.Book) -> bool
     }
 }
 priv fn scoped(q: std.json.DocNode) -> cards.Side fails { Unsupported } { match text_in(q, "scope") { "Controller" => .You, "" | "All" => .Anyone, "Opponents" => .Opponent, other => fail Unsupported { what: "this turn, for $other" } } }
+
+priv fn historical_combat(kind: str) -> Option<bool> fails { Unsupported } {
+    match kind {
+        "" | "Any" => .None,
+        "CombatOnly" => .Some(true),
+        "NoncombatOnly" | "NonCombatOnly" => .Some(false),
+        other => fail Unsupported { what: "earlier damage of kind $other" },
+    }
+}
+
+priv fn damage_history_amount(q: std.json.DocNode, r: Reading) -> cards.Amount fails { Unsupported } {
+    only(q, "DamageDealtThisTurn", "|type|source|target|aggregate|group_by|damage_kind|channel|window|")?
+    let src = at(q, "source")?
+    only(src, "an earlier damage source", "|type|")?
+    let from_source = match tag(src) {
+        "Any" => false,
+        "SelfRef" => true,
+        other => fail Unsupported { what: "earlier damage by $other" },
+    }
+    let channel = text_in(q, "channel")
+    let turn = text_in(q, "window")
+    if (channel != "" && channel != "Total") || (turn != "" && turn != "ThisTurn") { fail Unsupported { what: "an earlier damage channel or window" } }
+    let combat = historical_combat(text_in(q, "damage_kind"))?
+    let target = historical_damage_target(at(q, "target")?, r)?
+    let group = text_in(q, "group_by")
+    let max_per_player = match text_in(q, "aggregate") {
+        "" | "Sum" if group == "" => false,
+        "Max" if group == "Target" && target.is_some() && !(target is .Some(.Itself)) => true,
+        other => fail Unsupported { what: "earlier damage aggregated as $other by $group" },
+    }
+    if !from_source && combat.is_none() && !max_per_player {
+        if target is .Some(who) && !(who is .Itself) { return .DamageReceived { who } }
+    }
+    .DamageThisTurn { target, from_source, combat, max_per_player }
+}
+
+priv fn historical_damage_target(n: std.json.DocNode, r: Reading) -> Option<cards.Ref> fails { Unsupported } {
+    if tag(n) == "And" {
+        only(n, "players dealt damage earlier", "|type|filters|")?
+        let all = at(n, "filters")?
+        if all.len() != 2 { fail Unsupported { what: "earlier damage to a player with several restrictions" } }
+        let (first, second) = (item(all, 0), item(all, 1))
+        let (player, which) = if tag(first) == "Player" { (first, second) } else { (second, first) }
+        only(player, "an earlier recipient", "|type|")?
+        only(which, "which player was dealt damage earlier", "|type|controller|type_filters|properties|")?
+        if tag(player) != "Player" || !is_player(which) { fail Unsupported { what: "earlier damage to a filtered object" } }
+        return .Some(match text_in(which, "controller") {
+            "You" => .You,
+            "Opponent" => .EachOpponent,
+            "TargetPlayer" => {
+                let who = historical_damage_player(r)?
+                if who is .Target(n) && (n.to_u64() >= r.targets.len() || r.targets[n.to_u64()].what is .Player(.Anyone)) {
+                    fail Unsupported { what: "earlier damage to a target player with no recorded side" }
+                }
+                who
+            }
+            other => fail Unsupported { what: "earlier damage to $other" },
+        })
+    }
+    only(n, "an earlier damage target", "|type|")?
+    match tag(n) {
+        "Any" => .None,
+        "SelfRef" => .Some(.Itself),
+        "Controller" => .Some(.You),
+        "Player" => .Some(.EachPlayer),
+        "TriggeringPlayer" if has_that_player(r) => .Some(.ThatPlayer),
+        "ParentTarget" => .Some(historical_damage_player(r)?),
+        other => fail Unsupported { what: "earlier damage to $other" },
+    }
+}
+
+priv fn historical_damage_player(r: Reading) -> cards.Ref fails { Unsupported } {
+    if r.condition_target is .Some((n, true)) { return .Target(n) }
+    let .Some(k) = r.last else { fail Unsupported { what: "earlier damage without a target" } }
+    if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "earlier damage to a nonplayer target" } }
+    .Target(k.0)
+}
+
 /// A total over the current turn, optionally combined over several players.
 priv fn turn_total(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
     let kind = tag(q)
