@@ -14,7 +14,7 @@ The numbers in this section point to examples that still need engine work.
 - Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
 - Combat and declarations (171).
 - Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
-- Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
+- Control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
 ## Supplementary formats
 
@@ -60,10 +60,10 @@ command-zone activation (CR 902.3 to 902.7).
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 29. **120.4d** Partial in [damage_changes_tests.blood](../../engine/rules/damage_changes_tests.blood). Preventing damage can grant life while other damage is dealt. The conditional life floor is unavailable.
 30. **120.5** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-31. **123.6b** Engine gap. Name stickers are unavailable.
-32. **123.6c** Engine gap. Name stickers are unavailable.
-33. **123.6c** Engine gap. Name stickers are unavailable.
-34. **123.6c** Engine gap. Name stickers are unavailable.
+31. **123.6b** Format. Name stickers from Un-sets are outside the project's scope.
+32. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
+33. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
+34. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
 
 ## Chapter 2
 
