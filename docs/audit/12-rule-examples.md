@@ -180,7 +180,7 @@ command-zone activation (CR 902.3 to 902.7).
 130. **614.12** Partial in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The test checks intrinsic tapped entry from a graveyard. Applying continuous silence to graveyard cards is unavailable.
 131. **614.12** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 132. **614.13a** Engine gap. Entry replacement cannot exile an arbitrary chosen number of other creatures from a graveyard.
-133. **614.13a** Engine gap. Planechase is available. The example needs multiple devour choices on the same spell.
+133. **614.13a** Tested in [planechase_tests.blood](../../engine/rulebook/planechase_tests.blood).
 134. **614.13b** Engine gap. Paying life by exiling cards from the library instead is unavailable.
 135. **615.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
