@@ -369,6 +369,8 @@ pub struct Copied {
     pub card: u16
     /// The alternate characteristics of a flip card, if it has them.
     pub flipped: u16 = cards.NO_CARD
+    /// A printed set of abilities copied from underneath a merged permanent.
+    pub abilities_of: u16 = cards.NO_CARD
     pub loan: cards.LoanId = cards.NO_LOAN
     pub until: cards.Until = .Always
     pub seat: Seat = Seat { n: 0 }
@@ -564,6 +566,13 @@ pub struct State {
     priv faces: Vec<Face>
     priv melds: Vec<Melded> = []
     priv separated: Vec<SeparatedMeld> = []
+    priv mutations: Vec<Mutation> = []
+    priv split_mutations: Vec<SplitMutation> = []
+    priv merged_abilities: bool = false
+    priv first_previous_life_loss: u32 = 0
+    priv second_previous_life_loss: u32 = 0
+    priv turn_counts: Vec<TurnCounts> = []
+    priv worlds: Vec<WorldSince> = []
     priv revealed: Vec<u16>
     priv permits: Vec<Permit>
     priv spell_costs: Vec<SpellCostChange> = []
@@ -824,6 +833,7 @@ pub fn State.new(decks: Vec<Vec<u16>>, life: i32, first: Seat, seed: u64, drawn:
 }
 
 @inline pub fn State.object(s: State, o: Obj) -> Object { s.objects[o.n.to_u64()] }
+@inline pub fn State.object_view(s: State, o: Obj) -> view Object from { s } { s.objects[o.n.to_u64()] }
 @inline pub fn State.objects_len(s: State) -> u64 { s.objects.len() }
 @inline pub fn State.player(s: State, seat: Seat) -> Player { s.players[seat.n.to_u64()] }
 @inline pub fn State.seats(s: State) -> u8 { s.players.len().to_u8() }
@@ -1096,9 +1106,9 @@ pub fn State.ability(s: State, object: Obj) -> Option<Ability> {
 pub fn State.thing(s: State, object: Obj) -> Thing { .Object { object, incarnation: s.object(object).incarnation } }
 
 /// Whether its controller hasn't had it since their last turn began (CR 302.6).
-pub fn State.is_sick(s: State, o: Obj) -> bool {
-    let x = s.object(o)
-    x.since >= s.player(x.controller).began
+@inline pub fn State.is_sick(s: State, o: Obj) -> bool {
+    let x = s.object_view(o)
+    x.since >= s.players[x.controller.n.to_u64()].began
 }
 pub fn State.controlled_at(s: State, o: Obj) -> u32 {
     for x in s.control_times { if x.object == o { return x.when } }
@@ -1120,7 +1130,7 @@ pub fn State.skips(s: State) -> [Skip] { s.skips }
 pub fn State.phases(s: State) -> [Step] { s.phases }
 @inline pub fn State.still_in(s: State) -> u8 { s.in_game }
 
-/// The only way a game changes.
+/// Applies a game change and updates the look and settlement caches.
 pub fn commit(mut s: State, change: Change) {
     s.version += 1
     if matters(change) {
@@ -1439,6 +1449,7 @@ pub fn commit(mut s: State, change: Change) {
             let face = physical_face(s, copied.on)
             let at = copy_past(s, copied.on)
             s.copies.insert_copy(at, Copied { stamp: stamp(s), ..copied }) ?? ()
+            if copied.abilities_of != cards.NO_CARD { s.merged_abilities = true }
             set_copied_card(mut s, face)
         }
         .Retarget { spell, place, at } => {
@@ -1640,6 +1651,7 @@ pub fn commit(mut s: State, change: Change) {
             if turn.step != s.turn.step || turn.number != s.turn.number { s.attacked_this_step = 0 }
             if turn.active != s.turn.active || turn.number != s.turn.number || (turn.step != s.turn.step && !s.looks.keeps_looks.get()) { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
+                archive_turn_counts(mut s)
                 for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt = 0; p.energy_lost = 0 }
                 s.used.clear()
                 if !s.mode_history.is_empty() { s.mode_history.retain { used => !used.this_turn } }
@@ -1750,6 +1762,11 @@ priv fn remember_aim_controller(mut s: State, object: Obj, was: Object) {
 }
 
 priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bool = false, from_top: u32 = 1) {
+    if s.has_mutation(object) {
+        let cards = [ComponentMove { object: part, to } for part in s.mutation_cards(object)]
+        move_mutation(mut s, object, MutationMove { cards, from_top })
+        return
+    }
     if to is .Library && s.object(object).zone is .Library {
         let library = list_of(s, s.object(object).owner, .Library)
         let at = s.zones[library].len()
@@ -1772,7 +1789,7 @@ priv fn insert_card(mut s: State, into: u64, object: Obj, from_top: u32) {
     s.zones[into].insert_copy(at, object) ?? ()
 }
 
-priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bool = false, meld_part: bool = false, from_top: u32 = 1) {
+priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bool = false, meld_part: bool = false, from_top: u32 = 1, parked_token: bool = false) {
     if !s.shown_for.is_empty() { s.shown_for.retain { x => x.card != object && x.spell != object } }
     if !s.linked_exile.is_empty() {
         let was = s.thing(object)
@@ -1805,8 +1822,8 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         let to_field = stays && !is_ability
         let to_stack = was.zone != Zone.Battlefield && was.zone != Zone.Stack && was.zone != Zone.Nowhere && to == Zone.Stack
         let spell_off_stack = was.zone == Zone.Stack && !is_ability && to != Zone.Nowhere && to != Zone.Battlefield
-        if was.zone != Zone.Battlefield && !to_field && !to_stack && !spell_off_stack && to != Zone.Nowhere { return }
-        if (was.zone == Zone.Battlefield && to != Zone.Nowhere) || spell_off_stack { s.strays += 1 }
+        if was.zone != Zone.Battlefield && !to_field && !to_stack && !spell_off_stack && !parked_token && to != Zone.Nowhere { return }
+        if ((was.zone == Zone.Battlefield || parked_token) && to != Zone.Nowhere) || spell_off_stack { s.strays += 1 }
         else if was.zone != Zone.Battlefield && was.zone != Zone.Phased && was.zone != Zone.Stack && was.zone != Zone.Command && was.zone != Zone.Entering && (to == Zone.Nowhere || to_stack) && s.prepare_host(object) == NOTHING { s.strays -= 1 }
     }
     // Remember a spell's choices and targets if a trigger (e.g. Storm) still needs to copy it (CR 707.10, 608.2h).
@@ -2120,7 +2137,7 @@ pub fn State.twin(s: State) -> State {
         haunts: s.haunts.clone(),
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(), blocked_combat: s.blocked_combat.clone(), blocked_turn: s.blocked_turn.clone(), struck: s.struck.clone(),
         aims: s.aims.clone(), aims_with_control: s.aims_with_control, boosts: s.boosts.clone(), copies: s.copies.clone(), departed: s.departed.clone(), gone_aims: s.gone_aims.clone(), gone_copies: s.gone_copies.clone(), encoded: s.encoded.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), mode_history: s.mode_history.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), control_effects: s.control_effects.clone(), host_controls: s.host_controls.clone(), pairs: s.pairs.clone(), prepared: s.prepared.clone(), held: s.held.clone(), shown_for: s.shown_for.clone(), linked_exile: s.linked_exile.clone(), spliced: s.spliced.clone(), announcing: s.announcing, draws_during_announcement: s.draws_during_announcement.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), faces: s.faces.clone(), revealed: s.revealed.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), skips: s.skips.clone(), phases: s.phases.clone(),
-        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(), next_discounts: s.next_discounts.clone(),
+        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), mutations: s.mutations.clone(), split_mutations: s.split_mutations.clone(), merged_abilities: s.merged_abilities, first_previous_life_loss: s.first_previous_life_loss, second_previous_life_loss: s.second_previous_life_loss, turn_counts: s.turn_counts.clone(), worlds: s.worlds.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(), next_discounts: s.next_discounts.clone(),
     }
     make_room(mut out)
     out
@@ -2144,6 +2161,8 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.attacked_objs, mut to.attacked_objs)
     copy_list(from.objects, mut to.objects)
     copy_list(from.players, mut to.players)
+    to.first_previous_life_loss = from.first_previous_life_loss
+    to.second_previous_life_loss = from.second_previous_life_loss
     for i in 0..from.zones.len() {
         copy_list(from.zones[i], mut to.zones[i])
     }
@@ -2157,6 +2176,7 @@ pub fn copy_into(from: State, mut to: State) {
     to.aims_with_control = from.aims_with_control
     copy_list(from.boosts, mut to.boosts)
     copy_list(from.copies, mut to.copies)
+    to.merged_abilities = from.merged_abilities
     copy_list(from.departed, mut to.departed)
     copy_list(from.gone_aims, mut to.gone_aims)
     copy_list(from.gone_copies, mut to.gone_copies)
@@ -2209,10 +2229,14 @@ priv fn rare_lists_present(s: State) -> bool {
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
         !s.extra_turns.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
         !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
-        !s.spell_costs.is_empty() || !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty()
+        !s.spell_costs.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() || !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty()
 }
 
 @cold priv fn copy_rare_lists(from: State, mut to: State) {
+    if !from.mutations.is_empty() || !to.mutations.is_empty() { to.mutations = from.mutations.clone() }
+    if !from.split_mutations.is_empty() || !to.split_mutations.is_empty() { to.split_mutations = from.split_mutations.clone() }
+    copy_list(from.worlds, mut to.worlds)
+    copy_list(from.turn_counts, mut to.turn_counts)
     copy_list(from.dungeon_runs, mut to.dungeon_runs)
     copy_list(from.goaded, mut to.goaded)
     copy_list(from.host_controls, mut to.host_controls)
