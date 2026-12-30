@@ -39,13 +39,20 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     }
     if mentions(e, "TargetZoneCardCount") {
         let subject = e.get("player") ?? (e.get("target") ?? e)
-        r.counted_player = match tag(subject) {
+        if kind == "Mana" && text_in(subject, "role") == "CountSource" {
+            only(subject, "mana counted for a target", "|role|count_source|")?
+            let .Target(slot) = about(at(subject, "count_source")?, group, mut r, mut b)? else {
+                fail Unsupported { what: "mana counted for somebody who wasn't targeted" }
+            }
+            if !(r.targets[slot.to_u64()].what is .Player(_)) { fail Unsupported { what: "mana counted for a nonplayer target" } }
+            r.counted_player = .Some(.Target(slot))
+        } else { r.counted_player = match tag(subject) {
             "ScopedPlayer" if instruction_players(r).is_some() => .Some(.Their),
             "ScopedPlayer" | "TriggeringPlayer" if has_that_player(r) => .Some(.ThatPlayer),
             "DefendingPlayer" if r.is_trigger => .Some(.Defending),
             "DeclaredPlayer" => .Some(about(subject, 0, mut r, mut b)?),
             _ => .None,
-        }
+        } }
     }
     if r.counted_player.is_none() && r.their is .None && (mentions(e, "TargetPlayer") || mentions(e, "TargetOpponent")) && !aims_at_player(e) {
         r.sided = true
@@ -253,6 +260,12 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .Reveal { who: player_named(at(e, "player")?, r)?, count: b.add_amount(.Fixed(1)) }
         }
         "Choose" => {
+            if text_in(e, "choice_type") == "Opponent" {
+                only(e, kind, "|type|choice_type|")?
+                if r.scope.is_some() { fail Unsupported { what: "choosing an opponent for another player" } }
+                add_step(mut r, .ChooseAnOpponent)
+                return
+            }
             let of = choice(e, mut b)?
             .Choose(if r.many_colours && of is .Colour(_) { .Colours } else { of })
         }
@@ -319,7 +332,26 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             } else { false }
             if exile { .CounterToExile(what) } else { .Counter(what) }
         }
-        "Draw" => { only(e, kind, "|type|count|target|")?; let who = about(at(e, "target")?, group, mut r, mut b)?; .Draw { who, count: amount(at(e, "count")?, r, mut b)? } }
+        "Draw" => {
+            only(e, kind, "|type|count|target|")?
+            let who = about(at(e, "target")?, group, mut r, mut b)?
+            let n = at(e, "count")?
+            if tag(n) == "UpTo" {
+                only(n, "drawing up to a number", "|type|max|")?
+                let most = fixed(n, "max")?
+                if most < 0 || !(who is .You || who is .ThatPlayer || who is .Target(_) || who is .TargetController(_)) ||
+                    (r.may && r.by.who() != who) { fail Unsupported { what: "drawing up to a number with an unclear choice" } }
+                r.may = false
+                if most == 0 { return add_step(mut r, .Draw { who, count: b.add_amount(.Fixed(0)) }) }
+                .DrawUpTo { who, most: most.to_u32() }
+            } else { .Draw { who, count: amount(n, r, mut b)? } }
+        }
+        "ChooseDrawnThisTurnPayOrTopdeck" => {
+            only(e, kind, "|type|player|count|life_payment|")?
+            let who = about(at(e, "player")?, group, mut r, mut b)?
+            if !(who is .You || who is .ThatPlayer) { fail Unsupported { what: "paying for drawn cards by several players" } }
+            .DrawnPayOrTop { who, count: amount(at(e, "count")?, r, mut b)?, life: amount(at(e, "life_payment")?, r, mut b)? }
+        }
         "Discard" => {
             only(e, kind, "|type|count|target|random|")?
             let who = about(at(e, "target")?, group, mut r, mut b)?
@@ -693,10 +725,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "Amass" => {
             only(e, kind, "|type|count|subtype|")?
             let word = text_in(e, "subtype")
+            let known = for tribe in cards.TRIBES { if tribe == word { break true } } else { false }
+            if !known { fail Unsupported { what: "amass with an unknown creature type" } }
+            let tribe = b.add_name(word)
             let token = cards.Printed {
-                name: b.add_name("$word Army"), kinds: cards.Kinds.of([.Creature]), keywords: cards.Keywords { bits: 0 }, cost: .None, colours: 4, token: true, subtypes: b.subtypes([b.add_name(word), b.army()]),
+                name: b.add_name("$word Army"), kinds: cards.Kinds.of([.Creature]), keywords: cards.Keywords { bits: 0 }, cost: .None, colours: 4, token: true, subtypes: b.subtypes([tribe, b.army()]),
             }
-            .Amass { who: you(r), count: amount(at(e, "count")?, r, mut b)?, card: b.add(token).to_u32() }
+            let add_tribe = b.add_loan(cards.Loan { subtypes: b.subtypes([tribe]) })
+            .Amass { who: you(r), count: amount(at(e, "count")?, r, mut b)?, card: b.add(token).to_u32(), add_tribe }
         }
         "SwitchPT" => { only(e, kind, "|type|target|")?; .Lend { what: about(at(e, "target")?, group, mut r, mut b)?, loan: b.add_loan(cards.Loan { turned: true }), until: .EndOfTurn } }
         "MultiplyCounter" => {
@@ -716,8 +752,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "PutAtLibraryPosition" => {
             only(e, kind, "|type|target|count|position|")?
-            if tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1 { fail Unsupported { what: "several cards at a place in a library" } }
             let position = at(e, "position")?
+            let target = at(e, "target")?
+            if tag(position) == "Top" && tag(target) == "Typed" && mentions(target, "Hand") && text_in(target, "controller") == "You" {
+                only(position, "a place in a library", "|type|")?
+                let place = Place.Hand
+                let what = b.add_filter(filter(target, mut place, r, mut b)?)
+                if place != Place.Hand || r.scope.is_some() { fail Unsupported { what: "putting cards from another player's hand on top" } }
+                add_step(mut r, .PutFromHandOnTop { what, count: amount(at(e, "count")?, r, mut b)? })
+                return
+            }
+            if tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1 { fail Unsupported { what: "several cards at a place in a library" } }
             let beneath = cards.NO_AMOUNT
             let from_top = match tag(position) {
                 "Top" | "Bottom" => { only(position, "a place in a library", "|type|")?; if tag(position) == "Top" { 1u32 } else { 0u32 } }

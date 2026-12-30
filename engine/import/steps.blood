@@ -64,6 +64,8 @@ priv struct Reading {
     delayed: bool = false
     keeps_itself: bool = false
     keeps_moved_source: bool = false
+    keeps_player: bool = false
+    keeps_value: bool = false
     dies: bool = false
     /// A condition being checked against the battlefield just before an object leaves.
     departing: bool = false
@@ -75,6 +77,8 @@ priv struct Reading {
     mass_move: bool = false
     /// The latest step put the latest target somewhere else, so "it" is what it is there.
     has_moved: bool = false
+    /// A search's finding remains the subject after the library is shuffled.
+    forward_search: bool = false
     /// Phase writes modes of an activated ability as abilities.
     in_modes: bool = false
     /// A target depends on {X}.
@@ -196,7 +200,25 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             let .PlayersWho { who, have, than, n } = players_who(x, r, mut b)? else { fail Unsupported { what: "a scoped player comparison" } }
             r.scope = .Some(who)
             r.scope_filter = b.add_condition(.Compare { left: have, than, right: n })
-        } else { r.scope = .Some(each(x)?) }
+        } else if tag(x) == "AnyOf" {
+            only(x, "players chosen by either filter", "|type|filters|")?
+            let filters = at(x, "filters")?
+            let e = at(a, "effect")?
+            let .Some((slot, 1)) = r.last else { fail Unsupported { what: "a player scope without its target" } }
+            if filters.len() != 2 || !(r.targets[slot.to_u64()].what is .Player(_)) || tag(e) != "Draw" || tag(at(e, "target")?) != "ScopedPlayer" {
+                fail Unsupported { what: "a player scope with another effect or target" }
+            }
+            let roles: Vec<str> = []
+            for i in 0..filters.len() {
+                let player = item(filters, i)
+                only(player, "a member of the player scope", "|type|")?
+                roles.push(tag(player).clone())
+            }
+            if !roles.contains("Controller") || !roles.contains("TargetPlayer") { fail Unsupported { what: "a player scope with different roles" } }
+            r.scope = .Some(.YouAndTarget(slot))
+        } else {
+            r.scope = .Some(each(x)?)
+        }
     } else if r.scope.is_none() && r.effects.len() > r.branch_start &&
         r.effects[r.effects.len() - 1].what is .Discard { who, .. } && (who is .EachPlayer || who is .EachOpponent) &&
         a.get("effect") is .Some(e) && tag(e) == "LoseLife" && tag(e.get("target") ?? e) == "ScopedPlayer" &&
@@ -330,10 +352,20 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     } else if entering_characteristics(a, e, mut r, mut b)? {
         // The previous move includes this change.
     } else if tag(e) == "RevealHand" {
-        // Phase shows the hand in one step, and takes the card in the next.
-        let .Some(take) = next else { fail Unsupported { what: "RevealHand and nothing more" } }
-        from_hand(e, take, number_in(a, "declares_chosen_group"), mut r, mut b)?
-        next = take.get("sub_ability")
+        let takes_from_hand = next is .Some(take) && (tag(take.get("effect") ?? take) == "DiscardCard" || tag(take.get("effect") ?? take) == "ChangeZone")
+        if !takes_from_hand && std.text.ascii_lower_str(r.instruction).starts_with("look at ") {
+            only(e, "look at a hand", "|type|target|card_filter|")?
+            let cards_ = at(e, "card_filter")?
+            only(cards_, "the hand to look at", "|type|")?
+            if tag(cards_) != "None" { fail Unsupported { what: "looking at part of a hand" } }
+            let whose = about(at(e, "target")?, number_in(a, "declares_chosen_group"), mut r, mut b)?
+            add_step(mut r, .LookAtHand { whose })
+        } else {
+            // Phase shows the hand in one step, and takes the card in the next.
+            let .Some(take) = next else { fail Unsupported { what: "RevealHand and nothing more" } }
+            from_hand(e, take, number_in(a, "declares_chosen_group"), mut r, mut b)?
+            next = take.get("sub_ability")
+        }
     } else if tag(e) == "PayCost" && r.may && next is .Some(more) && !more.is_null() && gives_too(more)? is .Some(give) {
         // The whole cost must be payable before its controller can choose to pay it.
         let price = at(e, "cost")?
@@ -372,6 +404,12 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         lasting_play(e, at(a, "condition")?, at(duration, "ForAsLongAs")?, only, mut r)?
     } else if a.get("distribute") is .Some(how) && !how.is_null() { divided(e, how, number_in(a, "declares_chosen_group"), mut r, mut b)? }
     else { effect(e, duration_of(a), number_in(a, "declares_chosen_group"), mut r, mut b, text_in(a, "description"))? }
+    if tag(e) == "Counter" && next is .Some(then) && counter_exiles(then, r.instruction)? && r.effects.len() == start + 1 {
+        if r.effects[start].what is .Counter(what) {
+            r.effects[start].what = .CounterToExile(what)
+            next = .None
+        }
+    }
     if tag(e) == "PreventDamage" && next is .Some(then) && mentions(then, "EventContextAmount") {
         prevention_report(e, then, mut r, mut b)?
         next = then.get("sub_ability")
@@ -438,6 +476,23 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         r.may = false
         r.effects.push(cards.always(.Branch { when, yes, no }))
     }
+}
+
+/// A replacement for the countered spell's destination, written as a second move by Phase.
+priv fn counter_exiles(step: std.json.DocNode, instruction: str) -> bool fails { Unsupported } {
+    if !std.text.ascii_lower_str(instruction).contains("exile it instead") { return false }
+    let condition = step.get("condition") ?? step
+    let e = step.get("effect") ?? step
+    if tag(condition) != "ZoneChangedThisWay" || tag(e) != "ChangeZone" || text_in(e, "origin") != "Graveyard" ||
+        text_in(e, "destination") != "Exile" || tag(e.get("target") ?? e) != "ParentTarget" { return false }
+    only(step, "the destination of a countered spell", "|kind|condition|effect|description|target_choice_timing|sub_link|")?
+    if !(text_in(step, "sub_link") == "" || text_in(step, "sub_link") == "SequentialSibling") { return false }
+    only(condition, "the destination of a countered spell", "|type|filter|")?
+    only(e, "the destination of a countered spell", "|type|origin|destination|target|")?
+    let filter = at(condition, "filter")?
+    only(filter, "the countered card", "|type|type_filters|")?
+    let types = at(filter, "type_filters")?
+    tag(filter) == "Typed" && types.len() == 1 && text(item(types, 0)) == "Card"
 }
 
 /// The same recipients deal their current power back in a second damage event.
@@ -587,7 +642,7 @@ priv fn decider(who: cards.Ref) -> cards.Decider fails { Unsupported } {
 /// Another player than the one who does this: whose creature it was, or who the trigger was about.
 priv fn somebody(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match tag(n) {
-        "ParentTargetController" => { if r.last is .Some(x) && x.1 == 1 { .TargetController(x.0) } else { fail Unsupported { what: "the player of no target" } } }
+        "ParentTargetController" => { if r.keeps_player { .ThatPlayer } else if r.last is .Some(x) && x.1 == 1 { .TargetController(x.0) } else { fail Unsupported { what: "the player of no target" } } }
         "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
         "Controller" => if r.scope is .Some(.Defending) { .Defending } else { .You },
         other => fail Unsupported { what: "$other may" },
@@ -662,7 +717,10 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
                 owner_turn = match text_in(when, "binding") { "" | "Controller" => false, "ParentTargetOwner" => true, other => fail Unsupported { what: "something later, bound to $other" } }
             }
             after_creation = match text_in(when, "gate") { "" | "None" => false, "AfterCreationTurn" => true, other => fail Unsupported { what: "something later, gated by $other" } }
-            .Step { step, yours: !owner_turn && step_target == 0 }
+            let yours = !owner_turn && step_target == 0
+            if text_in(when, "phase") == "PreCombatMain" && std.text.ascii_lower_str(r.instruction).contains("next main phase") {
+                .MainPhase { yours }
+            } else { .Step { step, yours } }
         }
         "WhenDies" => {
             only(when, "later", "|type|filter|lifetime|")?
@@ -676,7 +734,19 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     // What it speaks of is kept: the target, the tokens that were made, or what was moved.
     let names: Vec<str> = []
     for name in ["ParentTarget", "LastCreated", "TrackedSet", "TriggeringSource"] { if mentions(what, name) { names.push(name.clone()) } }
-    if mentions(what, "ParentTargetController") || mentions(what, "ParentTargetOwner") || mentions(what, "DeclaredPlayer") || mentions(what, "ScopedPlayer") { fail Unsupported { what: "something later, about a player" } }
+    if mentions(what, "ParentTargetOwner") || mentions(what, "DeclaredPlayer") || mentions(what, "ScopedPlayer") { fail Unsupported { what: "something later, about an unbound player" } }
+    let player: Option<cards.Ref> = .None
+    let saved = cards.NO_AMOUNT
+    if mentions(what, "ParentTargetController") || mentions(what, "Demonstrative") {
+        if moment is .Dies || r.effects.len() == r.branch_start {
+            fail Unsupported { what: "a delayed instruction about an unclear target" }
+        }
+        let .Counter(.Target(slot)) = r.effects[r.effects.len() - 1].what else {
+            fail Unsupported { what: "a delayed instruction about an unclear target" }
+        }
+        if mentions(what, "ParentTargetController") { player = .Some(.TargetController(slot)) }
+        if mentions(what, "Demonstrative") { saved = b.add_amount(.ValueOf(.Target(slot))) }
+    }
     let keep: cards.Ref = .You
     r.has_moved = moved_just_now(r) && (r.only != cards.If.NotDone || leaves_in_exile(r))
     if names.len() > 1 { fail Unsupported { what: "something later, about two things" } }
@@ -690,7 +760,7 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
         } }
     } else if mentions(what, "SelfRef") { keep = if just_exiled_source(r) { .Moved } else { .Itself } }
     if owner_turn && !(keep is .Moved || keep is .It || keep is .Itself || keep is .Target(_)) { fail Unsupported { what: "the next turn of an owner without a single kept card" } }
-    let then = Reading { on_permanent: true, attaches: r.attaches, is_trigger: true, delayed: true, keeps_itself: keep is .Itself, keeps_moved_source: keep is .Moved && names.len() == 0, dies: moment is .Dies, event: (if moment is .Dies { "object" } else { "" }).clone() }
+    let then = Reading { on_permanent: true, attaches: r.attaches, is_trigger: true, delayed: true, keeps_itself: keep is .Itself, keeps_moved_source: keep is .Moved && names.len() == 0, keeps_player: player.is_some(), keeps_value: saved != cards.NO_AMOUNT, dies: moment is .Dies, event: (if moment is .Dies { "object" } else { "" }).clone() }
     let gate = cards.ALWAYS
     if moment is .Dies && what.get("condition") is .Some(c) && tag(c) == "ControlsCommander" {
         gate = condition(c, then, mut b)?
@@ -698,7 +768,7 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     chain(what, false, mut then, mut b)?
     let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided })
     let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does, only: gate }])
-    add_step(mut r, b.delay(cards.Delay { trigger: place.first, at: moment, keep, owner_turn, after_creation, step_target }))
+    add_step(mut r, b.delay(cards.Delay { trigger: place.first, at: moment, keep, owner_turn, after_creation, step_target, player, amount: saved }))
 }
 
 /// An instruction can install a one-shot or recurring listener for an ordinary trigger event.
@@ -759,6 +829,7 @@ priv fn moved_just_now(r: Reading) -> bool {
         match r.effects[r.effects.len() - 1 - i].what {
             .Exile { .. } | .PutOntoField { .. } | .ExileTop { .. } | .Reveal { .. } | .MoveAll { .. } | .TapAll { .. } | .PumpAll { .. } | .ScaleSize { all: .Some(_), .. } | .LendAll { .. } | .Search { .. } | .Take { .. } => return true,
             .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } => return true,
+            .Shuffle(_) if r.forward_search => {}
             .Lend { what: .Moved, .. } | .Pump { what: .Moved, .. } | .PutCounters { what: .Moved, .. } | .GainControl { what: .Moved, .. } | .ConcealExiled { .. } | .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .Later(_) => {}
             _ => return false,
         }
