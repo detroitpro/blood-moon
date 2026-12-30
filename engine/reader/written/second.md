@@ -663,3 +663,10 @@ Written and compared in the same way.
 | Ink-Treader Nephilim | First. You control the copies, and which creatures the spell could target is asked for the player who cast it. | Rulings of 2006-02-01 |
 | Crimson Honor Guard | Equivalent. Any player's commander counts, and it is checked on resolution. | Rulings of 2017-08-25 |
 | Sorcerer's Wand, Mana Short, Simulacrum, Kalitas, Bloodchief of Ghet | Equivalent. Only the form of the record differs. | |
+| Crazed Firecat | First. All counters are put on at once after the last flip. My reading put on one after each flip. | CR 608.2c, 705.2 |
+| Thranduil's Decree | First. Only a permanent spell goes into exile. Any other spell is countered as usual. My reading exiled both. | CR 608.2c, 701.6a |
+| Radiant Performer | Equivalent. You control the copies, and what the spell could target is asked for the player who controls the original. | Rulings of 2021-04-16 |
+| Power Sink | Equivalent. The lands are tapped and the mana is lost only if the player doesn't pay. | Rulings of 2004-10-04 |
+| Enchanter's Bane | Equivalent. The controller of the enchantment decides on resolution, and the enchantment deals the damage. | CR 118.12a |
+| Epochrasite | Equivalent. A spell that somebody else cast from their hand also doesn't count as cast by you from yours. | Ruling of 2007-05-01 |
+| Dovin Baan, Curse of Shaken Faith, Ennis, Debate Moderator, Gideon, Champion of Justice, Kalamax, the Stormsire, Sivitri, Dragon Master | Equivalent. Only the form of the record differs. | |
