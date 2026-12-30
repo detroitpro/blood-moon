@@ -42,6 +42,10 @@ pub struct Walk {
     priv choosing: Option<state.Obj>
     /// They try to cast something that can't be paid, and will take it back.
     priv futile: bool
+    /// Phase offered an unavailable activation. Only an immediate cancellation can reconcile it.
+    priv unavailable: Option<u64> = .None
+    /// A choice Phase asks before allowing the other player to pay an unless cost (CR 118.12a).
+    priv early_optional: Option<state.Seat> = .None
     /// They ask for a target and offer more than they say is legal.
     priv doubtful: bool
     priv given: Vec<state.Obj>
@@ -135,6 +139,10 @@ pub fn begin(header: std.json.DocNode, move book: cards.Book, numbers: Vec<u16>)
 pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
     let action = field(line, "do")
     let kind = text(field(action, "type"))
+    if std.mem.replace(mut w.unavailable, .None) is .Some(start) {
+        if kind == "CancelCast" { return 0 }
+        fail Differs { step: start, what: "an unavailable activation was completed" }
+    }
     let data = field(action, "data")
     let who = state.Seat { n: number(field(line, "who")).to_u8() }
     let after = field(line, "view")
@@ -248,7 +256,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             give(mut w.g, who, .Play(.Pass), at)?
             return 1 + w.catch_up(line, at)?
         }
-        return 0
+        return w.keep_mana_after_cancel(who, after, at)?
     }
     // Phase has everyone order their triggers before anyone aims. For us each player does both in turn, so
     // this can be too early. For copies of one trigger we never ask.
@@ -330,12 +338,32 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     // We don't ask about something that can't be done.
     if kind == "DecideOptionalEffect" && !(w.g.asking() is .Some(.May { .. })) { w.remember_order(line); return w.catch_up(line, at)? }
+    if kind == "DecideOptionalEffect" && w.g.asking() is .Some(.May { seat, .. }) && seat != who {
+        if next == "UnlessPayment" {
+            w.early_optional = .Some(who)
+            return 0
+        }
+        if next == "Priority" && !(field(data, "accept").as_bool() ?? false) {
+            give(mut w.g, seat, .No, at)?
+            if w.g.asking() is .Some(.May { seat: later, .. }) && later == who { give(mut w.g, who, .No, at)?; answers += 1 }
+            w.remember_order(line)
+            return answers + 1 + w.catch_up(line, at)?
+        }
+    }
+    if kind == "PayUnlessCost" && std.mem.replace(mut w.early_optional, .None) is .Some(first) && w.g.asking() is .Some(.May { seat, .. }) && who == seat {
+        let paid = field(data, "pay").as_bool() ?? false
+        give(mut w.g, who, if paid { .Yes } else { .No }, at)?
+        if !paid && w.g.asking() is .Some(.May { seat: later, .. }) && later == first { give(mut w.g, first, .Yes, at)?; answers += 1 }
+        w.remember_order(line)
+        return answers + 1 + w.catch_up(line, at)?
+    }
     if kind == "CascadeChoice" || kind == "DiscoverChoice" || kind == "GraveyardPaidCastChoice" || kind == "FreeCastWindowChoice" {
         w.remember_order(line)
         return w.catch_up(line, at)?
     }
     // They ask someone who has lost already.
     if kind == "PayUnlessCost" && w.g.asking() is .None { return 0 }
+    if kind == "PayUnlessCost" && !(field(data, "pay").as_bool() ?? false) && (w.g.asking() is .Some(.Target { .. }) || w.g.asking() is .Some(.Order { .. })) { return w.catch_up(line, at)? }
     if kind == "ChooseOption" && !(w.g.asking() is .Some(.Choose { .. })) { return w.catch_up(line, at)? }
     // Phase asks which object to answer for next when several would move together.
     if kind == "SelectCards" && asked_before == "ReplacementDecisionOrder" { return w.catch_up(line, at)? }
@@ -499,6 +527,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
                 let same = [p for p in plays if p is .Activate { source: o, ability } && o == source && w.g.cards().ability(ability).sacrifice != stayed]
                 if same.len() == 1 { found = .Some(same[0]) }
             }
+            if next == "TargetSelection" && source != state.NOTHING && q is .Act { plays, .. } {
+                let available = if found is .Some(play) { plays.contains(play) } else { false }
+                if !available {
+                    w.unavailable = .Some(at)
+                    return 0
+                }
+            }
             let play = found ?? fail Differs { step: at, what: "an ability we don't know" }
             // Phase can start an X activation before checking whether a payable X has a legal target.
             if next == "ChooseXValue" && q is .Act { plays, .. } && !plays.contains(play) &&
@@ -658,6 +693,27 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let passed = pass_without_attackers(mut w.g, at)?
     w.meet_tokens(after)
     answers + passed
+}
+
+/// A recording can keep mana abilities used while announcing a spell that was taken back.
+priv fn Walk.keep_mana_after_cancel(mut w: Walk, seat: state.Seat, after: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+    let mana = field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana")
+    let tapped: Vec<state.Obj> = []
+    let answers: u64 = 0
+    for i in 0..size(mana) {
+        let pip = item(mana, i)
+        let source = object(w.ours, field(pip, "source_id"))
+        if source == state.NOTHING || w.g.state().object(source).tapped || tapped.contains(source) { continue }
+        let .Some(colour) = colour_place(text(field(pip, "color"))) else { continue }
+        let .Some(.Act { seat: who, plays, .. }) = w.g.asking() else { break }
+        if who != seat { break }
+        let options = [p for p in plays if p is .Mana(tap) && tap.source == source && std.EnumTag.tag(tap.colour) == colour && !tap.is_gone() && !tap.is_restricted() && !tap.is_grants() && !tap.is_pays()]
+        if options.len() != 1 { continue }
+        give(mut w.g, seat, .Play(options[0]), at)?
+        tapped.push(source)
+        answers += 1
+    }
+    answers
 }
 
 /// Phase gives nobody priority in the declare attackers step when nobody attacks. The rules do (CR 508.2
@@ -954,7 +1010,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             }
             // It doesn't matter to them, or they remember an earlier answer. Their stack says what they did.
             .Order { abilities, .. } => {
-                if theirs == "OptionalEffectChoice" || theirs == "OrderTriggers" { break }
+                if theirs == "OptionalEffectChoice" || theirs == "UnlessPayment" || theirs == "OrderTriggers" { break }
                 let places: Option<Vec<u32>> = if w.ordered is .Some(order) && order.seat == seat {
                     let matched = their_order(mut w, abilities, order)
                     w.ordered = .None
@@ -969,7 +1025,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Target { able, .. } if theirs == "PayCost" => .Thing(able[0]),
             // Phase chooses by itself when there is only one legal target. Afterwards the stack says which.
             .Target { slot, able, spell, .. } => {
-                if theirs == "ReplacementChoice" || theirs == "CopyRetarget" || theirs == "RetargetChoice" { break }
+                if theirs == "ReplacementChoice" || theirs == "UnlessPayment" || theirs == "CopyRetarget" || theirs == "RetargetChoice" { break }
                 let asks = field(field(line, "asks"), "data")
                 // An Aura that comes back finds its creature by itself.
                 if w.g.state().object(spell).zone != state.Zone.Stack && theirs != "ReturnAsAuraTarget" && able.len() == 1 { give(mut w.g, seat, .Thing(able[0]), at)?; answers += 1; continue }
