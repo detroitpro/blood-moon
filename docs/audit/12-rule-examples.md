@@ -349,6 +349,14 @@ Two searches of the same library before a shuffle trigger once and preserve hidd
 
 An activated ability that mills as a cost uses the stack (CR 605.1a, 701.17b). A station striation contributes possible mana colours only while its counter threshold is met (CR 106.7, 722.2a). [Mana tests](../../engine/rulebook/mana_tests.blood)
 
+A flashback grant affects only the cards that qualify in the graveyard when it resolves (CR 611.2c, 702.34a). [Flashback tests](../../engine/rulebook/flashback_grants_tests.blood)
+
+Emerge chooses a permanent before payment and discounts the generic part of the selected cost (CR 702.119). [Emerge tests](../../engine/rulebook/emerge_tests.blood)
+
+Increment compares mana spent to power and toughness again on resolution (CR 603.4, 702.191). [Increment tests](../../engine/rulebook/increment_tests.blood)
+
+Freerunning remembers the creature's type and controller when it hit a player in combat, and resets each turn (CR 702.173). [Freerunning tests](../../engine/rules/freerunning_tests.blood)
+
 ## Card rulings
 
 The [card rulings audit](13-card-rulings.md) records the separate tests and findings from official rulings.

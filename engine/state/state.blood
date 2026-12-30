@@ -218,7 +218,7 @@ pub struct Remembered {
 }
 /// The value recorded for event kinds that need more than the object and player.
 @derive(Copy, Eq, Show, bind.Pack)
-pub enum HistoryDetail { None, CastWay(u32), AbilityText(u32), CombatHurt, CombatDamage(u32), NoncombatDamage(u32) }
+pub enum HistoryDetail { None, CastWay(u32), AbilityText(u32), CombatHurt, CombatDamage(u32), NoncombatDamage(u32), CombatType(u32) }
 
 /// Something that happened this turn. An incarnation distinguishes the same card after it changes zones.
 @derive(Copy, Eq, Show, bind.Pack)
@@ -266,6 +266,8 @@ pub struct Chosen {
     pub sneak_at: Thing = .Nothing
     /// Cast from the graveyard: it is exiled when it leaves the stack.
     pub flashback: bool = false
+    /// This spell goes to the bottom of its owner's library instead of their graveyard.
+    pub bottom_on_grave: bool = false
     pub paid: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0 }
     /// 1 + the number of its `cards.Way` in the book, or 0 when it was cast as usual.
     pub way: u32 = 0
@@ -321,6 +323,7 @@ pub struct Rider {
     pub slow: bool = false
     /// 1 + the alternative cost available under this permission, or zero for ordinary costs.
     pub way: u32 = 0
+    pub bottom_on_grave: bool = false
     /// This grant also lets its player look at a card exiled face down.
     pub look: bool = false
     /// A restriction on using the grant, checked while the card is offered.
@@ -445,7 +448,7 @@ pub struct Copied {
 /// The copiable values of an object that a pending ability still refers to (CR 608.2h).
 @derive(Copy, Eq, Show, bind.Pack)
 priv struct GoneCopy { from: Thing, copied: Copied }
-/// A spell that left the stack while an ability referencing it was still waiting or on the stack (CR 707.10, 608.2h).
+/// A stack object still referenced by an ability after leaving the stack (CR 707.10, 608.2h).
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Departed {
     pub object: Obj
@@ -454,6 +457,8 @@ pub struct Departed {
     pub front: u16
     pub chosen: Chosen
     pub loan: cards.LoanId = cards.NO_LOAN
+    /// One plus the index of the saved ability, or zero for a spell.
+    pub ability: u32 = 0
 }
 /// One target of a spell that left the stack while a trigger referencing it was still pending.
 @derive(Copy, Eq, Show, bind.Pack)
@@ -559,6 +564,7 @@ pub struct Turn {
     pub extra_upkeeps: u32 = 0
     /// Combat phases begun during this turn.
     pub combats: u32 = 0
+    pub freerunning: u8 = 0
     pub end_steps: u32 = 0
     pub ending: bool = false
     pub ending_combat: bool = false
@@ -610,6 +616,7 @@ pub struct State {
     priv sideboard_end: u32 = 0
     priv players: Vec<Player>
     priv in_game: u8 = 0
+    priv remembers_activated_abilities: bool = false
     /// `LISTS` for each player, then the shared ones: every zone in its order. Libraries have their top last.
     priv zones: Vec<Vec<Obj>>
     priv attackers: Vec<Attacker>
@@ -634,6 +641,7 @@ pub struct State {
     priv counter_durations: Vec<CounterDuration> = []
     priv copies: Vec<Copied>
     priv departed: Vec<Departed>
+    priv departed_abilities: Vec<Ability> = []
     priv gone_aims: Vec<GoneAim>
     priv gone_copies: Vec<GoneCopy>
     priv encoded: Vec<Encoded>
@@ -763,6 +771,8 @@ pub enum Change {
     GiveBack { object: Obj }
     /// It shows this face of its card from now on.
     Face { object: Obj, card: u16 }
+    RoomDoors { object: Obj, doors: u8, physical: u16 }
+    RoomCopyFace { object: Obj, before: u16, after: u16 }
     Flip { object: Obj, physical: u16 }
     Meld { object: Obj, partner: Obj, back: u16, tapped: bool }
     SplitMeld { object: Obj, plan: MeldMove }
@@ -877,6 +887,7 @@ pub enum Change {
     /// The source of these abilities is about to leave. This is what it was.
     LastSeen { source: Obj, was: Was }
     TrackOther { ability: Obj, other: Thing, was: Was }
+    RememberActivatedAbilities
     /// The waiting ability with this number goes on the stack, or is forgotten.
     PutOnStack { at: u32 }
     /// This whole waiting batch is being put on the stack in a separately recorded order.
@@ -1079,8 +1090,15 @@ pub fn State.library_count(s: State, seat: Seat) -> u64 {
 pub fn State.aims(s: State) -> [Aim] { s.aims }
 @inline pub fn State.boosts(s: State) -> [Boost] { s.boosts }
 pub fn State.departed_spell(s: State, object: Obj, incarnation: u32) -> Option<Departed> {
+    let departed = s.departed_stack(object, incarnation)
+    if departed is .Some(d) && d.ability == 0 { departed } else { .None }
+}
+pub fn State.departed_stack(s: State, object: Obj, incarnation: u32) -> Option<Departed> {
     for d in s.departed { if d.object == object && d.incarnation == incarnation { return .Some(d) } }
     .None
+}
+pub fn State.departed_ability(s: State, d: Departed) -> Option<Ability> {
+    if d.ability == 0 { .None } else { .Some(s.departed_abilities[d.ability.to_u64() - 1]) }
 }
 pub fn State.gone_aims_of(s: State, object: Obj, incarnation: u32) -> Vec<GoneAim> {
     [a for a in s.gone_aims if a.object == object && a.incarnation == incarnation]
@@ -1404,6 +1422,8 @@ pub fn commit(mut s: State, change: Change) {
             // A new time each time it turns (CR 613.7g).
             if s.objects[i].zone == Zone.Battlefield { restamp(mut s, object); s.restamped = true }
         }
+        .RoomDoors { object, doors, physical } => designate_room(mut s, object, doors, physical),
+        .RoomCopyFace { object, before, after } => update_room_copies(mut s, object, before, after),
         .Permit { permit } => { s.permits.push(Permit { since: s.turn.number, ..permit }) }
         .ChangeSpellCost(adjustment) => { s.looks.rare_lists = true; s.spell_costs.push(adjustment) }
         .AddCombatTax(tax) => { s.looks.rare_lists = true; s.combat_taxes.push(tax) }
@@ -1514,6 +1534,7 @@ pub fn commit(mut s: State, change: Change) {
                     s.host_controls.retain { h => !(h.on == object && h.host == host && h.seat == seat && h.until == host_until) }
                     s.host_controls.push(HostControl { on: object, seat, host, stamp: now, until: host_until })
                 } else {
+                    s.looks.rare_lists = true
                     s.control_effects.push(ControlEffect { on: object, seat, stamp: now, temporary: until_end_of_turn })
                     if counter_duration is .Some(threshold) { s.counter_durations.push(CounterDuration { on: object, stamp: now, threshold, control: true }) }
                 }
@@ -1521,7 +1542,10 @@ pub fn commit(mut s: State, change: Change) {
             give_to(mut s, object, seat)
         }
         .EnterUnder { object, seat } => {
-            if s.object(object).owner != seat { s.entry_control.push(EntryControl { on: object, seat }) }
+            if s.object(object).owner != seat {
+                s.looks.rare_lists = true
+                s.entry_control.push(EntryControl { on: object, seat })
+            }
             give_to(mut s, object, seat)
         }
         .EndBorrowing { seat } => end_borrowing(mut s, seat),
@@ -1560,7 +1584,7 @@ pub fn commit(mut s: State, change: Change) {
             s.objects[object.n.to_u64()].zone = .Battlefield
             s.phased.retain { p => p.on != object }
         }
-        .Shield { object } => { s.shields.push(object) }
+        .Shield { object } => { s.looks.rare_lists = true; s.shields.push(object) }
         .Regenerate { object } => {
             let used = false
             s.shields.retain { o => if o == object && !used { used = true; false } else { true } }
@@ -1570,7 +1594,7 @@ pub fn commit(mut s: State, change: Change) {
             leave_combat(mut s, object)
         }
         .Use { used } => { s.used.push(used) }
-        .UseEver { used } => { s.used_ever.push(used) }
+        .UseEver { used } => { s.looks.rare_lists = true; s.used_ever.push(used) }
         .RememberModes { used } => {
             let found = for kept in mut s.mode_history {
                 if kept.source == used.source && kept.incarnation == used.incarnation && kept.group == used.group {
@@ -1580,7 +1604,7 @@ pub fn commit(mut s: State, change: Change) {
             } else { false }
             if !found { s.looks.rare_lists = true; s.mode_history.push(used) }
         }
-        .ForbidCast { ban } => { s.bans.push(ban) }
+        .ForbidCast { ban } => { s.looks.rare_lists = true; s.bans.push(ban) }
         .AddNextDiscount { discount } => { s.looks.rare_lists = true; s.next_discounts.push(discount) }
         .ConsumeNextDiscounts { mask } => {
             let idx: u32 = 0
@@ -1661,14 +1685,17 @@ pub fn commit(mut s: State, change: Change) {
         .ClearDrawsDuringAnnouncement => s.draws_during_announcement.clear(),
         .Bless { seat } => { s.players[seat.n.to_u64()].blessing = true }
         .Speed { seat, to, mark_sped } => { let i = seat.n.to_u64(); s.players[i].speed = to; if mark_sped { s.players[i].sped = true } }
-        .ForceBlock { forced } => { s.forced.push(forced) }
+        .ForceBlock { forced } => { s.looks.rare_lists = true; s.forced.push(forced) }
         .OrderAttack { order } => { s.attack_orders.push(order) }
         .Goad { object, by } => {
             let one = Goaded { object, by }
             if !s.goaded.contains(one) { s.looks.rare_lists = true; s.goaded.push(one) }
         }
         .DayNight { to } => { s.day_night = to }
-        .ClassLevel { object, level } => { s.class_levels.retain { c => c.on != object }; if level > 1 { s.class_levels.push(ClassLevel { on: object, level }) } }
+        .ClassLevel { object, level } => {
+            s.class_levels.retain { c => c.on != object }
+            if level > 1 { s.looks.rare_lists = true; s.class_levels.push(ClassLevel { on: object, level }) }
+        }
         .MakeSpell { card, seat, front } => {
             let copy = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Stack })
             if front != card { remember_face(mut s, Face { on: copy, face: card, front }) }
@@ -1677,7 +1704,7 @@ pub fn commit(mut s: State, change: Change) {
             let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone })
             if zone != Zone.Battlefield && zone != Zone.Stack && zone != Zone.Nowhere { s.strays += 1 }
         }
-        .Encode { encoded } => { s.encoded.push(encoded) }
+        .Encode { encoded } => { s.looks.rare_lists = true; s.encoded.push(encoded) }
         .CopyEffect { copied } => {
             let face = physical_face(s, copied.on)
             let at = copy_past(s, copied.on)
@@ -1715,7 +1742,7 @@ pub fn commit(mut s: State, change: Change) {
             let a = with_snapshot(mut s, ability, snapshot)
             s.waiting.push(a)
         }
-        .SaveCounter { kind, count } => { s.looks.rare_lists = true; s.saved_counters.push((kind, count)) }
+        .SaveCounter { kind, count } => { s.looks.rare_lists = true; s.saved_counters.push((kind, count)) },
         .LastSeen { source, was } => {
             let n = s.objects[source.n.to_u64()].incarnation
             let it: Thing = .Object { object: source, incarnation: n }
@@ -1728,6 +1755,11 @@ pub fn commit(mut s: State, change: Change) {
                 let a = s.waiting[i]
                 let updated = remember_last(mut s, a, it, was)
                 s.waiting[i] = updated
+            }
+            for i in 0..s.departed_abilities.len() {
+                let a = s.departed_abilities[i]
+                let updated = remember_last(mut s, a, it, was)
+                s.departed_abilities[i] = updated
             }
         }
         .TrackOther { ability, other, was } => {
@@ -1742,6 +1774,7 @@ pub fn commit(mut s: State, change: Change) {
                 break
             }
         }
+        .RememberActivatedAbilities => { s.remembers_activated_abilities = true; s.looks.rare_lists = true },
         .PutOnStack { at } => { if (try s.waiting.remove_copy(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
         .PutOnStackUnordered { at } => { if (try s.waiting.swap_remove(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
         .Forget { at } => { let i: u32 = 0; s.waiting.retain { _ => i += 1; i != at + 1 } }
@@ -2052,7 +2085,7 @@ priv fn unhurt(mut s: State, object: Obj) {
             | .NoteCrew { .. } | .Haunt { .. } | .ShowFor { .. } | .SpliceText { .. } | .Announcing { .. } | .DrewWhileAnnouncing { .. }
             | .ClearDrawsDuringAnnouncement | .Struck { .. } | .Checked | .Use { .. } | .UseEver { .. } | .ForbidCast { .. }
             | .AddNextDiscount { .. } | .ConsumeNextDiscounts { .. } | .Permit { .. } | .Guard { .. } | .Guarded { .. } | .ForceBlock { .. } | .Share { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. }
-            | .Wait { .. } | .SaveCounter { .. } | .LastSeen { .. } | .TrackOther { .. } | .PutOnStack { .. } | .PutOnStackUnordered { .. }
+            | .Wait { .. } | .SaveCounter { .. } | .LastSeen { .. } | .TrackOther { .. } | .RememberActivatedAbilities | .PutOnStack { .. } | .PutOnStackUnordered { .. }
             | .Activate { .. } | .Now { .. } | .ExtraTurn { .. }
             | .TakeExtraTurn | .BeginUpkeep { .. } | .InsertPhase { .. } | .TakePhase | .ConcealExile { .. } | .AllowExileLook { .. }
             | .AdditionalLandPlays { .. } | .Skip { .. } | .TookSkip { .. } | .RememberModes { .. } | .ChangeSpellCost(_) | .AddCombatTax(_)
@@ -2230,11 +2263,17 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         if ((was.zone == Zone.Battlefield || parked_token) && to != Zone.Nowhere) || spell_off_stack { s.strays += 1 }
         else if was.zone != Zone.Battlefield && was.zone != Zone.Phased && was.zone != Zone.Stack && was.zone != Zone.Command && was.zone != Zone.Entering && (to == Zone.Nowhere || to_stack) && s.prepare_host(object) == NOTHING { s.strays -= 1 }
     }
-    // Remember a spell's choices and targets if a trigger (e.g. Storm) still needs to copy it (CR 707.10, 608.2h).
-    if was.zone == Zone.Stack && !is_ability && s.has_ability_pending(object) {
+    // Remember choices and targets if a pending trigger still needs the original (CR 707.10, 608.2h).
+    if was.zone == Zone.Stack && (!is_ability || s.remembers_activated_abilities) && s.has_ability_pending(object) {
+        s.looks.rare_lists = true
         let loan = cards.NO_LOAN
         for c in s.copy_effects(object) { if c.loan != cards.NO_LOAN { loan = c.loan } }
-        s.departed.push(Departed { object, incarnation: was.incarnation, card: was.card, front: s.spell_front(object), chosen: s.chosen(object), loan })
+        let ability: u32 = 0
+        if is_ability && s.ability(object) is .Some(a) {
+            s.departed_abilities.push(a)
+            ability = s.departed_abilities.len().to_u32()
+        }
+        s.departed.push(Departed { object, incarnation: was.incarnation, card: was.card, front: s.spell_front(object), chosen: s.chosen(object), loan, ability })
         for a in s.aims { if a.spell == object { s.gone_aims.push(GoneAim { object, incarnation: was.incarnation, at: a.at, share: a.share, controller: a.controller }) } }
     } else if was.zone is .Stack && !s.spliced.is_empty() {
         let spell = s.thing(object)
@@ -2243,6 +2282,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
     if was.zone == Zone.Battlefield && (was.flags & HAS_COPY) != 0 && s.has_ability_pending(object) {
         let from = s.thing(object)
         let copies = [c for c in s.copy_effects(object)]
+        if !copies.is_empty() { s.looks.rare_lists = true }
         for copied in copies { s.gone_copies.push(GoneCopy { from, copied }) }
     }
     let from = list_of(s, was.owner, was.zone)
@@ -2352,8 +2392,9 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
                 s.abilities.truncate(count - 1)
             } else { s.abilities.retain { a => a.object != object } }
         }
-        if s.departed.len() > 0 && s.stack().len() == 0 && s.waiting.len() == 0 { s.departed.clear(); s.gone_aims.clear(); s.spliced.clear() }
+        if s.departed.len() > 0 && s.stack().len() == 0 && s.waiting.len() == 0 { s.departed.clear(); s.departed_abilities.clear(); s.gone_aims.clear(); s.spliced.clear() }
         if s.gone_copies.len() > 0 && s.stack().len() == 0 && s.waiting.len() == 0 { s.gone_copies.clear() }
+        if s.remembers_activated_abilities && s.stack().is_empty() && s.waiting.is_empty() { s.remembers_activated_abilities = false }
     }
 }
 
@@ -2575,9 +2616,11 @@ pub fn State.twin(s: State) -> State {
         initiative: s.initiative,
         dungeon_runs: s.dungeon_runs.clone(),
         in_game: s.in_game,
+        remembers_activated_abilities: s.remembers_activated_abilities,
         sideboard_first: s.sideboard_first,
         sideboard_end: s.sideboard_end,
         ability_snapshots: s.ability_snapshots.clone(),
+        departed_abilities: s.departed_abilities.clone(),
         saved_counters: s.saved_counters.clone(),
         rings: s.rings.clone(),
         ballots: s.ballots.clone(),
@@ -2635,18 +2678,9 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.boosts, mut to.boosts)
     copy_list(from.copies, mut to.copies)
     to.merged_abilities = from.merged_abilities
-    copy_list(from.departed, mut to.departed)
-    copy_list(from.gone_aims, mut to.gone_aims)
-    copy_list(from.gone_copies, mut to.gone_copies)
-    copy_list(from.encoded, mut to.encoded)
     copy_list(from.chosen, mut to.chosen)
     copy_list(from.counters, mut to.counters)
-    copy_list(from.class_levels, mut to.class_levels)
     copy_list(from.used, mut to.used)
-    copy_list(from.used_ever, mut to.used_ever)
-    copy_list(from.bans, mut to.bans)
-    copy_list(from.control_effects, mut to.control_effects)
-    copy_list(from.entry_control, mut to.entry_control)
     to.announcing = from.announcing
     copy_list(from.taken, mut to.taken)
     copy_list(from.control_times, mut to.control_times)
@@ -2656,8 +2690,6 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.guards, mut to.guards)
     copy_list(from.remembered, mut to.remembered)
     copy_list(from.standing, mut to.standing)
-    copy_list(from.forced, mut to.forced)
-    copy_list(from.shields, mut to.shields)
     copy_list(from.happened, mut to.happened)
     to.tracks_moves = from.tracks_moves
     to.tracks_control = from.tracks_control
@@ -2684,17 +2716,34 @@ pub fn copy_into(from: State, mut to: State) {
 }
 
 priv fn rare_lists_present(s: State) -> bool {
-    s.format != Format.Regular || !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
+    s.format != Format.Regular || s.remembers_activated_abilities || !s.departed.is_empty() || !s.departed_abilities.is_empty() || !s.gone_aims.is_empty() || !s.gone_copies.is_empty() ||
+        !s.encoded.is_empty() || !s.class_levels.is_empty() || !s.used_ever.is_empty() || !s.bans.is_empty() ||
+        !s.control_effects.is_empty() || !s.entry_control.is_empty() || !s.forced.is_empty() || !s.shields.is_empty() ||
+        !s.name_choices.is_empty() || !s.saved_counters.is_empty() ||
+        !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
         !s.extra_turns.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
         !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
         !s.spell_costs.is_empty() || !s.combat_taxes.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() ||
-        !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.name_choices.is_empty() || !s.saved_counters.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty() ||
+        !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty() ||
         s.boosts.any({ b => b.until is .WhileHostTapped }) || s.standing.any({ b => b.until is .WhileHostTapped }) ||
         s.guards.any({ g => g.until is .WhileHostTapped }) || s.copies.any({ c => c.until is .WhileHostTapped })
 }
 
 @cold priv fn copy_rare_lists(from: State, mut to: State) {
+    to.remembers_activated_abilities = from.remembers_activated_abilities
+    copy_list(from.departed, mut to.departed)
+    copy_list(from.departed_abilities, mut to.departed_abilities)
+    copy_list(from.gone_aims, mut to.gone_aims)
+    copy_list(from.gone_copies, mut to.gone_copies)
+    copy_list(from.encoded, mut to.encoded)
+    copy_list(from.class_levels, mut to.class_levels)
+    copy_list(from.used_ever, mut to.used_ever)
+    copy_list(from.bans, mut to.bans)
+    copy_list(from.control_effects, mut to.control_effects)
+    copy_list(from.entry_control, mut to.entry_control)
+    copy_list(from.forced, mut to.forced)
+    copy_list(from.shields, mut to.shields)
     copy_list(from.name_choices, mut to.name_choices)
     copy_list(from.saved_counters, mut to.saved_counters)
     if !from.mutations.is_empty() || !to.mutations.is_empty() { to.mutations = from.mutations.clone() }

@@ -153,6 +153,11 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
             state.commit(mut s, .FinishAbility { object })
             return
         }
+        if !a.triggered && t.ability(a.text).from.ninjutsu() {
+            finish_ninjutsu(t, a, s.chosen(object).sneak_at, mut s)?
+            state.commit(mut s, .FinishAbility { object })
+            return
+        }
         let snapshot = s.ability_snapshot(a)
         let about_ctrl = if snapshot.about.seen { snapshot.about.controller } else { a.who }
         let host = if snapshot.source.seen { still_there(s, snapshot.source.host) ?? state.NOTHING } else { state.NOTHING }
@@ -380,6 +385,7 @@ priv fn no_result(t: cards.Book, step: cards.Do, mut r: Resolving) {
     if step.what is .Token { .. } || step.what is .SizedToken(_) || step.what is .TokenGroup { .. } || step.what is .Copy { .. } { r.created.clear() }
     if step.what is .ForEach { .. } || step.what is .SearchForEach { .. } { r.each_done.clear() }
     if step.what is .Discover { .. } { r.discovered = .None }
+    if step.what is .ManifestDread { r.created.clear() }
     if step.what is .Sacrifice(_) || step.what is .TheirSacrifice(_) || step.what is .SacrificeSome { .. } || step.what is .Discard { .. } { r.gone = state.NOT_THERE }
     // Declining to return the last moved card leaves that same object available to a later instruction.
     if (step.track_objects && step.what is .Proliferate) || (step.what.keeps_moved() && !(step.may && step.what is .PutOntoField { what: .Moved, .. })) { r.moved.clear() }
@@ -814,7 +820,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             let seen: Vec<i32> = []
             for o in in_zone(t, s, zone, what, r.eye) {
                 // An object without a name contributes no different name (CR 201.2b).
-                if of is .Name && nameless(s, o, name_of(t, s, o)) { continue }
+                if of is .Name && nameless(t, s, o, name_of(t, s, o)) { continue }
                 let x = quality(t, s, o, of)
                 if !seen.contains(x) { seen.push(x) }
             }
@@ -1345,7 +1351,9 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             let p = if r.chosen.paid.seen { r.chosen.paid } else { r.gone }
             fits_paid(t, s, what, p, r.eye)
         }
+        .CanFreerun => (s.turn().freerunning & (1u8 << r.eye.you.n)) != 0,
         .AlternativeCostPaid => r.chosen.way > 0,
+        .CanProwl => can_prowl(t, s, r.eye.you, r.eye.source),
         .NoManaSpent(what) => {
             let spent = if is_gone(s, what, r) {
                 (if what is .It { r.about_was } else { r.source_was }).spent
@@ -1660,19 +1668,19 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 if x.zone == state.Zone.Exile && !x.token { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat: x.owner, until: .Always, lands: false, cost } }) }
             }
         }
-        .MayPlay { what, until, lands, free, any_mana, only, for_owner, spell_kinds, next_turn_only, look } => {
+        .MayPlay { what, until, lands, free, any_mana, only, for_owner, spell_kinds, next_turn_only, bottom_on_grave, look } => {
             for o in objects(what, r, s) {
                 let object = s.object(o)
                 if object.zone == state.Zone.Exile || object.zone == state.Zone.Graveyard || object.zone == state.Zone.Library {
                     let seat = if for_owner { object.owner } else { r.eye.you }
-                    state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat, until, lands, free, any_mana: any_mana.to_u8(), only, spell_kinds, later_turn: next_turn_only, look } })
+                    state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat, until, lands, free, any_mana: any_mana.to_u8(), only, spell_kinds, later_turn: next_turn_only, bottom_on_grave, look } })
                 }
             }
         }
         .GrantFlashback { what, filter, cost, until } => {
             // CR 611.2c: continuous effect from a resolving spell/ability locks in matching cards currently in the graveyard.
             let candidates: Vec<state.Obj> = if filter == cards.NO_FILTER {
-                objects(what, r, s)
+                objects_or_card(what, r, s)
             } else {
                 [o for o in s.own(r.eye.you, .Graveyard) if fits_filter(t, s, filter, o, r.eye)]
             }
@@ -1702,6 +1710,8 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
         }
         .Cascade => cascade(t, r, mut s)?,
+        .Ripple(count) => ripple(t, count, r, mut s)?,
+        .ReturnCrafted => return_crafted(t, r, mut s)?,
         .Discover { limit, who } => discover(t, limit, who, mut r, mut s)?,
         .CollectEvidence(n) => {
             let seat = r.eye.you
@@ -2009,7 +2019,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.gone = if all.len() == 1 { numbers_of(t, s, all) } else { state.NOT_THERE }
             // Everyone makes the choice before any of the cards are discarded (CR 101.4a).
             let kept = before_moves(t, s, step.count_moves, all, r.eye)
-            discard(t, all, false, mut s, true)?
+            discard(t, all, false, mut s, true, false, 0, r.eye.you)?
             after_moves(t, s, step.count_moves, kept, mut r)
             if my_first is .Some(p) {
                 let q = p
@@ -2830,7 +2840,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     if (Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes {
                         let given = choose_costs(t, s, p.extra, payer)?
                         pay(t, seat, mana, state.NOTHING, mut s, helping)?
-                        give_up(t, p.extra, given, seat, state.NOTHING, mut s)?
+                        give_up(t, p.extra, given, seat, state.NOTHING, mut s, state.NOTHING, 0, r.eye.you)?
                         r.done = true
                     }
                 } else {
@@ -2850,7 +2860,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                         let helping: Option<cards.Keywords> = if p.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
                         let given = choose_costs(t, s, p.extra, payer)?
                         pay(t, seat, mana, state.NOTHING, mut s, helping)?
-                        give_up(t, p.extra, given, seat, state.NOTHING, mut s)?
+                        give_up(t, p.extra, given, seat, state.NOTHING, mut s, state.NOTHING, 0, r.eye.you)?
                         r.done = true
                     }
                 }
@@ -3029,7 +3039,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     continue
                 }
                 let kept = before_moves(t, s, step.count_moves, top, r.eye)
-                if to is .Graveyard { discard(t, top, false, mut s, true, revealed)? } else { put_into(t, top, to, mut s)? }
+                if to is .Graveyard { discard(t, top, false, mut s, true, revealed, 0, r.eye.you)? } else { put_into(t, top, to, mut s)? }
                 after_moves(t, s, step.count_moves, kept, mut r)
                 for o in top { if s.object(o).zone != state.Zone.Library { r.picked.push(s.thing(o)) } }
             }
@@ -3052,7 +3062,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 let n = count_of(t, s, count, r)
                 draw(t, seat, n, mut s)?
                 let going = choose_discard([o for o in s.own(seat, .Hand)], seat, n, false)?
-                discard(t, going, false, mut s, true)?
+                discard(t, going, false, mut s, true, false, 0, r.eye.you)?
                 let more = [x for x in going if s.object(x).zone != state.Zone.Library && !printed(t, s, x).is(.Land)].len().to_u32()
                 if objects(what, r, s).contains(o) && s.object(o).zone == state.Zone.Battlefield { add_counters(t, o, cards.PLUS, more, mut s, true, .Some(r.eye.you))? }
             }
@@ -3132,6 +3142,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 for seat in players(who, r, s) { state.commit(mut s, .ForbidUntilPlaneswalk { seat, what }) }
             }
         }
+        .RoomDoor { what, unlock, lock } => choose_room_door(t, what, unlock, lock, r, mut s)?,
         .SetClassLevel(level) => do_set_class_level(t, level, r, mut s),
         .Saddle(what) => do_saddle(t, what, r, mut s),
         .Manifest { who, count, cloak, yours } => do_manifest(t, who, count, cloak, yours, mut r, mut s)?,
@@ -3326,6 +3337,7 @@ priv fn is_possible(t: cards.Book, s: state.State, e: cards.Effect, r: Resolving
             let seats = players(who, r, s)
             seats.len() > 0 && !search_forbidden(t, s, if by_controller { you } else { seats[0] }, you)
         }
+        .Ripple(_) => !s.own(you, .Library).is_empty(),
         .Discard { up_to: true, .. } | .SacrificeSome { up_to: true, .. } => true,
         .Blight { who, .. } => players(who, r, s).any({ seat => s.battlefield().any({ o => s.object(o).controller == seat && is(t, s, o, .Creature) }) }),
         .Discard { who: .You, count, .. } => s.own(you, .Hand).len() >= count_of(t, s, count, r).to_u64(),
@@ -3553,7 +3565,7 @@ priv fn shared_max(t: cards.Book, s: state.State, objs: [state.Obj], by: cards.S
             let best: i32 = 0
             for o in objs {
                 let name = name_of(t, s, o)
-                if nameless(s, o, name) { continue }
+                if nameless(t, s, o, name) { continue }
                 let at = for i in 0..keys.len() { if keys[i] == name { break i } } else { keys.len() }
                 let n = if at < keys.len() { counts[at] += 1; counts[at] } else { keys.push(name); counts.push(1); 1 }
                 if n > best { best = n }
@@ -3687,10 +3699,20 @@ priv fn hit_players(to: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Se
 }
 
 /// What deals damage, with the keywords it has, or had when it left (CR 113.7a).
-@derive(Copy) priv struct Dealer { object: state.Obj, keywords: cards.Keywords, colours: u8, controller: state.Seat, incarnation: u32, kinds: cards.Kinds }
+@derive(Copy) priv struct Dealer {
+    keywords: cards.Keywords
+    object: state.Obj
+    incarnation: u32
+    kinds: cards.Kinds
+    colours: u8
+    controller: state.Seat
+    toxic: u8 = 0
+    freerunning: bool = false
+}
 priv fn as_dealer(t: cards.Book, s: state.State, object: state.Obj) -> Dealer {
     let l = look(t, s, object)
-    Dealer { object, keywords: l.keywords, colours: l.colours, controller: s.object(object).controller, incarnation: s.object(object).incarnation, kinds: l.kinds }
+    let source = s.object_view(object)
+    Dealer { object, keywords: l.keywords, colours: l.colours, controller: source.controller, incarnation: source.incarnation, kinds: l.kinds, toxic: l.toxic }
 }
 priv fn dealer(t: cards.Book, s: state.State, r: Resolving) -> Dealer {
     let now = as_dealer(t, s, r.eye.source)
@@ -3777,7 +3799,7 @@ priv fn record_player_damage(t: cards.Book, from: Dealer, amount: u32, seat: sta
     state.commit(mut s, .PlayerDamage { seat, amount, combat: in_combat })
     let infect = from.keywords.has(.Infect)
     if !infect { lose_life(t, seat, amount, mut s, false)? }
-    let toxic: u32 = if in_combat { look(t, s, from.object).toxic.to_u32() } else { 0 }
+    let toxic = if in_combat { from.toxic.to_u32() } else { 0u32 }
     if toxic > 0 || infect { add_player_counters(t, seat, cards.POISON, toxic + (if infect { amount } else { 0 }), mut s, false, .Some(from.controller))? }
     if in_combat {
         if s.is_commander(from.object) { state.commit(mut s, .CommanderDamage { object: from.object, seat, amount }) }
