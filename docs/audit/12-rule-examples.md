@@ -147,7 +147,7 @@ command-zone activation (CR 902.3 to 902.7).
 97. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 98. **608.2d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 99. **608.2f** Partial in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood). The test verifies both changes occur at the same resolution boundary. It does not observe simultaneous control-change events.
-100. **608.2f** Engine gap. The model cannot repeat a multi-step effect in a chosen order over arbitrary permanent and player targets.
+100. **608.2f** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 101. **608.2i** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 102. **608.2j** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 103. **608.2k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
@@ -179,14 +179,14 @@ command-zone activation (CR 902.3 to 902.7).
 129. **614.12** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 130. **614.12** Partial in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The test checks intrinsic tapped entry from a graveyard. Applying continuous silence to graveyard cards is unavailable.
 131. **614.12** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
-132. **614.13a** Engine gap. Entry replacement cannot exile an arbitrary chosen number of other creatures from a graveyard.
+132. **614.13a** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 133. **614.13a** Tested in [planechase_tests.blood](../../engine/rulebook/planechase_tests.blood).
 134. **614.13b** Engine gap. Paying life by exiling cards from the library instead is unavailable.
 135. **615.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 137. **615.11** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 138. **616.1f** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The affected permanent's controller chooses which destination replaces the graveyard move.
-139. **616.1f** Engine gap. Copy-as-entry exists for the entering card. A different permanent cannot supply a continuous copy-as-entry replacement.
+139. **616.1f** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 140. **616.1g** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 141. **616.2** Engine gap. The engine lacks both cross-event replacements used here, changing life gain into draws and draws into graveyard returns.
 
