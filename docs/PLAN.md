@@ -226,7 +226,7 @@ What is left after that is another kind of work:
 | | Cards |
 | --- | ---: |
 | **H. Texts that phase can't read.** Its data says `Unimplemented` or `Unknown` there. It takes a reader of our own, from the text to our rules. [`engine/reader`](../engine/reader) agrees with phase on all 8,355 parts that it reads, so it checks phase's data. See below for the cards themselves | 3,483 |
-| **I. Planes, schemes, vanguards** (Planechase, Archenemy, Vanguard). In the plan since 2026-12-30. Without Un-cards and avatars that only existed online, 285 are left, and 240 of those play (83 schemes, 115 planes, 11 phenomena, 31 vanguards), with games for two to six players | 464 |
+| **I. Planes, schemes, vanguards** (Planechase, Archenemy, Vanguard). In the plan since 2026-12-30. Without Un-cards and avatars that only existed online, 285 are left, and 263 of those play (91 schemes, 128 planes, 12 phenomena, 32 vanguards), each met in the coverage storm, with games for two to six players | 464 |
 | Left out, by Eric's decision of 2026-12-30: Conspiracy, the Un-sets with stickers and attractions, and what exists only in the digital game (conjure, seek, perpetual) | about 390 |
 
 - **Real cards count.** 33,517 of the names are allowed in Vintage, Commander or another paper format, and on 2026-12-30 we play 28,180 of those. The others are jokes, playtest cards and digital cards: the table above still has them.
