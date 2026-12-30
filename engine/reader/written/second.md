@@ -125,3 +125,30 @@ We promoted 81 records that compile. The selections include the 45 compiler matc
 | Vengeful Firebrand | Equivalent | Both check for a Warrior card in the controller's graveyard. |
 | Volition Reins | First | The instruction untaps the enchanted permanent, with no new resolution choice. The intervening if checks whether that host is tapped. |
 | Windwright Mage | Equivalent | Both check for an artifact card in the controller's graveyard. |
+
+## Second batch follow-up
+
+The next pass compared 63 outstanding cards, including 12 new independent drafts. Eight pairs compiled to the same rules, eight differed, and 47 could not be compared. Fifteen records passed review. The remaining compiled difference, Alex Wilder, Runaway, still needs the entering creature's original caster when control changes as it enters.
+
+| Card | Decision |
+| --- | --- |
+| Armament of Nyx | Keep the direct enchantment filter for double strike and the prevention effect conditional on the current host's type. Both apply continuously. |
+| Dog Umbra | Apply the attack and block restrictions to an opponent-controlled host. Grant umbra armor while its controller controls the host. |
+| Erebos's Titan | A creature card belongs to its owner in the graveyard. Use the explicit opponent ownership predicate. |
+| Manor Gargoyle | Defender can remain on a noncreature permanent. Check the source's keyword without requiring the creature type. |
+| Mark of Eviction | Both records return the creature and its attached Auras in one batch. Keep the direct bounce encoding. |
+| Quakebringer | On the battlefield the upkeep trigger is unconditional. In the graveyard it checks for a Giant permanent when it triggers. |
+| Velukan Dragon | Subtract one from the completed roll, then apply that power bonus until end of turn. |
+
+The subsequent pass accepted Descendant of Soramaro, Encircling Fissure, Flowering Lumberknot, Lurebound Scarecrow, Might Makes Right, Realm Razer, and Sorin of House Markov. Lurebound Scarecrow's two predicates are equivalent. Sorin's records differ in the order of independent filters.
+
+The remaining Conduit of Storms comparison differs on when the mana trigger expires. A later turn cannot satisfy the printed deadline. Perilous Predicament and Structural Collapse need players to choose different required objects before sacrificing them together. Tropical Storm needs one damage event whose amount includes both applicable clauses for a blue creature with flying. Sphere of Annihilation must use the source's counters before it leaves and exile all qualifying objects together.
+
+| Card | Decision on the history condition |
+| --- | --- |
+| Erayo, Soratami Ascendant | Identify the fourth cast at the event. A fifth cast while the trigger is on the stack cannot stop the flip. |
+| Erg Raiders | Use the no-attack condition at the end step and check the control exception when the damage would be dealt. The March 2018 ruling includes both entries and control changes. |
+| Impatience | Count casts by the end step's player. The October 2004 ruling counts a cast even if the spell was countered. |
+| Mad Dog | The intervening condition needs both attack history and control history for the same incarnation. |
+| Predatory Advantage | As confirmed by the May 2009 ruling, count the triggering opponent's creature casts at the end step and again as the ability resolves. |
+| Alex Wilder, Runaway | Keep the trigger for the source or another creature you control. Test who originally cast that permanent before checking its casting zone. |
