@@ -27,6 +27,12 @@ priv struct Reading {
     controller_labels: bool = false
     targets: Vec<cards.Slot> = []
     effects: Vec<cards.Do> = []
+    /// The resolution choice that expressly declared tracked set zero.
+    tracked_pick: Option<u64> = .None
+    /// This instruction can exclude the members of a tracked choice when it resolves.
+    excludes_picked: bool = false
+    /// The current instruction announces one slot for each opponent.
+    opponent_batch: bool = false
     /// Phase gives a chosen player a number, and later effects use that.
     groups: Vec<(u64, u32)> = []
     /// The latest target or group of targets: the first, and how many.
@@ -124,20 +130,36 @@ priv struct Reading {
 }
 /// "Choose one or more": every ability in the list is a mode.
 priv fn modes(list: std.json.DocNode, how: std.json.DocNode, like: Reading, mut b: cards.Book, cast: bool = false) -> cards.Modes fails { Unsupported } {
-    only(how, "modal", if cast { "|min_choices|max_choices|mode_count|mode_descriptions|chooser|constraints|entwine_cost|mode_costs|" } else { "|min_choices|max_choices|mode_count|mode_descriptions|chooser|constraints|" })?
+    let fields = "|min_choices|max_choices|mode_count|mode_descriptions|chooser|constraints|allow_repeat_modes|"
+    only(how, "modal", if cast { "${fields}entwine_cost|mode_costs|mode_pawprints|pawprint_block|" } else { fields })?
     if tag(at(how, "chooser")?) != "Controller" { fail Unsupported { what: "modes another player chooses" } }
     if number_in(how, "mode_count") != list.len() || list.len() > 32 { fail Unsupported { what: "modes that aren't the abilities" } }
     let all: Vec<cards.SpellId> = []
     for i in 0..list.len() {
+        let ability = item(list, i)
+        if ability.get("pawprint_row") is .Some(row) && !row.is_null() {
+            let rows = at(at(how, "pawprint_block")?, "rows")?
+            if !has_field(how, "mode_pawprints") || rows.len() != list.len() || !is_same(row, item(rows, i)) {
+                fail Unsupported { what: "a pawprint row that does not match its mode" }
+            }
+        }
         let r = Reading { on_permanent: like.on_permanent, about_itself: like.about_itself, attaches: like.attaches, is_trigger: like.is_trigger, event: like.event.clone(), other: like.other.clone(), parent_host: like.parent_host, instruction: text(item(how.get("mode_descriptions") ?? how, i)), in_modes: true }
-        chain(item(list, i), false, mut r, mut b)?
+        chain(ability, false, mut r, mut b)?
         if r.by_x { fail Unsupported { what: "modes that aim by {X}" } }
+        if yes(how, "allow_repeat_modes") && r.targets.len() * number_in(how, "max_choices") > 255 {
+            fail Unsupported { what: "too many targets across repeated modes" }
+        }
         let targets = b.targets(r.targets)
         let effects = b.effects(r.effects)
         all.push(b.add_spell(cards.Spell { targets, effects }))
     }
     let result = b.modes(all, number_in(how, "min_choices").to_u32(), number_in(how, "max_choices").to_u32())
-    if has_field(how, "constraints") { result.rule = read_mode_rule(at(how, "constraints")?, result, like, cast, mut b)? }
+    if yes(how, "allow_repeat_modes") {
+        result.rule = repeating_modes(how, result, mut b)?
+    } else {
+        if has_field(how, "mode_pawprints") || has_field(how, "pawprint_block") { fail Unsupported { what: "pawprints without repeated modes" } }
+        if has_field(how, "constraints") { result.rule = read_mode_rule(at(how, "constraints")?, result, like, cast, mut b)? }
+    }
     result
 }
 priv fn spell(list: std.json.DocNode, which: Vec<u64>, mut b: cards.Book, sacrifice_cost: bool = false, gift: bool = false, dig_reveal: Option<cards.DigReveal> = .None) -> Option<cards.SpellId> fails { Unsupported } {
@@ -180,7 +202,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     // `activated` reads these fields of the first step.
     let more = if first && activated { "cost|cost_reduction|activation_restrictions|ability_tag|consumes_source|activation_zone|activation_mana_payment_restriction|activator_filter|" }
         else if first && r.is_trigger && (tag(a.get("ability_tag") ?? a) == "Modular" || tag(a.get("ability_tag") ?? a) == "Evolve") { "ability_tag|" } else { "" }
-    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|sibling_condition|duration|declares_chosen_group|optional|optional_targeting|condition|player_scope|multi_target|unless_pay|target_choice_timing|target_selection_mode|target_constraints|optional_for|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|repeat_for|repeat_timing|$more")?
+    let pawprint = if r.in_modes && r.effects.is_empty() && r.targets.is_empty() { "pawprint_row|" } else { "" }
+    only(a, "ability", "|kind|effect|description|sub_ability|sub_link|sibling_condition|duration|declares_chosen_group|optional|optional_targeting|condition|player_scope|multi_target|unless_pay|target_choice_timing|target_selection_mode|target_constraints|optional_for|else_ability|entry_onset|instruction_join|forward_result|distribute|printed_clause|is_mana_ability|optional_player|repeat_for|repeat_timing|$more$pawprint")?
     let kind = text(at(a, "kind")?)
     // Embedded instructions may keep the kind of the ability that supplied their text.
     let embedded = independent || r.effects.len() > 0 || r.targets.len() > 0 || (first && (r.delayed || r.in_modes))
@@ -257,6 +280,10 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     r.may = yes(a, "optional")
     let e = at(a, "effect")?
     let next = a.get("sub_ability")
+    if tag(e) == "CastFromZone" && next is .Some(then) && is_performed(then.get("condition") ?? then) {
+        // The following instruction names acceptance of the cast as its condition.
+        r.may = true
+    }
     if text_in(e, "selection") == "at_resolution" { r.later = true }
     let any_may_who: Option<cards.Ref> = .None
     if a.get("optional_for") is .Some(of) && !of.is_null() {
@@ -1052,24 +1079,54 @@ priv fn leaves_in_exile(r: Reading) -> bool {
     let n = r.effects.len()
     n > 1 && r.effects[n - 1].may && r.effects[n - 1].what is .PutOntoField { what: .Moved, .. } && r.effects[n - 2].what is .Exile { .. }
 }
-/// Whether "that card" is the one that was moved: nothing since then was about anything else.
+/// A step can name the next subject, keep a preceding batch in view, or leave the announced target in view.
+@derive(Copy, Eq)
+priv enum StepObjects { Continue, KeepMoved, Shown, Moved, Milled, AffectedGroup, Picked, Attachment, Announced }
+
+priv fn step_objects(e: cards.Effect) -> StepObjects {
+    match e {
+        .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .ToHand(.Moved) => .Continue,
+        .Lend { what: .Moved, .. } | .Pump { what: .Moved, .. } | .PutCounters { what: .Moved, .. } |
+        .ConcealExiled { .. } | .GainControl { what: .Moved, .. } | .Tap(.Moved) | .Untap(.Moved) | .Goad { what: .Moved } | .Later(_) => .KeepMoved,
+        .Reveal { .. } | .LookAtTop { .. } | .ExileTop { face_down: false, .. } => .Shown,
+        .Exile { .. } | .PutOntoField { .. } | .ExileTop { .. } | .RevealUntil { .. } | .MoveAll { .. } |
+        .Search { .. } | .Take { .. } | .Counter(_) | .CounterToExile(_) => .Moved,
+        .Mill { .. } => .Milled,
+        .TapAll { .. } | .PumpAll { .. } | .ScaleSize { all: .Some(_), .. } | .LendAll { .. } |
+        .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } | .DamageAll { .. } | .DoubleAll { .. } => .AffectedGroup,
+        .Pick { .. } => .Picked,
+        .Tap(.Host) | .Untap(.Host) | .GainControl { what: .Host, .. } | .Lend { what: .Host, .. } |
+        .Pump { what: .Host, .. } | .PutCounters { what: .Host, .. } => .Attachment,
+        _ => .Announced,
+    }
+}
+
+/// An unrelated mill keeps the object that was aimed at in view. A bulk action can supply the objects
+/// for a later clause when the announced target is a player.
 priv fn moved_just_now(r: Reading) -> bool {
     let n = r.effects.len()
     if n > r.branch_start + 1 && r.effects[n - 1].what is .Shuffle(_) &&
         r.effects[n - 2].what is .Search { forward_result: true, .. } { return true }
     for i in 0..r.effects.len() {
-        match r.effects[r.effects.len() - 1 - i].what {
-            .Exile { .. } | .PutOntoField { .. } | .ExileTop { .. } | .Reveal { .. } | .RevealUntil { .. } | .LookAtTop { .. } | .MoveAll { .. } | .Search { .. } | .Take { .. } | .Counter(_) | .CounterToExile(_) => return true,
-            // "Choose target creature. Mill four cards, then that creature ..." means the target.
-            .Mill { .. } => return r.last is .None,
-            .TapAll { .. } | .PumpAll { .. } | .ScaleSize { all: .Some(_), .. } | .LendAll { .. } | .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } | .DamageAll { .. } | .DoubleAll { .. } => {
-                return match r.last { .None => true, .Some((slot, _)) => r.targets[slot.to_u64()].what is .Player(_) }
-            }
-            .Lend { what: .Moved, .. } | .Pump { what: .Moved, .. } | .PutCounters { what: .Moved, .. } | .ConcealExiled { .. } | .GainControl { what: .Moved, .. } | .Tap(.Moved) | .Untap(.Moved) | .Goad { what: .Moved } | .ToHand(.Moved) | .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .Later(_) => {}
+        match step_objects(r.effects[r.effects.len() - 1 - i].what) {
+            .Continue | .KeepMoved => {}
+            .Shown | .Moved => return true,
+            .Milled => return r.last.is_none(),
+            .AffectedGroup => return match r.last { .None => true, .Some((slot, _)) => r.targets[slot.to_u64()].what is .Player(_) },
             _ => return false,
         }
     }
     false
+}
+
+priv fn has_tracked_choice(r: Reading) -> bool {
+    let .Some(mark) = r.tracked_pick else { return false }
+    if mark < r.branch_start || mark >= r.effects.len() { return false }
+    for i in 0..r.effects.len() - mark - 1 {
+        if step_objects(r.effects[r.effects.len() - 1 - i].what) is .Continue { continue }
+        return false
+    }
+    step_objects(r.effects[mark].what) is .Picked
 }
 /// Whether "that card" is one that was revealed, or exiled from a library: then it is that, whatever came before.
 priv fn shows(r: Reading) -> bool {
@@ -1077,9 +1134,10 @@ priv fn shows(r: Reading) -> bool {
 }
 priv fn shown_cards(r: Reading) -> Option<cards.Effect> {
     for i in 0..r.effects.len() {
-        match r.effects[r.effects.len() - 1 - i].what {
-            e if e is .ExileTop { face_down: false, .. } || e is .Reveal { .. } || e is .LookAtTop { .. } => return .Some(e),
-            .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .ToHand(.Moved) => {}
+        let e = r.effects[r.effects.len() - 1 - i].what
+        match step_objects(e) {
+            .Shown => return .Some(e),
+            .Continue => {}
             _ => return .None,
         }
     }
