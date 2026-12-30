@@ -131,7 +131,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 108. **610.3d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 109. **611.2b** Engine gap. The engine has host-dependent loans but cannot give a control change that depends on retaining control of the source.
 110. **611.2c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
-111. **611.2c** Partial in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The test adds a creature after a combat prevention effect starts. A rule that distinguishes creature-source damage outside combat is unavailable.
+111. **611.2c** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). Damage from newly entered and newly animated creatures is prevented. The same artifact dealt damage before becoming a creature.
 112. **611.2e** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 113. **611.3b** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 114. **611.3c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
