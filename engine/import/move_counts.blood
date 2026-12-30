@@ -1,10 +1,11 @@
 /// Counts the results of one preceding instruction (CR 608.2c, 608.2h).
 namespace import
 
-priv fn tracked_ref(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> cards.Ref fails { Unsupported } {
     only(n, "TrackedSet", "|type|id|")?
     if has_field(n, "id") && at(n, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "a named tracked set" } }
     if r.delayed { return .Kept }
+    if chose { return .Picked }
     let end = r.effects.len()
     if r.only != cards.If.NotDone {
         if moved_just_now(r) || (end > r.branch_start && r.effects[end - 1].what.keeps_moved()) { return .Moved }
@@ -58,13 +59,14 @@ priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -
 priv fn supported_move(e: cards.Effect) -> str {
     match e {
         .Destroy { .. } | .DestroyAll { .. } => "Destroyed",
-        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } => "Exiled",
+        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } => "Exiled",
         .Bounce(_) | .BounceAll(_) | .ToHand(_) | .MoveAll { to: .Hand, .. } => "Bounced",
         .Discard { .. } | .FromHand { to: .Graveyard, .. } => "Discarded",
         .Mill { .. } => "Milled",
         .Sacrifice(_) | .TheirSacrifice(_) | .SacrificeSome { .. } => "Sacrificed",
         .MoveAll { to: .Graveyard, .. } => "PutIntoGraveyard",
         .PutOntoField { .. } | .MoveAll { to: .Field, .. } | .MoveAll { to: .FieldTapped, .. } => "Returned",
+        .RevealUntil { to: .Field, .. } | .RevealUntil { to: .FieldTapped, .. } => "Entered",
         .Counter(_) | .CounterToExile(_) => "Countered",
         .FromHand { to: .Exile, .. } | .Hold(_) => "Exiled",
         _ => "",
@@ -186,4 +188,81 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
     let both = [b.test(tests, i) for i in 0..tests.count]
     both.push(.NotToken)
     (b.add_filter(.Is { all_of, none_of, side, tests: b.tests(both) }), where_)
+}
+
+
+/// Choose a permanent from a previously named group as the instruction resolves (CR 608.2d).
+priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|")?
+    let chooser = text_in(e, "chooser")
+    let owner = text_in(e, "zone_owner")
+    if (chooser != "" && chooser != "Controller") || (owner != "" && owner != "AllOwners") ||
+        r.scope.is_some() || r.may || r.later {
+        fail Unsupported { what: "a choice from a zone with different terms" }
+    }
+    if number_in(e, "count") != 1 { fail Unsupported { what: "a choice of several cards from a group" } }
+    let zone = text_in(e, "zone")
+    let provenance = text_in(e, "candidate_source")
+    if zone == "Exile" && (provenance == "Tracked" || (provenance == "" && r.instruction.contains("exiled this way"))) {
+        if r.effects.len() <= r.branch_start || !(r.effects[r.effects.len() - 1].what is .MoveAll { to: .Exile, face_down: false, .. }) {
+            fail Unsupported { what: "a choice without a preceding face-up exile" }
+        }
+        let n = at(e, "filter")?
+        let place = Place.Exile
+        let what = if provenance == "Tracked" { filter(n, mut place, r, mut b)? } else {
+            only(n, "choice from exiled cards", "|type|filters|")?
+            let fs = at(n, "filters")?
+            if tag(n) != "And" || fs.len() != 2 || tag(item(fs, 1)) != "ExiledBySource" {
+                fail Unsupported { what: "an unclear choice from exile" }
+            }
+            only(item(fs, 1), "the preceding exile group", "|type|")?
+            filter(item(fs, 0), mut place, r, mut b)?
+        }
+        if place != Place.Exile { fail Unsupported { what: "a choice of a card elsewhere" } }
+        return b.pick(cards.PickPlan { what: .InExile(b.add_filter(what)), least: 1, most: 1, from_group: .Some(.Moved) })
+    }
+    if zone != "Battlefield" || has_field(e, "filter") { fail Unsupported { what: "a choice from a zone with different terms" } }
+    let from: cards.Ref = match text_in(e, "candidate_source") {
+        "ParentTargets" => {
+            let .Some((first, count)) = r.last else { fail Unsupported { what: "a choice without earlier targets" } }
+            for i in first..first + count {
+                if !(r.targets[i.to_u64()].what is .Permanent(_)) { fail Unsupported { what: "a choice from targets that aren't permanents" } }
+            }
+            if count == 1 { .Target(first) } else { .Targets { first, count } }
+        }
+        "Tracked" => {
+            let at = r.effects.len()
+            while at > r.branch_start && (r.effects[at - 1].what is .PutCounters { .. } ||
+                    (r.effects[at - 1].what is .Pick { plan } && b.pick_plan(plan).from_group == .Some(cards.Ref.Moved))) { at -= 1 }
+            if at <= r.branch_start || !(r.effects[at - 1].what is .PutOntoField { .. }) {
+                fail Unsupported { what: "a permanent choice without a preceding return" }
+            }
+            .Moved
+        }
+        other => fail Unsupported { what: "a choice from $other" },
+    }
+    b.pick(cards.PickPlan { what: .Permanent(cards.NO_FILTER), least: 1, most: 1, from_group: .Some(from) })
+}
+
+
+/// A destruction can return just the permanent cards it actually put into graveyards (CR 400.7j).
+priv fn return_destroyed(e: std.json.DocNode, named: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(named, "the destroyed batch", "|type|id|filter|caused_by|")?
+    if has_field(named, "id") && at(named, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "returning a named destroyed batch" } }
+    let what = at(named, "filter")?
+    only(what, "the cards that were destroyed", "|type|type_filters|")?
+    if tag(what) != "Typed" || size_in(what, "type_filters") != 1 || !has_word(what, "type_filters", "Card") ||
+        text_in(named, "caused_by") != "PutIntoGraveyard" || text_in(e, "origin") != "Graveyard" ||
+        text_in(e, "destination") != "Battlefield" || yes(e, "face_down") || r.scope.is_some() || r.effects.len() <= r.branch_start {
+        fail Unsupported { what: "a filtered group return from something other than the preceding destruction" }
+    }
+    let i = r.effects.len() - 1
+    if !(r.effects[i].what is .Destroy { .. } || r.effects[i].what is .DestroyAll { .. }) {
+        fail Unsupported { what: "returning a group without its preceding destruction" }
+    }
+    let yours = match text_in(e, "enters_under") {
+        "" | "Owner" => false, "You" => true, other => fail Unsupported { what: "returning a group under $other" },
+    }
+    if r.effects[i].count_moves == 0 { r.effects[i].count_moves = b.track_moves() }
+    .PutOntoField { what: .Moved, tapped: yes(e, "enter_tapped"), yours, from_graveyard: true }
 }
