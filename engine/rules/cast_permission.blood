@@ -13,7 +13,26 @@ namespace rules
     what: cards.FilterId = cards.NO_FILTER
     source: state.Obj = state.NOTHING
 }
-@derive(Copy) priv struct ActivePlayRule { source: state.Obj, rule: cards.PlayRule }
+@derive(Copy) priv struct ActivePlayRule { source: state.Obj, index: u32, rule: cards.PlayRule }
+/// Activation texts and trigger indices have separate namespaces.
+priv const PLAY_RULE_USE: u32 = 1073741824
+
+/// A look already granted stays available. New viewers need the source's active ability (CR 406.3).
+priv fn grant_linked_looks(t: cards.Book, mut s: state.State) {
+    if !t.has_linked_look_rules() { return }
+    for i in 0..s.linked_exile().len() {
+        let link = s.linked_exile()[i]
+        let .Object { object: source, .. } = link.source else { continue }
+        let .Object { object, .. } = link.card else { continue }
+        let x = s.object(source)
+        if x.zone != state.Zone.Battlefield || s.thing(source) != link.source || s.thing(object) != link.card || s.can_look_in_exile(x.controller, object) { continue }
+        let rules = t.rare(printed(t, s, source).rare).play_rules
+        let sees = for i in rules.first..rules.first + rules.count {
+            if t.play_rule(i).linked_look { break true }
+        } else { false }
+        if sees && !look(t, s, source).silent { state.commit(mut s, .AllowExileLook { object, seat: x.controller }) }
+    }
+}
 
 priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<ActivePlayRule> {
     let live: Vec<ActivePlayRule> = []
@@ -28,8 +47,9 @@ priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Ve
             for i in span.first..span.first + span.count {
                 let rule = t.play_rule(i)
                 if rule.source_zones & mask == 0 || (!rule.everyone && who != seat) { continue }
+                if rule.once && s.has_used(source, PLAY_RULE_USE + i) { continue }
                 let r = resolving_static(s, source, x)
-                if holds(t, s, rule.only, r) { live.push(ActivePlayRule { source, rule }) }
+                if holds(t, s, rule.only, r) { live.push(ActivePlayRule { source, index: i, rule }) }
             }
         }
     }
@@ -42,7 +62,7 @@ priv fn has_paid_permit(grants: [PlayGrant], object: state.Obj) -> bool {
 
 priv fn permit_available(t: cards.Book, s: state.State, p: state.Permit, object: state.Obj) -> bool {
     let turn = s.turn()
-    if p.later_turn && (turn.number <= p.since || (p.until is .NextTurnEnd && turn.active != p.seat)) { return false }
+    if p.later_turn && (turn.number <= p.since || (p.until is .NextTurnEnd && !s.is_active(p.seat))) { return false }
     if p.only == cards.ALWAYS { return true }
     let r = resolving_static(s, object, s.object(object))
     r.eye.you = p.seat
@@ -62,18 +82,23 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
     let sees_top = rules.any({ x => x.rule.access is .RevealTop || x.rule.access is .LookAtTop })
     for x in rules {
         let a = x.rule
-        if !(a.access is .Graveyard || (a.access is .Top && sees_top)) { continue }
-        let candidates: Vec<state.Obj> = if a.itself { [x.source] } else if a.access is .Top { top_of(s, seat, 1) } else { s.own(seat, .Graveyard).to_vec() }
+        let candidates: Vec<state.Obj> = match a.access {
+            .Graveyard => if a.itself { [x.source] } else { s.own(seat, .Graveyard).to_vec() },
+            .Top if sees_top => top_of(s, seat, 1),
+            .Exile => s.exile().to_vec(),
+            _ => continue,
+        }
         let eye = Eye { you: seat, source: x.source, spell: x.source }
         for object in candidates {
             if !in_cast_zone(s.object(object).zone) || s.is_face_down(object) || !s.can_look_in_exile(seat, object) { continue }
+            if a.linked && !s.was_exiled_by(object, s.thing(x.source)) { continue }
             let p = printed(t, s, object)
             let front = if p.shape is .Split {
                 fits_play_rule(t, s, object, seat, a.what, eye, s.card_of(object))
             } else { a.what == cards.NO_FILTER || fits_filter(t, s, a.what, object, eye) }
             let back = p.other != cards.NO_CARD && p.shape.can_play_other() && fits_play_rule(t, s, object, seat, a.what, eye, p.other)
             if front || back || p.ways.count > 0 {
-                let permit = state.Permit { card: s.thing(object), seat, until: .Always, lands: a.lands, flashback: a.flashback, cost: a.cost }
+                let permit = state.Permit { card: s.thing(object), seat, until: .Always, lands: a.lands, flashback: a.flashback, cost: a.cost, any_mana: a.any_mana }
                 out.push(PlayGrant { permit, front, back, life_cost: a.life_cost, what: a.what, source: x.source })
             }
         }
@@ -122,6 +147,25 @@ pub fn visible_tops(t: cards.Book, s: state.State, viewer: state.Seat) -> Vec<st
     t.has_flash_rules() || !s.next_discounts().is_empty() || !s.guards().is_empty()
 }
 
+/// Hands publicly revealed by an active rule or by an announcement.
+pub fn public_hands(t: cards.Book, s: state.State, viewer: state.Seat) -> Vec<state.Obj> {
+    let out = s.public_hand_cards(viewer)
+    if !t.reveals_hands() { return out }
+    let showing: Vec<state.Seat> = []
+    for n in 0..s.seats() {
+        let seat = state.Seat { n }
+        if !s.player(seat).out && active_play_rules(t, s, seat).any({ x => x.rule.access is .RevealOpponentsHands }) { showing.push(seat) }
+    }
+    for n in 0..s.seats() {
+        let seat = state.Seat { n }
+        if seat == viewer || !showing.any({ source => !s.teammates(source, seat) }) { continue }
+        for card in s.own(seat, .Hand) {
+            if !s.undisclosed_draw(card) && !out.contains(card) { out.push(card) }
+        }
+    }
+    out
+}
+
 priv fn cast_with_flash(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, way: u32 = 0) -> bool {
     if (next_spell_grants(t, s, seat, object, way) & state.NEXT_FLASH) != 0 { return true }
     if !s.guards().is_empty() && player_has_rule(s, seat, .CastWithFlash) { return true }
@@ -145,6 +189,93 @@ priv fn cast_with_flash(t: cards.Book, s: state.State, seat: state.Seat, object:
         }
     }
     false
+}
+
+priv fn matches_casting_rule(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, origin: state.Zone, way: u32, active: ActivePlayRule, face: u16 = cards.NO_CARD) -> bool {
+    let rule = active.rule
+    let mask = 1u8 << std.EnumTag.tag(origin).to_u8()
+    if rule.from != 0 && rule.from & mask == 0 { return false }
+    if rule.what == cards.NO_FILTER { return true }
+    let source = s.object(active.source)
+    let controller = if source.zone is .Battlefield { source.controller } else { source.owner }
+    let eye = Eye { you: controller, source: active.source, spell: object }
+    if s.object(object).zone is .Stack { return fits_filter(t, s, rule.what, object, eye) }
+    fits_play_rule(t, s, object, seat, rule.what, eye, if face == cards.NO_CARD { casting_face(t, way) } else { face }, way)
+}
+
+/// An alternative cost does not itself give permission to cast from another zone (CR 118.9).
+priv fn free_casts(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, sources: [Tap], pool: cards.Mana, restricted: bool, grants: [PlayGrant], mut out: Vec<Play>) {
+    if !t.has_free_cast_rules() { return }
+    let rules = [a for a in active_play_rules(t, s, seat) if a.rule.access is .FreeCast]
+    if rules.is_empty() { return }
+    let candidates = s.own(seat, .Hand).to_vec()
+    for o in s.command() { if s.is_commander(o) && s.object(o).owner == seat { candidates.push(o) } }
+    for g in grants {
+        if g.permit.card is .Object { object, .. } && !g.permit.free && !g.life_cost && g.permit.way == 0 && !candidates.contains(object) { candidates.push(object) }
+    }
+    for object in candidates {
+        let origin = s.object(object).zone
+        let p = printed(t, s, object)
+        let from_hand = origin is .Hand || origin is .Command
+        for back in [false, true] {
+            if back && (p.other == cards.NO_CARD || !p.shape.can_play_other()) { continue }
+            if !from_hand && !grants.any({ g => g.permit.card == s.thing(object) && !g.permit.free && !g.life_cost && g.permit.way == 0 && (if back { g.back } else { g.front }) }) { continue }
+            let face = if back { p.other } else { s.card_of(object) }
+            let chosen = t.card(face)
+            if chosen.is(.Land) { continue }
+            let play = Play.As { object, way: if back { OTHER_FACE_WITHOUT_MANA } else { WITHOUT_MANA } }
+            if out.contains(play) || !rules.any({ a => matches_casting_rule(t, s, seat, object, origin, 0, a, face) }) { continue }
+            if back {
+                let proposed = s.twin()
+                state.commit(mut proposed, .Face { object, card: face })
+                if !(slow || chosen.is(.Instant) || chosen.keywords.has(.Flash) || cast_with_flash(t, proposed, seat, object)) { continue }
+                if can_cast(t, proposed, seat, object, chosen, cards.FREE, chosen.extra, sources, restricted, pool) { out.push(play) }
+            } else if (slow || chosen.is(.Instant) || chosen.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) &&
+                can_cast(t, s, seat, object, p, cards.FREE, p.extra, sources, restricted, pool) { out.push(play) }
+        }
+    }
+}
+
+priv fn use_free_cast_rule(t: cards.Book, object: state.Obj, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
+    if !t.has_free_cast_rules() { return }
+    let turn = s.turn()
+    let slow = s.is_active(seat) && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
+    if available_grants(t, s, seat, slow).any({ g => g.front && g.permit.free && g.permit.card == s.thing(object) }) { return }
+    let origin = s.object(object).zone
+    let matches = [a for a in active_play_rules(t, s, seat) if a.rule.access is .FreeCast && matches_casting_rule(t, s, seat, object, origin, 0, a)]
+    if matches.is_empty() || matches.any({ a => !a.rule.once }) { return }
+    let source = matches[0].source
+    if matches.len() > 1 {
+        let able = [s.thing(a.source) for a in matches]
+        let answer = Ask.next() ?? fail Paused { question: .Pick { seat, spell: object, able, least: 1, most: 1 } }
+        if answer is .Things(chosen) && chosen[0] is .Object { object: selected, .. } { source = selected }
+    }
+    for a in matches { if a.source == source { state.commit(mut s, .Use { used: state.Used { source, text: PLAY_RULE_USE + a.index } }); return } }
+}
+
+priv fn casting_keywords(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, origin: state.Zone, way: u32, keywords: cards.Keywords) -> cards.Keywords {
+    if !t.has_casting_keywords() { return keywords }
+    let words = keywords
+    for active in active_play_rules(t, s, seat) {
+        if active.rule.casting_keyword is .Some(keyword) && matches_casting_rule(t, s, seat, object, origin, way, active) {
+            words.bits |= 1u64 << std.EnumTag.tag(keyword)
+        }
+    }
+    words
+}
+
+priv fn add_casting_triggers(t: cards.Book, object: state.Obj, seat: state.Seat, origin: state.Zone, mut s: state.State) {
+    if !t.has_casting_triggers() { return }
+    let way = s.chosen(object).way
+    for active in active_play_rules(t, s, seat) {
+        let text = active.rule.casting_trigger
+        if text == 0 || !matches_casting_rule(t, s, seat, object, origin, way, active) { continue }
+        let was = as_it_was(t, s, object)
+        state.commit(mut s, .Wait { ability: state.Ability {
+            object: state.NOTHING, controller: seat, source: object, incarnation: was.incarnation,
+            text: text - 1, triggered: true, about: s.thing(object), who: seat,
+        }, snapshot: state.AbilitySnapshot { source: was } })
+    }
 }
 
 priv fn permitted_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, sources: Vec<Tap>, has_restricted: bool, pool: cards.Mana, grants: [PlayGrant], mut out: Vec<Play>) {

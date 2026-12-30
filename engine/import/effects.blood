@@ -20,6 +20,11 @@ priv fn read_damage_players(e: std.json.DocNode, r: Reading) -> cards.Ref fails 
         "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
         "OpponentOtherThanTriggering" if has_that_player(r) => .OtherOpponents,
         "TargetPlayer" => { let .Some(n) = r.their else { fail Unsupported { what: "damage without a target player" } }; .Target(n) }
+        "AnnouncedTarget" => {
+            let .Some((n, 1)) = r.last else { fail Unsupported { what: "damage without one preceding target" } }
+            .Target(n)
+        }
+        "AllExcept" => opponents_except_target(at(e, "player_filter")?, r)?,
         other => fail Unsupported { what: "damage to players $other" },
     }
 }
@@ -345,14 +350,32 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "ChooseFromZone" => choose_from_group(e, r, mut b)?,
         "ChooseObjectsIntoTrackedSet" => choose_tracked_objects(e, mut r, mut b)?,
         "Choose" => {
-            if text_in(e, "choice_type") == "Opponent" {
+            let chooser = text_in(e, "chooser")
+            let who: cards.Ref = match chooser {
+                "" | "Controller" => .You,
+                "TargetOpponent" => {
+                    let n = r.their ?? EACH_OPPONENT
+                    if n == EACH_OPPONENT { fail Unsupported { what: "a choice by an opponent who wasn't targeted" } }
+                    .Target(n)
+                }
+                other => fail Unsupported { what: "choice by $other" },
+            }
+            let what = text_in(e, "choice_type")
+            if what == "Opponent" && chooser == "" && !yes(e, "highest_life") {
                 only(e, kind, "|type|choice_type|")?
                 if r.scope.is_some() { fail Unsupported { what: "choosing an opponent for another player" } }
                 add_step(mut r, .ChooseAnOpponent)
                 return
             }
-            let of = choice(e, mut b)?
-            .Choose(if r.many_colours && of is .Colour(_) { .Colours } else { of })
+            if what == "Player" || what == "Opponent" {
+                only(e, kind, "|type|choice_type|chooser|highest_life|")?
+                if r.scope.is_some() { fail Unsupported { what: "several choices of a player" } }
+                .ChoosePlayer { who, opponents: what == "Opponent", highest_life: yes(e, "highest_life") }
+            } else {
+                let of = choice(e, mut b, chooser != "")?
+                let of = if r.many_colours && of is .Colour(_) { cards.Choice.Colours } else { of }
+                if who == cards.Ref.You { .Choose(of) } else { .ChooseFor { who, of } }
+            }
         }
         "ChooseOneOf" => {
             only(e, kind, "|type|chooser|branches|")?
@@ -762,6 +785,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .Pay { cost: b.add_cost(mana), who }
         }
         "ChangeZoneAll" => {
+            if has_field(e, "library_position") { add_step(mut r, move_into_library(e, r, mut b)?); return }
             only(e, kind, "|type|origin|destination|target|enter_tapped|face_down|actor|enters_under|")?
             let act = actor_of(e, r)?
             let prev_actor = r.actor
@@ -769,7 +793,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if act is .Some(who) { r.actor = .Some(who); r.actor_side = side_of_ref(who) }
             let t_ = at(e, "target")?
             if tag(t_) == "TrackedSetFiltered" {
-                let step = return_destroyed(e, t_, mut r, mut b)?
+                if act.is_some() { fail Unsupported { what: "a filtered tracked group moved by a different actor" } }
+                let step = move_tracked_group(e, t_, mut r, mut b)?
                 add_step(mut r, step)
                 return
             }
@@ -954,6 +979,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             add_step(mut r, b.pick(cards.PickPlan { what: .Permanent(what), least: 1, most: 1 }))
             b.copy_token(cards.TokenCopy { of: .Picked, count: b.add_amount(.Fixed(1)) })
         }
+        "PutOnTopOrBottom" => tuck_choice(e, group, mut r, mut b)?,
         "PutAtLibraryPosition" => {
             only(e, kind, "|type|target|count|position|")?
             let position = at(e, "position")?
@@ -969,6 +995,15 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     let (count, up_to) = count_limit(at(e, "count")?, r, mut b)?
                     add_step(mut r, .BottomFromHand { what, count, up_to })
                 }
+                return
+            }
+            if tag(position) == "Bottom" && tag(target) == "Typed" && mentions(target, "Hand") && text_in(target, "controller") == "You" && fixed(e, "count")? == 1 {
+                only(position, "the bottom of a library", "|type|")?
+                let place = Place.Hand
+                let what = b.add_filter(filter(target, mut place, r, mut b)?)
+                if place != Place.Hand || r.scope.is_some() { fail Unsupported { what: "putting a card from another player's hand on the bottom" } }
+                add_step(mut r, b.pick(cards.PickPlan { what: .InHand(what), least: 1, most: 1 }))
+                add_step(mut r, .Tuck { what: .Picked, from_top: 0 })
                 return
             }
             if tag(target) == "TrackedSet" && !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .LookAtTop { count, .. } &&
@@ -993,6 +1028,20 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "Dig" => dig(e, group, mut r, mut b)?,
         "ChangeZone" => change_zone(e, group, mut r, mut b)?,
         "Token" => tokens(e, group, mut r, mut b)?,
+        "TokensAgainstOpponents" => {
+            only(e, kind, "|type|token|permanent_requirement|haste|sacrifice_at_end|")?
+            let token = at(e, "token")?
+            if tag(token) != "Token" || fixed(token, "count")? != 1 { fail Unsupported { what: "an attack token other than one per opponent" } }
+            let .Token { who: .You, card, tapped: false, attacking: false, .. } = tokens(token, group, mut r, mut b)? else {
+                fail Unsupported { what: "an attack token with a different recipient or entry" }
+            }
+            .TokenAgainstOpponents {
+                card,
+                haste: if yes(e, "haste") { b.add_loan(cards.Loan { gains: bit(.Haste) }) } else { cards.NO_LOAN },
+                until: if yes(e, "permanent_requirement") { .Always } else { .EndOfTurn },
+                sacrifice: yes(e, "sacrifice_at_end"),
+            }
+        }
         "Meld" => read_meld(e, r, mut b)?,
         "Incubate" => {
             only(e, "Incubate", "|type|count|")?
@@ -1009,6 +1058,25 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "Planeswalk" => { only(e, "Planeswalk", "|type|")?; .Planeswalk }
         "ChaosEnsues" => { only(e, "ChaosEnsues", "|type|")?; .ChaosEnsues }
         "PlanarBlanksAreChaos" => { only(e, kind, "|type|")?; .PlanarBlanksAreChaos }
+        "BrowsePlanarDeck" => {
+            only(e, kind, "|type|count|find_planes|action|")?
+            let count = at(e, "count")?.as_u64() ?? 0u64
+            if count == 0 || count > std.u32.MAX.to_u64() { fail Unsupported { what: "a planar reveal without a count" } }
+            let find_planes = yes(e, "find_planes")
+            let choice: cards.PlanarChoice = match text_in(e, "action") {
+                "KeepOne" if find_planes => .KeepOne,
+                "Planeswalk" if find_planes => .WalkToPlanes { remain: false },
+                "PlaneswalkWithoutLeaving" if find_planes => .WalkToPlanes { remain: true },
+                "Chaos" => .Chaos,
+                other => fail Unsupported { what: "planar reveal followed by $other" },
+            }
+            .BrowsePlanarDeck { count: count.to_u32(), find_planes, choice }
+        }
+        "BottomHandThenDraw" => {
+            only(e, kind, "|type|")?
+            if r.scope.is_some() { fail Unsupported { what: "bottom and redraw the hand of another player" } }
+            .BottomHandThenDraw
+        }
         "RevealPlanarTop" => {
             only(e, kind, "|type|may_bottom|")?
             .RevealPlanarTop { may_bottom: yes(e, "may_bottom") }
