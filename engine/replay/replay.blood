@@ -611,6 +611,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     // Nor when it has to be all of them.
     if kind == "SelectCards" && (asked_before == "EffectZoneChoice" || asked_before == "MultiTargetSelection") && (w.g.asking() is .Some(.Act { .. }) || (w.g.asking() is .Some(.Pick { seat, .. }) && seat != who)) { return w.catch_up(line, at)? }
+    if kind == "SelectCards" && asked_before == "DrawnThisTurnTopdeckChoice" {
+        let n = replay_drawn_topdeck(mut w, who, data, after, at)?
+        w.remember_order(line)
+        return n + w.catch_up(line, at)?
+    }
     // If the only legal object was chosen without a question, wait for the reflexive ability's own targets.
     if kind == "SelectCards" && asked_before == "EffectZoneChoice" && next == "TriggerTargetSelection" &&
         w.g.asking() is .Some(.Target { spell, .. }) && w.g.state().ability(spell) is .Some(a) && a.triggered {
@@ -710,14 +715,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         return 1 + w.catch_up(line, at)?
     }
     if kind == "DecideOptionalEffect" && w.g.asking() is .Some(.Take { seat, cards, able, least: 0, others: .Some(fallback), .. }) &&
-        cards.len() == 1 && (fallback is .Hand || fallback is .Bottom || fallback is .BottomIfChosen && !able.is_empty()) {
+        cards.len() == 1 && (fallback is .Hand || fallback is .Bottom || (fallback is .BottomIfChosen || fallback is .GraveyardIfChosen) && !able.is_empty()) {
         let accepted = field(data, "accept").as_bool() ?? false
         let answer = if accepted && !able.is_empty() { rules.Answer.Piles { top: cards.clone(), rest: [] } } else { rules.Answer.Piles { top: [], rest: cards.clone() } }
         give(mut w.g, seat, answer, at)?
         return answers + 1 + w.catch_up(line, at)?
     }
     if kind == "DecideOptionalEffect" && w.g.asking() is .Some(.Take { seat, cards, most: 0, to, others, .. }) &&
-        (to is .TopOfLibrary && others.is_none() || others is .Some(.BottomIfChosen)) {
+        (to is .TopOfLibrary && others.is_none() || others is .Some(.BottomIfChosen) || others is .Some(.GraveyardIfChosen)) {
         // Their optional decision follows the private look, which they didn't record as an answer.
         let rest = cards.clone()
         give(mut w.g, seat, .Piles { top: [], rest }, at)?
@@ -1219,6 +1224,18 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         }
         "ChooseX" => .Number(number(field(data, "value")).to_u32()),
         "SubmitPayAmount" if asked_before == "PayAmountChoice" && q is .Number { .. } => .Number(number(field(data, "amount")).to_u32()),
+        "SubmitPilePartition" => {
+            let .Arrange { cards, partition: true, .. } = q else { fail Differs { step: at, what: "they split into piles, we ask $asked" } }
+            let top = objects(w.ours, field(data, "pile_a"), false)
+            .Piles { rest: [o for o in cards if !top.contains(o)], top }
+        }
+        "ChoosePile" => {
+            match text(field(field(data, "pile"), "type")) {
+                "A" => .Number(1),
+                "B" => .Number(2),
+                other => fail Differs { step: at, what: "they choose an unknown pile $other" },
+            }
+        }
         "PayUnlessCost" => { if field(data, "pay").as_bool() ?? false { .Yes } else { .No } }
         // "Pay 3 life, or it enters tapped."
         "ChooseReplacement" => { if number(field(data, "index")) == 0 { .Yes } else { .No } }
@@ -1515,6 +1532,32 @@ priv fn recorded_mana(view: std.json.DocNode) -> Vec<(state.Seat, cards.Mana)> {
 }
 
 /// Automatic payments can leave different colors after spending generic mana.
+/// Phase combines the selection, life payments and library order into one answer (CR 608.2d, 401.4).
+priv fn replay_drawn_topdeck(mut w: Walk, who: state.Seat, data: std.json.DocNode, after: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+    let returned = objects(w.ours, field(data, "cards"), false)
+    let answers: u64 = 0
+    if w.g.asking() is .Some(.Pick { seat, able, least, most, .. }) && seat == who && least == most {
+        let chosen = [w.g.state().thing(o) for o in returned]
+        for one in able {
+            if chosen.len() >= least.to_u64() { break }
+            if !chosen.contains(one) { chosen.push(one) }
+        }
+        give(mut w.g, who, .Things(chosen), at)?
+        answers += 1
+    }
+    while w.g.asking() is .Some(.May { seat, spell, life_to_keep, .. }) && seat == who && life_to_keep > 0 {
+        give(mut w.g, who, if returned.contains(spell) { .No } else { .Yes }, at)?
+        answers += 1
+    }
+    if w.g.asking() is .Some(.Take { seat, cards, to: .TopOfLibrary, .. }) && seat == who && cards.all({ o => returned.contains(o) }) {
+        let library = field(item(field(after, "players"), who.n.to_u64()), "lib")
+        let top = [o for o in objects(w.ours, library, false) if cards.contains(o)]
+        give(mut w.g, who, .Piles { top, rest: [] }, at)?
+        answers += 1
+    }
+    answers
+}
+
 priv fn plays_for_recorded_pool(w: Walk, who: state.Seat, before: [(state.Seat, cards.Mana)]) -> Option<Vec<rules.Play>> {
     let s = w.g.state()
     let ours = s.player(who).mana
@@ -2262,6 +2305,11 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 .Things([one])
             }
             // Nothing there can be taken.
+            // Phase skips the acknowledgement of a private look before the separate ordering choice.
+            .Take { cards, most: 0, to, others: .None, .. } if theirs == "DigChoice" => {
+                if !(to is .TopOfLibrary || (to is .Hand && cards.all({ o => w.g.state().object(o).zone is .Hand }))) { break }
+                .Piles { top: [], rest: cards.clone() }
+            }
             .Take { cards, most: 0, .. } if theirs == "Priority" || theirs == "OrderTriggers" || theirs == "TriggerTargetSelection" ||
                 theirs == "ScryChoice" || theirs == "SurveilChoice" => .Piles { top: [], rest: cards.clone() },
             .Act { during: true, plays, .. } => {
@@ -2415,7 +2463,7 @@ priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
         // Phase can assign a fresh source_id to a copied activated ability (e.g. Crew).
         if found is .None && i < w.g.state().stack().len() {
             let o = w.g.state().stack()[i]
-            if w.g.state().ability(o).is_some() && !w.tokens.contains(w.g.state().thing(o)) { found = .Some(o) }
+            if w.g.state().ability(o) is .Some(a) && a.copied && !w.tokens.contains(w.g.state().thing(o)) { found = .Some(o) }
         }
         if found is .Some(o) {
             w.tokens.push(w.g.state().thing(o))
