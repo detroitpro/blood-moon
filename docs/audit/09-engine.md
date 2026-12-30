@@ -199,6 +199,10 @@ Eight seeds from the unrestricted storm were rerun individually. The table ranks
 | 16627 | 5578 | 133 | 2.821 ms | 2.628 ms |
 | 16627 | 5008 | 126 | 2.757 ms | 2.631 ms |
 
+Ordinary play was compared across the rule merges with Blood 0.0.26 and the same 53,508 answers per run. In 75 shuffled rounds the median paired ratio to `ba3b098` was 1.143 for `43813b6`, 1.171 with J and E, 1.217 after A4, D, F and the second J merge, and 1.223 for `291b748d`.
+
+Legal play discovery skips the permission, preparation and flash checks when their inputs are empty. The best thread CPU time in 20 shuffled rounds fell from 1,503 ns per answer at `291b748d` to 1,414 ns. The median paired ratio was 0.961. The earlier landing `43813b6` had a ratio of 0.959 in the same rounds.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
