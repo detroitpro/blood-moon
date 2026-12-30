@@ -34,7 +34,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 26. **118.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 27. **118.12** Engine gap. Entry replacement does not redirect a creature to a different controller.
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
-29. **120.4d** Engine gap. The engine lacks a conditional floor on life from damage and prevention that turns damage into life gain.
+29. **120.4d** Partial in [damage_changes_tests.blood](../../engine/rules/damage_changes_tests.blood). Preventing damage can grant life while other damage is dealt. The conditional life floor is unavailable.
 30. **120.5** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 31. **123.6b** Engine gap. Name stickers are unavailable.
 32. **123.6c** Engine gap. Name stickers are unavailable.
