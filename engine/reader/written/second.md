@@ -584,3 +584,32 @@ The independent records for all 60 cards are preserved in the first commit of
 | Drana, the Last Bloodchief | Puts the defending player's chosen graveyard card onto the battlefield with its counter and added subtype. | CR 508.5, 608.2d, 611.2e. The subtype is present as it enters and lasts for that incarnation. |
 | Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
 | Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
+
+## The drafts that compiled without a second reading
+
+I read the 91 open cards from the printed text and the rulings before opening a draft. 89 are accepted here, and two were
+settled in batch 22 in the meantime. 52 readings compiled to the same rules. The others are below, and my reading is in
+[second-ready.json](second-ready.json).
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Escape Detection | Second. The draft has no freerunning cost. | CR 702.173a. The cost returns a creature and is not mana, which the importer reads now. |
+| Backslide | Second. Rebuilding the face lost its cycling ability. | CR 702.29a |
+| Fire Giant's Fury | Second. The bonus belongs to the target, not to each Giant. The target doesn't have to be a creature. | CR 109.2, 115.1a |
+| Karai, Future of the Foot | Second. The question is about this permanent's own sneak cost, not about any spell cast that way this turn. | CR 400.7d, 702.190a |
+| Nimbus Champion | Second. The draft lost "you may". | CR 608.2d, ruling of 2018-06-08 |
+| Huntmaster Liger, Pack Attack | Second. The number and the affected creatures are set once, as the instruction resolves. | CR 608.2h, 611.2c, ruling of 2020-04-17 |
+| Greensleeves | Second. The last ability has no target. | CR 115.1c |
+| Karona's Zealot | Second. The damage also goes to a target that is only a planeswalker or a battle by then. | CR 614.9, ruling of 2021-03-19 for the same wording |
+| Thomil, the Destroyer | Second. The damage asks if anything was sacrificed, so it is also dealt when a sacrifice is forbidden. | CR 608.2c, 701.21a |
+| Azra Oddsmaker | First. The watch is set up only after a discard. | CR 608.2c |
+| Barrin's Spite, Retribution | Equivalent. The controller of the targets that are still legal picks one of those. | CR 608.2b, 701.21a |
+| Kor Chant, Kor Dirge | Equivalent. Two different targets are announced, and the source is chosen on resolution. | CR 115.3, 609.7a |
+| Arrow Storm, Lightning Surge | Equivalent. One of the two amounts is dealt, to the same target. | CR 608.2c |
+| Aven, Cabal, Cephalid, Dwarven and Nantuko Shrine | Equivalent. Every spell is counted, with or without a filter for cards. | CR 201.2a, 608.2h |
+| Minion of Leshrac, Mishra's War Machine | Equivalent. It is tapped only after it dealt some of the damage. | CR 120.4, ruling of 2008-10-01 |
+| Elder Spawn | Equivalent. Any permanent with that subtype can be sacrificed. | CR 118.12a |
+| Final-Word Phantom | Equivalent. Both permit it only in an opponent's end step. | CR 601.3b |
+| Jhoira's Timebug, Shivan Sand-Mage, Timecrafting | Equivalent. A suspended card has suspend, is in exile and has a time counter. | CR 702.62b |
+| Malignant Growth | Equivalent. Counters are read as they last were when the source is gone, and the damage counts cards that were drawn. | CR 121.2, 608.2h |
+| Anurid Scavenger, Cry of the Carnarium, Daxos the Returned, Equal Treatment, Spiritualize, Tarmogoyf Nest, Weaver of Lies, Worzel, the Protector | Equivalent. Only the form of the record differs. | |
