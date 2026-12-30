@@ -113,6 +113,7 @@ priv fn become_copy_effect(e: std.json.DocNode, how_long: str, group: u64, mut r
         "UntilEndOfTurn" => .EndOfTurn,
         "UntilEndOfCombat" => .EndOfCombat,
         "UntilYourTurn" => .YourTurn,
+        "UntilHostLeavesPlay" => .HostLeaves,
         other => fail Unsupported { what: "BecomeCopy with duration $other" },
     }
     let onto: cards.Ref = .Itself
@@ -140,8 +141,21 @@ priv fn become_copy_effect(e: std.json.DocNode, how_long: str, group: u64, mut r
 
 /// "You may have this enter as a copy of any creature on the battlefield" (CR 707.5).
 priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fails { Unsupported } {
-    only(n, "entering as a copy", "|kind|effect|description|")?
+    only(n, "entering as a copy", "|kind|effect|description|sub_ability|")?
     let e = at(n, "effect")?
+    let tapped = false
+    if tag(e) == "SetTapState" {
+        only(e, "SetTapState", "|type|target|scope|state|")?
+        if tag(at(e, "target")?) != "SelfRef" || tag(at(e, "scope")?) != "Single" || tag(at(e, "state")?) != "Tap" {
+            fail Unsupported { what: "optional entering with SetTapState" }
+        }
+        let .Some(sub) = n.get("sub_ability") else { fail Unsupported { what: "optional entering with SetTapState" } }
+        only(sub, "entering as a copy", "|kind|effect|description|")?
+        e = at(sub, "effect")?
+        tapped = true
+    } else if has_field(n, "sub_ability") {
+        fail Unsupported { what: "entering as a copy with sub_ability" }
+    }
     if tag(e) != "BecomeCopy" { fail Unsupported { what: "optional entering with ${tag(e)}" } }
     only(e, "BecomeCopy", "|type|target|duration|additional_modifications|")?
     let until: cards.Until = match duration_of(e) {
@@ -152,7 +166,7 @@ priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fa
     let r = Reading { on_permanent: true }
     let what = on_board(at(e, "target")?, r, mut b)?
     let x = cards.Loan {}
-    let out = cards.EnterCopy { what, until }
+    let out = cards.EnterCopy { what, until, tapped }
     if e.get("additional_modifications") is .Some(all) && !all.is_null() {
         for i in 0..all.len() {
             let m = item(all, i)
@@ -251,4 +265,188 @@ priv fn storm_trigger(mut b: cards.Book) -> cards.Trigger {
         effects: b.effects([cards.always(.CopySpell { what: .Itself, copier: .You, count: b.add_amount(.Event), loan: cards.NO_LOAN, may_retarget: true })]),
     })
     cards.Trigger { on: .Casts, whose: .Itself, place: 99, does }
+}
+
+/// Scales an amount by a fixed integer factor without adding a redundant `Times(_, 1)` node.
+priv fn scaled_amount(base: cards.AmountId, factor: i32, mut b: cards.Book) -> cards.AmountId {
+    if factor == 0 { b.add_amount(.Fixed(0)) } else if factor == 1 { base } else { b.add_amount(.Times { a: base, by: factor }) }
+}
+
+/// Checks whether a `FilteredTrackedSetSize` filter is already guaranteed by the preceding targeted move.
+priv fn move_matches_filter(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> bool {
+    let kind = tag(q)
+    if kind == "TrackedSetSize" { return true }
+    let .Some(f) = q.get("filter") else { return false }
+    if tag(f) == "Any" { return true }
+    let Ok(mf) = try moved_filter(f, r, mut b) else { return false }
+    let .Is { all_of, none_of, side, tests } = b.filter(mf) else { return false }
+    if none_of != 0 || side != cards.Side.Anyone { return false }
+    for i in 0..tests.count {
+        let t_ = b.test(tests, i)
+        if !(t_ is .NotToken || t_ is .Permanent) { return false }
+    }
+    if all_of == 0 { return true }
+    if r.effects.len() == 0 { return false }
+    let target_idx: Option<u32> = match r.effects[r.effects.len() - 1].what {
+        .Exile { what: .Target(k), .. } | .Exile { what: .Targets { first: k, .. }, .. }
+        | .Destroy { what: .Target(k), .. } | .Destroy { what: .Targets { first: k, .. }, .. } => .Some(k),
+        _ => .None,
+    }
+    let .Some(k) = target_idx else { return false }
+    let target_filter: Option<cards.FilterId> = match r.targets[k.to_u64()].what {
+        .Permanent(fid) | .InGraveyard(fid) | .InExile(fid) => .Some(fid),
+        _ => .None,
+    }
+    let .Some(fid) = target_filter else { return false }
+    if b.filter(fid) is .Is { all_of: t_all, .. } { (t_all & all_of) == all_of } else { false }
+}
+
+/// Simultaneous instances (CR 603.6a, 608.2c): several tokens, copies, or folded amounts at the same moment.
+priv fn simultaneous(a: std.json.DocNode, e: std.json.DocNode, how_long: str, group: u64, next: Option<std.json.DocNode>, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    if r.may || !(r.only is .Always || r.only is .When(_)) || r.several.is_some() || r.scope.is_some() || yes(a, "forward_result") || has_field(a, "distribute") || has_field(a, "unless_pay") || has_field(a, "else_ability") {
+        fail Unsupported { what: "repeat_for with SimultaneousInstances timing" }
+    }
+    if mentions(e, "PreviousEffectAmount") || mentions(e, "EventContextAmount") || mentions(e, "Recipient") {
+        fail Unsupported { what: "repeat_for with SimultaneousInstances timing" }
+    }
+    if next is .Some(x) && !x.is_null() && text_in(x, "sub_link") != "SequentialSibling" {
+        fail Unsupported { what: "repeat_for with SimultaneousInstances timing" }
+    }
+    let rf = at(a, "repeat_for")?
+    let kind = tag(e)
+    let is_moved_qty = tag(rf) == "Ref" && rf.get("qty") is .Some(q) && (tag(q) == "FilteredTrackedSetSize" || tag(q) == "TrackedSetSize")
+    match kind {
+        "Token" => {
+            if how_long != "" { fail Unsupported { what: "Token with duration $how_long" } }
+            let k = fixed(e, "count")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            if tag(at(e, "owner")?) == "ParentTargetController" {
+                if !is_moved_qty { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+                let per_seat = b.add_amount(moved_amount(at(rf, "qty")?, r, mut b, true)?)
+                add_step(mut r, token_for(e, .Some(.EachPlayer), .Some(scaled_amount(per_seat, k, mut b)), mut r, mut b)?)
+            } else {
+                let n = amount(rf, r, mut b)?
+                add_step(mut r, token_for(e, .None, .Some(scaled_amount(n, k, mut b)), mut r, mut b)?)
+            }
+        }
+        "Draw" => {
+            if how_long != "" { fail Unsupported { what: "Draw with duration $how_long" } }
+            only(e, kind, "|type|count|target|")?
+            let k = fixed(e, "count")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            if tag(at(e, "target")?) == "ParentTargetController" {
+                if !is_moved_qty { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+                let per_seat = b.add_amount(moved_amount(at(rf, "qty")?, r, mut b, true)?)
+                add_step(mut r, .Draw { who: .EachPlayer, count: scaled_amount(per_seat, k, mut b) })
+            } else {
+                let n = amount(rf, r, mut b)?
+                let who = about(at(e, "target")?, group, mut r, mut b)?
+                add_step(mut r, .Draw { who, count: scaled_amount(n, k, mut b) })
+            }
+        }
+        "CopyTokenOf" => {
+            if how_long != "" { fail Unsupported { what: "CopyTokenOf with duration $how_long" } }
+            let k = fixed(e, "count")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let t_tag = tag(at(e, "target")?)
+            let o_tag = tag(at(e, "owner")?)
+            // "For each creature token on the battlefield, its controller creates a token that's a copy of it."
+            if t_tag == "ParentTarget" && o_tag == "ParentTargetController" && tag(rf) == "Ref" && rf.get("qty") is .Some(q) && tag(q) == "ObjectCount" {
+                only(q, "ObjectCount", "|type|filter|")?
+                let each = on_board(at(q, "filter")?, r, mut b)?
+                add_step(mut r, copy_of_for(e, group, .None, each, .Some(.ItsController), .Some(b.add_amount(.Fixed(k))), mut r, mut b)?)
+            } else if o_tag == "Controller" && is_moved_qty && (t_tag == "TrackedSet" || t_tag == "ParentTarget") {
+                if next is .Some(nx) && !nx.is_null() && mentions(nx, "CreateDelayedTrigger") && mentions(nx, "TrackedSet") {
+                    fail Unsupported { what: "repeat_for with SimultaneousInstances timing" }
+                }
+                let q = at(rf, "qty")?
+                if r.effects.len() == 0 && t_tag == "ParentTarget" && r.last.is_some() && text_in(q, "caused_by") == "" && text_in(q, "destination") == "" {
+                    // Follows TargetOnly: one copy per chosen target.
+                    add_step(mut r, copy_of_for(e, group, .None, cards.NO_FILTER, .None, .Some(b.add_amount(.Fixed(k))), mut r, mut b)?)
+                } else {
+                    // Follows a move (Exile/Destroy): copy each object actually moved.
+                    if text_in(q, "destination") != "" { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+                    let _ = moved_amount(q, r, mut b)?
+                    if !move_matches_filter(q, r, mut b) { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+                    add_step(mut r, copy_of_for(e, group, .Some(.Moved), cards.NO_FILTER, .None, .Some(b.add_amount(.Fixed(k))), mut r, mut b)?)
+                }
+            } else if o_tag == "Controller" && t_tag != "TrackedSet" && t_tag != "ParentTarget" {
+                let n = amount(rf, r, mut b)?
+                add_step(mut r, copy_of_for(e, group, .None, cards.NO_FILTER, .None, .Some(scaled_amount(n, k, mut b)), mut r, mut b)?)
+            } else {
+                fail Unsupported { what: "repeat_for with SimultaneousInstances timing" }
+            }
+        }
+        "GainLife" => {
+            if how_long != "" { fail Unsupported { what: "GainLife with duration $how_long" } }
+            only(e, kind, "|type|amount|player|")?
+            let k = fixed(e, "amount")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let n = amount(rf, r, mut b)?
+            let who: cards.Ref = if e.get("player") is .Some(p) && !p.is_null() { about(p, group, mut r, mut b)? } else { you(r) }
+            add_step(mut r, .GainLife { who, amount: scaled_amount(n, k, mut b) })
+        }
+        "LoseLife" => {
+            if how_long != "" { fail Unsupported { what: "LoseLife with duration $how_long" } }
+            only(e, kind, "|type|amount|target|")?
+            let k = fixed(e, "amount")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let n = amount(rf, r, mut b)?
+            let who: cards.Ref = if e.get("target") is .Some(p) && !p.is_null() { about(p, group, mut r, mut b)? } else { you(r) }
+            add_step(mut r, .LoseLife { who, amount: scaled_amount(n, k, mut b) })
+        }
+        "DamageEachPlayer" => {
+            if how_long != "" { fail Unsupported { what: "DamageEachPlayer with duration $how_long" } }
+            only(e, kind, "|type|amount|player_filter|")?
+            let k = fixed(e, "amount")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let n = amount(rf, r, mut b)?
+            let to: cards.Ref = match player_filter(e) { "All" => .EachPlayer, "Opponent" => .EachOpponent, "Controller" => .You, other => fail Unsupported { what: "damage to each $other" } }
+            add_step(mut r, .Damage { amount: scaled_amount(n, k, mut b), to, from: .Itself })
+        }
+        "PutCounter" => {
+            if how_long != "" { fail Unsupported { what: "PutCounter with duration $how_long" } }
+            only(e, kind, "|type|counter_type|count|target|")?
+            let k = fixed(e, "count")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let n = amount(rf, r, mut b)?
+            let ckind = counter_kind(text_in(e, "counter_type"), mut b)?
+            let target_ = at(e, "target")?
+            let what = if tag(target_) == "TriggeringSource" && r.event == "spell" { cards.Ref.Itself } else { about(target_, group, mut r, mut b)? }
+            add_step(mut r, .PutCounters { what, count: scaled_amount(n, k, mut b), kind: ckind })
+        }
+        "PutCounterAll" => {
+            if how_long != "" { fail Unsupported { what: "PutCounterAll with duration $how_long" } }
+            only(e, kind, "|type|counter_type|count|target|")?
+            let k = fixed(e, "count")?.to_i32()
+            if k < 1 { fail Unsupported { what: "repeat_for with SimultaneousInstances timing" } }
+            let n = amount(rf, r, mut b)?
+            let ckind = counter_kind(text_in(e, "counter_type"), mut b)?
+            let t_ = at(e, "target")?
+            let count = scaled_amount(n, k, mut b)
+            if is_ref_target(t_) { add_step(mut r, .PutCounters { what: about(t_, group, mut r, mut b)?, count, kind: ckind }) }
+            else { add_step(mut r, .PutCountersAll { what: on_board(t_, r, mut b)?, count, kind: ckind }) }
+        }
+        "Pump" | "PumpAll" => {
+            let dur = if how_long == "" && r.is_trigger { "UntilEndOfTurn" } else { how_long }
+            if dur != "UntilEndOfTurn" && dur != "UntilYourTurn" { fail Unsupported { what: "$kind with duration $dur" } }
+            only(e, kind, "|type|power|toughness|target|")?
+            let p = fixed(e, "power")?.to_i32()
+            let t_ = fixed(e, "toughness")?.to_i32()
+            let n = amount(rf, r, mut b)?
+            let power = scaled_amount(n, p, mut b)
+            let toughness = scaled_amount(n, t_, mut b)
+            let tgt = at(e, "target")?
+            if kind == "Pump" || is_ref_target(tgt) {
+                let what = about(tgt, group, mut r, mut b)?
+                if dur == "UntilYourTurn" { add_step(mut r, .Lend { what, loan: b.add_loan(cards.Loan { power, toughness }), until: .YourTurn }) }
+                else { add_step(mut r, .Pump { what, power, toughness }) }
+            } else {
+                let what = on_board(tgt, r, mut b)?
+                if dur == "UntilYourTurn" { add_step(mut r, .LendAll { what, loan: b.add_loan(cards.Loan { power, toughness }), until: .YourTurn }) }
+                else { add_step(mut r, .PumpAll { what, power, toughness }) }
+            }
+        }
+        _ => fail Unsupported { what: "repeat_for with SimultaneousInstances timing" },
+    }
 }
