@@ -1610,14 +1610,31 @@ are in [accepted.json](accepted.json).
   chooses from the permanent cards moved by that milling
   (CR 608.2c, 701.17a and 110.4a).
 
-[Corrections](part-i-round2-corrected.json) and
-[new first drafts](part-i-round3-first.json) await independent writing.
-[Two more corrections](part-i-round3-corrected.json) keep the creature
-choice at resolution and count the tokens that were actually created.
+[Corrections](part-i-round2-corrected.json),
+[first drafts](part-i-round3-first.json), and
+[two scheme corrections](part-i-round3-corrected.json) were checked
+against independent drafts. The [second drafts](second-6.json) cover
+29 cards. Another 18 were checked with the round 7 drafts.
+
+| Card | Rules | Decision |
+| --- | --- | --- |
+| Bowie Base One | CR 701.15a, 702.14a | The player to the left follows seating order. Announce the creature target and grant islandwalk until the turn ends. |
+| Ketria | CR 608.2c, 608.2d, 701.11a | Exile the cards one by one. Offer both destinations only for the matching card that reached exile. |
+| TARDIS Bay | CR 702.85a, 901.6 | Use the current planar controller and their first qualifying cast on their turn. |
+| The Western Cloud | CR 111.2, 120.4b | Each Treasure actually created is a source in one batch of damage. |
+| Your Own Face Mocks You | CR 608.2b, 614.1a, 707.2 | Copy the legal targets together. Determine the number of remaining tokens after the copy event. |
+
+Every Hope Shall Vanish needs a public reveal followed by a simultaneous
+discard. I Call on the Ancient Magics needs the other players to search
+simultaneously, followed by the controller's search and then all shuffles.
+The Maelstrom needs both choices to refer to the same revealed card.
+Windriddle Palaces needs normal timing for land plays and casts from all
+visible library tops.
+I Call for Slaughter needs triggered abilities on the created tokens and a
+damage increase that also applies to sources gained during the turn.
 Grixis and Stormcage Containment Facility also need the reader and engine to
 apply the card's own mana cost to the granted graveyard ability.
-TARDIS Bay needs cascade on the first matching cast during the controller's
-turn. The Pit needs each player to choose a token before the chosen tokens
+The Pit needs each player to choose a token before the chosen tokens
 are created together.
 Edge of Malacol needs an untap replacement that puts counters on the
 creature in the untap event.
