@@ -459,3 +459,17 @@ support from part A (CR 702.173).
 Mastery. The cost reduction is the difference from starting life, with a
 floor of zero (CR 601.2f). The attack trigger checks total power at declaration
 and chooses a face-down creature during resolution (CR 508.3, 608.2d).
+
+### Batch 20 resolution rules
+
+- Tibalt's Trickery uses the targeted spell's controller and its name at
+  resolution. The cast offer uses only the matching card and the cleanup
+  uses every card exiled by the instruction (CR 608.2c, 608.2g, 608.2h).
+- Call the Coppercoats counts creatures controlled by the legal player
+  targets, once for the entire token batch (CR 601.2c, 608.2b).
+- Glimpse the Impossible retains the exile group and counts only the cards
+  that reach the graveyard (CR 400.7j, 603.7c).
+- Turntimber Symbiosis checks the selected card in the library before
+  applying any entry replacement (CR 608.2h, 614.12).
+- Planar Nexus applies every nonbasic land subtype in all zones
+  (CR 205.3i, 604.3, 613.1d).
