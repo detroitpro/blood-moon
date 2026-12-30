@@ -151,6 +151,8 @@ When a whole token batch is ready to enter, its staging zone is reversed once an
 
 A single guard now skips copying 16 rarely populated state lists when both copies of the game have none. A load recovers the guard from the lists. On the borrowed-print build, best pinned `play 60` CPU time dropped from 1,502 to 1,360 ns per answer in twelve alternating runs. A second series went from 1,605 to 1,538 ns with heavier machine load.
 
+Above 1,024 permanents, priority questions reuse a list of printed mana and activated ability sources in battlefield order. Granted abilities and changes to land types still use the full battlefield where those effects can add candidates. The best stack resolution time on the borrowed-print build went from 2.652 s to 1.925 s over three alternating runs. Pinned `play 60` measured 1,605 and 1,602 ns per answer.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
