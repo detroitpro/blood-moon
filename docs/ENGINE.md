@@ -71,7 +71,7 @@ The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and
 
 ### Invariant checks in storm
 
-Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number.
+Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number. Checked games are also cut off once the battlefield and stack together reach 300 objects.
 
 ## One group of cards, from start to end
 
