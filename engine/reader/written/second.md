@@ -396,3 +396,21 @@ These are rule judgments for the open records. Both means the drafts agree on th
 ## The third reader's decision
 
 Read on 2026-12-30 against the printed texts and the rules named above. The preferred draft counts for 63 of the 65 cards, and may go to `accepted.json` as soon as the importer reads it and the comparison is clean. Two need a third draft, because neither draft says the whole: I Call on the Ancient Magics (all other players finish their searches before the controller's, and everybody shuffles at the end) and Otherworldly Escort (what it was when it died is the condition, and it already is a Spirit Detective as it returns).
+
+## A second reading of the high-play paper records
+
+Eighteen of the 21 drafts can be accepted. The independent readings are in
+[second-10.json](second-10.json). For Hate Mirage, the haste is granted after
+copying, so it is not a copiable characteristic (CR 707.2). For Magister of
+Worth, all graveyards contribute to one battlefield entry batch (CR 101.4d).
+Goblin Traprunner counts the called wins before making one token batch, and
+Fateful Handoff chooses the recipient during resolution (CR 608.2d).
+
+Three records still need rules:
+
+- Gale's Redirection needs the target spell's mana value with its chosen X
+  before it leaves the stack (CR 202.3e).
+- Karai, Future of the Foot needs the casting history of this permanent in the
+  current turn, including when it changes controllers (CR 400.7d).
+- Mind Funeral needs the target to order the cards that enter their graveyard
+  together (CR 404.3).
