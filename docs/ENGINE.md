@@ -55,6 +55,8 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 
 `lab storm dist/cards.json FROM TO known check casts` writes the names of the faces actually cast to standard output. The game log goes to standard error. `lab cover dist/cards.json FACES FROM TO` takes a priority list with one printed face name per line and tries the selected range in checked games with mana, targets and cast permissions already available. Each output row gives the list index, face and result. Try the same index and list to reproduce a finding.
 
+After a landing, get the supported face names with `lab cards dist/cards.json`. Remove names already seen in recordings or checked storms and names with a completed `lab cover` result. Pass the remaining list to `lab cover` from index zero through its length. Keep the result rows with the evidence for the next landing. `cast` confirms a completed announcement. `land is played` and `battlefield face` identify entries that have no cast to verify.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
