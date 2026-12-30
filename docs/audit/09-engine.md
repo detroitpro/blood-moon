@@ -141,6 +141,8 @@ In twelve interleaved `lab play 60` runs, the best thread CPU time at `ba3b098` 
 
 B4's common printed-card lookup copied a 312-byte record into a local value before testing for Bestow, then copied it again into the result. Calls reached from mana discovery, legal plays, and board characteristics accounted for most of the added copy volume. The uncommon lookup now runs out of line.
 
+Borrowing the printed record in those loops brought the best of twelve alternating `play 60` runs from 1,699 to 1,502 ns per answer with both builds pinned to the same CPU. All runs produced 15,749 answers. Battlefield looks still apply the characteristic change from Bestow.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
