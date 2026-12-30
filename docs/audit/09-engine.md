@@ -153,6 +153,8 @@ A single guard now skips copying 16 rarely populated state lists when both copie
 
 Above 1,024 permanents, priority questions reuse a list of printed mana and activated ability sources in battlefield order. Granted abilities and changes to land types still use the full battlefield where those effects can add candidates. The best stack resolution time on the borrowed-print build went from 2.652 s to 1.925 s over three alternating runs. Pinned `play 60` measured 1,605 and 1,602 ns per answer.
 
+`work.main -- count` now checks `lab play-work` for the same 60 games. Three release runs each counted 15,749 answers, 70,167 heap allocations and 1,909 buffer copies. Lowering either budget by one reported the increase and failed the check.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
