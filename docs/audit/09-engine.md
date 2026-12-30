@@ -182,6 +182,23 @@ Last known characteristics now live in the state, so a stack entry occupies 88 b
 
 An attack declaration now records the attackers' incarnations only when paying a tax can remove one of them from combat. The best of three alternating 30,000-attacker runs fell from 7.489 ms to 6.883 ms for the whole combat and from 3.278 ms to 3.163 ms for the longest answer. Ordinary play used 67,802 allocations, down from 68,324 over the same 15,749 answers. The median wall-time ratio was 1.005 over 150 pairs.
 
+Three speed-point runs of the attack-event build gave median paired ratios of 1.1701, 1.1572 and 1.1731 against `ba3b098`. The highest was 1.38% above the lowest.
+
+Eight seeds from the unrestricted storm were rerun individually. The table ranks the ten slowest baseline answers by thread CPU time. Each build played the same decks and the same number of answers. In game 16627, the profiler most often sampled the engine's object filters and characteristic layers. Game 11299 peaked at 1.216 ms before and 1.145 ms after and often re-evaluated continuous effects. The other six seeds stayed below 1 ms during the isolated wall-time reruns.
+
+| Game | Answer | Permanents | Before | With ability snapshots |
+| --- | ---: | ---: | ---: | ---: |
+| 16627 | 5128 | 127 | 4.248 ms | 2.587 ms |
+| 16627 | 5903 | 137 | 3.232 ms | 3.058 ms |
+| 16627 | 5657 | 135 | 3.185 ms | 3.136 ms |
+| 16627 | 5988 | 138 | 3.102 ms | 2.966 ms |
+| 16627 | 5734 | 135 | 3.024 ms | 2.949 ms |
+| 16627 | 5814 | 136 | 2.986 ms | 2.874 ms |
+| 16627 | 5205 | 127 | 2.935 ms | 2.594 ms |
+| 16627 | 5387 | 131 | 2.931 ms | 2.702 ms |
+| 16627 | 5578 | 133 | 2.821 ms | 2.628 ms |
+| 16627 | 5008 | 126 | 2.757 ms | 2.631 ms |
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
