@@ -9,6 +9,7 @@
 //! Add `--turn-limit N` for a shorter recorded prefix of each game.
 //! Add `--focus NAMES` to prefer cards from a second list in Commander decks.
 mod commander;
+mod formats;
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
@@ -16,7 +17,7 @@ use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::sync::Arc;
 
-use engine::ai_support::legal_actions;
+use engine::ai_support::{build_decision_context_for_semantic_owner, legal_actions};
 use engine::database::card_db::CardDatabase;
 use engine::database::combo_table::ComboTable;
 use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
@@ -160,6 +161,11 @@ fn choose(state: &GameState, legal: &[GameAction], rng: &mut StdRng) -> GameActi
         if !usable.is_empty() && rng.random_range(0..100) < 15 {
             return (*usable.choose(rng).unwrap()).clone();
         }
+        if let Some(roll) = of(&["RollPlanarDie"]).first() {
+            if rng.random_range(0..10) < 6 {
+                return (*roll).clone();
+            }
+        }
         // Tapping for mana with nothing to spend it on is legal and rare.
         if rng.random_range(0..50) > 0 {
             if let Some(pass) = of(&["PassPriority"]).first() {
@@ -210,7 +216,7 @@ fn view(state: &GameState) -> Value {
             if let Some(c) = combat {
                 if let Some(a) = c.attackers.iter().find(|a| a.object_id == *id) {
                     v["atk"] = json!(a.blocked);
-                    if commander {
+                    if commander || state.archenemy.is_some() || state.planar_controller.is_some() {
                         v["defender"] = json!(a.attack_target);
                     }
                 }
@@ -278,6 +284,20 @@ fn view(state: &GameState) -> Value {
         snapshot["commander_casts"] = json!(casts);
         snapshot["commander_damage"] = json!(damage);
     }
+    if state.archenemy.is_some() || state.planar_controller.is_some() {
+        snapshot["supplementary"] = json!(state
+            .command_zone
+            .iter()
+            .filter_map(|id| {
+                let card = &state.objects[id];
+                if card.face_down || !(engine::game::archenemy::is_scheme_object(state, *id)
+                    || engine::game::planechase::object_is_planar(card)) {
+                    return None;
+                }
+                Some(json!([id.0, card.name, card.controller.0]))
+            })
+            .collect::<Vec<_>>());
+    }
     snapshot
 }
 
@@ -301,6 +321,15 @@ fn next_to_act(state: &GameState) -> PlayerId {
 
 /// During mulligans phase lists what everyone may do. Only what `who` has to decide counts.
 fn legal_for(state: &GameState, who: PlayerId) -> Vec<GameAction> {
+    if state.archenemy.is_some() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+        // The flat list mixes teammates' actions. Keep only this seat's offers (CR 805.5a).
+        return build_decision_context_for_semantic_owner(state, who)
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.action)
+            .filter(|action| !action.is_mana_ability())
+            .collect();
+    }
     let mut legal = legal_actions(state);
     let asks = serde_json::to_value(&state.waiting_for).unwrap();
     if let Some(pending) = asks["data"]["pending"].as_array() {
@@ -335,6 +364,7 @@ struct Played {
 enum DeckPool {
     Standard(Pool),
     Commander(commander::CommanderPool),
+    Variant(Pool, formats::VariantPool),
 }
 
 fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> Played {
@@ -344,6 +374,13 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> 
     let mut lists: Vec<_> = match pool {
         DeckPool::Standard(p) => (0..2).map(|_| PlayerDeckList { main_deck: p.deck(&mut rng), ..Default::default() }).collect(),
         DeckPool::Commander(p) => (0..4).map(|_| p.deck(&mut rng)).collect(),
+        DeckPool::Variant(p, variant) => {
+            let mut lists: Vec<_> = (0..variant.seats)
+                .map(|_| PlayerDeckList { main_deck: p.deck(&mut rng), ..Default::default() })
+                .collect();
+            variant.supplement(&mut lists[0], &mut rng);
+            lists
+        }
     };
     let seats = lists.len();
     let decks: Vec<_> = lists.iter().map(|list| list.main_deck.clone()).collect();
@@ -351,11 +388,15 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> 
     let opponent = lists.pop().expect("second seat");
     let player = lists.pop().expect("first seat");
     let decklist = DeckList { player, opponent, ai_decks, ..Default::default() };
-    let format = if is_commander { FormatConfig::commander() } else { FormatConfig::standard() };
+    let format = match pool {
+        DeckPool::Standard(_) => FormatConfig::standard(),
+        DeckPool::Commander(_) => FormatConfig::commander(),
+        DeckPool::Variant(_, variant) => variant.mode.config(),
+    };
     let mut state = GameState::new(format, seats as u8, seed);
     let payload = resolve_deck_list(db, &ComboTable::default(), &decklist);
     load_and_hydrate_decks(&mut state, &payload, Some(db));
-    let first = PlayerId(rng.random_range(0..seats as u8));
+    let first = state.archenemy.unwrap_or_else(|| PlayerId(rng.random_range(0..seats as u8)));
     start_game_with_starting_player(&mut state, first);
     let mut cards: Vec<(u64, &str)> = state.objects.iter().map(|(id, o)| (id.0, o.name.as_str())).collect();
     cards.sort_unstable();
@@ -370,6 +411,13 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> 
             if card.is_commander { leaders[card.owner.0 as usize].push(id.0); }
         }
         header["commanders"] = json!(leaders);
+    }
+    if let Some(enemy) = state.archenemy {
+        header["archenemy"] = json!(enemy.0);
+        header["scheme_deck"] = json!(ids(&state.scheme_deck));
+    }
+    if state.planar_controller.is_some() {
+        header["planar_deck"] = json!(ids(&state.planar_deck));
     }
     let mut lines = vec![header.to_string()];
     while lines.len() < MAX_STEPS && state.turn_number <= turn_limit && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
@@ -408,6 +456,10 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> 
 
 fn run() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let variant = formats::parse_args(&mut args).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
     let focus = args.iter().position(|word| word == "--focus").map(|i| {
         args.remove(i);
         if i == args.len() || args[i].starts_with("--") {
@@ -430,6 +482,10 @@ fn run() {
     };
     let is_commander = args.last().is_some_and(|arg| arg == "--commander");
     if is_commander { args.pop(); }
+    if is_commander && variant.is_some() {
+        eprintln!("the recorder accepts one format");
+        std::process::exit(2);
+    }
     if !is_commander && focus.is_some() {
         eprintln!("--focus requires --commander");
         std::process::exit(2);
@@ -438,7 +494,7 @@ fn run() {
         [a, b, c, d] => (a, b, c, d, None),
         [a, b, c, d, e] => (a, b, c, d, Some(e)),
         _ => {
-            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander] [--turn-limit N] [--focus NAMES]");
+            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander|--archenemy|--planechase] [--seats N] [--turn-limit N] [--focus NAMES]");
             std::process::exit(2);
         }
     };
@@ -451,9 +507,17 @@ fn run() {
             std::process::exit(2);
         }))
     } else {
-        let pool = match names { Some(names) => Pool::named(&raw, &names), None => Pool::read(&raw) };
+        let pool = match names.as_deref() { Some(names) => Pool::named(&raw, names), None => Pool::read(&raw) };
         eprintln!("{} creatures and {} other spells in the pool", pool.creatures.len(), pool.spells.len());
-        DeckPool::Standard(pool)
+        if let Some((mode, seats)) = variant {
+            let format = formats::VariantPool::new(mode, seats, &raw, names.as_deref()).unwrap_or_else(|message| {
+                eprintln!("{message}");
+                std::process::exit(2);
+            });
+            DeckPool::Variant(pool, format)
+        } else {
+            DeckPool::Standard(pool)
+        }
     };
     drop(raw);
     let db = Arc::new(CardDatabase::from_export_bytes(bytes).expect("card database"));
