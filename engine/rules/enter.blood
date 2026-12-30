@@ -26,44 +26,53 @@ priv struct Entrance {
     counters: Vec<EnteringCount>
     start_day: bool
     life_loss: u32
+    discarded: state.Obj = state.NOTHING
     declined_counters: cards.LoanId = cards.NO_LOAN
+}
+
+@derive(Copy)
+priv struct EntryCosts {
+    life: Option<u32> = .None
+    discarded: state.Obj = state.NOTHING
+    declined: bool = false
 }
 
 priv struct PendingEntrance {
     object: state.Obj
-    payment: std.cell.Cell<Option<u32>>
+    costs: std.cell.Cell<EntryCosts>
     replies: Vec<Answer> = []
     question: Option<Question> = .None
     result: Option<Entrance> = .None
 }
 
-priv fn advance_entrance(t: cards.Book, settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, mut work: PendingEntrance, s: state.State, available: i32, extra: Option<EnteringCount>) {
+priv fn advance_entrance(t: cards.Book, settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, mut work: PendingEntrance, s: state.State, available: i32, reserved: [state.Obj], extra: Option<EnteringCount>) {
     work.question = .None
     work.result = try {
-        provide { ChoiceReplies(work.replies) } { plan_entrance(t, work.object, settings, counts, sources, s, work.payment, available, extra)? }
+        provide { ChoiceReplies(work.replies) } { plan_entrance(t, work.object, settings, counts, sources, s, work.costs, available, reserved, extra)? }
     } catch { Paused { question, .. } => { work.question = .Some(question); .None } }
 }
 
 /// A later entry decision can send the choice back to an earlier player (CR 101.4d).
-priv fn choose_entrances(t: cards.Book, all: [state.Obj], settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, mut s: state.State, individual: Map<state.Obj, EnteringCount>) -> Vec<Entrance> needs { Ask } fails { Paused } {
+priv fn choose_entrances(t: cards.Book, all: [state.Obj], settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, s: state.State, individual: Map<state.Obj, EnteringCount>, mut declined: Vec<state.Obj>) -> Vec<Entrance> needs { Ask } fails { Paused } {
     let work: Vec<PendingEntrance> = []
     for object in all {
         let controller = entry_controller(s, object, settings.under)
         if s.player(controller).out { continue }
-        let pending = PendingEntrance { object, payment: std.cell.Cell.new(Option<u32>.None) }
-        advance_entrance(t, settings, counts, sources, mut pending, s, s.player(controller).life, individual.lookup(object))
+        let pending = PendingEntrance { object, costs: std.cell.Cell.new(EntryCosts {}) }
+        advance_entrance(t, settings, counts, sources, mut pending, s, s.player(controller).life, [], individual.lookup(object))
         work.push(pending)
     }
+    let continuing: Option<u64> = .None
     while true {
         let waiting = [i for i in 0..work.len() if work[i].question.is_some()]
         if waiting.is_empty() { break }
         let seats = [if work[i].question is .Some(q) { q.seat() } else { entry_controller(s, work[i].object, settings.under) } for i in waiting]
         let seat = first_decider(s, seats)
         let mine = [waiting[i] for i in 0..waiting.len() if seats[i] == seat]
-        // Which of their own choices a player makes first changes nothing. But "you may" doesn't say what it is about,
-        // so with several of them the player picks that first.
         let i = mine[0]
-        if mine.len() > 1 && mine.any({ k => work[k].question is .Some(.May { .. }) }) {
+        // A player can choose which offer to consider first and finish its payment.
+        if continuing is .Some(k) && mine.contains(k) { i = k }
+        else if mine.len() > 1 && mine.any({ k => work[k].question is .Some(.May { .. }) }) {
             let picked = first_personal_choice(seat, [s.thing(work[k].object) for k in mine])?
             for k in mine { if s.thing(work[k].object) == picked { i = k } }
         }
@@ -72,26 +81,33 @@ priv fn choose_entrances(t: cards.Book, all: [state.Obj], settings: EntrySetting
         work[i].replies.push(answer)
         let controller = entry_controller(s, work[i].object, settings.under)
         let available = unreserved_life(work, controller, settings.under, s)
-        let before = work[i].payment.get() ?? 0
+        let before = work[i].costs.get()
+        let reserved = reserved_discards(work, i)
         let extra = individual.lookup(work[i].object)
-        advance_entrance(t, settings, counts, sources, mut work[i], s, available, extra)
-        if (work[i].payment.get() ?? 0) != before {
-            refresh_entry_budgets(t, settings, counts, sources, controller, i, mut work, s, individual)
+        advance_entrance(t, settings, counts, sources, mut work[i], s, available, reserved, extra)
+        let after = work[i].costs.get()
+        if (after.life ?? 0) != (before.life ?? 0) || after.discarded != before.discarded {
+            refresh_entry_costs(t, settings, counts, sources, controller, i, mut work, s, individual)
         }
+        continuing = if work[i].question is .Some(next) && next.seat() == seat { .Some(i) } else { .None }
     }
     let plans: Vec<Entrance> = []
-    for pending in move work { if pending.result is .Some(plan) { plans.push(plan) } }
+    for pending in move work {
+        if pending.costs.get().declined { declined.push(pending.object) }
+        if pending.result is .Some(plan) { plans.push(plan) }
+    }
     plans
 }
 
 /// A reserved payment can make an unanswered offer unaffordable (CR 614.12b).
-priv fn refresh_entry_budgets(t: cards.Book, settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, controller: state.Seat, except: u64, mut work: Vec<PendingEntrance>, s: state.State, individual: Map<state.Obj, EnteringCount>) {
+priv fn refresh_entry_costs(t: cards.Book, settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, controller: state.Seat, except: u64, mut work: Vec<PendingEntrance>, s: state.State, individual: Map<state.Obj, EnteringCount>) {
     let available = unreserved_life(work, controller, settings.under, s)
     for i in 0..work.len() {
-        if i != except && work[i].question.is_some() && work[i].payment.get().is_none() &&
+        if i != except && work[i].question.is_some() &&
             entry_controller(s, work[i].object, settings.under) == controller {
             let extra = individual.lookup(work[i].object)
-            advance_entrance(t, settings, counts, sources, mut work[i], s, available, extra)
+            let reserved = reserved_discards(work, i)
+            advance_entrance(t, settings, counts, sources, mut work[i], s, available, reserved, extra)
         }
     }
 }
@@ -99,9 +115,20 @@ priv fn refresh_entry_budgets(t: cards.Book, settings: EntrySettings, counts: [E
 priv fn unreserved_life(work: [PendingEntrance], controller: state.Seat, under: Option<state.Seat>, s: state.State) -> i32 {
     let available = s.player(controller).life
     for i in 0..work.len() {
-        if entry_controller(s, work[i].object, under) == controller { available -= (work[i].payment.get() ?? 0).to_i32() }
+        if entry_controller(s, work[i].object, under) == controller { available -= (work[i].costs.get().life ?? 0).to_i32() }
     }
     available
+}
+
+/// A card already committed to another entrant cannot pay for this one.
+priv fn reserved_discards(work: [PendingEntrance], except: u64) -> Vec<state.Obj> {
+    let reserved: Vec<state.Obj> = []
+    for i in 0..work.len() {
+        if i == except { continue }
+        let card = work[i].costs.get().discarded
+        if card != state.NOTHING { reserved.push(card) }
+    }
+    reserved
 }
 
 /// Puts objects onto the battlefield together. Manifest and cloak supply face-down characteristics.
@@ -111,12 +138,21 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
     let settings = EntrySettings { host, tapped, under, loan: with_loan, face, face_down_card, transformed, meld, tapped_if }
     let sources = entry_sources(t, s)
     let plans: Vec<Entrance> = []
+    let declined: Vec<state.Obj> = []
     if all.len() == 1 {
         let seat = entry_controller(s, all[0], under)
-        let payment = std.cell.Cell.new(Option<u32>.None)
-        if plan_entrance(t, all[0], settings, with_effect, sources, s, payment, s.player(seat).life, individual.lookup(all[0]))? is .Some(plan) { plans.push(plan) }
+        let costs = std.cell.Cell.new(EntryCosts {})
+        if plan_entrance(t, all[0], settings, with_effect, sources, s, costs, s.player(seat).life, [], individual.lookup(all[0]))? is .Some(plan) { plans.push(plan) }
+        if costs.get().declined { declined.push(all[0]) }
     } else {
-        plans = choose_entrances(t, all, settings, with_effect, sources, mut s, individual)?
+        plans = choose_entrances(t, all, settings, with_effect, sources, s, individual, mut declined)?
+    }
+    if plans.any({ p => p.discarded != state.NOTHING }) {
+        discard(t, [p.discarded for p in plans if p.discarded != state.NOTHING], false, mut s)?
+    }
+    if !declined.is_empty() {
+        let moving = [o for o in declined if s.object(o).zone != state.Zone.Graveyard]
+        if !moving.is_empty() { move_all(t, moving, .Graveyard, mut s)? }
     }
     if plans.is_empty() { return }
     for plan in plans {
@@ -127,8 +163,8 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
     }
     if s.day_night() == 0 && plans.any({ p => p.start_day }) { state.commit(mut s, .DayNight { to: 1 }) }
     let by_object: Map<state.Obj, u64> = Map.new()
-    for i in 0..plans.len() { by_object.insert(plans[i].object, i) }
-    let original_order = [o for o in all if by_object.contains(o)]
+    if all.len() > 1 { for i in 0..plans.len() { by_object.insert(plans[i].object, i) } }
+    let original_order: Vec<state.Obj> = if all.len() == 1 { [all[0]] } else { [o for o in all if by_object.contains(o)] }
     let origins = [s.object(o).zone for o in original_order]
     let from_grave = [o for o in original_order if s.object(o).zone == state.Zone.Graveyard]
     let heard = if from_grave.is_empty() { Hearing {} } else { hearing(t, s) }
@@ -138,7 +174,8 @@ priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mu
     if original_order.len() > 1 && s.entering() == original_order[..] { state.commit(mut s, .ReverseEntering) }
     // Preserve the event's object order even when the players chose in a different order.
     for object in original_order {
-        if by_object.get_view(object) is .Some(at) {
+        let at: Option<u64> = if all.len() == 1 { .Some(0u64) } else { by_object.lookup(object) }
+        if at is .Some(at) {
             let p = plans[at]
             let r = resolving_static(s, object, s.object(object))
             place_entrant(p, settings, mut s)
@@ -192,7 +229,7 @@ priv fn entry_face(t: cards.Book, s: state.State, o: state.Obj, settings: EntryS
     .Some((face, entry, (p.marks.has(.Daybound) || (!s.is_face_down(o) && t.card(face).enters.becomes_day)) && s.day_night() == 0))
 }
 
-priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings, with_effect: [EnteringCount], sources: Vec<Instead>, s: state.State, payment: std.cell.Cell<Option<u32>>, available: i32, extra: Option<EnteringCount>) -> Option<Entrance> needs { Ask } fails { Paused } {
+priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings, with_effect: [EnteringCount], sources: Vec<Instead>, s: state.State, costs: std.cell.Cell<EntryCosts>, available: i32, reserved: [state.Obj], extra: Option<EnteringCount>) -> Option<Entrance> needs { Ask } fails { Paused } {
     let .Some((face, p, start_day)) = entry_face(t, s, object, settings) else { return .None }
     let chooser = entry_controller(s, object, settings.under)
     let copied = choose_entry_copy(t, s, object, chooser, p)?
@@ -212,17 +249,29 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
             if a is .Thing(.Object { object: x, .. }) { host = x }
         }
     }
-    let loses_text = t.sets_land_types() && p.is(.Land) && p.enters != cards.PLAIN_ENTRY && traits(t, s).silences &&
+    let special = t.entry_and_turn_up(p.rare)
+    let discard_cost = special.entry_discard
+    let loses_text = t.sets_land_types() && p.is(.Land) && (p.enters != cards.PLAIN_ENTRY || discard_cost != cards.NO_FILTER) && traits(t, s).silences &&
         land_entry_loses_text(t, s, object, face, chooser, copied.copies, settings.loan)
     let how = if loses_text { cards.PLAIN_ENTRY } else { p.enters }
     let down = how.tapped && (how.unless == cards.ALWAYS || !holds(t, s, how.unless, resolving_static(s, object, s.object(object))))
+    if !loses_text && discard_cost != cards.NO_FILTER {
+        let eye = Eye { you: chooser, source: object, spell: object }
+        let able = [card for card in s.own(chooser, .Hand) if card != object && !reserved.any({ o => o == card }) && fits_filter(t, s, discard_cost, card, eye)]
+        if able.is_empty() || !((Ask.next() ?? fail Paused { question: .May { seat: chooser, spell: object } }) is .Yes) {
+            costs.set(EntryCosts { declined: true, ..costs.get() })
+            return .None
+        }
+        let chosen = choose_discard(able, chooser, 1, true)?
+        costs.set(EntryCosts { discarded: chosen[0], ..costs.get() })
+    }
     let life_loss = 0u32
     if how.unless_life > 0 {
         down = true
-        if payment.get().is_some() || available >= how.unless_life.to_i32() {
+        if costs.get().life.is_some() || available >= how.unless_life.to_i32() {
             let answer = Ask.next() ?? fail Paused { question: .May { seat: chooser, spell: object } }
             let paid = if answer is .Yes { how.unless_life.to_u32() } else { 0u32 }
-            payment.set(.Some(paid))
+            costs.set(EntryCosts { life: .Some(paid), ..costs.get() })
             if paid > 0 {
                 down = false
                 life_loss = replaced(t, s, Proposal { on: .LoseLife, seat: chooser, amount: paid })?
@@ -256,12 +305,12 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
     let way = s.chosen(object).way
     let sneak = s.object(object).zone is .Stack && way > 0 && t.way(way - 1).kind is .Sneak
     let forced_tap = settings.tapped || sneak
-    let plan = Entrance { object, face, host, tapped: forced_tap || down, chosen, copies: copied.copies, counters: copied.counters, start_day: begins_day, life_loss }
+    let plan = Entrance { object, face, host, tapped: forced_tap || down, chosen, copies: copied.copies, counters: copied.counters, start_day: begins_day, life_loss, discarded: costs.get().discarded }
     for c in with_effect { if c.if_kind.is_none() { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) } }
     if extra is .Some(c) { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) }
     if p.kinds.has(.Battle) { include_entry_count(mut plan.counters, cards.DEFENSE, t.rare(p.rare).defense.to_u32(), true) }
     let has_count = how.counters != cards.NO_AMOUNT
-    let counters_unless = if p.rare != 0 { t.counter_replacements(p.rare).counters_unless } else { cards.ALWAYS }
+    let counters_unless = special.counters_unless
     let needs_look = has_count && (how.optional_counters || how.counters_if != cards.ALWAYS || counters_unless != cards.ALWAYS || t.amount(how.counters) == cards.Amount.ChosenNumber)
     let r = resolving_static(s, object, s.object(object))
     r.eye.you = chooser
