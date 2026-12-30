@@ -125,3 +125,17 @@ We promoted 81 records that compile. The selections include the 45 compiler matc
 | Vengeful Firebrand | Equivalent | Both check for a Warrior card in the controller's graveyard. |
 | Volition Reins | First | The instruction untaps the enchanted permanent, with no new resolution choice. The intervening if checks whether that host is tapped. |
 | Windwright Mage | Equivalent | Both check for an artifact card in the controller's graveyard. |
+
+## Second batch follow-up
+
+The next pass compared 63 outstanding cards, including 12 new independent drafts. Eight pairs compiled to the same rules, eight differed, and 47 could not be compared. Fifteen records passed review. The remaining compiled difference, Alex Wilder, Runaway, still needs the entering creature's original caster when control changes as it enters.
+
+| Card | Decision |
+| --- | --- |
+| Armament of Nyx | Keep the direct enchantment filter for double strike and the prevention effect conditional on the current host's type. Both apply continuously. |
+| Dog Umbra | Apply the attack and block restrictions to an opponent-controlled host. Grant umbra armor while its controller controls the host. |
+| Erebos's Titan | A creature card belongs to its owner in the graveyard. Use the explicit opponent ownership predicate. |
+| Manor Gargoyle | Defender can remain on a noncreature permanent. Check the source's keyword without requiring the creature type. |
+| Mark of Eviction | Both records return the creature and its attached Auras in one batch. Keep the direct bounce encoding. |
+| Quakebringer | On the battlefield the upkeep trigger is unconditional. In the graveyard it checks for a Giant permanent when it triggers. |
+| Velukan Dragon | Subtract one from the completed roll, then apply that power bonus until end of turn. |
