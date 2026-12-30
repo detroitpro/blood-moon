@@ -61,7 +61,7 @@ To begin a rule with old findings, add a line with its name and their number to 
 
 ## Other numbers
 
-`Numbers.count("cards", 12123, .More)` keeps anything else you can count, up or down. [`run.blood`](run.blood) shows the few calls behind `run`, for a program that needs them.
+`Numbers.count("cards", 12123, .More)` keeps anything else you can count, up or down. For a number that a measurement can move a little, a last argument says how many thousandths worse than the best still pass: `Numbers.count("steps", 100500, .Fewer, 5)`. The best stays in the file, so small steps don't add up. [`run.blood`](run.blood) shows the few calls behind `run`, for a program that needs them.
 
 ## Waivers
 
