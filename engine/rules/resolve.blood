@@ -426,6 +426,12 @@ priv fn objects(what: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Obj>
         .Other => found(r.other, s, mut out),
         .Created => { for x in r.created { found(x, s, mut out) } }
         .Moved => { for x in r.moved { found(x, s, mut out) } }
+        .Paid => {
+            let p = if r.chosen.paid.seen { r.chosen.paid } else { r.gone }
+            if p.seen && p.object != state.NOTHING && s.object(p.object).incarnation == p.incarnation && s.object(p.object).zone != state.Zone.Nowhere {
+                out.push(p.object)
+            }
+        }
         .Damaged => { for x in r.damaged { found(x, s, mut out) } }
         .LinkedExile => {
             let source = exiling_source(r)
@@ -672,6 +678,14 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             for i in 0..5u64 { for o in s.battlefield() { if s.object(o).controller == r.eye.you && has_type(t, s, o, printed(t, s, o), t.basic_land(i), r.eye, false) { n += 1; break } } }
             n
         }
+        .UnspentMana { colour } => {
+            let seat = r.eye.you
+            let total: u32 = if colour >= 6 { s.player(seat).mana.total() } else { s.player(seat).mana.of[colour.to_u64()].to_u32() }
+            for u in s.special_mana() {
+                if u.seat == seat && (colour >= 6 || std.EnumTag.tag(u.colour).to_u32() == colour) { total += u.count.to_u32() }
+            }
+            total.to_i32()
+        }
         .DieResultCount { kind, exact } => {
             match kind {
                 0 => r.rolls.len().to_i32(),
@@ -805,7 +819,7 @@ priv fn measured(t: cards.Book, s: state.State, what: cards.Ref, r: Resolving) -
             if a.at is .Object { object, .. } { if s.thing(object) == a.at { return about_object(t, s, object, a.legal) } }
             a
         }
-        .Paid | .Sacrificed => { let p = if what is .Paid && r.chosen.paid.seen { r.chosen.paid } else { r.gone }; Aimed { power: p.power, toughness: p.toughness, value: p.value, colours: p.colours, at: .Nothing, legal: true, controller: r.eye.you, owner: r.eye.you } }
+        .Paid | .Sacrificed => { let p = if what is .Paid && r.chosen.paid.seen { r.chosen.paid } else { r.gone }; Aimed { power: p.power.to_i32(), toughness: p.toughness.to_i32(), value: p.value.to_i32(), colours: p.colours, at: .Nothing, legal: true, controller: r.eye.you, owner: r.eye.you } }
         .Other => { if r.other is .Object { object, .. } {
             let now = about_object(t, s, object, true)
             if r.other_was.seen && still_there(s, r.other) is .None { Aimed { power: r.other_was.power, toughness: r.other_was.toughness, colours: r.other_was.colours, ..now } } else { now }
@@ -997,6 +1011,20 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
                     s.object(object).plus > 0 || s.other_counters().any({ c => c.on == object && c.count > 0 })
                 }
             } else { false }
+        }
+        .PaidIs(what) => {
+            let p = if r.chosen.paid.seen { r.chosen.paid } else { r.gone }
+            fits_paid(t, s, what, p, r.eye)
+        }
+        .AlternativeCostPaid => r.chosen.way > 0,
+        .NoManaSpent(what) => {
+            let spent = if is_gone(s, what, r) {
+                (if what is .It { r.about_was } else { r.source_was }).spent
+            } else {
+                let all = objects(what, r, s)
+                if all.len() > 0 { s.object(all[0]).spent } else if what is .It && r.about_was.seen { r.about_was.spent } else { cards.NO_MANA }
+            }
+            spent == cards.NO_MANA
         }
         .RecipientIs(what) => r.eye.on != state.NOTHING && fits_filter(t, s, what, r.eye.on, r.eye),
     }
@@ -1241,7 +1269,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.gone = numbers_of(t, s, all)
             move_and_count(t, step.count_moves, all, .Exile, mut r, mut s)?
             if !more { r.moved = [] }
-            for card in moved_cards(s, all, .Some(.Exile)) { r.moved.push(card) }
+            let imprint = if itself(r, s) is .Some(me) && s.object(me).zone == state.Zone.Battlefield && has_exiled_mana(t, s, me) { me } else { state.NOTHING }
+            for card in moved_cards(s, all, .Some(.Exile)) {
+                r.moved.push(card)
+                if imprint != state.NOTHING { state.commit(mut s, .Hold { held: state.Held { card, host: s.thing(imprint), returns: false } }) }
+            }
             r.done = all.len() > 0
         }
         .Meld { source, partner, result, from, with, attacking } => do_meld(t, source, partner, result, from, with, attacking, mut r, mut s)?,
@@ -1287,12 +1319,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.before = sum
             r.each = each
         }
-        .Discard { who, count, at_random, up_to } => {
+        .Discard { who, count, at_random, up_to, unless } => {
             // Nobody has to have a card for "discard your hand".
             let all_done = true
             let each: Vec<(state.Seat, i32)> = []
             let choices = player_counts_for(t, s, who, count, mut r)
             let all: Vec<state.Obj> = []
+            let my_first: Option<state.Paid> = .None
             let deciders = [x.0 for x in choices]
             for i in apnap_indexes(s, deciders) {
                 let (seat, count) = choices[i]
@@ -1305,8 +1338,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                         hand[i] = hand[hand.len() - 1]
                         hand.truncate(hand.len() - 1)
                     }
+                } else if unless != cards.NO_FILTER {
+                    let hand = [o for o in s.own(seat, .Hand)]
+                    let matches = [o for o in hand if fits_filter(t, s, unless, o, Eye { you: seat, ..r.eye })]
+                    going = choose_discard_unless(hand, matches, seat, count)?
                 } else if up_to { going = choose_up_to(s, seat, r.eye.spell, s.own(seat, .Hand), count)? }
                 else { going = choose_discard([o for o in s.own(seat, .Hand)], seat, count, false)? }
+                if seat == r.eye.you && going.len() > 0 && my_first.is_none() { my_first = .Some(paid_of(t, s, going[0])) }
                 for o in going { all.push(o) }
                 if count > 0 { all_done = false }
                 each.push((seat, going.len().to_i32()))
@@ -1317,6 +1355,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let kept = before_moves(t, s, step.count_moves, all, r.eye)
             discard(t, all, false, mut s, true)?
             after_moves(t, s, step.count_moves, kept, mut r)
+            if my_first is .Some(p) {
+                let q = p
+                if q.object != state.NOTHING { q.incarnation = s.object(q.object).incarnation }
+                r.gone = q
+            } else if who is .EachPlayer || who is .You {
+                r.gone = state.NOT_THERE
+            }
             r.each = each
             r.done = all.len() > 0 || all_done || up_to
             r.before = all.len().to_i32()
@@ -1583,28 +1628,40 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.done = mine.len() > 0
             r.gone = numbers_of(t, s, mine)
             move_and_count(t, step.count_moves, mine, .Graveyard, mut r, mut s, true)?
+            if r.gone.object != state.NOTHING { r.gone.incarnation = s.object(r.gone.object).incarnation }
         }
         .TheirSacrifice(what) => {
-            let all = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield]
+            let forbids = traits(t, s).forbids
+            let all = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield && (!forbids || !cant_force_sacrifice(t, s, s.object(o).controller, r.eye.you))]
             r.done = all.len() > 0
             r.gone = numbers_of(t, s, all)
             move_and_count(t, step.count_moves, all, .Graveyard, mut r, mut s, true)?
+            if r.gone.object != state.NOTHING { r.gone.incarnation = s.object(r.gone.object).incarnation }
         }
         // They all choose first, and then everything goes at once (CR 101.4).
         .SacrificeSome { who, what, count, up_to } => {
             let going: Vec<state.Obj> = []
+            let mine: Vec<state.Obj> = []
+            let forbids = traits(t, s).forbids
             let choices = players(who, r, s)
             for i in apnap_indexes(s, choices) {
                 let seat = choices[i]
+                if forbids && cant_force_sacrifice(t, s, seat, r.eye.you) { continue }
                 let able = [o for o in every(t, s, what, Eye { you: seat, their: seat, ..r.eye }) if s.object(o).controller == seat]
                 let n = for_each(t, s, count, seat, mut r)
                 let chosen = if up_to { choose_up_to(s, seat, r.eye.spell, able, n)? } else { choose_to_sacrifice(seat, able, n, false, going)? }
-                for o in chosen { going.push(o) }
+                for o in chosen {
+                    going.push(o)
+                    if seat == r.eye.you { mine.push(o) }
+                }
             }
             amount_done(mut r, going.len().to_i32())
             r.done = going.len() > 0 || up_to
-            r.gone = numbers_of(t, s, going)
+            r.gone = if who is .EachPlayer || who is .You {
+                if mine.len() > 0 { paid_of(t, s, mine[0]) } else { state.NOT_THERE }
+            } else { numbers_of(t, s, going) }
             move_and_count(t, step.count_moves, going, .Graveyard, mut r, mut s, true)?
+            if r.gone.object != state.NOTHING { r.gone.incarnation = s.object(r.gone.object).incarnation }
         }
         .Search { who, what, count, to, reveal, face_down, by_controller } => {
             let all = players(who, r, s)
@@ -1872,15 +1929,19 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .AskToPay { who, price } => {
             r.done = false
-            let base = t.price(price)
-            let scaled = if base.times == cards.NO_AMOUNT { Option.Some(base) } else { repeat_price(base, count_of(t, s, base.times, r)) }
-            let .Some(p) = scaled else { return }
-            let mana = p.mana
-            if p.dynamic != cards.NO_AMOUNT {
-                mana.generic = std.num.min(mana.generic.to_u32() + count_of(t, s, p.dynamic, r), 255u32).to_u8()
+            let branches: Vec<cards.Price> = []
+            let cur = price
+            while true {
+                let base = t.price(cur)
+                let scaled = if base.times == cards.NO_AMOUNT { Option.Some(base) } else { repeat_price(base, count_of(t, s, base.times, r)) }
+                if scaled is .Some(p) { branches.push(p) }
+                if base.alt == 0 { break }
+                cur = base.alt - 1
             }
-            if who is .EachPlayer {
+            if branches.is_empty() { return }
+            if who is .EachPlayer && branches.len() == 1 && branches[0].extra.count == 0 && branches[0].extra.life == 0 && !branches[0].waterbend && !branches[0].self_mana {
                 // Finish choosing in APNAP order before paying any of the costs (CR 101.4).
+                let .Some(mana) = price_mana(t, s, branches[0], r) else { return }
                 let agreed: u8 = 0
                 let seats = players(who, r, s)
                 for seat in seats {
@@ -1897,14 +1958,42 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 }
                 return
             }
+            let forbids = traits(t, s).forbids
             for seat in players(who, r, s) {
                 let payer = Eye { you: seat, source: r.eye.source, spell: state.NOTHING }
-                if !can_pay_now(t, s, seat, mana) || !can_give_up(t, s, p.extra, payer) { continue }
-                if (Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes {
-                    let given = choose_costs(t, s, p.extra, payer)?
-                    pay(t, seat, mana, state.NOTHING, mut s)?
-                    give_up(t, p.extra, given, seat, state.NOTHING, mut s)?
-                    r.done = true
+                let no_sac = forbids && cant_force_sacrifice(t, s, seat, r.eye.you)
+                if branches.len() == 1 {
+                    let p = branches[0]
+                    let .Some(mana) = price_mana(t, s, p, r) else { continue }
+                    if no_sac && extra_sacrifices(p.extra) { continue }
+                    let helping: Option<cards.Keywords> = if p.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
+                    if !can_pay_now(t, s, seat, mana, .Effect, helping) || !can_give_up(t, s, p.extra, payer) { continue }
+                    if (Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes {
+                        let given = choose_costs(t, s, p.extra, payer)?
+                        pay(t, seat, mana, state.NOTHING, mut s, helping)?
+                        give_up(t, p.extra, given, seat, state.NOTHING, mut s)?
+                        r.done = true
+                    }
+                } else {
+                    let able: Vec<u32> = []
+                    for i in 0..branches.len() {
+                        let p = branches[i]
+                        if no_sac && extra_sacrifices(p.extra) { continue }
+                        let .Some(mana) = price_mana(t, s, p, r) else { continue }
+                        let helping: Option<cards.Keywords> = if p.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
+                        if can_pay_now(t, s, seat, mana, .Effect, helping) && can_give_up(t, s, p.extra, payer) { able.push(i.to_u32()) }
+                    }
+                    if able.len() == 0 { continue }
+                    let a = Ask.next() ?? fail Paused { question: .Modes { seat, spell: r.eye.spell, able, least: 0, most: 1 } }
+                    if a is .Modes(chosen) && chosen.len() > 0 {
+                        let p = branches[chosen[0].to_u64()]
+                        let mana = price_mana(t, s, p, r) ?? cards.FREE
+                        let helping: Option<cards.Keywords> = if p.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
+                        let given = choose_costs(t, s, p.extra, payer)?
+                        pay(t, seat, mana, state.NOTHING, mut s, helping)?
+                        give_up(t, p.extra, given, seat, state.NOTHING, mut s)?
+                        r.done = true
+                    }
                 }
             }
         }
@@ -1935,6 +2024,15 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             r.done = true
         }
+        .ReduceNextSpell { what, amount, per } => {
+            if per != cards.NO_FILTER {
+                state.commit(mut s, .AddNextDiscount { discount: state.NextDiscount { seat: r.eye.you, what, amount: 0, per } })
+            } else {
+                let n = std.num.min(count_of(t, s, amount, r), 255u32).to_u8()
+                if n > 0 { state.commit(mut s, .AddNextDiscount { discount: state.NextDiscount { seat: r.eye.you, what, amount: n } }) }
+            }
+            r.done = true
+        }
         .PayEnergy(amount) => { state.commit(mut s, .Energy { seat: r.eye.you, by: 0 - count_of(t, s, amount, r).to_i32() }); r.done = true }
         .GainEnergy { who, amount } => player_counters_together(t, player_counts_for(t, s, who, amount, mut r), cards.ENERGY, mut s)?,
         .Poison { who, count } => player_counters_together(t, player_counts_for(t, s, who, count, mut r), cards.POISON, mut s)?,
@@ -1958,7 +2056,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             } else {
                 [(o, s.card_of(o), true) for o in originals]
             }
-            // A token that is gone is remembered by the trigger that saw it go.
+            // A token that is gone is remembered by the trigger that saw it go, or by the cost-paid snapshot (CR 608.2h).
+            if each == cards.NO_FILTER && of is .Paid {
+                let paid = if r.chosen.paid.seen { r.chosen.paid } else { r.gone }
+                if paid.seen { cards_ = [(r.eye.source, paid.card, false)] }
+            }
             if each == cards.NO_FILTER && r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card, false)] }
             r.created = []
             let staged: Vec<state.Obj> = []
@@ -2153,7 +2255,7 @@ priv fn is_possible(t: cards.Book, s: state.State, e: cards.Effect, r: Resolving
         .PayLife(amount) => s.player(you).life >= count_of(t, s, amount, r).to_i32(),
         .Discard { up_to: true, .. } | .SacrificeSome { up_to: true, .. } => true,
         .Blight { who, .. } => players(who, r, s).any({ seat => s.battlefield().any({ o => s.object(o).controller == seat && is(t, s, o, .Creature) }) }),
-        .Discard { who: .You, count } => s.own(you, .Hand).len() >= count_of(t, s, count, r).to_u64(),
+        .Discard { who: .You, count, .. } => s.own(you, .Hand).len() >= count_of(t, s, count, r).to_u64(),
         .Discard { who, .. } => { for seat in players(who, r, s) { if s.own(seat, .Hand).len() > 0 { return true } }; false }
         .SacrificeSome { who: .You, what, count } => [o for o in every(t, s, what, r.eye) if s.object(o).controller == you].len() >= std.num.max(count_of(t, s, count, r), 1u32).to_u64(),
         .Sacrifice(what) => objects(what, r, s).len() > 0,
@@ -2223,8 +2325,32 @@ priv fn join_attack(t: cards.Book, all: Vec<state.Obj>, mut s: state.State) need
     let whom = choose_attack_targets(active, joining, attack_targets(t, s, active))?
     for i in 0..joining.len() { attack_at(t, joining[i], whom[i], mut s, false) }
 }
-priv fn can_pay_now(t: cards.Book, s: state.State, seat: state.Seat, cost: cards.Cost, ctx: PayFor = .Effect) -> bool {
-    can_afford(t, s, seat, cost, 0, [x for x in mana_sources(t, s, seat) if tap_allows(t, s, seat, x, ctx)], s.player(seat).life, ctx)
+priv fn can_pay_now(t: cards.Book, s: state.State, seat: state.Seat, cost: cards.Cost, ctx: PayFor = .Effect, helping: Option<cards.Keywords> = .None) -> bool {
+    let srcs = with_helpers(t, s, seat, state.NOTHING, helping, [x for x in mana_sources(t, s, seat) if tap_allows(t, s, seat, x, ctx)])
+    can_afford(t, s, seat, cost, 0, srcs, s.player(seat).life, ctx)
+}
+priv fn price_mana(t: cards.Book, s: state.State, p: cards.Price, r: Resolving) -> Option<cards.Cost> {
+    let mana = p.mana
+    if p.self_mana {
+        let .Some(sc) = printed(t, s, r.eye.source).cost else { return .None }
+        mana = mana.plus(sc)
+    }
+    if p.dynamic != cards.NO_AMOUNT {
+        mana.generic = std.num.min(mana.generic.to_u32() + count_of(t, s, p.dynamic, r), 255u32).to_u8()
+    }
+    .Some(mana)
+}
+priv fn extra_sacrifices(x: cards.Extra) -> bool {
+    for i in 0..x.count.to_u64() { if x.gives[i].how is .Sacrifice { return true } }
+    false
+}
+priv fn has_exiled_mana(t: cards.Book, s: state.State, o: state.Obj) -> bool {
+    let all = t.abilities_of(s.card_of(o))
+    for k in all.first..all.first + all.count {
+        let adds = t.ability(k).adds
+        if adds.at != 0 && t.adds(adds).exiled_colours { return true }
+    }
+    false
 }
 priv fn put_into(t: cards.Book, all: [state.Obj], to: cards.Into, mut s: state.State, by: Option<state.Seat> = .None) needs { Ask } fails { Paused } {
     match to {
@@ -2236,9 +2362,8 @@ priv fn put_into(t: cards.Book, all: [state.Obj], to: cards.Into, mut s: state.S
     }
 }
 priv fn numbers_of(t: cards.Book, s: state.State, all: Vec<state.Obj>) -> state.Paid {
-    if all.len() == 0 { return state.Paid { seen: true, power: 0, toughness: 0, value: 0 } }
-    let l = look(t, s, all[0])
-    state.Paid { seen: true, power: l.power, toughness: l.toughness, value: value_of(t, s, all[0]), colours: l.colours }
+    if all.len() == 0 { return state.NOT_THERE }
+    paid_of(t, s, all[0])
 }
 /// It says what something can't do or has to do, and changes nothing about it. That goes for what comes later too (CR 611.2c).
 priv fn is_rule(l: cards.Loan) -> bool { l.gains >= cards.Keywords.of([cards.FIRST_RULE]).bits && l.gains % cards.Keywords.of([cards.FIRST_RULE]).bits == 0 && l == cards.Loan { gains: l.gains } }
@@ -2431,6 +2556,14 @@ priv fn record_player_damage(t: cards.Book, from: Dealer, amount: u32, seat: sta
 priv fn choose_discard(move hand: Vec<state.Obj>, seat: state.Seat, count: u32, for_cost: bool) -> Vec<state.Obj> needs { Ask } fails { Paused } {
     if count == 0 || (hand.len() <= count.to_u64() && !for_cost) { return if count == 0 { [] } else { hand } }
     let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Discard { seat, hand, count } } else { return [] }
+    chosen
+}
+/// "Discard `count` cards unless you discard a [matching] card": 1 matching card OR `count` cards (CR 701.9b).
+priv fn choose_discard_unless(move hand: Vec<state.Obj>, move matches: Vec<state.Obj>, seat: state.Seat, count: u32) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    if count == 0 || hand.len() == 0 { return [] }
+    if matches.len() == 0 { return choose_discard(hand, seat, count, false)? }
+    if hand.len() == 1 { return hand }
+    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Discard { seat, hand, count: std.num.min(count, hand.len().to_u32()), unless_one: matches } } else { return [] }
     chosen
 }
 /// Which of these their player gives up. No question when all of them have to go, except for a cost.
