@@ -44,7 +44,10 @@ priv fn whole(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails 
         }
     }
     let layout = text_in(n, "layout")
-    if layout == "" { return face(n, mut g, mut b)? }
+    if layout == "" {
+        if has_fuse(n) { g.leave("Fuse on a card without two spell halves")? }
+        return face(n, mut g, mut b)?
+    }
     if g.allowed && (n.get(OTHER) is .None || !"|adventure|split|modal_dfc|transform|flip|prepare|meld|".contains("|$layout|")) { g.leave("layout $layout")?; return face(n, mut g, mut b)? }
     let .Some(back) = n.get(OTHER) else { fail Unsupported { what: "a card with two faces, and only one of them" } }
     let shape: cards.Shape = match layout { "adventure" => .Adventure, "split" => .Split, "modal_dfc" => .Modal, "transform" => .Turns, "flip" => .Flip, "prepare" => .Prepare, "meld" => .Meld, other => fail Unsupported { what: "layout $other" } }
@@ -59,6 +62,11 @@ priv fn whole(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails 
     let omen = false
     if shape is .Adventure && at(back, "card_type")?.get("subtypes") is .Some(all) { for i in 0..all.len() { if text(item(all, i)) == "Omen" { omen = true } } }
     b.pair(first, second, if omen { .Omen } else { shape })
+    if has_fuse(n) || has_fuse(back) {
+        if shape is .Split {
+            try { fuse(n, back, first, second, mut b)? } catch { Unsupported { what } => g.leave(what)? }
+        } else { g.leave("Fuse on a card without two spell halves")? }
+    }
     first
 }
 priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails { Unsupported } {
@@ -92,9 +100,18 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         let sub = text(item(below, i))
         if sub == "Aura" { attaches = 1 } else if sub == "Equipment" { attaches = 2 }
     }
-    let does_more = Text { abilities: [], triggers: [], statics: [], keywords: 0, attaches }
     let enters_day = false
     let words_on_it = at(n, "keywords")?
+    let gift = (for i in 0..words_on_it.len() { if item(words_on_it, i).get("Gift").is_some() { break true } } else { false })
+    let hideaway = (for i in 0..words_on_it.len() { if item(words_on_it, i).get("Hideaway").is_some() { break true } } else { false })
+    if gift && !mentions(n, "GiftDelivery") { g.leave("Gift without a delivery instruction")? }
+    if hideaway && !mentions(n, "HideawayConceal") { g.leave("Hideaway without a linked exile instruction")? }
+    let bestows = (for i in 0..words_on_it.len() { if item(words_on_it, i).get("Bestow").is_some() { break true } } else { false })
+    if bestows {
+        if attaches != 0 || !kinds.has(.Enchantment) || !kinds.has(.Creature) { fail Unsupported { what: "Bestow on something other than an enchantment creature" } }
+        attaches = 1
+    }
+    let does_more = Text { abilities: [], triggers: [], statics: [], keywords: 0, attaches, hideaway }
     if kinds.has(.Instant) || kinds.has(.Sorcery) {
         let list = at(n, "abilities")?
         // Cycling is an ability of the card in the hand, and stands between those of the spell.
@@ -114,7 +131,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
                 let (m, prices) = spell_modes(list, how, words_on_it, mut b)?
                 choices = m
                 mode_costs = prices
-            } else { does = spell(list, said, mut b, sacrifice_cost)? }
+            } else { does = spell(list, said, mut b, sacrifice_cost, gift)? }
         } catch { Unsupported { what } => { g.leave(what)?; does = .Some(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([]) })) } }
         permanent(n, mut does_more, mut g, mut b)?
         if does_more.statics.any({ x => !(x.change is .OwnCost(_)) }) { g.leave("a static ability on a spell")?; does_more.statics = [] }
@@ -207,10 +224,18 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     let flashback: Option<cards.Cost> = .None
     let buyback: u32 = 0
     let rebound: u32 = 0
+    let miracle: u32 = 0
     let duplicate_buyback: Option<u64> = .None
     try {
     for i in 0..words_on_it.len() {
         let word = item(words_on_it, i)
+        if word.get("Miracle") is .Some(x) {
+            if miracle != 0 || text_in(n, "layout") != "" { fail Unsupported { what: "Miracle with more than one price or face" } }
+            let price = b.add_cost(mana_of(x)?)
+            let offer = b.offer_cast(cards.CastOffer { what: .Itself, replace_mana: .Some(price) })
+            let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.Do { what: offer, may: true, only: .Always }]) })
+            miracle = b.triggers([cards.Trigger { on: .Draws, whose: .Itself, place: 99, does }]).first + 1
+        }
         if word.get("Flashback") is .Some(x) && tag(x) == "Mana" { flashback = cost(at(x, "data")?)? }
         if text(word) == "Rebound" {
             if !kinds.has(.Instant) && !kinds.has(.Sorcery) { fail Unsupported { what: "Rebound on a permanent spell" } }
@@ -241,7 +266,9 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
                     only(data, "optional cost", "|cost|repeatable|")?
                     let rep = yes(data, "repeatable")
                     let c = at(data, "cost")?
-                    if rep {
+                    if gift {
+                        if rep || extra_mana(c)? != .Some(cards.FREE) { fail Unsupported { what: "Gift with another optional cost" } }
+                    } else if rep {
                         if tag(c) != "Mana" { fail Unsupported { what: "repeatable optional cost ${tag(c)}" } }
                         let price = cast_price_of(c, mut b)?
                         cast_costs = cards.CastCosts { choice: .Multikicker, prices: b.prices([price]) }
@@ -267,6 +294,18 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     } catch { Unsupported { what } => g.leave(what)? }
     let restriction = CastRestriction {}
+    let splice = 0u32
+    let splice_onto = cards.NO_FILTER
+    for i in 0..words_on_it.len() {
+        if item(words_on_it, i).get("Splice") is .Some(x) {
+            try {
+                if splice != 0 || choices.count != 0 || gift { fail Unsupported { what: "Splice that adds casting choices" } }
+                let (price, onto) = splice_spec(x, does, mut b)?
+                splice = price
+                splice_onto = onto
+            } catch { Unsupported { what } => g.leave(what)? }
+        }
+    }
     if mode_costs.any() && (cast_costs.choice != cards.CostChoice.None || buyback > 0 || kicker.is_some()) { g.leave("mode costs with another optional casting cost")? }
     try { if n.get("casting_restrictions") is .Some(xs) { restriction = cast_restriction(xs, mut b)? } }
     catch { Unsupported { what } => g.leave(what)? }
@@ -337,12 +376,23 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         try { sizes[i] = fixed(n, key)? } catch { Unsupported { what } => { g.leave(what)?; sizes[i] = 2 } }
     }
     let commander = try { commander_card(n, words_on_it, mut b)? } catch { Unsupported { what } => { g.leave(what)?; cards.CommanderCard {} } }
-    b.add(cards.Printed {
+    let bestow_subtypes = if bestows { b.subtypes([b.aura()]) } else { cards.Subtypes { at: 0, count: 0 } }
+    let allows_top = does_more.play_rules.any({ x => x.access is .Top })
+    let sees_top = does_more.play_rules.any({ x => (x.access is .LookAtTop || x.access is .RevealTop) && x.only == cards.ALWAYS })
+    if allows_top && !sees_top { g.leave("play from the top without permission to see it")? }
+    does_more.rare.play_rules = b.add_play_rules(does_more.play_rules)
+    let printed = b.add(cards.Printed {
         name, kinds, keywords: cards.Keywords { bits: words_known.bits | does_more.keywords }, marks: cards.Marks.of(marks), cost: price,
         power: sizes[0], toughness: sizes[1], taps_for, gone_for, makes, power_is: does_more.power_is, toughness_is: does_more.toughness_is, colours: if does_more.colourless { 0 } else { has }, basic, legendary, spell: does, subtypes: b.subtypes(words), enters, extra, modes: choices, kicker, flashback, quick: does_more.quick, gives: does_more.gives, changes_types: does_more.changes_types, controls: does_more.controls, chapters: does_more.chapters, silences: does_more.silences, changes_costs: does_more.changes_costs, forbids: does_more.forbids, rare: b.add_rare(does_more.rare), snow, hurts_for, hurts, called: b.add_name(std.text.lower(text(at(n, "name")?))),
         said: size_in(n, "abilities").to_u8(), abilities: b.abilities(does_more.abilities), triggers: b.triggers(does_more.triggers), statics: b.statics(does_more.statics), hears, ways: b.ways(ways),
-        buyback, cast_costs, mode_costs, rebound, cast_only: restriction.only, cast_zones: restriction.zones, cast_from_own: restriction.own,
+        buyback, cast_costs, mode_costs, bestow_subtypes, rebound, miracle, gift, splice, splice_onto, cast_only: restriction.only, cast_zones: restriction.zones, cast_from_own: restriction.own,
     }, commander)
+    for i in 0..words_on_it.len() {
+        if item(words_on_it, i).get("Prototype") is .Some(variant) {
+            try { prototype(printed, variant, mut b, text_in(n, "layout"))? } catch { Unsupported { what } => g.leave(what)? }
+        }
+    }
+    printed
 }
 
 /// The words that this card lets its player choose from: "Khans or Dragons".
@@ -444,7 +494,7 @@ priv fn one_keyword(x: std.json.DocNode) -> cards.Keywords fails { Unsupported }
     if ELSEWHERE.contains("|${keyword_name(x)}|") { return cards.Keywords.of([]) }
     keyword(x) ?? fail Unsupported { what: "keyword ${keyword_name(x)}" }
 }
-priv const ELSEWHERE: str = "|Enchant|Equip|Flashback|Kicker|Multikicker|Cycling|Typecycling|Reinforce|Affinity|Crew|Toxic|Exalted|Bushido|Devoid|Ward|Echo|Evoke|Dash|Blitz|Cascade|Overload|Dredge|Renown|LevelUp|Saddle|Station|Morph|Megamorph|Disguise|Partner|Undaunted|Melee|Dethrone|Myriad|Storm|Buyback|Escape|Retrace|JumpStart|Spectacle|Surge|Mayhem|Foretell|Plot|Warp|Rebound|Madness|Cleave|Bargain|Entwine|Escalate|Spree|Tiered|Encore|Mobilize|Embalm|Eternalize|Offspring|Casualty|Conspire|Replicate|Squad|Gravestorm|Demonstrate|Riot|Unleash|"
+priv const ELSEWHERE: str = "|Enchant|Equip|Flashback|Kicker|Multikicker|Cycling|Typecycling|Reinforce|Affinity|Crew|Toxic|Exalted|Bushido|Devoid|Ward|Echo|Evoke|Dash|Blitz|Cascade|Overload|Dredge|Renown|LevelUp|Saddle|Station|Morph|Megamorph|Disguise|Partner|Undaunted|Melee|Dethrone|Myriad|Storm|Buyback|Escape|Retrace|JumpStart|Spectacle|Surge|Mayhem|Foretell|Plot|Warp|Rebound|Madness|Cleave|Bargain|Entwine|Escalate|Spree|Tiered|Encore|Mobilize|Embalm|Eternalize|Offspring|Casualty|Conspire|Replicate|Squad|Gravestorm|Demonstrate|Riot|Unleash|Bestow|Fuse|Prototype|Sneak|Awaken|Harmonize|Miracle|Gift|Hideaway|Splice|"
 /// A keyword with a number or a cost is an object with one field.
 priv fn keyword_name(x: std.json.DocNode) -> str { if x.as_str() is .Some(w) { w } else { let f = x.fields(); match f.next(x) { .Some(only) => only.key_str(), .None => "?" } } }
 
@@ -488,6 +538,22 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
         let x = item(words, i)
         if more_casting_ways(x, price, mut b)? is .Some(w) { out.push(w) }
         if x.get("Cleave") is .Some(c) { out.push(cleave(n, c, mut b)?) }
+        if x.get("Sneak") is .Some(c) { out.push(sneak(c, mut b)?) }
+        if x.get("Harmonize") is .Some(c) {
+            if extra != cards.NO_EXTRA || has_field(n, "additional_cost") || has_field(n, "modal") {
+                fail Unsupported { what: "Harmonize with additional casting choices" }
+            }
+            out.push(cards.Way { kind: .Harmonize, from: .Graveyard, cost: mana_of(c)? })
+        }
+        if x.get("Awaken") is .Some(c) {
+            if has_field(n, "modal") { fail Unsupported { what: "Awaken on a modal spell" } }
+            out.push(awaken(c, does, mut b)?)
+        }
+        if x.get("Bestow") is .Some(c) {
+            let creature = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+            let spell = b.add_spell(cards.Spell { targets: b.targets([cards.slot(.Permanent(creature))]), effects: b.effects([]) })
+            out.push(cards.Way { kind: .Bestow, cost: mana_of(c)?, spell: .Some(spell) })
+        }
         if x.get("Overload") is .Some(c) { out.push(overload(c, does, mut b)?) }
         if x.get("Evoke") is .Some(c) { out.push(cards.Way { kind: .Evoke, cost: mana_of(c)? }) }
         if x.get("Dash") is .Some(c) {
