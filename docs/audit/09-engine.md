@@ -165,6 +165,19 @@ After the multiplayer merge, the best of three `lab stress` runs took 662 ms to 
 
 In twelve alternating `play 60` runs pinned to the same CPU, the best time per answer was 1,840 ns on main at `2c144ac` and 1,416 ns with the speed changes. The afternoon reference `ba3b098` took 1,274 ns in the same series. Every run played 15,749 answers. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
 
+### 2026-12-30
+
+The 30,000-attacker regression started with the multiplayer merge `1760f6f`. Its attack-target triggers built an event list by searching the full choice of attackers for each attacker in play. The best of the workbench's three to six runs rose from 10 ms at `ba3b098` to 34 ms at `1760f6f` and 55 ms at `9a895de`. The pinned samples below isolate declaring attackers from damage across the later builds. Every build dealt 60,000 damage in nine answers.
+
+| Build | Whole combat | Declaring attackers | Damage |
+| --- | ---: | ---: | ---: |
+| `ba3b098` | 6.711 ms | 3.056 ms | 3.655 ms |
+| `3ad869d` | 39 ms | 36 ms | 3.504 ms |
+| `b15b8aa` | 45 ms | 38 ms | 6.919 ms |
+| `9ad89a7` | 50 ms | 43 ms | 7.602 ms |
+
+The declaration now prepares attack events only when a battlefield, graveyard, or delayed ability can hear them. Against `c5bd223`, the best of three alternating runs took 13 ms for the 30,000-attacker combat, down from 45 ms. The best longest answer fell from 38 ms to 6.554 ms and the best declaration phase from 39 ms to 6.930 ms. Over the same 15,749 ordinary answers, allocations fell from 68,898 to 68,285. Buffer copies stayed at 1,909.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
