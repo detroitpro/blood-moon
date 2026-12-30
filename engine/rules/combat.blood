@@ -321,17 +321,49 @@ priv fn walks_past(t: cards.Book, s: state.State, words: cards.Keywords, seat: s
     false
 }
 
+priv fn pay_block_taxes(t: cards.Book, seat: state.Seat, move blocks: Vec<state.Block>, mut s: state.State) -> Vec<state.Block> needs { Ask } fails { Paused } {
+    if blocks.is_empty() || !traits(t, s).forbids { return blocks }
+    let total_tax = total_block_tax(t, s, blocks)
+    if total_tax == cards.FREE { return blocks }
+    let srcs = [u for u in mana_sources(t, s, seat) if tap_allows(t, s, seat, u, .Effect)]
+    let life = s.player(seat).life
+    while total_tax != cards.FREE && !can_afford(t, s, seat, total_tax, 0, srcs, life, .Effect) {
+        let drop_obj = state.NOTHING
+        let k = blocks.len()
+        while k > 0 {
+            k -= 1
+            if block_tax_for(t, s, blocks[k].blocker) != cards.FREE { drop_obj = blocks[k].blocker; break }
+        }
+        if drop_obj == state.NOTHING { break }
+        blocks.retain { b => b.blocker != drop_obj }
+        total_tax = total_block_tax(t, s, blocks)
+    }
+    if total_tax != cards.FREE {
+        let declared = [s.thing(b.blocker) for b in blocks]
+        let _ = pay(t, seat, total_tax, state.NOTHING, mut s)?
+        blocks = [blocks[i] for i in 0..blocks.len() if s.object(blocks[i].blocker).zone == state.Zone.Battlefield && s.object(blocks[i].blocker).controller == seat && s.thing(blocks[i].blocker) == declared[i]]
+    }
+    blocks
+}
+
 priv fn declare_blockers(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
     // Each defender declares separately, in turn order. The blocks take effect together (CR 802.4).
     let active = s.turn().active
     let seat = s.after(active)
-    let blocks = if s.archenemy().is_some() { choose_blocks(t, s, s.other_team(active))? }
-    else if s.seats() == 2 { choose_blocks(t, s, seat)? } else {
+    let blocks = if s.archenemy().is_some() {
+        let def = s.other_team(active)
+        let chosen = choose_blocks(t, s, def)?
+        pay_block_taxes(t, def, chosen, mut s)?
+    } else if s.seats() == 2 {
+        let chosen = choose_blocks(t, s, seat)?
+        pay_block_taxes(t, seat, chosen, mut s)?
+    } else {
         let all: Vec<state.Block> = []
         for _i in 0..s.still_in() {
             if seat == active { break }
             if s.attackers().any({ a => a.defender == seat }) {
-                for b in choose_blocks(t, s, seat)? { all.push(b) }
+                let chosen = choose_blocks(t, s, seat)?
+                for b in pay_block_taxes(t, seat, chosen, mut s)? { all.push(b) }
             }
             seat = s.after(seat)
         }
@@ -371,29 +403,39 @@ priv fn choose_blocks(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<st
         }
         let limits: Vec<BlockLimit> = []
         let must_block: Vec<state.Obj> = []
+        let check_tax = traits(t, s).forbids
+        let taxed: Vec<state.Obj> = []
         let last = state.NOTHING
         for pair in able {
             let blocker = pair.blocker
             if blocker == last { continue }
             last = blocker
+            let is_taxed = check_tax && block_tax_for(t, s, blocker) != cards.FREE
+            if is_taxed { taxed.push(blocker) }
             let l = look(t, s, blocker)
             let extra = l.extra_blocks.to_u32() + (if !crules.is_empty() { dynamic_extra_blocks(t, s, blocker, crules) } else { 0u32 })
             if extra > 0 {
                 let max = if l.extra_blocks == 255 { 255u8 } else { std.num.min(extra + 1, 254u32).to_u8() }
                 limits.push(BlockLimit { blocker, max })
             }
-            if l.keywords.has(.MustBlock) { must_block.push(blocker) }
+            // CR 509.1c: a player is never required to pay a cost to satisfy a blocking requirement.
+            if l.keywords.has(.MustBlock) && !is_taxed { must_block.push(blocker) }
         }
         let exact: Vec<state.Block> = []
         for f in s.forced() {
             if f.attacker is .Object { object: atk, .. } && s.thing(atk) == f.attacker {
                 let p = state.Block { blocker: f.blocker, attacker: atk }
-                if able.contains(p) && !exact.contains(p) { exact.push(p) }
+                if able.contains(p) && !exact.contains(p) && !taxed.contains(p.blocker) { exact.push(p) }
             }
         }
         let br = BlockRules { solo, limits, min_blockers, must_block, must_be_blocked, lured, exact }
         if !crules.is_empty() { fill_extra_block_rules(t, s, seat, able, crules, mut br) }
-        let best = best_blocks_for(able, pairs_only, br)
+        let best = if taxed.is_empty() {
+            best_blocks_for(able, pairs_only, br)
+        } else {
+            let req_able = [p for p in able if !taxed.contains(p.blocker)]
+            best_blocks_for(req_able, pairs_only, br)
+        }
         let need = block_score(best, br.must_block, br.must_be_blocked, br.lured, br.exact) + extra_block_score(best, br)
         let extra = ExtraBlocking.new(br)
         let chooser = combat_block_chooser(t, s, seat)
@@ -410,12 +452,26 @@ priv fn possible_blocks(t: cards.Book, s: state.State, seat: state.Seat, just_on
     let attackers: Vec<Blockable> = []
     let restrictions: Map<state.Obj, Vec<cards.FilterId>> = Map.new()
     let loaned_restrictions = t.has_blocking_loans() && !s.boosts().is_empty()
+    let check_tax = traits(t, s).forbids
+    let tax_srcs: Option<Vec<Tap>> = .None
+    let tax_life = s.player(seat).life
     let found_attackers = false
     for blocker in s.battlefield() {
         let x = s.object(blocker)
         if !s.teammates(x.controller, seat) || (x.tapped && (crules.is_empty() || !tapped_can_block(t, s, blocker, crules))) { continue }
         let b = look(t, s, blocker)
         if !b.kinds.has(.Creature) || b.kinds.has(.Battle) || b.keywords.has(.CantBlock) || b.keywords.has(.Decayed) { continue }
+        if check_tax {
+            let btax = block_tax_for(t, s, blocker)
+            if btax != cards.FREE {
+                let srcs = tax_srcs ?? {
+                    let xs = [u for u in mana_sources(t, s, seat) if tap_allows(t, s, seat, u, .Effect)]
+                    tax_srcs = .Some(xs.clone())
+                    xs
+                }
+                if !can_afford(t, s, seat, btax, 0, srcs, tax_life, .Effect) { continue }
+            }
+        }
         if !found_attackers {
             for boost in if loaned_restrictions { s.boosts() } else { [] } {
                 if boost.loan == cards.NO_LOAN { continue }
