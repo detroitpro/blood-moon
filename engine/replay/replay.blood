@@ -33,9 +33,9 @@ pub struct Walk {
     priv commander_returns: Vec<(state.Obj, bool)> = []
     priv offered: Vec<str>
     priv vote_candidates: Vec<state.Obj> = []
-    priv replacement_choices: Vec<u64>
+    priv replacement_choices: Vec<RecordedReplacement>
     priv replacement_order: bool
-    priv replacements_waiting: Vec<(state.Seat, u64)>
+    priv replacements_waiting: Vec<(state.Seat, RecordedReplacement)>
     priv discard_replacements: Vec<(state.Seat, bool)> = []
     /// A card they play, while they still have to say how: as its other face, or for another cost.
     priv choosing: Option<state.Obj>
@@ -64,6 +64,8 @@ pub struct Walk {
     /// The maximum life to use for the recorded choice of Phyrexian symbols.
     priv phyrexian_life: Option<i32> = .None
 }
+
+@derive(Copy) priv struct RecordedReplacement { source: u64, redirect_to: u64 = 0 }
 
 /// The place that the importer writes for abilities that one thing gives another.
 const GIVEN: u8 = 250
@@ -167,8 +169,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let offered = std.mem.replace(mut w.offered, if w.asked == "NamedChoice" || w.asked == "VoteChoice" { [text(item(words, i)).clone() for i in 0..size(words)] } else { [] })
     let candidates = field(field(field(line, "asks"), "data"), "candidate_objects")
     let voted = std.mem.replace(mut w.vote_candidates, if w.asked == "VoteChoice" { [object(w.ours, item(candidates, i)) for i in 0..size(candidates)] } else { [] })
-    let choices = field(field(field(line, "asks"), "data"), "candidates")
-    let replacements = std.mem.replace(mut w.replacement_choices, if w.asked == "ReplacementChoice" { [number(field(item(choices, i), "source_id")) for i in 0..size(choices)] } else { [] })
+    let replacements = std.mem.replace(mut w.replacement_choices, if w.asked == "ReplacementChoice" { recorded_replacements(field(field(line, "asks"), "data")) } else { [] })
     let replacing = text(field(field(field(field(line, "asks"), "data"), "kind"), "type"))
     let ordering_replacements = std.mem.replace(mut w.replacement_order, w.asked == "ReplacementChoice" && (replacing == "Order" || replacing == "DamageBatch"))
     if asked_before != "ReplacementChoice" && asked_before != "ReplacementDecisionOrder" && !(w.g.asking() is .Some(.Replace { .. })) { w.replacements_waiting.clear() }
@@ -227,6 +228,9 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             return 0
         }
     }
+    // We skip modal selection if choosing zero is the only legal answer.
+    if kind == "SelectModes" && asked_before == "ModeChoice" && size(field(data, "indices")) == 0 &&
+        w.g.asking() is .Some(.Pay { seat, .. }) && seat == who { return w.catch_up(line, at)? }
     // Their priority pass can be what takes them to a state-based decision we already reached.
     if kind == "PassPriority" && next == "ChooseLegend" && w.g.asking() is .Some(.KeepOne { .. }) { return 0 }
     if (kind == "CastSpell" || kind == "PlayLand") && WAYS.contains("|$next|") { w.choosing = .Some(object(w.ours, field(data, "object_id"))); return 0 }
@@ -391,12 +395,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     // Their choices for simultaneous portions can arrive in a different order, and they can ask about
     // effects that commute. Keep the chosen source until the rule actually comes to that choice.
     if kind == "ChooseReplacement" && !ordering_replacements && asked_before == "ReplacementChoice"
-       && replacements.len() > 0 && discard_source(w, replacements[0]) {
+       && replacements.len() > 0 && discard_source(w, replacements[0].source) {
         w.discard_replacements.push((who, number(field(data, "index")) == 0))
         return w.catch_up(line, at)?
     }
     if kind == "ChooseReplacement" && (ordering_replacements || w.g.asking() is .Some(.Replace { .. })) {
-        if replacements.get_cloned(number(field(data, "index"))) is .Some(id) { w.replacements_waiting.push((who, id)) }
+        if replacements.get_cloned(number(field(data, "index"))) is .Some(picked) { w.replacements_waiting.push((who, picked)) }
         return w.catch_up(line, at)?
     }
     if kind == "ChooseReplacement" && w.g.asking() is .Some(.Target { seat, optional: true, .. }) && seat == who {
@@ -1036,7 +1040,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         } else { false }
         if (theirs == "PayCost" && !earlier && !first && !cast_cost && !picked) || (theirs == "ManaPayment" && !cast_cost) || theirs == "ManaSourceSelection" ||
             theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "BlightChoice" && !picked) ||
-            theirs == "UnlessBlightChoice" || ((theirs == "DistributeAmong" || theirs == "OptionalCostChoice") && q is .Pay { .. }) { break }
+            theirs == "UnlessBlightChoice" || ((theirs == "DistributeAmong" || theirs == "OptionalCostChoice" || theirs == "ModeChoice") && q is .Pay { .. }) { break }
         let army: Option<state.Thing> = if q is .Pick { able, least, most, .. } && least == 1 && most == 1 && theirs == "Priority" { w.more_counters(able, field(after, "board")) } else { .None }
         let commander_return: Option<u64> = if q is .May { spell, .. } {
             for i in 0..w.commander_returns.len() { if w.commander_returns[i].0 == spell { break .Some(i) } } else { .None }
@@ -1072,7 +1076,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 .Things(order)
             }
             .Replace { choices, .. } => {
-                let .Some(i) = w.next_replacement(seat, choices) else { break }
+                let .Some(i) = next_replacement(mut w, seat, choices) else { break }
                 .Number(i)
             }
             // It doesn't matter to them, or they remember an earlier answer. Their stack says what they did.
@@ -1505,33 +1509,54 @@ priv fn discard_source(w: Walk, id: u64) -> bool {
     false
 }
 
-priv fn Walk.next_replacement(mut w: Walk, seat: state.Seat, choices: [rules.ReplacementChoice]) -> Option<u32> {
+priv fn recorded_replacements(data: std.json.DocNode) -> Vec<RecordedReplacement> {
+    let choices = field(data, "candidates")
+    let identities = field(field(data, "remember_identity"), "candidates")
+    let out: Vec<RecordedReplacement> = []
+    for i in 0..size(choices) {
+        let def = field(field(item(identities, i), "data"), "definition")
+        out.push(RecordedReplacement { source: number_in(item(choices, i), "source_id"),
+            redirect_to: number_in(field(def, "redirect_destination"), "object_id") })
+    }
+    out
+}
+
+priv fn next_replacement(mut w: Walk, seat: state.Seat, choices: [rules.ReplacementChoice]) -> Option<u32> {
     for i in 0..w.replacements_waiting.len() {
-        let (who, id) = w.replacements_waiting[i]
+        let (who, picked) = w.replacements_waiting[i]
         if who != seat { continue }
+        // Phase reserves eleven source IDs for virtual protection rules.
+        let id = picked.source
+        let protection = id >= std.u64.MAX - 16 && id <= std.u64.MAX - 6
         let source = w.ours.lookup(id) ?? state.NOTHING
-        let matches = [k for k in 0..choices.len() if choices[k].source == source]
+        let matches = [k for k in 0..choices.len() if if protection { choices[k].protection } else { !choices[k].protection && choices[k].source == source }]
+        // Phase can label a resolved shield by the permanent it protects.
+        if !protection && matches.is_empty() && source != state.NOTHING {
+            for k in 0..choices.len() { if !choices[k].protection && choices[k].guarded == source { matches.push(k) } }
+        }
         // Among equivalent copies the engines may have applied a different copy first.
         if matches.len() == 0 && source != state.NOTHING {
             let s = w.g.state()
             let recorded = s.object(source)
             for k in 0..choices.len() {
                 let other = choices[k].source
-                if other == state.NOTHING { continue }
+                if other == state.NOTHING || choices[k].protection { continue }
                 let x = s.object(other)
                 if s.card_of(other) == s.card_of(source) && x.controller == recorded.controller { matches.push(k) }
             }
         }
+        if matches.len() > 1 && picked.redirect_to != 0 && w.ours.lookup(picked.redirect_to) is .Some(to) {
+            matches = [k for k in matches if choices[k].redirect is .Object { object, .. } && object == to]
+        }
         if matches.len() == 1 {
-            let _ = w.replacements_waiting.remove_copy(i) ?? (who, id)
+            let _ = w.replacements_waiting.remove_copy(i) ?? (who, picked)
             return .Some(matches[0].to_u32())
         }
-        // Phase uses the protected object as the source of a shield from a resolved effect.
         // Equivalent shields have no identity that needs to survive the translation.
         if choices.len() > 1 && choices[0].source == state.NOTHING && choices[0].shield > 0 && choices.all({ x => x == choices[0] }) {
             let all = [g for g in w.g.state().guards() if g.left == choices[0].shield && g.combat == choices[0].combat]
             if all.len() == choices.len() && all.all({ g => g == all[0] }) {
-                let _ = w.replacements_waiting.remove_copy(i) ?? (who, id)
+                let _ = w.replacements_waiting.remove_copy(i) ?? (who, picked)
                 return .Some(0)
             }
         }
