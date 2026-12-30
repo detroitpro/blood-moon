@@ -532,7 +532,7 @@ The ranked copy tests also cover returning a copy to hand, where it ceases to ex
 | 145 | A transformed permanent uses its front cost. A melded permanent uses both front costs, and a copy of a melded face has mana value zero. | [Transforming tests](../../engine/rulebook/objects_tests.blood), [meld tests](../../engine/rulebook/meld_tests.blood), [back-face copy tests](../../engine/rulebook/copies_tests.blood) |
 | 146 | A kindred card keeps its creature subtype in public and hidden zones. | Partial. [Kindred subtype filter test](../../engine/rulebook/rulings_tests.blood) exercises the graveyard. |
 | 151 | A draw trigger waits until the rest of the current spell resolves. | [Draw before life gain test](../../engine/rulebook/ranked_cast_tests.blood) |
-| 152 | Proliferating with zero choices still counts as proliferating. | Engine gap. The action permits zero choices and has no trigger event for proliferation. |
+| 152 | Proliferating with zero choices still counts as proliferating. | [Open rulings](../../engine/rulebook/open_rulings_tests.blood). Triggers for proliferating work now. |
 | 153, 155 | Proliferation adds every kind of counter already on each chosen player or permanent. It cannot select cards outside the battlefield. | [Opponent's counters test](../../engine/rulebook/ranked_cast_tests.blood) |
 | 157 | Opposing power and toughness counters on a permanent cancel in pairs as a state-based action. | [State-based action test](../../engine/rulebook/changes_tests.blood) |
 | 158 | State-based actions enforce the legend rule before a player can activate a mana ability with priority. | [Legend check before priority test](../../engine/rulebook/ranked_permanent_tests.blood) |
@@ -729,6 +729,24 @@ The most played cards first, only where no test said it yet. Every card in these
 | Dovin's Veto, Arcane Denial | A spell that can't be countered is a legal target and the rest of the text happens. | [staple](../../engine/rulebook/staple_rulings_tests.blood) |
 | Teferi's Protection | A life total that can't change can't be used to pay life. | [staple](../../engine/rulebook/staple_rulings_tests.blood) |
 | Untimely Malfunction | Two targets stay two when one leaves. A single target has to change to another one. | [staple](../../engine/rulebook/staple_rulings_tests.blood) |
+| Choked Estuary, Foreboding Ruins, Port Town, Fortified Village, Game Trail | A land that enters from the hand at the same time can be shown. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Mistrise Village, Shifting Woodland, Arena of Glory | A land that enters at the same time isn't there yet. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Seedborn Muse | What doesn't untap in its controller's untap step untaps in another player's. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Shadowspear | Marked damage kills a creature that loses indestructible. One that comes later keeps it. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Phyrexian Metamorph, Spark Double, Cursed Mirror | A copy of a token isn't a token. Two that enter together can't copy each other. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Bastion of Remembrance | A player at zero life loses before the trigger goes on the stack. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Putrefy, Go for the Throat | The target only has to be of one of the types when the spell resolves. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Walking Ballista | X counts twice in the cost. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Psychosis Crawler, Shamanic Revelation | Each card triggers, and the triggers wait for the rest of the spell. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Anointed Procession, Parallel Lives | Each kind is doubled, and what happens later happens to all the tokens. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Scavenger Grounds | The land that was sacrificed is exiled too. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Ragavan, Nimble Pilferer | The token comes also with an empty library. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Dryad of the Ilysian Grove | Every colour and the land's own ability, but the land isn't basic. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Victimize | With one of the two gone the other returns. Without a sacrifice none does. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Path to Exile, Assassin's Trophy | The search can be declined. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Finale of Devastation, Craterhoof Behemoth | The creature that just entered gets the bonus, a later one doesn't. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Helm of the Host | The copy is made after the Equipment left, and not after the creature did. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
+| Ezuri, Stalker of Spheres, Scheming Aspirant | Proliferating counts with nothing chosen. Both cards play now. | [open](../../engine/rulebook/open_rulings_tests.blood) |
 
 ### Checked casting games
 
