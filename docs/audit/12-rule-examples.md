@@ -12,7 +12,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
 - Mana pools, payments, and mana counts (4, 25, 90, 144, 161, 187, 215). Part E has work on mana doubling and waterbend.
 - Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
-- Abilities and characteristics across layers or zones (18, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
+- Abilities and characteristics across layers or zones (22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
 - Combat and declarations (170, 171). Example 56 also has a related partial test for effects of crewing a Vehicle.
 - Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
 - Splitting a set of cards into piles (143).
@@ -50,7 +50,7 @@ command-zone activation (CR 902.3 to 902.7).
 15. **111.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 16. **111.11** Tested in [token_cards_tests.blood](../../engine/import/token_cards_tests.blood) and [permanent_rulings_tests.blood](../../engine/rulebook/permanent_rulings_tests.blood). A named token receives the matching card's abilities and mana cost and can be created by a combat damage trigger.
 17. **111.12** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-18. **112.4** Engine gap. The engine does not carry a colour change from a spell to the permanent it becomes.
+18. **112.4** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
 20. **113.6k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The shared ability destroys an enchantment on entry and when the haunted creature dies while the source is exiled.
 21. **113.6m** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
