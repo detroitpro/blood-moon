@@ -188,7 +188,7 @@ priv fn look_at_everything(t: cards.Book, s: state.State) -> Map<u64, Vec<state.
         if l.trigger != 0 || l.ability != 0 || l.silent { traits.ability_boosts = true }
         if l.trigger != 0 { traits.gives = true; traits.granted_triggers = traits.granted_triggers | t.trigger(l.trigger - 1).on.bit() }
         if l.ability != 0 { traits.gives = true; traits.has_abilities = true }
-        if l.subtypes.count > 0 || l.only_these || l.chosen & cards.TRIBED != 0 { traits.changes_types = true }
+        if l.subtypes.count > 0 || l.only_these || l.chosen & cards.TRIBED != 0 || l.removes_kinds != 0 || l.flags & cards.LOAN_ONLY_KINDS != 0 { traits.changes_types = true }
         if l.silent { traits.silences = true }
         stable = stable && stable_amount(t, l.base_power) && stable_amount(t, l.base_toughness)
     }
@@ -199,12 +199,13 @@ priv fn look_at_everything(t: cards.Book, s: state.State) -> Map<u64, Vec<state.
     s.set_type_sources(types)
     s.set_looks_stable(stable && sources.all({ o => stable_statics(t, s.card_of(o)) }))
     let affected: Map<u64, Vec<state.Obj>> = Map.new()
-    apply_layer(t, s, 4, sources, mut affected)
-    // "Creatures you control are lands", and something older that is a creature only because of a newer effect. In
-    // this layer effects only add, so it is done when nothing is new (CR 613.8).
-    if statics {
-        let before = kinds_seen(s)
-        for _i in 0..4u32 { apply_layer(t, s, 4, sources, mut affected); let now = kinds_seen(s); if now == before { break }; before = now }
+    if !t.replaces_types() || !apply_type_edits(t, s, sources, mut affected) {
+        apply_layer(t, s, 4, sources, mut affected)
+        // Additive type changes can make more permanents eligible for an earlier effect (CR 613.8).
+        if statics {
+            let before = kinds_seen(s)
+            for _i in 0..4u32 { apply_layer(t, s, 4, sources, mut affected); let now = kinds_seen(s); if now == before { break }; before = now }
+        }
     }
     for layer in 5..7u32 { apply_layer(t, s, layer, sources, mut affected) }
     // Then sizes that are worked out (CR 613.4a), and after those the effects that set one.
@@ -249,7 +250,7 @@ priv fn stable_statics(t: cards.Book, card: u16) -> bool {
         let stable = match a.change {
             .Plus { power, toughness } | .SetSize { power, toughness } => stable_amount(t, power) && stable_amount(t, toughness),
             .Be(id) => { let x = t.loan(id); stable_amount(t, x.base_power) && stable_amount(t, x.base_toughness) }
-            .Gain(_) | .Lose(_) | .AddKinds(_) | .SetColours(_) | .Control | .GoadHost | .SpellCost { .. } | .OwnCost(_) | .ExtraBlocks(_) | .ForbidCast { .. } | .ForbidActivate { .. } | .AbilityCost { .. } | .AttackTax { .. } | .PlayerHexproof(_) | .UntapOnOtherTurns | .BlockPair { .. } => true,
+            .Gain(_) | .Lose(_) | .AddKinds(_) | .SetColours(_) | .Control | .GoadHost | .SpellCost { .. } | .OwnCost(_) | .ExtraBlocks(_) | .ForbidCast { .. } | .ForbidActivate { .. } | .AbilityCost { .. } | .AttackTax { .. } | .PlayerHexproof(_) | .ForbidResult { .. } | .UntapOnOtherTurns | .BlockPair { .. } => true,
         }
         if !stable { return false }
     }
@@ -291,8 +292,9 @@ priv fn be(t: cards.Book, s: state.State, o: state.Obj, x: cards.Loan, layer: u3
     let l = s.seen(o)
     match layer {
         4 => {
-            if x.flags & cards.LOAN_ONLY_KINDS != 0 { s.see(o, state.Look { kinds: cards.Kinds { bits: x.kinds }, ..l }) }
-            else if x.kinds != 0 { s.see(o, state.Look { kinds: cards.Kinds { bits: l.kinds.bits | x.kinds }, ..l }) }
+            if x.kinds != 0 || x.removes_kinds != 0 || x.flags & cards.LOAN_ONLY_KINDS != 0 {
+                s.see(o, state.Look { kinds: edited_kinds(l.kinds, x.kinds, x.removes_kinds, x.flags & cards.LOAN_ONLY_KINDS != 0), ..l })
+            }
         }
         5 => {
             if x.chosen & cards.COLOURED != 0 && chosen != cards.NOT_CHOSEN { s.see(o, state.Look { colours: 1u8 << chosen.to_u8(), ..l }) }
@@ -316,9 +318,13 @@ priv fn be(t: cards.Book, s: state.State, o: state.Obj, x: cards.Loan, layer: u3
             }
         }
         7 => {
-            if x.base_power != cards.NO_AMOUNT { l.power = amount(t, s, x.base_power, r) }
-            if x.base_toughness != cards.NO_AMOUNT { l.toughness = amount(t, s, x.base_toughness, r) }
-            if x.base_power != cards.NO_AMOUNT || x.base_toughness != cards.NO_AMOUNT { s.see(o, l) }
+            if x.base_power == cards.NO_AMOUNT && x.base_toughness == cards.NO_AMOUNT { return }
+            let recipient = x.flags & cards.LOAN_RECIPIENT_SIZE != 0
+            if recipient && l.silent { return }
+            let reader = if recipient { resolving_static(s, o, s.object(o)) } else { r }
+            if x.base_power != cards.NO_AMOUNT { l.power = amount(t, s, x.base_power, reader) }
+            if x.base_toughness != cards.NO_AMOUNT { l.toughness = amount(t, s, x.base_toughness, reader) }
+            s.see(o, l)
         }
         _ => {}
     }
@@ -498,14 +504,28 @@ priv fn apply_layer(t: cards.Book, s: state.State, layer: u32, sources: [state.O
 /// Which layers a single continuous effect contributes to.
 priv fn loan_layers(x: cards.Loan) -> u32 {
     let layers: u32 = 0
-    if x.kinds != 0 || x.flags & cards.LOAN_ONLY_KINDS != 0 || x.subtypes.count > 0 || x.only_these || x.chosen & cards.TRIBED != 0 { layers |= 1 << 4 }
+    if x.kinds != 0 || x.removes_kinds != 0 || x.flags & cards.LOAN_ONLY_KINDS != 0 || x.subtypes.count > 0 || x.only_these || x.chosen & cards.TRIBED != 0 { layers |= 1 << 4 }
     if x.colours != cards.SAME_COLOURS || x.chosen & cards.COLOURED != 0 { layers |= 1 << 5 }
     if x.silent || x.gains != 0 || x.loses != 0 || x.ability != 0 || x.trigger != 0 || x.extra_blocks != 0 || x.protects != cards.NO_FILTER || x.hexproof_from != cards.NO_FILTER || x.prot_keeps != 0 || x.chosen & (cards.PROTECTED | cards.HEXPROOF_CHOSEN) != 0 { layers |= 1 << 6 }
     if x.base_power != cards.NO_AMOUNT || x.base_toughness != cards.NO_AMOUNT { layers |= 1 << 7 }
     layers
 }
 priv fn lend(t: cards.Book, s: state.State, b: state.Boost, layer: u32) {
-    if b.loan != cards.NO_LOAN { be(t, s, b.on, t.loan(b.loan), layer, b.chosen, resolving_static(s, b.on, s.object(b.on))) }
+    if b.loan == cards.NO_LOAN || (b.loan == cards.STAYS_TAPPED_LOAN && b.seat != s.turn().active) { return }
+    let loan = t.loan(b.loan)
+    let r = resolving_static(s, b.on, s.object(b.on))
+    if layer != 7 || loan.flags & (cards.LOAN_SNAPSHOT_POWER | cards.LOAN_SNAPSHOT_TOUGHNESS) == 0 {
+        be(t, s, b.on, loan, layer, b.chosen, r)
+        return
+    }
+    let fixed_power = loan.flags & cards.LOAN_SNAPSHOT_POWER != 0
+    let fixed_toughness = loan.flags & cards.LOAN_SNAPSHOT_TOUGHNESS != 0
+    let live = cards.Loan { base_power: if fixed_power { cards.NO_AMOUNT } else { loan.base_power }, base_toughness: if fixed_toughness { cards.NO_AMOUNT } else { loan.base_toughness }, ..loan }
+    be(t, s, b.on, live, layer, b.chosen, r)
+    let l = s.seen(b.on)
+    if fixed_power { l.power = b.base_power }
+    if fixed_toughness { l.toughness = b.base_toughness }
+    s.see(b.on, l)
 }
 priv fn alter(t: cards.Book, s: state.State, o: state.Obj, change: cards.Alter, layer: u32, whose: view Resolving) {
     let r = Resolving { eye: Eye { on: o, ..whose.eye }, incarnation: whose.incarnation, about: whose.about, who: whose.who, chosen: whose.chosen, aimed: [] }
@@ -519,7 +539,7 @@ priv fn alter(t: cards.Book, s: state.State, o: state.Obj, change: cards.Alter, 
         .AddKinds(kinds) => state.Look { kinds: cards.Kinds { bits: l.kinds.bits | kinds.bits }, ..l },
         .SetColours(bits) => state.Look { colours: bits, ..l },
         .ExtraBlocks(count) => state.Look { extra_blocks: add_extra_blocks(l.extra_blocks, count), ..l },
-        .SpellCost { .. } | .OwnCost(_) | .AbilityCost { .. } | .ForbidActivate { .. } | .ForbidCast { .. } | .AttackTax { .. } | .PlayerHexproof { .. } | .Be(_) | .Control | .GoadHost | .UntapOnOtherTurns | .BlockPair { .. } => l,
+        .SpellCost { .. } | .OwnCost(_) | .AbilityCost { .. } | .ForbidActivate { .. } | .ForbidCast { .. } | .AttackTax { .. } | .PlayerHexproof { .. } | .Be(_) | .Control | .GoadHost | .ForbidResult { .. } | .UntapOnOtherTurns | .BlockPair { .. } => l,
     })
 }
 priv fn add_extra_blocks(have: u8, more: u8) -> u8 {
