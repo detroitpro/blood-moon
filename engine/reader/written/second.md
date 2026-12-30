@@ -198,6 +198,13 @@ An independent pass drafted all 34 names before comparing records. Initially, 21
 | Mariposa Military Base | Choosing tapped entry is sufficient to apply the counter instruction. A counter replacement can prevent the rad counters while the land still enters tapped (CR 614.1, 614.12, 609.3). |
 | Master Biomancer | Measure the existing source as the creature enters. The counters and the added subtype belong to one replacement, and the subtype persists even after the source leaves or if there are zero counters to place (CR 614.6, 614.12, 611.2a). |
 
+## First two batch 20 comparisons
+
+| Card | Decision |
+| --- | --- |
+| Shadow of Mortality | The guarded difference and the shortfall quantity agree. Compute the reduction from starting life minus current life during casting, and apply it only while current life is lower (CR 601.2f). |
+| Hateful Eidolon | Both records measure the attachment group immediately before the death event. Count Auras controlled by the ability's controller whose attachment is the dying creature, even when the Aura or the Eidolon leaves in the same event (CR 603.10a, 608.2h). |
+
 ## Second writer 7
 
 The independent draft is `second-7.json`. All 91 records cover their printed lines. The first comparison found 12 matching pairs, 15 compiled differences, and 64 pairs for which at least one record needed a different encoding or engine support. After reviewing the rules, 28 more records compiled with the agreed behavior. One of these was already accepted upstream. The other 51 are still open.
