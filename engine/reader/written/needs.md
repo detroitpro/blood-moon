@@ -1599,8 +1599,11 @@ Each card is listed once under its main blocker. These notes describe the missin
 ## Paper supplementary cards
 
 [First drafts](part-i-first.json) and [the next set of drafts](part-i-round2-first.json)
-await independent writing and comparison. [Corrections](part-i-round2-corrected.json)
-cover records that Phase read incorrectly.
+record the proposed rules. Eleven entries with matching independent records are in
+[accepted.json](accepted.json). Three comparisons disagree on the encounter trigger
+for Chaotic Aether, the redirection limit for Eladamri, or the players and cards
+involved in Your Mistake Is My Triumph. [Corrections](part-i-round2-corrected.json)
+cover records that Phase read incorrectly and await independent writing.
 These records still need a representation or a rule before a complete first
 draft can be checked.
 
