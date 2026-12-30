@@ -39,12 +39,14 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
     let wounds: Vec<Wound> = []
     let events: Vec<Proposal> = []
     let dealers: Vec<Dealer> = []
+    let shared = !s.guards().is_empty() || all.any({ hit => hit.on is .Object { object, .. } && s.counters(object, cards.SHIELD) > 0 })
+    let changes = t.replaces() & cards.Proposed.Damage.bit() != 0
     for hit in all {
         if hit.amount == 0 { continue }
         let object = state.NOTHING
         let seat = match hit.on {
             .Object { object: o, .. } => {
-                if is_protected(t, s, o, hit.source.object) { continue }
+                if !shared && !changes && is_protected(t, s, o, hit.source.object) { continue }
                 object = o
                 s.object(o).controller
             }
@@ -52,26 +54,26 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
             .Nothing => { continue }
         }
         dealers.push(hit.source)
-        events.push(Proposal { on: .Damage, object, seat, source: hit.source.object, source_colours: .Some(hit.source.colours), amount: hit.amount, combat })
+        events.push(Proposal { on: .Damage, object, seat, source: hit.source.object, source_colours: .Some(hit.source.colours),
+            source_controller: hit.source.controller, source_incarnation: .Some(hit.source.incarnation), amount: hit.amount, combat })
     }
     if events.is_empty() { return wounds }
-    let shielded = events.any({ hit => hit.object != state.NOTHING && s.counters(hit.object, cards.SHIELD) > 0 })
-    let amounts = if shielded || s.guards().len() > 0 { damage_with_shared_shields(t, events, mut s)? }
-        else if t.replaces() & cards.Proposed.Damage.bit() != 0 { [result.amount for result in rewrite_together(t, s, events)?] }
-        else { [event.amount for event in events] }
-    for i in 0..events.len() {
-        let event = events[i]
-        if amounts[i] == 0 { continue }
-        if event.object == state.NOTHING { record_player_damage(t, dealers[i], amounts[i], event.seat, combat, mut wounds, mut s)? }
-        else { record_damage(t, dealers[i], amounts[i], event.object, combat, mut wounds, mut s)? }
+    let results = if shared { damage_with_shared_shields(t, events, mut s)? }
+        else if changes { [DamageResult { amount: r.amount, seat: r.seat, object: r.object } for r in rewrite_together(t, s, events)?] }
+        else { [DamageResult { amount: event.amount, seat: event.seat, object: event.object } for event in events] }
+    for i in 0..results.len() {
+        let result = results[i]
+        if result.amount == 0 { continue }
+        if result.object == state.NOTHING { record_player_damage(t, dealers[i], result.amount, result.seat, combat, mut wounds, mut s)? }
+        else { record_damage(t, dealers[i], result.amount, result.object, combat, mut wounds, mut s)? }
     }
     wounds
 }
 
 /// Keep the remaining capacity of a prevention effect while choosing which simultaneous damage uses it.
-priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: state.State) -> Vec<u32> needs { Ask } fails { Paused } {
+priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
     let projection = s.twin()
-    let amounts = [event.amount for event in events]
+    let results = [DamageResult { amount: 0, seat: event.seat, object: event.object } for event in events]
     let shielded = Set.new<state.Obj>()
     let spent: Vec<SpentShield> = []
     let removed: Vec<state.Obj> = []
@@ -86,7 +88,10 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: sta
                 if shielded.contains(hit.object) { continue }
                 let options = [a for a in replacements_for(t, projection, hit, []) if applies(t, projection, hit, a)]
                 for a in options {
-                    if a.source == state.NOTHING && a.how is .Minus { uses.insert(a.text, (uses.lookup(a.text) ?? 0) + hit.amount.to_u64()) }
+                    if a.source != state.NOTHING { continue }
+                    let guard = projection.guards()[a.text.to_u64()]
+                    let need = if guard.once { 1u64 } else if a.how is .Minus { hit.amount.to_u64() } else { continue }
+                    uses.insert(a.text, (uses.lookup(a.text) ?? 0) + need)
                 }
                 choices.insert(i, options)
             }
@@ -94,23 +99,30 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: sta
             let affected: Vec<u64> = []
             for i in pending {
                 let .Some(options) = choices.get_view(i) else { continue }
-                if options.any({ a => a.source == state.NOTHING && (uses.lookup(a.text) ?? 0) >
-                    std.num.max(events[i].amount, projection.guards()[a.text.to_u64()].left).to_u64() }) { affected.push(i) }
+                if options.any({ a =>
+                    if a.source != state.NOTHING { false } else {
+                        let guard = projection.guards()[a.text.to_u64()]
+                        let limit = if guard.once { 1u64 } else { std.num.max(events[i].amount, guard.left).to_u64() }
+                        (uses.lookup(a.text) ?? 0) > limit
+                    }
+                }) { affected.push(i) }
             }
             let i = if affected.len() > 1 { next_replacement(s, seat, affected, events)? } else { pending[0] }
             pending.retain { j => j != i }
             let hit = events[i]
-            if shielded.contains(hit.object) { amounts[i] = 0; continue }
+            if shielded.contains(hit.object) { continue }
             let result = rewrite_event(t, projection, hit, [])?
-            amounts[i] = result.amount
+            if !shielded.contains(result.object) {
+                results[i] = DamageResult { amount: result.amount, seat: result.seat, object: result.object }
+            }
             for g in result.spent {
                 spent.push(g)
                 state.commit(mut projection, .Guarded { place: g.place, by: g.amount })
             }
             if result.shield_counter {
-                let _ = shielded.insert(hit.object)
-                removed.push(hit.object)
-                let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
+                let _ = shielded.insert(result.object)
+                removed.push(result.object)
+                let _ = take_counter_event(result.object, cards.SHIELD, 1, mut projection)
             }
         }
     }
@@ -118,5 +130,5 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: sta
     let news: Vec<News> = []
     for object in removed { if take_counter_event(object, cards.SHIELD, 1, mut s) is .Some(n) { news.push(n) } }
     if !news.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, news, mut s) }
-    amounts
+    results
 }
