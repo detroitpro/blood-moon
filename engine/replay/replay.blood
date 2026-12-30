@@ -164,11 +164,18 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     if std.mem.replace(mut w.unavailable, .None) is .Some(start) {
         let waiting = text(field(field(line, "asks"), "type"))
         if kind == "CancelCast" {
+            w.early.clear()
+            w.given.clear()
             w.asked = waiting.clone()
-            return w.catch_up(line, at)?
+            let after = field(line, "view")
+            w.recorded_mana = recorded_mana(after)
+            let seat = state.Seat { n: number(field(line, "who")).to_u8() }
+            let answers = w.keep_mana_after_cancel(seat, after, at)?
+            return answers + w.catch_up(line, at)?
         }
-        if (kind == "RespondToSpliceOffer" || kind == "ChooseTarget") &&
-            (waiting == "SpliceOffer" || waiting == "TargetSelection" || waiting == "ManaPayment" || waiting == "ManaSourceSelection") {
+        if (kind == "RespondToSpliceOffer" || kind == "ChooseTarget" || kind == "ChooseX" || kind == "SelectModes" ||
+            kind == "DecideOptionalCost" || kind == "BackToManaPayment" || kind == "SelectCards") &&
+            provisional_cast(waiting) {
             w.unavailable = .Some(start)
             return 0
         }
@@ -262,6 +269,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.remember_order(line)
         return w.catch_up(line, at)?
     }
+    if kind == "SelectCards" && asked_before == "BlightChoice" && w.g.asking() is .Some(.Target { .. }) {
+        w.given = objects(w.ours, field(data, "cards"), false)
+        return w.catch_up(line, at)?
+    }
     if w.futile {
         if kind == "CancelCast" { w.futile = false; w.meet_tokens(after) }
         else if w.asked == "Priority" { w.futile = false }
@@ -327,10 +338,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "AssignBlockerDamage" => object(w.ours, field(question_data, "blocker_id")),
         _ => state.NOTHING,
     }
-    if kind == "SelectModes" && w.g.asking() is .Some(q) && q is .Modes { spell, payable, .. } && payable.len() > 0 {
+    if kind == "SelectModes" && w.g.asking() is .Some(q) && q is .Modes { spell, payable, .. } &&
+        (payable.len() > 0 || (w.g.state().object(spell).zone is .Stack && w.g.state().ability(spell).is_none())) {
         let indices = field(data, "indices")
         let proposed = rules.Answer.Modes([number_at(indices, i).to_u32() for i in 0..size(indices)])
         if !rules.fits(q, proposed) {
+            let priced = !payable.is_empty()
             let stack = field(field(line, "view"), "stack")
             let dropped = next == "Priority" && !(for i in 0..size(stack) {
                 let entry = item(stack, i)
@@ -338,6 +351,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             } else { false })
             if next == "Priority" && !dropped { fail Differs { step: at, what: "phase cast with an unavailable combination of modes" } }
             try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unavailable mode choice is $why" } }
+            // Phase can ask for all the targets of a priced combination and then drop it without a cancel action.
+            if !priced && provisional_cast(next) { w.unavailable = .Some(at); return 0 }
             w.prune_tokens()
             w.futile = !dropped
             return 0
@@ -667,6 +682,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.remember_order(line)
         return answers + 1 + w.catch_up(line, at)?
     }
+    if kind == "DecideOptionalEffect" && next == "Priority" &&
+        w.g.asking() is .Some(.Choose { seat, spell, of: .Number { from: 0, to } }) && seat == who && asks_to_draw_some(w.g, spell) {
+        let accepted = field(data, "accept").as_bool() ?? false
+        give(mut w.g, who, .Number(if accepted { to } else { 0 }), at)?
+        w.remember_order(line)
+        return 1 + w.catch_up(line, at)?
+    }
     if kind == "DecideOptionalEffect" && !(w.g.asking() is .Some(.May { .. })) { w.remember_order(line); return answers + w.catch_up(line, at)? }
     if kind == "DecideOptionalEffect" && w.g.asking() is .Some(.May { seat, .. }) && seat != who {
         if next == "UnlessPayment" {
@@ -834,6 +856,15 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         return 0
     }
     let asked = "${name_of_question(q)} for seat ${q.seat().n}"
+    if kind == "CastSpell" && provisional_cast(next) && q is .Act { seat, plays, .. } && seat == who {
+        let object = object(w.ours, field(data, "object_id"))
+        if !plays.contains(usual_or_only(q, object, .Cast(object))) {
+            // Phase can offer a spell before it knows whether a legal announcement is possible.
+            // Compare again after cancellation. A completed announcement still fails at this step.
+            w.unavailable = .Some(at)
+            return 0
+        }
+    }
     if q is .Act { plays, during: false, .. } && !kind.starts_with("Choose") {
         let legal = field(line, "legal")
         let plays = if q.seat() == who { plays_for_recorded_pool(w, who, before_mana) ?? plays } else { plays }
@@ -1011,6 +1042,10 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             }
             // They give a copy of a token what the token can do once more.
             if found is .None && printed.count == 1 && w.g.state().object(source).token { found = .Some(.Activate { source, ability: printed.first }) }
+            if next == "Priority" && found is .Some(.Activate { ability, .. }) && q is .Act { plays, .. } {
+                let fixed = [p for p in plays if p is .Mana(tap) && tap.source == source && tap.ability == ability]
+                if fixed.len() == 1 { found = .Some(fixed[0]) }
+            }
             // A predefined token ability can occupy a different slot from the same ability on its card.
             // Once phase has paid, the board says whether it sacrificed the source as a cost.
             if next == "Priority" && source != state.NOTHING && w.g.state().object(source).token && printed.count > 1 && q is .Act { plays, .. } {
@@ -1259,6 +1294,22 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let passed = pass_without_attackers(mut w.g, at)?
     w.meet_tokens(after)
     answers + passed
+}
+
+priv fn provisional_cast(asks: str) -> bool {
+    asks == "ChooseXValue" || asks == "TargetSelection" || asks == "ManaPayment" || asks == "ManaSourceSelection" ||
+        asks == "PayCost" || asks == "ModeChoice" || asks == "OptionalCostChoice" || asks == "SpliceOffer"
+}
+
+priv fn asks_to_draw_some(g: game.Game, spell: state.Obj) -> bool {
+    let .Some(a) = g.state().ability(spell) else { return false }
+    if rules.is_builtin_trigger(a.text) { return false }
+    let t = g.cards()
+    let does = if a.triggered { t.trigger(a.text).does } else { t.ability(a.text).does }
+    if does.at == 0 { return false }
+    let all = t.spell(does).effects
+    for i in 0..all.count { if t.effect(all, i).what is .DrawUpTo { .. } { return true } }
+    false
 }
 
 /// Phase records an ordered series of damage rows. Our question takes the resulting distribution.
@@ -1708,12 +1759,12 @@ priv fn automatic_cost(w: Walk, spell: state.Obj, seat: state.Seat, able: u32, a
         let p = if spec.choice is .Bargain {
             if i == 0 { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { t.price(spec.prices.first) }
         } else { t.price(spec.prices.first + i) }
-        if asks == "PayCost" {
+        if asks == "PayCost" || asks == "BlightChoice" {
             if p.extra.count > 0 {
                 let matches = match p.extra.gives[0].how {
                     .Sacrifice => kind == "Sacrifice", .Discard | .DiscardRandom => kind == "Discard",
                     .Exile | .ExileFromGraveyard | .ExileFromHand => kind == "Exile", .Tap => kind == "TapCreatures", .Return => kind == "ReturnToHand",
-                    .Blight | .Process => false,
+                    .Blight | .Process => asks == "BlightChoice",
                     .Reveal | .RevealSharedColour => kind == "Reveal",
                     .Mill => kind == "Mill",
                 }
@@ -1756,7 +1807,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             } else { false }
         } else { false }
         if (theirs == "PayCost" && !earlier && !first && !cast_cost && !picked) || (theirs == "ManaPayment" && !cast_cost) || theirs == "ManaSourceSelection" ||
-            theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "BlightChoice" && !picked) ||
+            theirs == "PhyrexianPayment" || theirs == "CombatTaxPayment" || (theirs == "BlightChoice" && !picked && !cast_cost) ||
             theirs == "UnlessBlightChoice" || ((theirs == "DistributeAmong" || theirs == "OptionalCostChoice" ||
                 theirs == "UnlessPayment" || theirs == "ModeChoice") && q is .Pay { .. }) { break }
         if theirs == "SpliceOffer" { break }
@@ -1773,7 +1824,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
             .Pick { .. } if skipped_splice => .Things([]),
-            .Choose { spell, of: .CastingCosts(able), .. } if theirs == "Priority" || theirs == "PayCost" || theirs == "ManaPayment" ||
+            .Choose { spell, of: .CastingCosts(able), .. } if theirs == "Priority" || theirs == "PayCost" || theirs == "BlightChoice" || theirs == "ManaPayment" ||
                 (theirs == "OrderTriggers" && able.popcount() == 1) || map_target => {
                 let cost = field(field(field(line, "asks"), "data"), "kind")
                 let .Some(branch) = automatic_cost(w, spell, seat, able, theirs, text(field(cost, "type")), after) else { break }
@@ -1913,7 +1964,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 // Without a reason to, it doesn't take damage for it.
                 tapped.sort_by { a, b => std.Ord.cmp(a.hurts, b.hurts) }
                 observed.sort_by { a, b => std.Ord.cmp(a.hurts, b.hurts) }
-                let left_after = size(field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana"))
+                let pool_after = field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana")
+                let left_after = size(pool_after)
                 if left_after > 0 {
                     let made: u64 = 0
                     for y in taps { made += y.makes.to_u64() + y.also.total().to_u64() }
@@ -1954,6 +2006,27 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                                 if rules.pays_with_life(cost, taps, sources, life, any_colour).0 { made_now -= cur_n - xn; break }
                                 taps[k] = cur
                             }
+                        }
+                    }
+                }
+                // A triggered mana ability can make several colours from one land tap.
+                // When this is the only source, its exact leftover mana identifies the choice.
+                if taps.len() == 1 && !any_colour && !cost.has_flexible() && cost.snow == 0 &&
+                    w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 &&
+                    ordinary_mana(pool_after) is .Some(left) {
+                    let chosen = taps[0]
+                    for x in observed {
+                        if x.source != chosen.source || x.hurts != chosen.hurts || x.is_restricted() || x.is_snow() ||
+                            x.ability == rules.HELPS || x.ability == rules.DELVED { continue }
+                        let made = x.also
+                        made.of[std.EnumTag.tag(x.colour)] += x.makes
+                        let (owed, spent) = rules.use_pool(cost, made)
+                        let matches = for c in 0..cards.COLOURS {
+                            if made.of[c] - spent.of[c] != left.of[c] { break false }
+                        } else { true }
+                        if owed == cards.FREE && matches {
+                            taps[0] = x
+                            break
                         }
                     }
                 }
@@ -2144,9 +2217,14 @@ priv fn Walk.meet_tokens(mut w: Walk, view: std.json.DocNode) {
             continue
         }
         let name = text(field(x, "token"))
+        let controller = number(field(x, "c"))
         let found: Option<state.Obj> = .None
         for o in w.g.state().battlefield() {
-            if found is .None && w.g.state().object(o).token && !w.tokens.contains(w.g.state().thing(o)) && token_name_matches(rules.display_name(w.g.cards(), w.g.state(), o), name) { found = .Some(o) }
+            let token = w.g.state().object(o)
+            if !token.token || w.tokens.contains(w.g.state().thing(o)) || !token_name_matches(rules.display_name(w.g.cards(), w.g.state(), o), name) { continue }
+            // The engines may create matching tokens for several players in a different order.
+            if token.controller.n.to_u64() == controller { found = .Some(o); break }
+            if found is .None { found = .Some(o) }
         }
         if found is .Some(o) {
             w.tokens.push(w.g.state().thing(o))
