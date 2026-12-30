@@ -520,6 +520,44 @@ The accepted pairs use the following rulings and rules.
 
 Karn Liberated waits for a rule that restarts the game (CR 728).
 
+## Batch 24
+
+The second writer drafted all 60 records before reading the first drafts.
+Where the two disagreed, the printed text, the rulings and these rules decided.
+
+| Card | Review decision |
+| --- | --- |
+| Mana Clash | Each round flips both coins together. A round that ends with two heads deals no damage and is the last (CR 608.2c, 705.1). |
+| Symmetry Matrix | Power and toughness are read as the creature entered, with every change that applies to it (CR 603.2, 603.6a and the ruling of 2022-10-14). |
+| Neerdiv, Devious Diver | Its last known power counts when it is gone. The second ability is two triggers, because casting and activating are two events (CR 603.2, 608.2h). |
+| Confounding Conundrum | The condition counts lands that entered under that player's control this turn, checked twice. The player chooses on resolution and may choose any land they control (CR 603.4, 608.2d). |
+| Brokkos, Apex of Forever | The permission names the mutate cost only, so the card can't be cast from the graveyard for its mana cost (CR 601.3b, 702.140a). |
+| Kamiz, Obscura Oculus | Only the first creature is a target. The second is chosen on resolution, after the counter from conniving (CR 608.2c, 608.2d, 701.50). |
+| Spelltwine | Two targets, both needed to cast it. The copies are cast from exile, in either order, and each one that can be cast must be (CR 115.1a, 118.8c, 707.12). It is exiled in any case. |
+| Plague Reaver | The ability targets the player. The card returns only from the graveyard, and only if that player is still in the game (CR 400.7, 603.7c, 800.4a). |
+| Kassandra, Eagle Bearer | A search of three zones for one card, with a shuffle in any case. The second ability reads the attached Equipment as damage is dealt (CR 510.2, 603.10, 701.23). |
+| Aurelia's Fury | Each target gets at least 1 damage. Only what was really dealt damage is tapped or can't cast (CR 120.8, 601.2d, 608.2c). |
+| Commander's Insight | The additional cards count the casts of the target player, not of the caster (CR 107.3a, 903.8). |
+| Ravenous Rotbelly | The second part is a trigger of its own that keeps the number of Zombies sacrificed (CR 603.12, 701.21a). |
+| Modify Memory | One group of two different targets. Whose they are is checked after the exchange (CR 115.3, 608.2c, 701.12b). |
+| Spry and Mighty | Two creatures, or none when there aren't two. The difference of their powers is read once for both, before they grow (CR 608.2d, 608.2h). |
+| Mirrorwing Dragon | The player who cast the spell gets the copies, one for each other creature of theirs that it could target (CR 707.10, 707.12 and the rulings of 2016-07-13). |
+| Surveyor's Scope | The players are counted on resolution. Finding fewer is allowed (CR 608.2h, 701.23b). |
+| Mordenkainen | The token has an ability that defines its size, so it counts in every zone and follows the hand of its controller (CR 604.3). Hand and library change places as wholes, without showing a card (CR 701.12). |
+| Rampaging Aetherhood | The payment is at least 1 and is made on resolution (CR 107.14, 608.2d). |
+| Final-Word Phantom | The permission exists in the end step of each opponent only (CR 601.3b, 513.1). |
+| Localized Destruction | The creatures are those with exactly the power that was paid, read as the effect begins, and the set doesn't change afterwards (CR 608.2c, 611.2c). |
+| Angel's Trumpet | Only creatures it tapped count for the damage (CR 608.2c and the ruling of 2004-10-04). |
+| Overwhelming Splendor | An Aura that enchants a player. Mana abilities and loyalty abilities are both excepted (CR 303.4, 605.1a, 606.1). |
+| O-Kagachi, Vengeful Kami | Only declared attacks on the player count, not those on planeswalkers and not creatures put onto the battlefield attacking (CR 506.3, 508.6 and the ruling of 2017-08-25). |
+| Frontline Heroism | The copy targets the new token wherever the spell targeted the creature, also for a permanent spell (CR 707.10, 608.3f). |
+| Tom, Bert, and William | They come back only when they died as a creature, and are then an artifact without creature types for good (CR 205.1a, 603.4, 603.10a). |
+| Sigarda's Vanguard | No targets. The powers must all be different, and one creature alone is a valid choice (CR 608.2d and the rulings of 2021-09-24). |
+| Ertha Jo, Frontier Mentor | The token has the ability, not Ertha Jo. An ability that targets several things is copied once (CR 603.2c, 707.10). |
+| Blitzwing, Cruel Tormentor | The loss counts all life the player lost this turn, and it converts only when none was lost now. Choosing at random is no die roll, so nothing that hears a roll sees it (CR 608.2c, 701.28, 706.1, 702.162). |
+| Nine-Fingers Keene | The Gates are counted after the chosen one entered. Until then the other cards stay looked at in the library (CR 608.2c). |
+| Revivify | The number is added to the roll. The cards must have come from the battlefield this turn and still be there (CR 400.7, 706.2). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
