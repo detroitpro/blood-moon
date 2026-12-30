@@ -71,14 +71,19 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         for o in s.battlefield() {
             let x = s.object(o)
             if x.controller == seat && s.is_face_down(o) {
-                if turn_up_cost(t, s, o) is .Some((c, _)) {
-                    let ok = if !has_restricted && s.special_mana().len() == 0 && !c.has_two_or() && !c.has_phyrexian() {
-                        let (left, _) = use_pool(c, pool)
-                        can_pay_concrete(left, sources)
-                    } else {
-                        can_afford(t, s, seat, c, 0, sources_for(t, s, seat, sources, has_restricted, .Effect), s.player(seat).life, .Effect)
+                if turn_up_cost(t, s, o) is .Some((pr, _)) {
+                    let e = Eye { you: seat, source: o, spell: state.NOTHING }
+                    if can_give_up(t, s, pr.extra, e) {
+                        let c = pr.mana
+                        let ok = if c == cards.FREE { true } else if !has_restricted && s.special_mana().len() == 0 && !c.has_two_or() && !c.has_phyrexian() && pr.extra.count == 0 {
+                            let (left, _) = use_pool(c, pool)
+                            can_pay_concrete(left, sources)
+                        } else {
+                            let avail_life = s.player(seat).life - pr.extra.life.to_i32()
+                            can_afford_beside(t, s, seat, pr.extra, c, 0, sources_for(t, s, seat, sources, has_restricted, .Effect), avail_life, .Effect, e)
+                        }
+                        if ok { out.push(.TurnFaceUp(o)) }
                     }
-                    if ok { out.push(.TurnFaceUp(o)) }
                 }
             }
         }
@@ -401,7 +406,9 @@ priv fn changed(cost: cards.Cost, by: i32) -> cards.Cost {
 priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, slow: bool, all: [Tap], has_restricted: bool, pool: cards.Mana) -> bool {
     let a = t.ability(ability)
     if a.adds.at == 0 && split_second(t, s) { return false }
-    if (a.slow && !slow) || !can_give_up(t, s, a.extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap) { return false }
+    if a.is_crew && (look(t, s, source).extra_flags & state.LOOK_CANT_CREW) != 0 { return false }
+    let crew_kind: u8 = if a.is_crew { 1 } else if a.is_saddle { 2 } else { 0 }
+    if (a.slow && !slow) || !can_give_up(t, s, a.extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap, crew_kind) { return false }
     if a.counters is .Fixed(n) {
         let have: u32 = if a.any_counter { let n = s.object(source).plus.to_u32(); for c in s.other_counters() { if c.on == source { n += c.count } }; n } else { s.counters(source, a.kind) }
         if have < n { return false }
@@ -455,7 +462,7 @@ priv fn price_now(t: cards.Book, s: state.State, seat: state.Seat, source: state
             cost.generic = 0
         }
     }
-    ability_cost_change(t, s, source, a, mut cost)
+    ability_cost_change(t, s, seat, source, a, mut cost)
     cost
 }
 
@@ -754,13 +761,21 @@ priv fn activate(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, 
     if a.once { state.commit(mut s, .Use { used: state.Used { source, text: a.does.at } }) }
     if a.once_ever { state.commit(mut s, .UseEver { used: state.Used { source, text: a.does.at } }) }
     choose_targets(t, said(t, a.does, a.modes, c.modes), e, mut s)?
-    let given = choose_costs(t, s, a.extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap)?
+    let crew_kind: u8 = if a.is_crew { 1 } else if a.is_saddle { 2 } else { 0 }
+    let given = choose_costs(t, s, a.extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap, crew_kind)?
     let _ = pay(t, seat, cost, but, mut s, .None, ctx, 0, a.extra.life.to_i32(), 0, promised)?
     if !(a.counters is .None) {
         c.counters_paid = pay_counters(t, a, source, c.x, counter_count, mut s)
         state.commit(mut s, .Choose { chosen: c })
     }
     give_up(t, a.extra, given, seat, object, mut s)?
+    if (a.is_crew || a.is_saddle) && given.len() > 0 {
+        for helper in given[0] { state.commit(mut s, .NoteCrew { helper, vehicle: source, saddle: a.is_saddle }) }
+        if a.is_crew && anyone_hears(t, s, cards.When.Crews.bit()) {
+            let news = [News { on: .Crews, object: helper, who: seat, other: s.thing(source) } for helper in given[0]]
+            tell_all(t, news, mut s)
+        }
+    }
     if a.is_loyalty {
         if a.loyalty > 0 { add_counters(t, source, cards.LOYALTY, a.loyalty.to_u32(), mut s, false)? }
         else if a.loyalty < 0 { let _ = remove_counters(t, source, cards.LOYALTY, (0 - a.loyalty.to_i32()).to_u32(), mut s) }
@@ -791,8 +806,12 @@ priv fn remove_any_counters(t: cards.Book, o: state.Obj, count: u32, mut s: stat
     count - left
 }
 
+priv fn crew_power(t: cards.Book, s: state.State, o: state.Obj, crew_kind: u8) -> i32 {
+    let l = look(t, s, o)
+    l.power + (if crew_kind == 1 { l.crew_bonus.to_i32() } else if crew_kind == 2 { l.saddle_bonus.to_i32() } else { 0 })
+}
 /// Whether a player has what a cost asks for besides mana.
-priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_itself: bool = false) -> bool {
+priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_itself: bool = false, crew_kind: u8 = 0) -> bool {
     if x.count == 0 && x.life == 0 && x.energy == 0 { return true }
     if s.player(e.you).life < x.life.to_i32() || s.player(e.you).energy < x.energy.to_u16() { return false }
     for i in 0..x.count.to_u64() {
@@ -800,7 +819,7 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
         let able = to_give_up(t, s, g, e, taps_itself)
         if g.power > 0 {
             let sum: i32 = 0
-            for o in able { sum += std.num.max(power(t, s, o), 0) }
+            for o in able { sum += std.num.max(crew_power(t, s, o, crew_kind), 0) }
             if sum < g.power.to_i32() { return false }
         } else if able.len() < g.count.to_u64() { return false }
         // One card can't be given up twice: together they have to be enough.
@@ -821,7 +840,7 @@ priv fn to_give_up(t: cards.Book, s: state.State, g: cards.Give, e: Eye, taps_it
 priv fn same_place(a: cards.How, b: cards.How) -> bool { a == b || ((a is .Discard || a is .DiscardRandom || a is .ExileFromHand) && (b is .Discard || b is .DiscardRandom || b is .ExileFromHand)) || ((a is .Sacrifice || a is .Exile || a is .Return) && (b is .Sacrifice || b is .Exile || b is .Return)) }
 /// What a player sets aside for the costs that aren't mana, one list for each.
 /// A land that will be sacrificed can still be tapped for mana (CR 601.2g and h).
-priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_itself: bool = false) -> Vec<Vec<state.Obj>> needs { Ask } fails { Paused } {
+priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_itself: bool = false, crew_kind: u8 = 0) -> Vec<Vec<state.Obj>> needs { Ask } fails { Paused } {
     let given: Vec<Vec<state.Obj>> = []
     for i in 0..x.count.to_u64() {
         let g = x.gives[i]
@@ -838,7 +857,7 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
             .DiscardRandom => [],
             .Sacrifice => choose_to_sacrifice(e.you, able, count, true)?,
             _ => {
-                let a = Ask.next() ?? fail Paused { question: if g.power > 0 { .Crew { seat: e.you, able: [Strong { object: o, power: power(t, s, o) } for o in able], power: g.power.to_u32() } } else { .GiveUp { seat: e.you, how: g.how, able, count } } }
+                let a = Ask.next() ?? fail Paused { question: if g.power > 0 { .Crew { seat: e.you, able: [Strong { object: o, power: crew_power(t, s, o, crew_kind) } for o in able], power: g.power.to_u32() } } else { .GiveUp { seat: e.you, how: g.how, able, count } } }
                 if a is .Cards(chosen) { chosen } else { [] }
             }
         }
