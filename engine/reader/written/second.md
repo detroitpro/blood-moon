@@ -478,3 +478,8 @@ Battle Angels of Tyr retains its printed myriad trigger. Its three tests each
 compare the damaged player to every other player during resolution
 (CR 603.2c, 608.2h). Sab-Sunen checks all kinds of counters, including the
 counter just placed by its main-phase trigger (CR 122.1, 608.2c).
+
+Goblin Welder requires both targets to remain legal. Entry replacements see
+the old battlefield, and graveyard arrival triggers see the final battlefield
+(CR 608.2b, 614.12, 701.21a). Detection Tower lets only the ability controller
+ignore opposing hexproof for that turn (CR 611.2a, 702.11b, 702.11c).
