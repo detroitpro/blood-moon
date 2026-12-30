@@ -72,6 +72,14 @@ These playable cards had different compiled forms in `lab written` but the same 
 - `Sigil Captain`, `Temur War Shaman`, `Trail of Mystery`: filter duplicated in `valid_card` and `execute.condition` vs intervening `trigger.condition` (CR 603.4); kept second.
 - `Wand of Orcus`: two chained `GenericEffect`s vs one `GenericEffect` with two static rules; kept second.
 
+## Corrections awaiting independent review
+
+Hunting Wilds affects only the Forests found by the search and only if kicked. The 2007-02-01 ruling confirms the animation and haste are permanent. Skilled Animator's effect ends when its source leaves the battlefield, including when the source leaves before the trigger resolves.
+
+Fear, Fire, Foes! needs a turn-wide prohibition on damage prevention and simultaneous damage to the chosen creature and the other creatures its controller controls.
+
+At Least It's a Dry Heat is a playtest card. Its export omits the prohibition on redirection, the prohibition on resulting player damage, and the comparison clause. There is no complete correction ready for review.
+
 ## Second batch
 
 The independent pass drafted 133 of the 207 requested names before opening the first writer’s records. The compiler comparison gave 45 matches, 111 differences, and 51 it could not compare. The differences included 74 records present only in the first writer’s files.
@@ -80,7 +88,7 @@ We promoted 81 records that compile. The selections include the 45 compiler matc
 
 | Card | Result | Rule or ruling |
 | --- | --- | --- |
-| Arwen, Mortal Queen | Pending | One draft omitted the counters on the source. The complete record still needs to place both sets of counters as one instruction. |
+| Arwen, Mortal Queen | Combined | CR 608.2b, CR 608.2c. If the only target is illegal, the whole ability fails. The full draft places both kinds of counters on the target and the source in a single instruction. |
 | Arcades Sabboth | Equivalent | Both filters require a creature you control that is untapped and not attacking. |
 | Baru, Fist of Krosa | Equivalent | The discard finds the full printed name. The source is on the battlefield, so the explicit other-card predicate is redundant. |
 | Blood Lust | Equivalent | Both forms choose one branch before modifying the target. At toughness zero or less the reduction is clamped at zero. |
