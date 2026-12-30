@@ -51,6 +51,7 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
         only(e, kind, "|type|target|")?
         let until: cards.Until = match duration { "UntilEndOfTurn" => .EndOfTurn, "" | "Permanent" => .Always, "WhileHostOnBattlefield" | "UntilHostLeavesPlay" => .HostLeaves, other => fail Unsupported { what: "$kind $other" } }
         let target = at(e, "target")?
+        if kind == "GainControl" && r.voter_scoped && tag(target) == "Typed" && text_in(target, "controller") == "ScopedPlayer" { r.later = true }
         if kind == "GainControl" || is_ref_target(target) { add_step(mut r, .GainControl { what: about(target, group, mut r, mut b)?, until }) }
         else {
             if mentions(target, "AttachedTo") && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Destroy { .. } {
@@ -68,33 +69,102 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
     add_step(mut r, .Hold(what))
 }
 /// "Prevent the next 3 damage that would be dealt to it this turn."
-priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|")?
+priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Reading, mut b: cards.Book, description: str) -> cards.Effect fails { Unsupported } {
+    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|prevention_duration|lifetime|")?
     let all_of_them = match tag(at(e, "recipient_scope")?) { "Single" => false, "All" => true, other => fail Unsupported { what: "PreventDamage for $other" } }
     let combat = match text_in(e, "scope") { "CombatDamage" => true, "AllDamage" => false, other => fail Unsupported { what: "PreventDamage of $other" } }
     let n = at(e, "amount")?
     let all = text(n) == "All"
     let how_much = if all { cards.NO_AMOUNT } else if e.get("amount_dynamic") is .Some(x) && !x.is_null() { amount(x, r, mut b)? } else if n.get("Next") is .Some(k) { b.add_amount(.Fixed((k.as_i64() ?? fail Unsupported { what: "PreventDamage of an unclear amount" }).to_i32())) } else { fail Unsupported { what: "PreventDamage of an unclear amount" } }
-    // Whose damage.
-    let from: cards.Ref = .Itself
-    let by_it = false
-    if e.get("damage_source_filter") is .Some(x) && !x.is_null() {
-        by_it = true
-        from = match tag(x) { "SelfRef" => .Itself, "ParentTarget" => about(x, group, mut r, mut b)?, other => fail Unsupported { what: "PreventDamage by $other" } }
+    let (from, by_it, source, choose_source) = if has_field(e, "damage_source_filter") {
+        let source = at(e, "damage_source_filter")?
+        if tag(source) == "And" && source.get("filters") is .Some(fs) && fs.len() == 2 &&
+            tag(item(fs, 0)) == "ParentTargetSlot" && item(fs, 0).get("index").and_then({ move n => n.as_u64() }) == .Some(r.targets.len()) {
+            (prevention_target_source(source, group, mut r, mut b)?, true, cards.NO_FILTER, false)
+        } else { damage_filter(source, group, mut r, mut b)? }
+    } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
+    let says = std.text.ascii_lower_str(description)
+    let lifetime = if has_field(e, "lifetime") { tag(at(e, "lifetime")?) }
+        else if choose_source && all && says.contains("the next time") { "OneOpportunity" }
+        else { "Continuous" }
+    let once = match lifetime {
+        "Continuous" => false,
+        "OneOpportunity" if all => true,
+        other => fail Unsupported { what: "prevention with lifetime $other" },
     }
     let to = at(e, "target")?
-    if all_of_them && tag(to) == "Player" { return .Prevent { to: .EachPlayer, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until } }
+    let aimed = choose_source && tag(to) == "Any" && !all_of_them
+    if aimed && !says.contains("damage to any target") { fail Unsupported { what: "chosen source prevention with an unclear recipient" } }
+    if all_of_them && !all && tag(to) == "Any" { fail Unsupported { what: "divided damage prevention" } }
+    if all_of_them && tag(to) == "Player" { return b.prevent_damage(cards.Prevention { to: .EachPlayer, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once }) }
     // "All damage", and nobody is named: then it's about everything. With a number it's a target.
-    if all_of_them { return .Prevent { to: .You, each: on_board(to, r, mut b)?, anyone: false, from, by_it, amount: how_much, combat, until } }
+    if all_of_them && tag(to) != "Any" { return b.prevent_damage(cards.Prevention { to: .You, each: on_board(to, r, mut b)?, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once }) }
     // "The next 1 damage that would be dealt by this", to whomever.
-    if (all || by_it) && tag(to) == "Any" { return .Prevent { to: .You, each: cards.NO_FILTER, anyone: true, from, by_it, amount: how_much, combat, until } }
+    if !aimed && (all_of_them || all || by_it || source != cards.NO_FILTER) && tag(to) == "Any" { return b.prevent_damage(cards.Prevention { to: .You, each: cards.NO_FILTER, anyone: true, from, by_it, amount: how_much, combat, until, source, choose_source, once }) }
     let on: cards.Ref = if tag(to) == "Controller" { .You } else { about(to, group, mut r, mut b, true)? }
-    .Prevent { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until }
+    b.prevent_damage(cards.Prevention { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once })
+}
+
+/// Accept the duration written by phase and the one used by reader records.
+priv fn prevention_duration(e: std.json.DocNode, duration: str) -> str fails { Unsupported } {
+    let .Some(n) = e.get("prevention_duration") else { return duration.clone() }
+    if n.is_null() { return duration.clone() }
+    let word = if n.get("UntilNextTurnOf") is .Some(next) {
+        only(n, "prevention until a turn", "|UntilNextTurnOf|")?
+        only(next, "prevention until a turn", "|player|")?
+        if tag(at(next, "player")?) != "Controller" { fail Unsupported { what: "prevention until another player's turn" } }
+        "UntilYourTurn"
+    } else { duration_of(e, "prevention_duration") }
+    if word == "" || word == "?" || (duration != "" && duration != word) { fail Unsupported { what: "conflicting prevention durations" } }
+    word
+}
+
+/// The first predicate fixes the announced target slot and the other qualifies the source.
+priv fn prevention_target_source(x: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    only(x, "targeted damage source", "|type|filters|")?
+    let fs = at(x, "filters")?
+    if fs.len() != 2 { fail Unsupported { what: "a compound prevention source" } }
+    let slot = item(fs, 0)
+    let source = item(fs, 1)
+    only(slot, "a damage source slot", "|type|index|")?
+    if tag(slot) != "ParentTargetSlot" || at(slot, "index")?.as_u64() != .Some(r.targets.len()) {
+        fail Unsupported { what: "a damage source outside its target slot" }
+    }
+    let ref = about(source, group, mut r, mut b)?
+    match ref {
+        .Target(n) | .Targets { first: n, .. } if r.targets[n.to_u64()].what is .Permanent(_) || r.targets[n.to_u64()].what is .Spell(_) => ref,
+        _ => fail Unsupported { what: "a damage source that is not an announced creature or spell" },
+    }
 }
 
 /// Reads an effect of this part. False when it isn't one.
-priv fn changing_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+priv fn changing_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
+        "SkipNextStep" | "SkipNextTurn" => {
+            if how_long != "" { fail Unsupported { what: "turn or step skipping with a duration" } }
+            let skip = skipped_section(e, group, mut r, mut b)?
+            if tag(e) == "SkipNextStep" && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .ExtraTurns { .. } {
+                let at = r.effects.len() - 1
+                let previous = r.effects[at]
+                let .ExtraTurns { who, count, skip_untap: false } = previous.what else { fail Unsupported { what: "repeatedly skipping a step of an extra turn" } }
+                let untap = std.EnumTag.tag(state.Step.Untap).to_u32()
+                if at < r.branch_start || previous.may || r.may || !(previous.only is .Always) || !(r.only is .Always) ||
+                    b.amount(count) != cards.Amount.Fixed(1) || !(skip is .Skip { who: skipped, count: times, what: .Step(step) } &&
+                        skipped == who && step == untap && b.amount(times) == cards.Amount.Fixed(1)) {
+                    fail Unsupported { what: "skipping a step of a particular extra turn" }
+                }
+                r.effects[at].what = .ExtraTurns { who, count, skip_untap: true }
+            } else { add_step(mut r, skip) }
+            true
+        }
+        "EndTheTurn" => { only(e, "EndTheTurn", "|type|")?; add_step(mut r, .EndTurn); true }
+        "ExchangeLifeTotals" => {
+            only(e, "ExchangeLifeTotals", "|type|player_a|player_b|")?
+            let a = about(at(e, "player_a")?, group, mut r, mut b)?
+            let z = about(at(e, "player_b")?, 0, mut r, mut b)?
+            add_step(mut r, .ExchangeLife { a, b: z })
+            true
+        }
         "ExtraTurn" => {
             only(e, "ExtraTurn", "|type|target|count|")?
             let who: cards.Ref = if has_field(e, "target") {
@@ -114,6 +184,71 @@ priv fn changing_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: 
             true
         }
         _ => false,
+    }
+}
+
+priv fn skipped_section(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    let kind = tag(e)
+    only(e, kind, if kind == "SkipNextTurn" { "|type|target|count|" } else { "|type|target|count|step|scope|" })?
+    let who = skipping_player(at(e, "target")?, group, mut r, mut b)?
+    let what: cards.TurnSkip = if kind == "SkipNextTurn" { .Turn } else {
+        let step = at(e, "step")?
+        only(step, kind, "|type|data|")?
+        let scope = text_in(e, "scope")
+        match (tag(step), scope) {
+            ("CombatPhase", "next_occurrence") => .Combat,
+            ("Step", "next_occurrence") => {
+                let at: state.Step = match text_in(step, "data") {
+                    "Untap" => .Untap, "Draw" => .Draw, other => fail Unsupported { what: "skipping step $other" },
+                }
+                .Step(std.EnumTag.tag(at).to_u32())
+            }
+            _ => fail Unsupported { what: "skipping a step with scope $scope" },
+        }
+    }
+    let count = amount(at(e, "count")?, r, mut b)?
+    .Skip { who, count, what }
+}
+
+/// The steps within a phase, or one step when the record names it (CR 500.1).
+priv fn phase_mask(name: str) -> u32 fails { Unsupported } {
+    let (a, b): (state.Step, state.Step) = match name {
+        "Beginning" | "BeginningPhase" => (.Untap, .Draw),
+        "Untap" => (.Untap, .Untap),
+        "Upkeep" => (.Upkeep, .Upkeep),
+        "Draw" => (.Draw, .Draw),
+        "PreCombatMain" | "PrecombatMain" => (.Main1, .Main1),
+        "Combat" | "CombatPhase" => (.BeginCombat, .EndCombat),
+        "BeginCombat" => (.BeginCombat, .BeginCombat),
+        "DeclareAttackers" => (.DeclareAttackers, .DeclareAttackers),
+        "DeclareBlockers" => (.DeclareBlockers, .DeclareBlockers),
+        "FirstStrikeDamage" => (.FirstStrikeDamage, .FirstStrikeDamage),
+        "CombatDamage" => (.FirstStrikeDamage, .CombatDamage),
+        "EndCombat" => (.EndCombat, .EndCombat),
+        "PostCombatMain" | "PostcombatMain" => (.Main2, .Main2),
+        "Ending" | "EndingPhase" => (.End, .Cleanup),
+        "End" => (.End, .End),
+        "Cleanup" => (.Cleanup, .Cleanup),
+        _ => fail Unsupported { what: "phase $name" },
+    }
+    let from = std.EnumTag.tag(a).to_u32()
+    let to = std.EnumTag.tag(b).to_u32()
+    ((1u32 << (to + 1)) - 1) & ~((1u32 << from) - 1)
+}
+
+priv fn skipping_player(to: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    match tag(to) {
+        "Controller" => { only(to, "the skipping player", "|type|")?; you(r) }
+        "TriggeringPlayer" if has_that_player(r) => { only(to, "the skipping player", "|type|")?; .ThatPlayer }
+        "ParentTarget" => {
+            only(to, "the skipping player", "|type|")?
+            let .Some(k) = r.last else { fail Unsupported { what: "skipping without an earlier target" } }
+            if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "skipping without an earlier player target" } }
+            .Target(k.0)
+        }
+        "Player" | "TargetPlayer" => about(to, group, mut r, mut b)?,
+        "Typed" if is_player(to) => about(to, group, mut r, mut b)?,
+        other => fail Unsupported { what: "skip an occurrence for $other" },
     }
 }
 
@@ -235,9 +370,9 @@ priv fn life_amount(x: std.json.DocNode) -> cards.Quantity fails { Unsupported }
     quantity_change(n)?
 }
 
-priv fn amount_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<cards.Replacement> fails { Unsupported } {
+priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book) -> Option<cards.Replacement> fails { Unsupported } {
     let kind = text_in(x, "event")
-    if kind == "DamageDone" { return .Some(damage_replacement(x, mut b)?) }
+    if kind == "DamageDone" { return .Some(damage_replacement(x, attaches, mut b)?) }
     let on: cards.Proposed = match kind {
         "AddCounter" => .Counters,
         "CreateToken" => .Tokens,
@@ -278,6 +413,7 @@ priv fn amount_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<car
         out.subject = on_board(whom, Reading { on_permanent: true }, mut b)?
         out.on_its_entry = tag(whom) == "SelfRef" && how is .Prevent
     } else if on is .Tokens {
+        if !(how is .Times || how is .Prevent) { fail Unsupported { what: "token quantity replacement that changes a mixed batch" } }
         out.side = replacement_side(text_in(x, "token_owner_scope"), .Anyone)?
     } else {
         out.side = replacement_side(text_in(x, "valid_player"), .You)?
@@ -441,11 +577,12 @@ priv fn move_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<cards
 }
 
 /// A damage replacement uses the same amount operations and can restrict either side of the damage.
-priv fn damage_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
-    only(x, "damage replacement", "|event|mode|description|damage_modification|shield_kind|valid_card|damage_source_filter|damage_target_filter|combat_scope|condition|")?
+priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
+    only(x, "damage replacement", "|event|mode|description|damage_modification|shield_kind|valid_card|damage_source_filter|damage_target_filter|combat_scope|condition|redirect_target|")?
     let mode = at(x, "mode")?
     only(mode, "replacement mode", "|type|")?
     let optional = match tag(mode) { "Mandatory" => false, "Optional" => true, other => fail Unsupported { what: "damage replacement $other" } }
+    let redirects = has_field(x, "redirect_target")
     let how: cards.Quantity = if has_field(x, "shield_kind") {
         if has_field(x, "damage_modification") { fail Unsupported { what: "two damage modifications" } }
         let shield = at(x, "shield_kind")?
@@ -453,7 +590,7 @@ priv fn damage_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Repl
         let p = at(shield, "Prevention")?
         only(p, "damage shield", "|amount|")?
         if text_in(p, "amount") != "All" { fail Unsupported { what: "static prevention of a limited amount" } }
-        .Prevent
+        if redirects { .Times(1) } else { .Prevent }
     } else {
         let change = at(x, "damage_modification")?
         if tag(change) == "SetTo" {
@@ -470,13 +607,23 @@ priv fn damage_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Repl
         }
     }
     let out = cards.Replacement { on: .Damage, how, optional }
+    if redirects {
+        if !has_field(x, "shield_kind") { fail Unsupported { what: "redirection without a damage scope" } }
+        let to = at(x, "redirect_target")?
+        only(to, "redirection destination", "|type|")?
+        out.redirect = match tag(to) {
+            "SelfRef" => .Itself, "AttachedTo" => .Host,
+            other => fail Unsupported { what: "damage redirected to $other" },
+        }
+        out.change = .Redirect
+    }
     match text_in(x, "combat_scope") {
         "" | "Any" => {},
         "CombatOnly" => out.only_combat = true,
         "NoncombatOnly" => out.only_noncombat = true,
         other => fail Unsupported { what: "damage replacement scope $other" },
     }
-    let r = Reading { on_permanent: true }
+    let r = Reading { on_permanent: true, attaches }
     if has_field(x, "damage_source_filter") {
         let source = at(x, "damage_source_filter")?
         if tag(source) == "AttachedTo" {
@@ -518,7 +665,10 @@ priv fn damage_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Repl
             out.side = replacement_side(tag(at(p, "player")?), .Anyone)?
         } else if target.get("PlayerOrPermanentsControlledBy") is .Some(p) {
             only(target, "damage recipients", "|PlayerOrPermanentsControlledBy|")?
-            only(p, "damage to a player or a permanent", "|player|permanent_type|")?
+            only(p, "damage to a player or a permanent", "|player|permanent_type|source_scope|")?
+            if has_field(p, "source_scope") && !(redirects && out.redirect is .Itself && text_in(p, "source_scope") == "Exclude") {
+                fail Unsupported { what: "damage to a permanent with a source restriction" }
+            }
             out.side = replacement_side(tag(at(p, "player")?), .Anyone)?
             let kind = text_in(p, "permanent_type")
             if kind != "" {
