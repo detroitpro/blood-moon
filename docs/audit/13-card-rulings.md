@@ -444,3 +444,5 @@ The casting merge expanded the same cohort to 4,094 newly supported names. The 2
 | 413 | 1 | A creature token created without a mana cost has mana value zero. | Tested. The token matches a filter for creatures of mana value zero. [permission tests](../../engine/rulebook/permission_rulings_tests.blood) |
 | 414 | 1 | A trigger for a permanent becoming a spell's target is independent of the original spell. | Tested. A counterspell removes the original while the targeting trigger remains and resolves. [permission tests](../../engine/rulebook/permission_rulings_tests.blood) |
 | 415 | 1 | A spell targeting the same permanent twice during casting causes one targeting trigger. | Tested. Two target slots point to the same creature and produce one trigger. [permission tests](../../engine/rulebook/permission_rulings_tests.blood) |
+
+After the multiplayer merge, the same ranking covered 12,305 recorded games and 4,227 newly supported card names. The latest top 200 have 373 distinct official wordings. Row counts keep the sample used for each test.
