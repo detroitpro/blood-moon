@@ -328,9 +328,9 @@ pub struct NextDiscount { pub seat: Seat, pub what: cards.FilterId, pub amount: 
 @derive(Copy, Eq, Show, bind.Pack) priv struct ControlEffect {
     on: Obj, seat: Seat, stamp: u32 = 0, temporary: bool = false
 }
-/// Control gained for as long as `host` remains on the battlefield (CR 611.2b).
+/// Control gained for as long as a condition on the source holds (CR 611.2b).
 @derive(Copy, Eq, Show, bind.Pack) priv struct HostControl {
-    on: Obj, seat: Seat, host: Obj, stamp: u32
+    on: Obj, seat: Seat, host: Obj, stamp: u32, until: cards.Until
 }
 /// Records a creature that crewed a Vehicle or saddled a Mount this turn (CR 702.122c, 702.171c).
 @derive(Copy, Eq, Show, bind.Pack) pub struct CrewPair {
@@ -673,7 +673,7 @@ pub enum Change {
     ForbidCast { ban: Ban }
     AddNextDiscount { discount: NextDiscount }
     ConsumeNextDiscounts { mask: u64 }
-    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING }
+    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING, host_until: cards.Until = .HostLeaves }
     Hold { held: Held }
     /// Records that `held.card` was exiled by `held.host` for linked `ExiledBySource` abilities (CR 607.2a).
     /// It isn't held any more: it has come back, or will never.
@@ -1171,7 +1171,10 @@ pub fn commit(mut s: State, change: Change) {
         .ToLibrary { object, from_top } => move_object(mut s, object, .Library, false, false, from_top),
         .Meld { object, partner, back, tapped } => make_meld(mut s, object, partner, back, tapped),
         .SplitMeld { object, plan } => split_meld(mut s, object, plan),
-        .Tap { object, tapped } => { s.objects[object.n.to_u64()].tapped = tapped }
+        .Tap { object, tapped } => {
+            s.objects[object.n.to_u64()].tapped = tapped
+            if !tapped && s.looks.rare_lists { stop_while_tapped(mut s, object) }
+        }
         .Life { seat, by } => {
             let i = seat.n.to_u64()
             s.players[i].life += by
@@ -1252,7 +1255,10 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Permit { permit } => { s.permits.push(Permit { since: s.turn.number, ..permit }) }
         .ChangeSpellCost(adjustment) => { s.looks.rare_lists = true; s.spell_costs.push(adjustment) }
-        .Guard { guard } => { s.guards.push(guard) }
+        .Guard { guard } => {
+            if guard.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.guards.push(guard)
+        }
         .Guarded { place, by } => {
             let i = place.to_u64()
             if s.guards[i].once { s.guards[i].left = 0 }
@@ -1323,17 +1329,21 @@ pub fn commit(mut s: State, change: Change) {
             s.control_effects.retain { c => !c.temporary }
             for object in expired { apply_control(mut s, object) }
         }
-        .Boost { boost } => { s.boosts.push(Boost { stamp: stamp(s), ..boost }) }
+        .Boost { boost } => {
+            if boost.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.boosts.push(Boost { stamp: stamp(s), ..boost })
+        }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
-        .GiveTo { object, seat, until_end_of_turn, host } => {
+        .GiveTo { object, seat, until_end_of_turn, host, host_until } => {
             if s.player(seat).out { return }
             if s.object(object).zone is .Battlefield {
                 let now = stamp(s)
                 if host != NOTHING {
-                    if s.object(host).zone != Zone.Battlefield { return }
+                    let source = s.object(host)
+                    if source.zone != Zone.Battlefield || (host_until is .WhileHostTapped && !source.tapped) || (host_until is .WhileControllingHost && source.controller != seat) { return }
                     s.looks.rare_lists = true
-                    s.host_controls.retain { h => !(h.on == object && h.host == host) }
-                    s.host_controls.push(HostControl { on: object, seat, host, stamp: now })
+                    s.host_controls.retain { h => !(h.on == object && h.host == host && h.seat == seat && h.until == host_until) }
+                    s.host_controls.push(HostControl { on: object, seat, host, stamp: now, until: host_until })
                 } else {
                     s.control_effects.push(ControlEffect { on: object, seat, stamp: now, temporary: until_end_of_turn })
                 }
@@ -1368,6 +1378,8 @@ pub fn commit(mut s: State, change: Change) {
             remove_copies(mut s, { b => b.source == o && b.until == cards.Until.WhileControllingHost })
             s.standing.retain { b => b.source != o || b.until != cards.Until.WhileControllingHost }
             s.guards.retain { g => g.issuer != o || g.until != cards.Until.WhileControllingHost }
+            stop_while_tapped(mut s, o)
+            release_host_control(mut s, o, { h => h.until is .WhileControllingHost })
         }
         .PhaseIn { object } => {
             let x = s.object(object)
@@ -1470,6 +1482,7 @@ pub fn commit(mut s: State, change: Change) {
         .CopyEffect { copied } => {
             let face = physical_face(s, copied.on)
             let at = copy_past(s, copied.on)
+            if copied.until is .WhileHostTapped { s.looks.rare_lists = true }
             s.copies.insert_copy(at, Copied { stamp: stamp(s), ..copied }) ?? ()
             if copied.abilities_of != cards.NO_CARD { s.merged_abilities = true }
             set_copied_card(mut s, face)
@@ -1553,7 +1566,10 @@ pub fn commit(mut s: State, change: Change) {
         }
         .AddRider { rider } => { s.riders.push(rider) }
         .ClearRiders { on } => { s.riders.retain { r => r.on != on } }
-        .Stand { standing } => { s.standing.push(standing) }
+        .Stand { standing } => {
+            if standing.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.standing.push(standing)
+        }
         .Remember { remembered } => {
             // The effective text at the time of the choice determines its link (CR 607.5a).
             let copy_stamp = if remembered.memo is .Protector { 0 } else { choice_copy(s, remembered.on) }
@@ -1919,9 +1935,8 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         s.shields.retain { x => x != object }
         s.control_effects.retain { b => b.on != object }
         if s.host_controls.len() > 0 {
-            let released = [h.on for h in s.host_controls if h.host == object && h.on != object]
-            s.host_controls.retain { h => h.on != object && h.host != object }
-            for o in released { if s.object(o).zone == Zone.Battlefield { apply_control(mut s, o) } }
+            s.host_controls.retain { h => h.on != object }
+            release_host_control(mut s, object, { _h => true })
         }
         if s.entry_control.len() > 0 { s.entry_control.retain { e => e.on != object } }
         s.taken.retain { b => b.on != object }
@@ -2005,9 +2020,28 @@ priv fn apply_control(mut s: State, object: Obj) {
         break
     }
     for h in s.host_controls {
-        if h.on == object && h.stamp > best_stamp && !s.player(h.seat).out && s.object(h.host).zone == Zone.Battlefield { who = h.seat; best_stamp = h.stamp }
+        if h.on == object && h.stamp > best_stamp && !s.player(h.seat).out { who = h.seat; best_stamp = h.stamp }
     }
     if !s.player(who).out { give_to(mut s, object, who) }
+}
+
+priv fn release_host_control(mut s: State, source: Obj, ends: (HostControl) -> bool) {
+    if s.host_controls.is_empty() { return }
+    let released = [h.on for h in s.host_controls if h.host == source && ends(h)]
+    if released.is_empty() { return }
+    s.host_controls.retain { h => h.host != source || !ends(h) }
+    s.looks.at.set(0)
+    for o in released { apply_control(mut s, o) }
+}
+
+priv fn stop_while_tapped(mut s: State, source: Obj) {
+    let before = s.boosts.len() + s.standing.len() + s.copies.len()
+    s.boosts.retain { b => b.source != source || b.until != cards.Until.WhileHostTapped }
+    s.standing.retain { b => b.source != source || b.until != cards.Until.WhileHostTapped }
+    s.guards.retain { g => g.issuer != source || g.until != cards.Until.WhileHostTapped }
+    remove_copies(mut s, { b => b.source == source && b.until == cards.Until.WhileHostTapped })
+    if before != s.boosts.len() + s.standing.len() + s.copies.len() { s.looks.at.set(0) }
+    release_host_control(mut s, source, { h => h.until is .WhileHostTapped })
 }
 
 priv fn remove_attack_target(mut s: State, object: Obj) {
@@ -2033,6 +2067,7 @@ priv fn give_to(mut s: State, object: Obj, seat: Seat) {
     if s.guards.len() > 0 { s.guards.retain { g => g.issuer != object || g.until != cards.Until.WhileControllingHost || g.seat == seat } }
     remove_copies(mut s, { b => b.source == object && b.until == cards.Until.WhileControllingHost && b.seat != seat })
     if s.standing.len() != 0 { s.standing.retain { b => b.source != object || b.until != cards.Until.WhileControllingHost || b.seat == seat } }
+    release_host_control(mut s, object, { h => h.until is .WhileControllingHost && h.seat != seat })
     remove_attack_target(mut s, object)
     leave_combat(mut s, object)
 }
@@ -2255,7 +2290,10 @@ priv fn rare_lists_present(s: State) -> bool {
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
         !s.extra_turns.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
         !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
-        !s.spell_costs.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() || !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty()
+        !s.spell_costs.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() ||
+        !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty() ||
+        s.boosts.any({ b => b.until is .WhileHostTapped }) || s.standing.any({ b => b.until is .WhileHostTapped }) ||
+        s.guards.any({ g => g.until is .WhileHostTapped }) || s.copies.any({ c => c.until is .WhileHostTapped })
 }
 
 @cold priv fn copy_rare_lists(from: State, mut to: State) {
