@@ -1619,17 +1619,16 @@ against independent drafts. The [second drafts](second-6.json) cover
 | Card | Rules | Decision |
 | --- | --- | --- |
 | Bowie Base One | CR 701.15a, 702.14a | The player to the left follows seating order. Announce the creature target and grant islandwalk until the turn ends. |
+| Every Hope Shall Vanish | CR 101.4, 701.9a, 701.20a | Reveal all opposing hands before choosing any cards. The filter includes every nonland card and the choices are discarded together. |
 | Ketria | CR 608.2c, 608.2d, 701.11a | Exile the cards one by one. Offer both destinations only for the matching card that reached exile. |
 | TARDIS Bay | CR 702.85a, 901.6 | Use the current planar controller and their first qualifying cast on their turn. |
+| The Maelstrom | CR 303.4g, 608.2d, 701.20a | Both choices apply to the same revealed card. Put it on the bottom if it remains in the library. |
 | The Western Cloud | CR 111.2, 120.4b | Each Treasure actually created is a source in one batch of damage. |
+| Windriddle Palaces | CR 121.2, 305.1, 601.2, 901.6 | Reveal each player's top card and grant only the planar controller the permission to play it at the normal time. |
 | Your Own Face Mocks You | CR 608.2b, 614.1a, 707.2 | Copy the legal targets together. Determine the number of remaining tokens after the copy event. |
 
-Every Hope Shall Vanish needs a public reveal followed by a simultaneous
-discard. I Call on the Ancient Magics needs the other players to search
+I Call on the Ancient Magics needs the other players to search
 simultaneously, followed by the controller's search and then all shuffles.
-The Maelstrom needs both choices to refer to the same revealed card.
-Windriddle Palaces needs normal timing for land plays and casts from all
-visible library tops.
 I Call for Slaughter needs triggered abilities on the created tokens and a
 damage increase that also applies to sources gained during the turn.
 Grixis and Stormcage Containment Facility also need the reader and engine to
