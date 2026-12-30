@@ -1,0 +1,278 @@
+/// Simultaneous entry chooses all replacements before exposing any new permanent (CR 614.12).
+namespace rules
+
+@derive(Copy, Eq) priv enum EntryFace { Up, Manifested, Cloaked }
+
+@derive(Copy)
+priv struct EntrySettings {
+    host: state.Obj
+    tapped: bool
+    under: Option<state.Seat>
+    loan: cards.LoanId
+    face: EntryFace
+    transformed: bool
+    meld: Option<(state.Obj, u16)> = .None
+}
+
+priv struct Entrance {
+    object: state.Obj
+    face: u16
+    host: state.Obj
+    tapped: bool
+    chosen: Vec<state.Remembered>
+    copies: Vec<state.Copied>
+    counters: Vec<EnteringCount>
+    start_day: bool
+}
+
+priv struct PendingEntrance {
+    object: state.Obj
+    replies: Vec<Answer> = []
+    question: Option<Question> = .None
+    result: Option<Entrance> = .None
+}
+
+priv fn advance_entrance(t: cards.Book, settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, mut work: PendingEntrance, mut s: state.State, extra: Option<EnteringCount>) {
+    work.question = .None
+    work.result = try {
+        provide { ChoiceReplies(work.replies) } { plan_entrance(t, work.object, settings, counts, sources, mut s, extra)? }
+    } catch { Paused { question, .. } => { work.question = .Some(question); .None } }
+}
+
+/// A later entry decision can send the choice back to an earlier player (CR 101.4d).
+priv fn choose_entrances(t: cards.Book, all: [state.Obj], settings: EntrySettings, counts: [EnteringCount], sources: Vec<Instead>, mut s: state.State, individual: Map<state.Obj, EnteringCount>) -> Vec<Entrance> needs { Ask } fails { Paused } {
+    let work: Vec<PendingEntrance> = []
+    for object in all {
+        if s.player(entry_controller(s, object, settings.under)).out { continue }
+        let pending = PendingEntrance { object }
+        advance_entrance(t, settings, counts, sources, mut pending, mut s, individual.lookup(object))
+        work.push(pending)
+    }
+    while true {
+        let waiting = [i for i in 0..work.len() if work[i].question.is_some()]
+        if waiting.is_empty() { break }
+        let seats = [if work[i].question is .Some(q) { q.seat() } else { entry_controller(s, work[i].object, settings.under) } for i in waiting]
+        let seat = first_decider(s, seats)
+        let mine = [waiting[i] for i in 0..waiting.len() if seats[i] == seat]
+        // Which of their own choices a player makes first changes nothing. But "you may" doesn't say what it is about,
+        // so with several of them the player picks that first.
+        let i = mine[0]
+        if mine.len() > 1 && mine.any({ k => work[k].question is .Some(.May { .. }) }) {
+            let picked = first_personal_choice(seat, [s.thing(work[k].object) for k in mine])?
+            for k in mine { if s.thing(work[k].object) == picked { i = k } }
+        }
+        let .Some(q) = work[i].question else { break }
+        let answer = Ask.next() ?? fail Paused { question: q.clone() }
+        work[i].replies.push(answer)
+        let extra = individual.lookup(work[i].object)
+        advance_entrance(t, settings, counts, sources, mut work[i], mut s, extra)
+    }
+    let plans: Vec<Entrance> = []
+    for pending in move work { if pending.result is .Some(plan) { plans.push(plan) } }
+    plans
+}
+
+/// Puts objects onto the battlefield together. Manifest and cloak supply face-down characteristics.
+priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State, under: Option<state.Seat> = .None, with_effect: [EnteringCount] = [], with_loan: cards.LoanId = cards.NO_LOAN, transformed: bool = false, face: EntryFace = .Up, notify_entry: bool = true, meld: Option<(state.Obj, u16)> = .None, attacking: bool = false, individual: Map<state.Obj, EnteringCount> = Map.new()) needs { Ask } fails { Paused } {
+    if all.is_empty() { return }
+    if under is .Some(seat) && s.player(seat).out { return }
+    let settings = EntrySettings { host, tapped, under, loan: with_loan, face, transformed, meld }
+    let sources = entry_sources(t, s)
+    let plans: Vec<Entrance> = []
+    if all.len() == 1 {
+        if plan_entrance(t, all[0], settings, with_effect, sources, mut s, individual.lookup(all[0]))? is .Some(plan) { plans.push(plan) }
+    } else if !all.any({ o => entrance_may_pay_life(t, s, o, settings) }) {
+        plans = choose_entrances(t, all, settings, with_effect, sources, mut s, individual)?
+    } else {
+        // Finish each payment before offering the next entry cost to that player (CR 614.12b).
+        for seat in apnap(s) {
+            let mine = [o for o in all if entry_controller(s, o, settings.under) == seat]
+            let choices: Vec<state.Obj> = []
+            for o in mine {
+                let extra = individual.lookup(o)
+                if entrance_may_ask(t, s, o, settings, sources, !with_effect.is_empty() || extra.is_some()) { choices.push(o) }
+                else if plan_entrance(t, o, settings, with_effect, sources, mut s, extra)? is .Some(plan) { plans.push(plan) }
+            }
+            for object in choices {
+                if plan_entrance(t, object, settings, with_effect, sources, mut s, individual.lookup(object))? is .Some(plan) { plans.push(plan) }
+            }
+        }
+    }
+    if plans.is_empty() { return }
+    if s.day_night() == 0 && plans.any({ p => p.start_day }) { state.commit(mut s, .DayNight { to: 1 }) }
+    let by_object: Map<state.Obj, u64> = Map.new()
+    for i in 0..plans.len() { by_object.insert(plans[i].object, i) }
+    let original_order = [o for o in all if by_object.contains(o)]
+    let origins = [s.object(o).zone for o in original_order]
+    let from_grave = [o for o in original_order if s.object(o).zone == state.Zone.Graveyard]
+    let heard: Vec<state.Ability> = []
+    for object in from_grave { hear_grave_departure(t, s, object, mut heard) }
+    let news: Vec<(state.Obj, cards.Counter, u32)> = []
+    // Preserve the event's object order even when the players chose in a different order.
+    for object in original_order {
+        if by_object.get_view(object) is .Some(at) {
+            let p = plans[at]
+            let r = resolving_static(s, object, s.object(object))
+            place_entrant(p, settings, mut s)
+            r.incarnation = s.object(object).incarnation
+            for c in p.counters { commit_entry_count(object, c, mut news, mut s) }
+            if s.riders().len() > 0 { apply_entry_riders(t, object, original_order, r, mut news, mut s)? }
+            if p.host != state.NOTHING { state.commit(mut s, .Attach { object, to: p.host }) }
+            prepare_on_entry(t, object, printed(t, s, object), mut s)
+        }
+    }
+    if news.len() > 0 && anyone_hears(t, s, cards.When.GetsCounters.bit()) {
+        tell_all(t, [News { on: .GetsCounters, object: x.0, who: s.object(x.0).controller, amount: x.2, counter: x.1 } for x in news], mut s)
+    }
+    let _ = check_ascend(t, mut s)
+    after_departing(t, heard, from_grave, mut s)
+    if attacking { join_attack(t, original_order, mut s)? }
+    if notify_entry { arrived(t, original_order, mut s, false, origins) }
+}
+
+priv fn entrance_may_pay_life(t: cards.Book, s: state.State, o: state.Obj, settings: EntrySettings) -> bool {
+    let .Some((_, p, _)) = entry_face(t, s, o, settings) else { return false }
+    p.enters.unless_life > 0 || (p.rare != 0 && t.rare(p.rare).copy_as != 0 &&
+        s.battlefield().any({ x => printed(t, s, x).enters.unless_life > 0 }))
+}
+
+priv fn entry_controller(s: state.State, o: state.Obj, under: Option<state.Seat>) -> state.Seat {
+    under ?? (if s.object(o).zone == state.Zone.Stack { s.object(o).controller } else { s.object(o).owner })
+}
+
+priv fn entry_face(t: cards.Book, s: state.State, o: state.Obj, settings: EntrySettings) -> Option<(u16, cards.Printed, bool)> {
+    if settings.meld is .Some((_, back)) { return .Some((back, t.card(back), false)) }
+    if settings.face != EntryFace.Up { return .Some((s.card_of(o), t.face_down(settings.face == EntryFace.Cloaked), false)) }
+    let p = printed(t, s, o)
+    let face = s.card_of(o)
+    if !s.is_face_down(o) {
+        if settings.transformed {
+            if !p.shape.double_faced() || p.other == cards.NO_CARD || !t.card(p.other).is_permanent() { return .None }
+            face = p.other
+        } else if p.shape.double_faced() && p.other != cards.NO_CARD {
+            if (p.marks.has(.Daybound) && !p.is_back && s.day_night() == 2) ||
+                (p.marks.has(.Nightbound) && p.is_back && s.day_night() == 1) { face = p.other }
+        }
+    }
+    .Some((face, t.card(face), p.marks.has(.Daybound) && s.day_night() == 0))
+}
+
+priv fn entrance_may_ask(t: cards.Book, s: state.State, o: state.Obj, settings: EntrySettings, sources: [Instead], added: bool) -> bool {
+    let .Some((_, p, _)) = entry_face(t, s, o, settings) else { return false }
+    let how = p.enters
+    if p.rare != 0 && t.rare(p.rare).copy_as != 0 { return true }
+    if p.kinds.has(.Battle) && t.rare(p.rare).siege { return true }
+    if how.asks.is_some() || how.choose_opponent || how.unless_life != 0 || how.shows != cards.NO_FILTER { return true }
+    if settings.host == state.NOTHING && p.is_permanent() && p.spell.is_some() { return true }
+    if sources.any({ x => x.optional }) || sources.len() > 1 || t.replacements_of(s.card_of(o)).count > 0 { return true }
+    (how.counters != cards.NO_AMOUNT || p.chapters > 0 || p.kinds.has(.Battle) || added || !sources.is_empty()) && t.replaces() & cards.Proposed.Counters.bit() != 0
+}
+
+priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings, with_effect: [EnteringCount], sources: Vec<Instead>, mut s: state.State, extra: Option<EnteringCount>) -> Option<Entrance> needs { Ask } fails { Paused } {
+    let .Some((face, p, start_day)) = entry_face(t, s, object, settings) else { return .None }
+    let chooser = entry_controller(s, object, settings.under)
+    let copied = choose_entry_copy(t, s, object, chooser, p)?
+    if !copied.copies.is_empty() { p = t.card(copied.copies[0].card) }
+    let host = settings.host
+    if host == state.NOTHING && p.is_permanent() && p.spell is .Some(id) {
+        // An Aura that was not cast chooses a host without targeting (CR 303.4f).
+        let able = entry_hosts(t, s, object, id, chooser)
+        if able.is_empty() && s.object(object).zone != state.Zone.Stack { return .None }
+        if !able.is_empty() {
+            let a = Ask.next() ?? fail Paused { question: .Target { seat: chooser, spell: object, slot: 0, able, optional: false } }
+            if a is .Thing(.Object { object: x, .. }) { host = x }
+        }
+    }
+    let how = p.enters
+    let down = how.tapped && (how.unless == cards.ALWAYS || !holds(t, s, how.unless, resolving_static(s, object, s.object(object))))
+    if how.unless_life > 0 {
+        down = true
+        if s.player(chooser).life >= how.unless_life.to_i32() {
+            if (Ask.next() ?? fail Paused { question: .May { seat: chooser, spell: object } }) is .Yes {
+                down = false
+                lose_life(t, chooser, how.unless_life.to_u32(), mut s)?
+            }
+        }
+    }
+    if how.shows != cards.NO_FILTER {
+        down = true
+        let eye = Eye { you: chooser, source: object, spell: object }
+        if s.own(chooser, .Hand).any({ o => o != object && fits_filter(t, s, how.shows, o, eye) }) {
+            if (Ask.next() ?? fail Paused { question: .May { seat: chooser, spell: object } }) is .Yes { down = false }
+        }
+    }
+    let chosen: Vec<state.Remembered> = []
+    if how.asks is .Some(of) {
+        if (Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of } }) is .Number(n) {
+            chosen.push(state.Remembered { on: object, memo: of.memo(), what: n })
+        }
+    }
+    if p.kinds.has(.Battle) && choose_protector(t, s, object, chooser, p)? is .Some(protector) { chosen.push(protector) }
+    if how.choose_opponent && choose_opponent(s, chooser, object)? is .Some(picked) { chosen.push(picked) }
+    let own_entries = t.replacements_of(if copied.copies.is_empty() { face } else { copied.copies[0].card })
+    down = down || copied.tapped
+    let begins_day = start_day || (p.enters.becomes_day && !s.is_face_down(object) && settings.face == EntryFace.Up)
+    let plan = Entrance { object, face, host, tapped: settings.tapped || down, chosen, copies: copied.copies, counters: copied.counters, start_day: begins_day }
+    for c in with_effect { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) }
+    if extra is .Some(c) { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) }
+    if p.kinds.has(.Battle) { include_entry_count(mut plan.counters, cards.DEFENSE, t.rare(p.rare).defense.to_u32(), true) }
+    let has_count = how.counters != cards.NO_AMOUNT
+    let needs_look = has_count && (how.counters_if != cards.ALWAYS || t.amount(how.counters) == cards.Amount.ChosenNumber)
+    let r = resolving_static(s, object, s.object(object))
+    r.eye.you = chooser
+    if has_count && !needs_look { include_entry_count(mut plan.counters, how.kind, count_of(t, s, how.counters, r), true) }
+    if p.chapters > 0 && !(has_count && how.kind == cards.LORE) { include_entry_count(mut plan.counters, cards.LORE, 1, false) }
+    if !sources.is_empty() || own_entries.count > 0 || needs_look || (!plan.counters.is_empty() && t.replaces() & cards.Proposed.Counters.bit() != 0) {
+        let projection = s.twin()
+        place_entrant(plan, settings, mut projection)
+        if needs_look {
+            r.incarnation = projection.object(object).incarnation
+            if holds(t, projection, how.counters_if, r) {
+                let amount = if t.amount(how.counters) == cards.Amount.ChosenNumber { count_of(t, projection, how.counters, r) }
+                    else { count_of(t, s, how.counters, r) }
+                include_entry_count(mut plan.counters, how.kind, amount, true)
+            } else if p.chapters > 0 && how.kind == cards.LORE {
+                include_entry_count(mut plan.counters, cards.LORE, 1, false)
+            }
+        }
+        let modifiers = [x for x in sources]
+        for k in own_entries.first..own_entries.first + own_entries.count {
+            let a = t.replacement(k)
+            if a.on == cards.Proposed.Enter && a.on_its_entry && !a.from_grave && !look(t, projection, object).silent {
+                modifiers.push(Instead { source: object, text: k, how: a.how, optional: a.optional, change: a.change })
+            }
+        }
+        if !modifiers.is_empty() {
+            let result = entry_change(t, projection, object, settings.tapped, down, modifiers)?
+            plan.tapped = result.tapped
+            for c in result.counters { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) }
+        }
+        // Project only this permanent. Other objects in the batch haven't entered yet (CR 614.12).
+        for c in mut plan.counters { c.amount = more_counters(t, projection, object, c.kind, c.amount, [object], c.by_effect)? }
+    }
+    .Some(plan)
+}
+
+priv fn place_entrant(p: Entrance, settings: EntrySettings, mut s: state.State) {
+    let object = p.object
+    if settings.meld is .Some((partner, back)) { state.commit(mut s, .Meld { object, partner, back, tapped: p.tapped }) }
+    else {
+        if p.face != s.card_of(object) { state.commit(mut s, .Face { object, card: p.face }) }
+        state.commit(mut s, .Move { object, to: .Battlefield, tapped: p.tapped })
+    }
+    if settings.face != EntryFace.Up { state.commit(mut s, .TurnDown { object, ward: settings.face == EntryFace.Cloaked, manifested: true }) }
+    for c in p.copies { state.commit(mut s, .CopyEffect { copied: c }) }
+    for x in p.chosen { state.commit(mut s, .Remember { remembered: x }) }
+    if settings.under is .Some(seat) && s.object(object).controller != seat { state.commit(mut s, .EnterUnder { object, seat }) }
+    if settings.loan != cards.NO_LOAN { state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: settings.loan, until: .Always } }) }
+}
+
+priv fn commit_entry_count(object: state.Obj, c: EnteringCount, mut news: Vec<(state.Obj, cards.Counter, u32)>, mut s: state.State) {
+    if c.amount == 0 { return }
+    state.commit(mut s, .Count { object, kind: c.kind, by: std.num.min(c.amount, 1000000u32).to_i32() })
+    news.push((object, c.kind, c.amount))
+}
+
+priv fn entry_hosts(t: cards.Book, s: state.State, o: state.Obj, spell: cards.SpellId, you: state.Seat) -> Vec<state.Thing> {
+    targets(t, s, t.target(t.spell(spell).targets, 0), Eye { you, source: o, spell: o, unaimed: true }, [], false)
+}
