@@ -7,7 +7,7 @@ A node holds the places of its children, not the children. So every type is smal
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/node_table
 ```
 
