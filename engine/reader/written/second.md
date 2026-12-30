@@ -274,3 +274,34 @@ The independent draft is `second-7.json`. All 91 records cover their printed lin
 | Veiled Serpent | CR 205.1a, 508.1c, 611.2a | Replace the enchantment type for that incarnation and retain the defender's Island restriction. |
 | Void Stalker | CR 400.7j, 608.2c | Move both creatures to their owners' libraries together and shuffle each affected library once. |
 | Watcher of Hours | CR 113.6b, 603.2, 702.62a | Support suspend timing and watch for actual time counter removals by the controller while the card is exiled. |
+
+## Supplementary follow-up
+
+Of the 47 queued names, 18 were already drafted and accepted in round 7. The other 29 independent drafts are in `second-6.json`. Ten pairs compiled to the same rules, six differed, and thirteen could not be compared. Fifteen additional records passed review. Fourteen are open, including one matching pair with an engine behavior gap.
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Every Last Vestige Shall Rot | CR 115.1d, 608.2g | Announce the player before resolution and apply the paid X to the group the player controls when the ability resolves. |
+| Mount Keralia | CR 113.7a, 608.2h, 901.11b | The departing plane deals the damage using its last known pressure counter count, and the prevention matches planes with that name. |
+| Orzhova | CR 101.4, 115.1d, 901.11b | Return the graveyard creatures together and bind each optional exile target to a different opponent's graveyard. |
+| Prime Minister's Cabinet Room | CR 102.3, 115.1d, 701.38 | Keep separate slots for the copiable creature and the optional recipient, and let the vote include any creature outside the controller's control. |
+| The Hippodrome | CR 115.1d, 608.2d, 608.2h | The target may be any creature and the controller decides whether to destroy it only if its power qualifies at resolution. |
+| The Wilds | CR 608.2h, 701.21a | Count the actual sacrifice for the first Food and use the sacrificed object's last known toughness to decide whether to make the second. |
+| My Followers Ascend | CR 115.1d, 608.2d | Choose a controlled creature during resolution and grant both keywords to that creature, or choose the token branch when none is controlled. |
+
+| Open card | Rule | Work still needed |
+| --- | --- | --- |
+| Bowie Base One | CR 701.15a, 702.14a | Bind the target's controller to the next player in turn order and grant islandwalk through end of turn. |
+| Every Hope Shall Vanish | CR 101.4, 701.9a, 701.20a | Reveal all opponents' hands before choosing a card in each, then discard the choices together. |
+| I Call for Slaughter | CR 111.2, 120.4b | Give the tokens their own death triggers and haste, and attach a damage increase to every source controlled by the archenemy for the turn. |
+| I Call on the Ancient Magics | CR 701.23d, 701.23i, 701.24 | Make the other players' searches simultaneous and leave all shuffles until after the scheme controller's search. |
+| Ketria | CR 608.2c, 701.11a | Keep the last card distinct from the other exiled cards and let the controller choose its destination. |
+| The Maelstrom | CR 608.2d, 701.20a | Keep the same revealed top card through both decisions, and bottom it if it was revealed and stayed in the library. |
+| The Western Cloud | CR 111.2, 120.4b | Use every created Treasure as a distinct source in the single damage event. |
+| Windriddle Palaces | CR 305.1, 601.2, 701.20a | Let the planar controller play the visible top card of any player's library with normal timing. |
+| Grixis | CR 113.6, 702.84a | Grant unearth to qualifying creature cards in the planar controller's graveyard and use each card's own mana cost. |
+| Stormcage Containment Facility | CR 118.9, 702.138a | Grant escape in the planar controller's graveyard, using each card's own mana cost and three other cards for payment. |
+| Edge of Malacol | CR 502.3, 614.1a | Replace the turn-based untap of the planar controller's creatures with counters and preserve ordinary untap effects. |
+| TARDIS Bay | CR 702.85a, 901.6 | Both drafts compile, but casting permissions must follow the planar controller when a new player takes control. |
+| The Pit | CR 101.4, 111.2, 603.2 | Gather every player's token choice before simultaneous creation, and give each Demon its own upkeep trigger. |
+| Your Own Face Mocks You | CR 608.2b, 614.1a, 707.2 | Copy the legal targets together, then use the number of tokens actually created after replacement effects to determine the remaining tokens. |
