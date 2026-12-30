@@ -557,6 +557,15 @@ Where the two disagreed, the printed text, the rulings and these rules decided.
 | Blitzwing, Cruel Tormentor | The loss counts all life the player lost this turn, and it converts only when none was lost now. Choosing at random is no die roll, so nothing that hears a roll sees it (CR 608.2c, 701.28, 706.1, 702.162). |
 | Nine-Fingers Keene | The Gates are counted after the chosen one entered. Until then the other cards stay looked at in the library (CR 608.2c). |
 | Revivify | The number is added to the roll. The cards must have come from the battlefield this turn and still be there (CR 400.7, 706.2). |
+| Narset Transcendent | A card left on top is not shown. The next spell from hand gains rebound, also when it already had it, and only one instance counts (CR 603.7b, 701.20a, 702.88c). |
+| Commander Liara Portyr | The number of attacked players is counted once as the ability resolves. The reduction holds for all spells cast from exile this turn, not only for those cards (CR 608.2h, 611.2a). |
+| March of Reckless Joy | The number of cards to exile is chosen as the spell is cast, and the reduction also applies to X. Two cards in all may be played, lands too (CR 601.2b, 601.2f, 305.1). |
+| Officious Interrogation | The creatures of all targeted players count together. Each investigation is an event of its own (CR 601.2f, 608.2b, 701.16). |
+| Amzu, Swarm's Hunger | The trigger keeps the greatest mana value of the batch. Only making the token uses up the turn's one time (CR 202.3, 603.2c, 603.2h). |
+| Ebony Fly | The choice is made after the roll. It loses other creature types and stays an artifact (CR 205.1b, 608.2c, 706.2). |
+| Razorfield Ripper | Either cost pays for both reconfigure abilities. The bonus goes to the creature that attacked and is counted after the energy (CR 602.2b, 608.2h, 702.151). |
+| Trap the Trespassers | Votes are for creatures the caster doesn't control, also those of a teammate. All votes are shown together, then the counters come before the tapping (CR 608.2c, 701.38). |
+| Círdan the Shipwright | A player may vote for themselves. Each player without votes is asked separately (CR 101.4, 608.2d, 701.38). |
 
 ## Batch 21 independent review
 
