@@ -171,7 +171,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 145. **700.7** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 146. **700.14** Engine gap. Expend and the crossing of a total mana-spent threshold are unavailable.
 147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-148. **701.20c** Engine gap. Reveal-to-pay and continuous revelation of another player's hand cannot be combined.
+148. **701.20c** Partial in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A card already shown to pay a spell cost can pay another reveal cost before the first spell resolves. Continuous hand revelation remains unavailable.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
 150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
 151. **701.23f** Engine gap. Search replacements that restrict the searched segment of a library are unavailable.
