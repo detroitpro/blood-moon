@@ -8,6 +8,7 @@ namespace import
 priv struct Reading {
     gift: bool = false
     hideaway: bool = false
+    dig_reveal: Option<cards.DigReveal> = .None
     /// What is divided among the targets.
     divided: cards.AmountId = cards.NO_AMOUNT
     even_split: bool = false
@@ -81,8 +82,6 @@ priv struct Reading {
     mass_move: bool = false
     /// The latest step put the latest target somewhere else, so "it" is what it is there.
     has_moved: bool = false
-    /// A search's finding remains the subject after the library is shuffled.
-    forward_search: bool = false
     /// Phase writes modes of an activated ability as abilities.
     in_modes: bool = false
     /// A target depends on {X}.
@@ -141,8 +140,8 @@ priv fn modes(list: std.json.DocNode, how: std.json.DocNode, like: Reading, mut 
     if has_field(how, "constraints") { result.rule = read_mode_rule(at(how, "constraints")?, result, like, cast, mut b)? }
     result
 }
-priv fn spell(list: std.json.DocNode, which: Vec<u64>, mut b: cards.Book, sacrifice_cost: bool = false, gift: bool = false) -> Option<cards.SpellId> fails { Unsupported } {
-    let r = Reading { sacrifice_cost, gift }
+priv fn spell(list: std.json.DocNode, which: Vec<u64>, mut b: cards.Book, sacrifice_cost: bool = false, gift: bool = false, dig_reveal: Option<cards.DigReveal> = .None) -> Option<cards.SpellId> fails { Unsupported } {
+    let r = Reading { sacrifice_cost, gift, dig_reveal }
     spell_steps(list, which, mut r, mut b)?
     if r.effects.len() == 0 { fail Unsupported { what: "a spell without an effect" } }
     let targets = b.targets(r.targets)
@@ -334,6 +333,13 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     let before = r.targets.len()
     let loop_only = r.only
     if loop_who.is_some() || any_may_who.is_some() { r.only = .Always }
+    if tag(e) == "DealDamage" && next is .Some(then) && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .ForbidPrevention { .. } {
+        let all = then.get("effect") ?? then
+        let recipients = all.get("target") ?? all
+        if tag(all) == "DamageAll" && text_in(recipients, "controller") == "ParentTargetController" && mentions(recipients, "DistinctFrom") {
+            fail Unsupported { what: "unpreventable damage split across one target and a group" }
+        }
+    }
     if tag(e) == "Double" && a.get("multi_target") is .Some(many) && !many.is_null() && tag(at(many, "max")?) != "Fixed" {
         fail Unsupported { what: "doubling counters on any number of targets" }
     }
@@ -362,8 +368,14 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if text_in(a, "entry_onset") == "WithEntry" && r.branch_start > 0 && r.effects.len() == r.branch_start {
         fail Unsupported { what: "an entry instruction across a conditional branch" }
     }
+    let top_choice: Option<cards.Effect> = if tag(e) == "Dig" && next is .Some(then) && !then.is_null() {
+        dig_choice(e, then, mut r, mut b)?
+    } else { .None }
     if is_simultaneous {
         simultaneous(a, e, duration_of(a), number_in(a, "declares_chosen_group"), next, mut r, mut b)?
+    } else if top_choice is .Some(choice) {
+        add_step(mut r, choice)
+        next = .None
     } else if entering_characteristics(a, e, mut r, mut b)? {
         // The previous move includes this change.
     } else if tag(e) == "Dig" && next is .Some(then) && text_in(then.get("effect") ?? then, "source") == "prior_look" {
@@ -418,8 +430,17 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             let who = search(e, put, number_in(a, "declares_chosen_group"), mut r, mut b)?
             next = put.get("sub_ability")
             // Phase can repeat the found-card ChangeZone with ParentTarget right after the first one.
-            if next is .Some(dup) && !dup.is_null() && text_in(dup, "sub_link") == "" && !has_field(dup, "player_scope") && !has_field(dup, "condition") && !yes(dup, "optional") {
-                if dup.get("effect") is .Some(de) && tag(de) == "ChangeZone" && text_in(de, "origin") == "" && text_in(de, "destination") == text_in(at(put, "effect")?, "destination") && tag(de.get("target") ?? de) == "ParentTarget" {
+            if next is .Some(dup) && !dup.is_null() && (text_in(dup, "sub_link") == "" || text_in(dup, "sub_link") == "SequentialSibling") &&
+                !has_field(dup, "player_scope") && !has_field(dup, "condition") && !yes(dup, "optional") {
+                let moved = at(put, "effect")?
+                if dup.get("effect") is .Some(de) && tag(de) == "ChangeZone" && text_in(de, "origin") == "" &&
+                    text_in(de, "destination") == text_in(moved, "destination") && yes(de, "enter_tapped") == yes(moved, "enter_tapped") &&
+                    tag(de.get("target") ?? de) == "ParentTarget" {
+                    only(dup, "a repeated searched-card move", "|kind|effect|description|sub_ability|sub_link|forward_result|target_choice_timing|")?
+                    only(de, "a repeated searched-card move", "|type|origin|destination|target|enter_tapped|actor|")?
+                    if actor_of(de, r)? is .Some(actor) && actor != who {
+                        fail Unsupported { what: "a repeated searched-card move by another player" }
+                    }
                     next = dup.get("sub_ability")
                 }
             }
@@ -554,7 +575,12 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             if tracked_action(r.effects[i].what) != "" && r.effects[i].count_moves == 0 { r.effects[i].count_moves = b.track_moves() }
         }
         r.repeats = text_in(x, "sub_link") == "" && (other.is_some() || r.only is .When(_) || r.only is .AsBefore) && a.get("condition") is .Some(this) && x.get("condition") is .Some(that) && is_same(this, that)
-        chain(x, false, mut r, mut b)?
+        // A standalone optional shuffle can be exported as the parent of the mandatory draw.
+        let clause = a.get("printed_clause") ?? a
+        let fragment = std.text.ascii_lower_str(text_in(clause, "fragment")).trim()
+        let independent_draw = tag(e) == "Shuffle" && yes(a, "optional") && when is .Always &&
+            fragment.ends_with(".") && !fragment.contains("draw") && tag(at(x, "effect")?) == "Draw"
+        chain(x, false, mut r, mut b, independent_draw)?
     } } }
     if other is .Some(no) {
         if r.effects.len() == start { fail Unsupported { what: "a conditional branch without an instruction" } }
@@ -1048,15 +1074,17 @@ priv fn leaves_in_exile(r: Reading) -> bool {
 }
 /// Whether "that card" is the one that was moved: nothing since then was about anything else.
 priv fn moved_just_now(r: Reading) -> bool {
-    for i in 0..r.effects.len() {
-        match r.effects[r.effects.len() - 1 - i].what {
-            .Exile { .. } | .PutOntoField { .. } | .ExileTop { .. } | .Reveal { .. } | .RevealUntil { .. } | .MoveAll { .. } | .Search { .. } | .Take { .. } | .Counter(_) | .CounterToExile(_) => return true,
+    let n = r.effects.len()
+    for i in 0..n {
+        let at = n - 1 - i
+        match r.effects[at].what {
+            .Shuffle(_) => return at > r.branch_start && r.effects[at - 1].what is .Search { forward_result: true, .. },
+            .Exile { .. } | .PutOntoField { .. } | .ExileTop { .. } | .Reveal { .. } | .RevealUntil { .. } | .LookAtTop { .. } | .MoveAll { .. } | .Search { .. } | .Take { .. } | .Counter(_) | .CounterToExile(_) => return true,
             // "Choose target creature. Mill four cards, then that creature ..." means the target.
             .Mill { .. } => return r.last is .None,
             .TapAll { .. } | .PumpAll { .. } | .ScaleSize { all: .Some(_), .. } | .LendAll { .. } | .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } | .DamageAll { .. } | .DoubleAll { .. } => {
                 return match r.last { .None => true, .Some((slot, _)) => r.targets[slot.to_u64()].what is .Player(_) }
             }
-            .Shuffle(_) if r.forward_search => {}
             .Lend { what: .Moved, .. } | .Pump { what: .Moved, .. } | .PutCounters { what: .Moved, .. } | .ConcealExiled { .. } | .GainControl { what: .Moved, .. } | .Tap(.Moved) | .Untap(.Moved) | .Goad { what: .Moved } | .ToHand(.Moved) | .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .Later(_) => {}
             _ => return false,
         }
@@ -1070,7 +1098,7 @@ priv fn shows(r: Reading) -> bool {
 priv fn shown_cards(r: Reading) -> Option<cards.Effect> {
     for i in 0..r.effects.len() {
         match r.effects[r.effects.len() - 1 - i].what {
-            e if e is .ExileTop { face_down: false, .. } || e is .Reveal { .. } => return .Some(e),
+            e if e is .ExileTop { face_down: false, .. } || e is .Reveal { .. } || e is .LookAtTop { .. } => return .Some(e),
             .MayPlay { .. } | .CastNow { .. } | .GainLife { .. } | .LoseLife { .. } | .ToHand(.Moved) => {}
             _ => return .None,
         }
