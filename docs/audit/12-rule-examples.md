@@ -36,7 +36,7 @@ command-zone activation (CR 902.3 to 902.7).
 1. **101.2** Tested in [permission_rulings_tests.blood](../../engine/rulebook/permission_rulings_tests.blood).
 2. **101.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood) and [choice_order_tests.blood](../../engine/rulebook/choice_order_tests.blood). Players choose discards or sacrifices in turn order before any card moves.
 3. **106.5** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
-4. **106.6** Engine gap. The engine has restricted mana but no effect for doubling an existing pool.
+4. **106.6** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 5. **106.7** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 6. **107.1b** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 7. **107.1b** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
@@ -57,7 +57,7 @@ command-zone activation (CR 902.3 to 902.7).
 22. **113.12** Engine gap. The filter model cannot select creatures with no abilities.
 23. **115.1a** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 24. **115.7e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-25. **118.11** Engine gap. Repeating upkeep payments works. Paying a draw cost that a replacement skips still needs a cost that draws cards.
+25. **118.11** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 26. **118.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 27. **118.12** Engine gap. Entry replacement does not redirect a creature to a different controller.
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
@@ -137,7 +137,7 @@ command-zone activation (CR 902.3 to 902.7).
 87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood) and [variable_cost_tests.blood](../../engine/rulebook/variable_cost_tests.blood). A reflexive trigger uses the X paid during resolution to choose and recheck its target.
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
-90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
+90. **606.4** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 91. **607.2i** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
@@ -193,8 +193,8 @@ command-zone activation (CR 902.3 to 902.7).
 ## Chapter 7
 
 142. **700.1** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-143. **700.3c** Engine gap. The engine has top-card picks and arrangements. It lacks a split into two piles by another player.
-144. **700.5a** Engine gap. Devotion is available but adding to each colour and colour pair is unavailable.
+143. **700.3c** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
+144. **700.5a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 145. **700.7** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 146. **700.14** Tested in [trigger_events_tests.blood](../../engine/rulebook/trigger_events_tests.blood).
 147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
@@ -214,9 +214,9 @@ command-zone activation (CR 902.3 to 902.7).
 161. **701.67b** Engine gap. Activated abilities can use waterbend. The spell cost model cannot separate its waterbend portion from its other generic mana.
 162. **702.1a** Engine gap. The engine cannot grant scavenge dynamically to cards in graveyards.
 163. **702.1b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). The life total falls after the ability triggers and the payment uses the lower total.
-164. **702.1b** Engine gap. The tested snapshot cannot grant a split spell a flashback cost equal to the chosen half's own cost.
+164. **702.1b** Tested in [casting_rulings_tests.blood](../../engine/rulebook/casting_rulings_tests.blood).
 165. **702.1c** Engine gap. No rule dynamically gathers and redistributes each distinct landwalk and protection ability.
-166. **702.14d** Engine gap. Basic landwalk exists, but snow-qualified landwalk is unavailable.
+166. **702.14d** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 167. **702.15e** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
@@ -235,7 +235,7 @@ command-zone activation (CR 902.3 to 902.7).
 182. **702.65b** Engine gap. Aura swap is unavailable.
 183. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 184. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
-185. **702.164b** Engine gap. The engine stores printed toxic but cannot grant another instance.
+185. **702.164b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 186. **702.177b** Engine gap. Exhaust tracks use across turns. The continuous permission to reuse an exhaust ability and check for another activation in progress is unavailable.
 187. **702.184c** Engine gap. The ordinary station payment works. The engine lacks a continuous effect that substitutes toughness for power for eligible creatures.
 188. **704.4** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
