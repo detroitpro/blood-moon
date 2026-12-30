@@ -178,6 +178,8 @@ The 30,000-attacker regression started with the multiplayer merge `1760f6f`. Its
 
 The declaration now prepares attack events only when a permanent, command-zone, graveyard, or delayed ability can hear them. Against `c5bd223`, the best of three alternating runs took 13 ms for the 30,000-attacker combat, down from 45 ms. The best longest answer fell from 38 ms to 6.554 ms and the best declaration phase from 39 ms to 6.930 ms. With 10,000 attackers the best longest answer fell from 4.193 ms to 1.256 ms. Over the same 15,749 ordinary answers, allocations fell from 68,898 to 68,285. Buffer copies stayed at 1,909. Across 150 alternating pairs of those games, the median ratio was 1.001 for wall time and 0.993 for thread CPU time.
 
+Last known characteristics now live in the state, so a stack entry occupies 88 bytes instead of 520. Consecutive abilities can share an identical snapshot. In three alternating runs against `8c7c4f1`, the best time to resolve 5,747 abilities fell from 801 ms to 256 ms. Both builds took 11,494 answers and dealt 5,747 damage. The fixture resolves before combat, where the attack-event guard could take effect. In a state-only benchmark that copied a stack of 5,747 abilities sharing snapshots, the first measured medians were 229 µs and 24.8 µs per copy. The checked storm reported zero anomalies in 67,500 board checks.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
