@@ -10,10 +10,10 @@ The numbers in this section are example numbers. Within each group, the first ex
 
 - Graveyard move destinations and other replacements (59, 134, 141, 189). Battlefield moves and competing destinations share the rule tested in examples 138, 155 and 222. The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) also check moves from hand, library, stack and exile.
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
-- Mana pools, payments, and mana counts (4, 25, 90, 144, 146, 161, 187, 215). Part E has work on mana doubling and waterbend. Part A has work on expend.
+- Mana pools, payments, and mana counts (4, 25, 90, 144, 161, 187, 215). Part E has work on mana doubling and waterbend.
 - Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (18, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
-- Combat and declarations (61, 62, 170, 171). Part H has the two declaration examples. Example 56 also has a related partial test for effects of crewing a Vehicle.
+- Combat and declarations (170, 171). Example 56 also has a related partial test for effects of crewing a Vehicle.
 - Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
 - Splitting a set of cards into piles (143).
 - Commander deck rules (278). Part G has this and the remaining part of example 274.
@@ -105,8 +105,8 @@ command-zone activation (CR 902.3 to 902.7).
 ## Chapter 5
 
 60. **500.10** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-61. **508.1c** Engine gap. Attack requirements are available, but the engine cannot require a second attacker when declaring a particular attacker.
-62. **508.1d** Engine gap. The engine cannot limit the total number of legal attackers to one.
+61. **508.1c** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
+62. **508.1d** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 63. **508.2a** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 64. **509.1b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 65. **509.1c** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
@@ -196,7 +196,7 @@ command-zone activation (CR 902.3 to 902.7).
 143. **700.3c** Engine gap. The engine has top-card picks and arrangements. It lacks a split into two piles by another player.
 144. **700.5a** Engine gap. Devotion is available but adding to each colour and colour pair is unavailable.
 145. **700.7** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-146. **700.14** Engine gap. Expend and the crossing of a total mana-spent threshold are unavailable.
+146. **700.14** Tested in [trigger_events_tests.blood](../../engine/rulebook/trigger_events_tests.blood).
 147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 148. **701.20c** Partial in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A card already shown to pay a spell cost can pay another reveal cost before the first spell resolves. Continuous hand revelation remains unavailable.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
