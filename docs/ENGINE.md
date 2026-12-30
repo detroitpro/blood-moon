@@ -82,7 +82,7 @@ After `bench build`, `bench speed point NAME` gives a tab-separated row for the 
 
 The command alternates the order of 150 pairs of 200-game runs on the same CPU and takes the median of their ratios. It uses `lab play-work` for allocations and the fastest of three stress runs for each large case. The fixed executable lives in the workbench at `work/p/lab.ba3b098`.
 
-On Linux x86-64, CI also uses Callgrind to count instructions in the lab executable during the 60 fixed games. The count excludes shared-library instructions and rounds down to 100,000 instructions to absorb small differences in process startup. It does not need kernel performance counters. To run the same check locally, set `MOON_CALLGRIND` to the path to `valgrind` and run `blood run work.main -- count`.
+On Linux x86-64, CI also uses Callgrind to count instructions in the lab executable during the 60 fixed games. The count excludes shared-library instructions and rounds down to 100,000 instructions to absorb small differences in process startup. Up to half a percent above the best value still passes, because the compiler folds other functions together after each change. The best value stays, so that small steps don't add up. It does not need kernel performance counters. To run the same check locally, set `MOON_CALLGRIND` to the path to `valgrind` and run `blood run work.main -- count`.
 
 To trace an increase, build the two revisions of `lab` with `--release --symbols` and run the following command on each binary. Compare the reports with `callgrind_annotate`, starting with the functions whose own instruction counts grew.
 
