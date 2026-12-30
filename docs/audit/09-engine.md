@@ -143,6 +143,8 @@ B4's common printed-card lookup copied a 312-byte record into a local value befo
 
 Borrowing the printed record in those loops brought the best of twelve alternating `play 60` runs from 1,699 to 1,502 ns per answer with both builds pinned to the same CPU. All runs produced 15,749 answers. Battlefield looks still apply the characteristic change from Bestow.
 
+State-based actions now read the looks already computed for that board and skip looking for control Auras and final Saga chapters when those cannot be present. With 5,747 abilities on the stack, the best of three alternating runs took 1.434 s to resolve them, down from 3.076 s. The pinned `play 60` comparison went from 1,502 to 1,431 ns per answer.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
