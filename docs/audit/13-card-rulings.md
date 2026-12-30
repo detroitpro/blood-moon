@@ -268,6 +268,8 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 
 Explore reveals the examined card to each player and uses the permanent's last controller when it leaves (CR 701.44a, 701.44c). Players order their simultaneous explorers in turn order starting with the active player. Each completed explore can trigger abilities, even when the library was empty (CR 701.44b, 701.44d).
 
+A departed explorer's snapshot includes card types, colors, size, abilities represented as keywords, and common counter checks. Filters that need its continuously changed subtypes or other unsaved characteristics remain open (CR 701.44c).
+
 ## Rulings from newly supported cards
 
 The fifth pass uses the 200 newly supported cards with the most copies in 9,154 recorded game headers. Recorded deck use is a proxy for play frequency. The recordings deliberately sample some sets of cards more often than others. The workbench keeps the ranked list and ruling sources. Counts in this part are distinct cards within that sample. Earlier rows cover repeated rulings on flashback, cost modifiers, kicker, convoke, landfall, and energy.
@@ -349,6 +351,8 @@ The fifth pass uses the 200 newly supported cards with the most copies in 9,154 
 | 332 | 1 | A spell copy gets no addendum even in its controller's main phase. | Tested. Only the original spell was cast and gives the bonus. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 
 The refreshed sample uses 10,066 recorded games. Its 200 most played newly supported cards produced 365 distinct official ruling wordings before grouping by rule.
+
+After the next upstream merge, the same ranking covered 11,396 games and found 348 distinct wordings among the 200 sampled cards. The counts in the tables below retain the sample used when each ruling was audited.
 
 | Rank | Cards | Ruling | Result |
 | ---: | ---: | --- | --- |
