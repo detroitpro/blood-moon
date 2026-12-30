@@ -17,11 +17,11 @@ priv fn redirection_picks(e: std.json.DocNode, next: Option<std.json.DocNode>) -
 }
 
 /// A source may be picked by an earlier target slot or may match a live characteristic.
-priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> (cards.Ref, bool, cards.FilterId) fails { Unsupported } {
+priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> (cards.Ref, bool, cards.FilterId, bool) fails { Unsupported } {
     match tag(n) {
         "SelfRef" | "ParentTarget" => {
             let from = about(n, group, mut r, mut b)?
-            return (from, true, cards.NO_FILTER)
+            return (from, true, cards.NO_FILTER, false)
         }
         "ParentTargetSlot" => {
             only(n, "a damage source target slot", "|type|index|")?
@@ -29,15 +29,25 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
             if i >= r.targets.len() || !(r.targets[i].what is .Permanent(_) || r.targets[i].what is .Spell(_)) {
                 fail Unsupported { what: "damage from a missing or unclear target" }
             }
-            return (.Target(i.to_u32()), true, cards.NO_FILTER)
+            return (.Target(i.to_u32()), true, cards.NO_FILTER, false)
+        }
+        "ChosenDamageSource" => {
+            only(n, "a chosen damage source", "|type|filter|")?
+            if !has_field(n, "filter") { return (.Itself, false, cards.NO_FILTER, true) }
+            let (_, _, what, _) = damage_filter(at(n, "filter")?, group, mut r, mut b)?
+            if what == cards.NO_FILTER { fail Unsupported { what: "a choice restricted to a fixed damage source" } }
+            return (.Itself, false, what, true)
         }
         "And" => {
             let xs = at(n, "filters")?
             let from: cards.Ref = .Itself
             let exact = false
+            let choose = false
             let tests: Vec<cards.Test> = []
             for i in 0..xs.len() {
-                let (who, fixed, what) = damage_filter(item(xs, i), group, mut r, mut b)?
+                let (who, fixed, what, choice) = damage_filter(item(xs, i), group, mut r, mut b)?
+                if choice && (choose || exact) || fixed && choose { fail Unsupported { what: "damage from two exact sources" } }
+                choose = choose || choice
                 if fixed {
                     if exact { fail Unsupported { what: "damage from two exact sources" } }
                     from = who
@@ -45,8 +55,8 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
                 }
                 if what != cards.NO_FILTER { tests.push(.Fits(what)) }
             }
-            if tests.is_empty() { return (from, exact, cards.NO_FILTER) }
-            return (from, exact, b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests(tests) }))
+            if tests.is_empty() { return (from, exact, cards.NO_FILTER, choose) }
+            return (from, exact, b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests(tests) }), choose)
         }
         "Typed" | "Or" | "StackSpell" => {
             // These predicates describe a source wherever it exists, unless the predicate itself says it is a spell.
@@ -55,17 +65,17 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
             }
             let place = Place.Stack
             let what = b.add_filter(filter(n, mut place, r, mut b, true)?)
-            return (.Itself, false, what)
+            return (.Itself, false, what, false)
         }
         other => fail Unsupported { what: "damage from $other" },
     }
 }
 
 priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "CreateDamageReplacement", "|type|source_filter|combat_scope|target_filter|redirect_to|redirect_object_filter|recipient_object_filter|redirect_lifetime|")?
-    let (from, by_it, source) = if has_field(e, "source_filter") {
+    only(e, "CreateDamageReplacement", "|type|source_filter|combat_scope|target_filter|redirect_to|redirect_object_filter|recipient_object_filter|redirect_lifetime|redirect_amount|")?
+    let (from, by_it, source, choose_source) = if has_field(e, "source_filter") {
         damage_filter(at(e, "source_filter")?, group, mut r, mut b)?
-    } else { (cards.Ref.Itself, false, cards.NO_FILTER) }
+    } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
     let combat = match text_in(e, "combat_scope") {
         "" | "Any" => false,
         "CombatOnly" => true,
@@ -120,11 +130,62 @@ priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
         }
         other => fail Unsupported { what: "damage redirected to $other" },
     }
+    let amount = if has_field(e, "redirect_amount") {
+        let part = at(e, "redirect_amount")?
+        only(part, "partial damage redirection", "|Next|")?
+        let n = at(part, "Next")?.as_u64() ?? fail Unsupported { what: "redirection without a fixed amount" }
+        if n == 0 || n >= state.ALL_OF_IT.to_u64() { fail Unsupported { what: "redirection with an invalid amount" } }
+        n.to_u32()
+    } else { 0 }
     let once = if has_field(e, "redirect_lifetime") {
         match tag(at(e, "redirect_lifetime")?) {
             "Continuous" => false, "OneOpportunity" => true,
             other => fail Unsupported { what: "redirection lifetime $other" },
         }
-    } else { true }
-    b.redirect_damage(cards.Redirection { from, by_it, source, to, exact, side, subject, scope, combat, destination, redirect, once })
+    } else { amount == 0 }
+    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, exact, side, subject, scope, combat, destination, redirect, once, amount })
+}
+
+/// The sibling describes the prevention effect's result, not another step of the spell (CR 615.5).
+priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(then, "what follows damage prevention", "|kind|effect|description|sub_link|sub_ability|condition|optional|optional_targeting|forward_result|")?
+    if yes(then, "optional") || yes(then, "optional_targeting") || yes(then, "forward_result") {
+        fail Unsupported { what: "an optional prevention result" }
+    }
+    if has_field(then, "sub_ability") { fail Unsupported { what: "several effects based on the damage prevented" } }
+    if has_field(then, "condition") {
+        let x = at(then, "condition")?
+        only(x, "whether damage was prevented", "|type|comparator|lhs|rhs|")?
+        let zero = at(x, "rhs")?
+        if tag(x) != "QuantityCheck" || text_in(x, "comparator") != "GT" || !prevented_amount(at(x, "lhs")?) ||
+            tag(zero) != "Fixed" || zero.get("value").and_then({ move n => n.as_u64() }) != .Some(0) {
+            fail Unsupported { what: "a condition on the prevention result" }
+        }
+    }
+    let x = at(then, "effect")?
+    if !prevented_amount(at(x, "amount")?) { fail Unsupported { what: "a prevention result with another amount" } }
+    let report: cards.PreventionReport = match tag(x) {
+        "GainLife" => { only(x, "life gained for damage prevented", "|type|amount|")?; .GainLife }
+        "DealDamage" => {
+            only(x, "damage dealt for damage prevented", "|type|amount|target|")?
+            let to = at(x, "target")?
+            only(to, "controller of a damage source", "|type|")?
+            if tag(to) != "PostReplacementSourceController" { fail Unsupported { what: "returning prevented damage to a target" } }
+            .Reflect
+        }
+        _ => fail Unsupported { what: "as much as was prevented" },
+    }
+    let i = r.effects.len() - 1
+    let .Prevent(id) = r.effects[i].what else { fail Unsupported { what: "a prevention result without a shield" } }
+    let shield = b.prevention(id)
+    // With this export shape only an explicit lifetime separates one hit from all hits this turn.
+    if shield.by_it && shield.amount == cards.NO_AMOUNT && !has_field(e, "lifetime") && !has_field(e, "duration") &&
+        tag(e.get("target") ?? e) == "Any" && !(shield.from is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) {
+        fail Unsupported { what: "a targeted source with an unclear prevention lifetime" }
+    }
+    r.effects[i].what = b.prevent_damage(cards.Prevention { report, ..shield })
+}
+
+priv fn prevented_amount(n: std.json.DocNode) -> bool {
+    tag(n) == "Ref" && tag(n.get("qty") ?? n) == "EventContextAmount"
 }
