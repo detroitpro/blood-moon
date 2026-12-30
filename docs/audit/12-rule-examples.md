@@ -16,7 +16,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 8. **107.1b** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 9. **107.4e** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 10. **107.4f** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-11. **110.5c** Engine gap. The engine has no flip-card status retained independently of copy effects.
+11. **110.5c** Tested in [flip_tests.blood](../../engine/rules/flip_tests.blood). A flipped copy keeps its status when the copy ends and uses the flipped face of its next copy.
 12. **111.3** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 13. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 14. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
@@ -183,7 +183,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 157. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 158. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 159. **701.27j** Engine gap. A chain of daybound, copy as entry and a nonpermanent back face needs support for the combined replacements.
-160. **701.42c** Engine gap. Meld is unavailable.
+160. **701.42c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A card exiled with a token partner stays in exile and the token disappears.
 161. **701.67b** Engine gap. Waterbend is unavailable.
 162. **702.1a** Engine gap. The engine cannot grant scavenge dynamically to cards in graveyards.
 163. **702.1b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). The life total falls after the ability triggers and the payment uses the lower total.
@@ -217,7 +217,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 191. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 192. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 193. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-194. **707.3** Engine gap. Flip status and flip cards are unavailable.
+194. **707.3** Tested in [flip_tests.blood](../../engine/rules/flip_tests.blood). A flipped object copying a different unflipped card uses that card's flipped face.
 195. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 196. **707.3** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 197. **707.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -239,14 +239,14 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 213. **707.11** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 214. **709.4b** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 215. **709.4b** Engine gap. The engine's cost representation counts generic mana but does not keep separate generic mana symbols.
-216. **710.2** Engine gap. Flip cards are unavailable.
-217. **713.8** Engine gap. Meld is unavailable.
-218. **713.8b** Engine gap. Meld is unavailable.
-219. **713.8c** Engine gap. Meld is unavailable.
-220. **713.8c** Engine gap. Meld is unavailable.
-221. **713.8c** Engine gap. Meld is unavailable.
-222. **713.8d** Engine gap. Meld is unavailable.
-223. **723.3c** Engine gap. Preparation is unavailable.
+216. **710.2** Tested in [flip_visibility_tests.blood](../../engine/rulebook/flip_visibility_tests.blood). The legendary filter misses the library card and a legendary bonus starts only after the creature flips.
+217. **713.8** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). The death trigger happens once and the graveyard arrival trigger happens twice.
+218. **713.8b** Partial in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). The player orders the two exiled cards' timestamps. Defining another object's characteristics from the last linked exile is unavailable.
+219. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A delayed return reaches both components and gives each a counter.
+220. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A death trigger on an Aura returns both cards under its controller's control.
+221. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A player chooses once whether to exile both cards.
+222. **713.8d** Engine gap. There is no replacement that puts a card on the bottom of its owner's library instead of into a graveyard.
+223. **723.3c** Tested in [prepare_tests.blood](../../engine/rulebook/prepare_tests.blood). A token that prepares on attacking produces the original prepare spell without the token's copy exceptions.
 224. **724.4** Engine gap. Controlling another player is unavailable.
 225. **724.5** Engine gap. Controlling another player is unavailable.
 226. **724.5** Engine gap. Controlling another player is unavailable.
