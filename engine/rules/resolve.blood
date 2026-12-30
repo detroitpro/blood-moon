@@ -783,9 +783,10 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .Excess => r.excess,
         .Moved { step, query } => {
             let per_seat = t.move_counts(step)[query.to_u64()].per_seat
+            let whose = if t.move_counts(step)[query.to_u64()].yours { r.eye.you } else { r.eye.their }
             for x in r.move_totals {
                 if x.step == step && x.query == query {
-                    let n = if per_seat && r.eye.their != NOBODY && r.eye.their.n.to_u64() < COUNTED_SEATS { x.by_seat[r.eye.their.n.to_u64()].to_i64() } else { x.value }
+                    let n = if per_seat && whose != NOBODY && whose.n.to_u64() < COUNTED_SEATS { x.by_seat[whose.n.to_u64()].to_i64() } else { x.value }
                     return std.num.clamp(n, std.i32.MIN.to_i64(), std.i32.MAX.to_i64()).to_i32()
                 }
             }
@@ -858,7 +859,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             for seat in players(who, r, s) { n += s.player(seat).damage_received.to_u64() }
             std.num.min(n, std.i32.MAX.to_u64()).to_i32()
         }
-        .DamageThisTurn { target, from_source, combat, max_per_player } => turn_damage(s, target, from_source, combat, max_per_player, r),
+        .DamageThisTurn { target, from_source, combat, max_per_player, by_their } => turn_damage(s, target, from_source, combat, max_per_player, r, by_their),
         .Descended => {
             let n: i32 = 0
             for h in s.happened() {
@@ -925,6 +926,11 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             let seat = if who is .RecipientController && r.eye.on == state.NOTHING { r.eye.their }
                 else { players(who, r, s).get_cloned(0) ?? NOBODY }
             (r.votes.get_cloned(seat.n.to_u64()) ?? 0).to_i32()
+        }
+        .EventKinds => r.event.to_u32().popcount().to_i32(),
+        .NotedLife => {
+            let n = s.remembered(r.eye.source, .Number)
+            if n == cards.NOT_CHOSEN { 0 } else { (n >> 1).to_i32() * (if n & 1 == 1 { -1 } else { 1 }) }
         }
         .ChosenNumber => { let n = s.remembered(r.eye.source, .Number); if n == cards.NOT_CHOSEN { 0 } else { n.to_i32() } }
         .Spent { what, of } => {
@@ -1504,6 +1510,16 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
                 attacker.at == state.NOTHING && !attacker.target_gone && attacker.defender == def && s.thing(attacker.object) != r.about
             })
         }
+        .FirstAttackOfPower { least } => {
+            let latest = false
+            let earlier = false
+            for h in s.happened() {
+                if !(h.did is .AttackTotal) || h.seat != r.eye.you { continue }
+                earlier = earlier || latest
+                latest = h.detail is .CombatDamage(n) && n >= least
+            }
+            latest && !earlier
+        }
         .AttacksDifferentPlayers => {
             let src = r.eye.source
             let found = for a in s.attackers() {
@@ -1782,13 +1798,14 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 if x.zone == state.Zone.Exile && !x.token { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat: x.owner, until: .Always, lands: false, cost } }) }
             }
         }
-        .MayPlay { what, until, lands, free, any_mana, only, for_owner, spell_kinds, next_turn_only, bottom_on_grave, look, single_use } => {
+        .MayPlay { what, until, lands, free, any_mana, only, for_owner, spell_kinds, next_turn_only, bottom_on_grave, look, single_use, opponent_tax } => {
             let use_group = if single_use { s.next_group() } else { 0 }
             for o in objects(what, r, s) {
                 let object = s.object(o)
                 if object.zone == state.Zone.Exile || object.zone == state.Zone.Graveyard || object.zone == state.Zone.Library {
                     let seat = if for_owner { object.owner } else { r.eye.you }
-                    state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat, until, lands, free, any_mana: any_mana.to_u8(), only, spell_kinds, later_turn: next_turn_only, bottom_on_grave, look, use_group } })
+                    state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat, until, lands, free, any_mana: any_mana.to_u8(), only, spell_kinds, later_turn: next_turn_only, bottom_on_grave, look, use_group,
+                        tax: if s.teammates(r.eye.you, seat) { 0 } else { opponent_tax.to_u8() } } })
                 }
             }
         }
@@ -2296,7 +2313,12 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 state.commit(mut s, .Guard { guard: state.Guard { on: .Player(seat), from: .Nothing, left, combat: false, until, keyword: active, seat } })
             }
         }
-        .Goad { what } => { let _ = goad(t, objects(what, r, s), r.eye.you, mut s) }
+        .Goad { what, forever } => {
+            let all = objects(what, r, s)
+            let kept = before_moves(t, s, step.count_moves, all, r.eye)
+            let goaded = goad(t, all, r.eye.you, mut s, forever)
+            for x in kept { if goaded.contains(x.object) { record_occurrences(step.count_moves, x, 1, mut r) } }
+        }
         .GoadAll { what } => {
             let all = goad(t, exclude_result_groups(t, s, what, r, every(t, s, what, r.eye)), r.eye.you, mut s)
             r.moved = [s.thing(o) for o in all]
@@ -2418,8 +2440,9 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .Tap(what) => { let _ = set_tapped(t, objects(what, r, s), true, step.count_moves, mut r, mut s) }
         .Untap(what) => { let _ = set_tapped(t, objects(what, r, s), false, step.count_moves, mut r, mut s) }
-        .TapAll { what, tapped } => {
+        .TapAll { what, tapped, only_changed } => {
             let all = exclude_result_groups(t, s, what, r, every(t, s, what, r.eye))
+            if only_changed { all.retain { o => s.object(o).tapped != tapped } }
             let count = set_tapped(t, all, tapped, step.count_moves, mut r, mut s)
             if tapped { amount_done(mut r, count.to_i32()) }
             r.moved = [s.thing(o) for o in all]
@@ -2576,6 +2599,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             } else { numbers_of(t, s, going) }
             move_and_count(t, step.count_moves, going, .Graveyard, mut r, mut s, true)?
             if r.gone.object != state.NOTHING { r.gone.incarnation = s.object(r.gone.object).incarnation }
+            if step.track_objects { r.moved = moved_cards(s, going, .Some(.Graveyard)) }
         }
         .SacrificeUnlessDiscard { who, what, count, discard } => sacrifice_unless_discard(t, who, what, count, discard, mut r, mut s)?,
         .DiscardWithoutSacrifice { who, what, discard } => discard_without_sacrifice(t, who, what, discard, mut r, mut s)?,
@@ -2734,6 +2758,14 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .PayLife(amount) => { pay_life(t, r.eye.you, count_of(t, s, amount, r), mut s)?; r.done = true }
         .RepeatLifePayments => repeat_life_payments(t, mut r, mut s)?,
+        .TwoLoyaltyUses => {
+            if itself(r, s) is .Some(o) { state.commit(mut s, .Use { used: state.Used { source: o, text: LOYALTY_TWICE } }) }
+            r.done = true
+        }
+        .NoteLife => {
+            if itself(r, s) is .Some(o) { state.commit(mut s, .Remember { remembered: note_life(s, o, r.eye.you) }) }
+            r.done = true
+        }
         // It can speak of everything this one knows (CR 603.12).
         .Trigger(text) => state.commit(mut s, .Wait { ability: state.Ability {
             object: state.NOTHING, controller: r.eye.you, source: r.eye.source, incarnation: r.incarnation, triggered: true, text, about: r.about, who: r.who,
@@ -3384,6 +3416,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .RepeatCoinPair { first, second, damage } => repeat_coin_pair(t, first, second, damage, r, mut s)?,
         .FlipCoins { who, count, until_loss, called, win, lose, may_stop } => do_flip_coins(t, who, count, until_loss, called, win, lose, mut r, mut s, may_stop)?,
         .SelectCoinFaces { what, heads } => select_coin_faces(t, what, heads, mut r, mut s),
+        .CoinStakes { who } => coin_stakes(t, who, mut r, mut s)?,
         .Emblem { who, card } => do_emblem(who, card, r, mut s),
         .Monstrosity(count) => do_monstrosity(t, count, r, mut s)?,
         .Adapt(count) => do_adapt(t, count, r, mut s)?,

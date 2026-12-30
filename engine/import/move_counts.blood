@@ -132,6 +132,7 @@ priv fn tracked_action(e: cards.Effect) -> str {
         .Reveal { .. } | .ShowHand { reveal: true, .. } => "Revealed",
         .Tap(_) | .TapAll { tapped: true, .. } => "Tapped",
         .Untap(_) | .TapAll { tapped: false, .. } => "Untapped",
+        .Goad { .. } => "Goaded",
         _ => supported_move(e),
     }
 }
@@ -215,12 +216,14 @@ priv fn moved_quality(from: std.json.DocNode, of: cards.Quality, how: str, r: Re
     let per_seat = match text_in(from, "scope") {
         "" => false,
         "ScopedPlayer" if r.scope == .Some(cards.Ref.Their) => true,
+        "Controller" => true,
         other => fail Unsupported { what: "tracked property aggregate scoped to $other" },
     }
+    let yours = text_in(from, "scope") == "Controller"
     let to = move_destination(text_in(from, "destination"))?
     if to.is_some() && supported_move(moved.what) == "" { fail Unsupported { what: "a property destination without a move" } }
     let what = b.add_filter(nothing_special(mut b))
-    .Moved { step: moved.count_moves, query: b.count_moves(moved.count_moves, cards.MoveCount { what, measure, per_seat, to }) }
+    .Moved { step: moved.count_moves, query: b.count_moves(moved.count_moves, cards.MoveCount { what, measure, per_seat, to, yours }) }
 }
 
 priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Condition fails { Unsupported } {
@@ -359,7 +362,9 @@ priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book
     if (owner != "" && owner != "AllOwners" && owner != "Controller") || r.scope.is_some() || r.later {
         fail Unsupported { what: "a choice from a zone with different terms" }
     }
-    let count = at(e, "count")?.as_u64() ?? 0
+    let wanted_count = at(e, "count")?
+    let bound = if wanted_count.kind() == std.json.Kind.Object { amount(wanted_count, r, mut b)? } else { cards.NO_AMOUNT }
+    let count = if bound == cards.NO_AMOUNT { wanted_count.as_u64() ?? 0 } else { std.u32.MAX.to_u64() }
     if count == 0 || count > std.u32.MAX.to_u64() || (yes(e, "random") && (yes(e, "up_to") || r.may)) { fail Unsupported { what: "a choice with an invalid count" } }
     let most = count.to_u32()
     let least = if yes(e, "up_to") { 0 } else { most }
@@ -367,17 +372,22 @@ priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book
     let provenance = text_in(e, "candidate_source")
     let last = if r.effects.len() > r.branch_start { r.effects[r.effects.len() - 1].what } else { cards.Effect.Decide }
     let tracked = provenance == "Tracked" || (provenance == "" && (last is .ExileTop { face_down: false, .. } || r.instruction.contains("exiled this way")))
+    if bound != cards.NO_AMOUNT && !(zone == "Battlefield" && provenance != "Direct") { fail Unsupported { what: "a counted choice from another group" } }
     if zone == "Graveyard" && provenance == "Tracked" && owner != "Controller" && direct_chooser == cards.Ref.You {
         let at = r.effects.len()
         while at > r.branch_start && (r.effects[at - 1].what is .LoseLife { .. } || r.effects[at - 1].what is .GainLife { .. }) {
             at -= 1
+        }
+        if at > 0 && r.effects[at - 1].what is .SacrificeSome { .. } && r.effects[at - 1].track_objects {
+            let what = chosen_zone_filter(e.get("filter") ?? e, Place.Graveyard, r, mut b)?
+            return b.pick(cards.PickPlan { what: .InGraveyard(what), least, most, from_group: .Some(.Moved), at_random: yes(e, "random"), explicit_choice: true })
         }
         if at <= r.branch_start || !(r.effects[at - 1].what is .Destroy { .. } || r.effects[at - 1].what is .DestroyAll { .. }) {
             fail Unsupported { what: "a graveyard choice without a preceding destruction" }
         }
         if r.effects[at - 1].count_moves == 0 { r.effects[at - 1].count_moves = b.track_moves() }
         let what = chosen_zone_filter(e.get("filter") ?? e, Place.Graveyard, r, mut b)?
-        return b.pick(cards.PickPlan { what: .InGraveyard(what), least, most, from_group: .Some(.Moved), at_random: yes(e, "random") })
+        return b.pick(cards.PickPlan { what: .InGraveyard(what), least, most, from_group: .Some(.Moved), at_random: yes(e, "random"), explicit_choice: true })
     }
     if zone == "Exile" && tracked {
         if !(last is .ExileTop { face_down: false, .. } || last is .Exile { .. } || last is .MoveAll { to: .Exile, face_down: false, .. }) {
@@ -418,12 +428,17 @@ priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book
         }
         "Tracked" => {
             let at = r.effects.len()
-            while at > r.branch_start && (r.effects[at - 1].what is .PutCounters { .. } ||
+            while at > r.branch_start && (r.effects[at - 1].what is .PutCounters { .. } || r.effects[at - 1].what is .PayPositiveEnergy ||
                     (r.effects[at - 1].what is .Pick { plan } && b.pick_plan(plan).from_group == .Some(cards.Ref.Moved))) { at -= 1 }
+            if at <= r.branch_start && r.effects.is_empty() && r.keeps_attackers && r.event == "source" {
+                let what = chosen_zone_filter(e.get("filter") ?? e, Place.Board, r, mut b)?
+                return b.pick(cards.PickPlan { what: .Permanent(what), least, most, bound, from_group: .Some(.Kept), at_random: yes(e, "random"), explicit_choice: true })
+            }
             if at <= r.branch_start { fail Unsupported { what: "a permanent choice without a preceding result" } }
             let prior = r.effects[at - 1].what
             let chose_each = per_player_pick(prior, b)
-            if !(prior is .PutOntoField { .. }) && !chose_each {
+            if prior is .TapAll { what, tapped: true, .. } { r.effects[at - 1].what = .TapAll { what, tapped: true, only_changed: true } }
+            else if !(prior is .PutOntoField { .. }) && !chose_each {
                 fail Unsupported { what: "a permanent choice without a preceding return or public choice" }
             }
             if chose_each { .Picked } else { .Moved }
@@ -431,7 +446,7 @@ priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book
         other => fail Unsupported { what: "a choice from $other" },
     }
     let what = chosen_zone_filter(e.get("filter") ?? e, Place.Board, r, mut b)?
-    b.pick(cards.PickPlan { what: .Permanent(what), least, most, from_group: .Some(from), at_random: yes(e, "random") })
+    b.pick(cards.PickPlan { what: .Permanent(what), least, most, bound, from_group: .Some(from), at_random: yes(e, "random") })
 }
 
 priv fn choose_from_target_graveyard(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
