@@ -180,6 +180,8 @@ The declaration now prepares attack events only when a permanent, command-zone, 
 
 Last known characteristics now live in the state, so a stack entry occupies 88 bytes instead of 520. Consecutive abilities can share an identical snapshot. In three alternating runs against `8c7c4f1`, the best time to resolve 5,747 abilities fell from 801 ms to 256 ms. Both builds took 11,494 answers and dealt 5,747 damage. The fixture resolves before combat, where the attack-event guard could take effect. In a state-only benchmark that copied a stack of 5,747 abilities sharing snapshots, the first measured medians were 229 µs and 24.8 µs per copy. The checked storm reported zero anomalies in 67,500 board checks.
 
+An attack declaration now records the attackers' incarnations only when paying a tax can remove one of them from combat. The best of three alternating 30,000-attacker runs fell from 7.489 ms to 6.883 ms for the whole combat and from 3.278 ms to 3.163 ms for the longest answer. Ordinary play used 67,802 allocations, down from 68,324 over the same 15,749 answers. The median wall-time ratio was 1.005 over 150 pairs.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
