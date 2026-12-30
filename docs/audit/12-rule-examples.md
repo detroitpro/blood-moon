@@ -13,7 +13,7 @@ The numbers in this section point to examples that still need engine work.
 - Mana payments, casting choices and permissions (70, 74, 107, 161, 215). Several need to evaluate a proposed spell with the characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
 - Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
-- Control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
+- Restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
 ## Supplementary formats
 
@@ -270,10 +270,10 @@ command-zone activation (CR 902.3 to 902.7).
 221. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A player chooses once whether to exile both cards.
 222. **713.8d** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). One replacement choice sends both parts to exile or puts both on the bottom of their owner's library.
 223. **723.3c** Tested in [prepare_tests.blood](../../engine/rulebook/prepare_tests.blood). A token that prepares on attacking produces the original prepare spell without the token's copy exceptions.
-224. **724.4** Engine gap. Controlling another player is unavailable.
-225. **724.5** Engine gap. Controlling another player is unavailable.
-226. **724.5** Engine gap. Controlling another player is unavailable.
-227. **724.5a** Engine gap. Controlling another player is unavailable.
+224. **724.4** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). Both players see the controlled player's hand and face-down creature.
+225. **724.5** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controller chooses a spell, its target and an option on resolution.
+226. **724.5** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controller declares an attacker, chooses its destination and divides its damage.
+227. **724.5a** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controlled player pays a discard cost from their hand.
 228. **724.5b** Illustration. Defines real-world decisions outside the engine's game actions.
 229. **728.2** Engine gap. Restarting a game with cards brought in from elsewhere is unavailable.
 230. **730.5** Engine gap. Subgames are unavailable.
