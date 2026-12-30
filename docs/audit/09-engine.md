@@ -153,11 +153,15 @@ A single guard now skips copying 16 rarely populated state lists when both copie
 
 Above 1,024 permanents, priority questions reuse a list of printed mana and activated ability sources in battlefield order. Granted abilities and changes to land types still use the full battlefield where those effects can add candidates. The best stack resolution time on the borrowed-print build went from 2.652 s to 1.925 s over three alternating runs. Pinned `play 60` measured 1,605 and 1,602 ns per answer.
 
-A batch of triggers that can all go on the stack without intervening choices or state triggers uses swap removal from its waiting list. Their original positions map to the player's chosen order. In an isolated run, putting 5,747 abilities on the stack took 22 ms across the setup answers, down from 132 ms. The longest setup answer was 15 ms, down from 124 ms. Best pinned ordinary play measured 1,396 and 1,405 ns per answer.
+A batch of triggers that can all go on the stack without intervening choices or state triggers uses swap removal from its waiting list. Their original positions map to the player's chosen order. The best of three alternating runs put 5,747 abilities on the stack in 19 ms, down from 134 ms. The longest setup answer in those runs fell from 127 ms to 13 ms. Best pinned ordinary play measured 1,396 and 1,405 ns per answer.
 
 `work.main -- count` now checks `lab play-work` for the same 60 games. Three release runs each counted 15,749 answers, 70,167 heap allocations and 1,909 buffer copies. Lowering either budget by one reported the increase and failed the check.
 
 Three small-board storm outliers from the earlier campaign (9799329, 9794252 and 9795715) stayed below 1 ms in two isolated reruns each. Game 9797253 reached 92 permanents and repeatedly crossed 1 ms, with isolated maxima of 4.663 and 4.373 ms. In the sampler, the most frequent engine function was `activate_forbidden`. It searches the battlefield for static restrictions each time an available mana or activated ability is checked.
+
+The historical build at `c07be65` reproduced game 9619884. The storm's card pool has since changed, so the comparison kept the original decks and seed. Both builds reached 196,016 permanents. Answer 1734 doubled the board to 196,015 and took 8.416 s before and 537 ms with the speed changes and the third damage-rules merge. Answer 1778 took 2.494 s before and 983 ms after. It was the longest answer in the newer run, which completed all 1,784 answers.
+
+After the damage-rules merge, the best of three `lab stress` runs took 530 ms to resolve 5,747 abilities, with a longest setup answer of 11 ms and a longest resolution answer of 310 µs in that run. The fastest 10,000-attacker combat had a longest answer of 4.381 ms. Growing to 16,384 Squirrels had a longest answer of 5.713 ms. The 262,144-Squirrel run reached 166 ms in a separate probe.
 
 ## The performance reviews
 
