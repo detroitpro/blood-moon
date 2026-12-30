@@ -1,0 +1,111 @@
+/// Changing blocks after they were declared (CR 506.4, 509.1h, 509.3).
+namespace rules
+
+/// What a possible block is asked for.
+@derive(Copy, Eq) priv enum BlockTest {
+    Declaring
+    /// "Could block": costs don't count, because they are only paid as blockers are declared.
+    Could
+    /// An effect makes it block. It may be tapped, but what says "can't" still wins (CR 101.2).
+    Forced
+}
+
+priv fn change_blocks(t: cards.Book, what: cards.Ref, how: cards.Reblock, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all = [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield]
+    match how {
+        .Remove => { for o in all { stop_and_unblock(o, mut s) } }
+        .Another => { for o in all { block_another(t, o, r, mut s)? } }
+        .SwapBlockers => { if all.len() == 2 { swap_blockers(t, all[0], all[1], mut s) } }
+        .SwapAttackers => { if all.len() == 2 { swap_attackers(t, all[0], all[1], mut s) } }
+    }
+}
+
+priv fn blocked_by(s: state.State, blocker: state.Obj) -> Vec<state.Obj> { [b.attacker for b in s.blocks() if b.blocker == blocker] }
+priv fn blockers_of(s: state.State, attacker: state.Obj) -> Vec<state.Obj> { [b.blocker for b in s.blocks() if b.attacker == attacker] }
+
+/// It leaves combat, and what it blocked is unblocked unless another creature blocked that this combat too, even if that
+/// one is gone by now.
+priv fn stop_and_unblock(blocker: state.Obj, mut s: state.State) {
+    let it = s.thing(blocker)
+    let held = blocked_by(s, blocker)
+    state.commit(mut s, .RemoveFromCombat { object: blocker })
+    for a in held {
+        let attacker = s.thing(a)
+        if !s.blocked_combat().any({ b => b.attacker == attacker && b.blocker != it }) { state.commit(mut s, .BecomeUnblocked { object: a }) }
+    }
+}
+
+priv fn block_another(t: cards.Book, blocker: state.Obj, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let able = [s.thing(p.attacker) for p in possible_blocks(t, s, s.object(blocker).controller, false, .Forced) if p.blocker == blocker]
+    if able.is_empty() { return }
+    let picked = able[0]
+    if able.len() > 1 {
+        let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat: r.eye.you, spell: r.eye.spell, able, least: 1, most: 1 } } else { return }
+        picked = chosen[0]
+    }
+    if picked is .Object { object: attacker, .. } { new_blocks(t, [state.Block { blocker, attacker }], true, mut s) }
+}
+
+/// How many attackers this creature could block at once.
+priv fn block_capacity(t: cards.Book, s: state.State, blocker: state.Obj) -> u64 {
+    let l = look(t, s, blocker)
+    if l.extra_blocks == 255 { return std.u64.MAX }
+    1 + l.extra_blocks.to_u64() + (if t.has_combat_rules() { dynamic_extra_blocks(t, s, blocker, combat_rules(t, s)).to_u64() } else { 0 })
+}
+
+/// Each of two blockers takes over what the other one was blocking. The attackers stay blocked all the time.
+priv fn swap_blockers(t: cards.Book, one: state.Obj, two: state.Obj, mut s: state.State) {
+    let (first, second) = (blocked_by(s, one), blocked_by(s, two))
+    let able = possible_blocks(t, s, s.object(one).controller, false, .Could)
+    if first.len() > block_capacity(t, s, two) || second.len() > block_capacity(t, s, one) { return }
+    let blocks = [state.Block { blocker: one, attacker } for attacker in second]
+    for attacker in first { blocks.push(state.Block { blocker: two, attacker }) }
+    if !blocks.all({ b => able.contains(b) }) { return }
+    for blocker in [one, two] { state.commit(mut s, .RemoveFromCombat { object: blocker }) }
+    new_blocks(t, blocks, true, mut s)
+}
+
+/// Whatever blocks exactly one of two attackers is blocking the other one from now on.
+priv fn swap_attackers(t: cards.Book, one: state.Obj, two: state.Obj, mut s: state.State) {
+    let (first, second) = (blockers_of(s, one), blockers_of(s, two))
+    let wanted = [state.Block { blocker, attacker: two } for blocker in first]
+    for blocker in second { wanted.push(state.Block { blocker, attacker: one }) }
+    let able: Vec<state.Block> = []
+    let asked: Vec<state.Seat> = []
+    for b in wanted {
+        let seat = s.object(b.blocker).controller
+        if asked.contains(seat) { continue }
+        asked.push(seat)
+        for p in possible_blocks(t, s, seat, false, .Could) { able.push(p) }
+    }
+    if !wanted.all({ b => able.contains(b) }) { return }
+    let moved = [b for b in wanted if !(first.contains(b.blocker) && second.contains(b.blocker))]
+    for b in moved { state.commit(mut s, .StopBlocking { blocker: b.blocker, attacker: if b.attacker == one { two } else { one } }) }
+    // They were blocking creatures already, so nothing "blocks" now. But each attacker gets a new blocker (CR 509.3a, 509.3d).
+    new_blocks(t, moved, false, mut s)
+}
+
+/// Blocks that an effect makes, with what triggers on them (CR 509.3a to 509.3d). An attacker that was blocked before
+/// doesn't become blocked again. `starts`: the blockers weren't blocking anything at that moment.
+priv fn new_blocks(t: cards.Book, wanted: [state.Block], starts: bool, mut s: state.State) {
+    let blocks = [b for b in wanted]
+    if t.has_banding() { spread_band_blocks(s, mut blocks) }
+    let fresh = [a.object for a in s.attackers() if !a.blocked && blocks.any({ b => b.attacker == a.object })]
+    for b in blocks { state.commit(mut s, .Block { blocker: b.blocker, attacker: b.attacker }) }
+    let news = [attack_news(s, a, s.object(a.object).controller, .BecomesBlocked) for a in s.attackers() if fresh.contains(a.object)]
+    tell_all(t, news, mut s)
+    tell_blocks(t, blocks, starts, mut s)
+}
+
+/// "Whenever this creature blocks" and "becomes blocked by a creature", once for each pair.
+priv fn tell_blocks(t: cards.Book, blocks: [state.Block], starts: bool, mut s: state.State) {
+    let hears_blocks = starts && anyone_hears(t, s, cards.When.Blocks.bit())
+    let blockers: Set<state.Obj> = Set.new()
+    for b in blocks {
+        let seat = s.object(b.blocker).controller
+        let attacker = s.object(b.attacker).controller
+        if hears_blocks { tell(t, News { on: .Blocks, object: b.blocker, who: seat, other: s.thing(b.attacker), extra_block: !blockers.insert(b.blocker) }, mut s) }
+        tell(t, News { on: .BlockedBy, object: b.attacker, who: attacker, other: s.thing(b.blocker), others_seat: seat }, mut s)
+        ring_event(b.attacker, attacker, RING_BLOCKED, 3, s.thing(b.blocker), mut s)
+    }
+}
