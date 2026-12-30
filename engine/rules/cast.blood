@@ -13,7 +13,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
     // "Any time you could cast a sorcery" (CR 307.5).
     let slow = s.is_active(seat) && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
     if slow && s.planar_controller() == .Some(seat) && can_roll_planar(t, s, seat, sources) { out.push(.RollPlanarDie) }
-    let flash = t.has_flash_rules() || !s.next_discounts().is_empty()
+    let flash = may_have_flash(t, s)
     let grants = if s.permits().is_empty() && !t.has_play_rules() { [] } else { available_grants(t, s, seat, slow) }
     for object in s.own(seat, .Hand) {
         let p = t.card_view(s.card_of(object))
@@ -30,7 +30,8 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         if p.ways.count > 0 && s.is_active(seat) { preparation_plays(t, s, seat, object, p, slow, mut out) }
         if p.other != cards.NO_CARD && p.shape.can_play_other() { other_face(t, s, seat, object, p.other, slow, sources, has_restricted, pool, mut out) }
         for ability in p.abilities.first..p.abilities.first + p.abilities.count {
-            if t.ability(ability).from == cards.From.Hand && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
+            let ab = t.ability(ability)
+            if ab.from is .Hand && !ab.quick && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
         }
     }
     for object in s.own(seat, .Graveyard) {
@@ -105,7 +106,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
                             let (left, _) = use_pool(c, pool)
                             can_pay_concrete(left, sources)
                         } else {
-                            let avail_life = life_to_pay(s, seat, pr.extra.life.to_i32())
+                            let avail_life = if c.has_phyrexian() && forbid_pay_life(t, s, seat) { 0 } else { life_to_pay(s, seat, pr.extra.life.to_i32()) }
                             can_afford_beside(t, s, seat, pr.extra, c, 0, sources_for(t, s, seat, sources, has_restricted, .Effect), avail_life, .Effect, e)
                         }
                         if ok { out.push(.TurnFaceUp(o)) }
@@ -219,8 +220,9 @@ priv fn other_face(t: cards.Book, s: state.State, seat: state.Seat, object: stat
     let .Some(cost) = mana else { return }
     let price = CastPrice { mana: cost, extra: p.extra, any_mana }
     if life_cost { price = life_cast_price(p, price) ?? return }
-    let ordinary_time = slow || p.is(.Instant) || p.keywords.has(.Flash)
-    if !ordinary_time && !t.has_flash_rules() && s.next_discounts().is_empty() { return }
+    let ordinary_time = slow || p.is(.Instant) || p.keywords.has(.Flash) ||
+        (!s.guards().is_empty() && player_has_rule(s, seat, .CastWithFlash))
+    if !ordinary_time && !may_have_flash(t, s) { return }
     // Most of the time it costs too much, and then no copy is needed.
     let (left, _) = use_pool(cost, pool)
     if !traits(t, s).changes_costs && s.spell_costs().is_empty() && s.next_discounts().is_empty() && p.statics.count == 0 && !has_restricted && s.special_mana().len() == 0 && !cost.has_flexible() && !can_pay_concrete(left, sources) { return }
@@ -288,20 +290,24 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
             }
             let x = s.twin()
             state.commit(mut x, .TurnDown { object, ward: wk is .Disguise })
+            let words = granted_words(next_spell_grants_in(t, x, seat, object), cards.Keywords.of([]))
+            let helped = words.bits != 0
             if traits(t, s).forbids || s.bans().len() > 0 {
                 if cast_forbidden(t, x, seat, object, slow) { return false }
             }
             let by = if adjusts { cost_change(t, x, seat, object, true, .Some(from)) } else { tax }
-            if !has_restricted && s.special_mana().len() == 0 {
+            if !has_restricted && s.special_mana().len() == 0 && !helped {
                 let (left, _) = use_pool(changed(price.mana, by), pool)
                 return can_pay_concrete(left, all)
             }
             let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false }
             let sources = sources_for(t, x, seat, all, has_restricted, ctx)
+            if helped { sources = with_helpers(t, x, seat, object, .Some(words), move sources) }
             return can_afford(t, x, seat, price.mana, by, sources, s.player(seat).life, ctx, price.any_mana)
         }
     }
     let p = casting_text(t, front, price.way)
+    if !s.next_discounts().is_empty() { p.keywords = spell_keywords(t, s, seat, object, p) }
     let cost = price.mana
     let extra = price.extra
     let any_mana = price.any_mana
@@ -310,7 +316,7 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
         if cast_forbidden(t, s, seat, object, slow) { return false }
     }
     let e = Eye { you: seat, source: object, source_inc: std.num.min(s.object(object).incarnation, 65534u32).to_u16(), spell: object }
-    let forbid_life = tr.forbids && forbid_pay_life(t, s, seat)
+    let forbid_life = (tr.forbids || !s.guards().is_empty()) && forbid_pay_life(t, s, seat)
     if forbid_life && extra.life > 0 { return false }
     if p.cast_costs.choice != cards.CostChoice.None || p.mode_costs.any() {
         let origin = from
@@ -650,7 +656,7 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     }
     let crew_kind: u8 = if a.is_crew { 1 } else if a.is_saddle { 2 } else { 0 }
     if (a.slow && !slow) || (!extra.needs_x() && !can_give_up(t, s, extra, Eye { you: seat, source, spell: state.NOTHING }, a.tap, true, crew_kind)) { return false }
-    let forbid_life = tr.forbids && forbid_pay_life(t, s, seat)
+    let forbid_life = (tr.forbids || !s.guards().is_empty()) && forbid_pay_life(t, s, seat)
     if forbid_life && extra.life > 0 { return false }
     if a.sacrifice && tr.forbids && forbid_pay_sac(t, s, seat, source) { return false }
     if a.unattaches && s.object(source).host == state.NOTHING { return false }
@@ -659,9 +665,10 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
         let have: u32 = if a.any_counter { let n = s.object(source).plus.to_u32(); for c in s.other_counters() { if c.on == source { n += c.count } }; n } else { s.counters(source, a.kind) }
         if have < n { return false }
     }
-    if a.tap && (s.object(source).tapped || !(is_ready(t, s, source) || (tr.forbids && has_ability_haste(t, s, source)))) { return false }
+    if a.tap && s.object(source).tapped { return false }
     if a.put_counters > 0 && !can_place_counters(t, s, source, a.put_kind, a.put_counters.to_u32(), false) { return false }
-    if a.untap && (!s.object(source).tapped || !(is_ready(t, s, source) || (tr.forbids && has_ability_haste(t, s, source)))) { return false }
+    if a.untap && !s.object(source).tapped { return false }
+    if (a.tap || a.untap) && s.is_sick(source) && !can_use_tap_symbol(look(t, s, source)) { return false }
     let loy_lim = if a.is_loyalty && tr.forbids { activation_limit(t, s, source, 0) } else { 1 }
     if a.is_loyalty && (s.used_count(source, LOYALTY_USE) >= loy_lim ||
         s.counters(source, cards.LOYALTY).to_i32() + loyalty_cost(t, s, seat, source, a.loyalty) < 0) { return false }
@@ -867,6 +874,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     after_departing(t, leaving, [object], mut s)
     let face = casting_face(t, price.way)
     if face != cards.NO_CARD { state.commit(mut s, .Face { object, card: face }) }
+    if !s.next_discounts().is_empty() { p.keywords = spell_keywords(t, s, seat, object, p) }
     if price.way > 0 {
         let wk = t.way(price.way - 1).kind
         if wk is .Morph || wk is .Disguise {
@@ -875,12 +883,13 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
             after_event(t, mut s)
             let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false }
             let by = cost_change(t, s, seat, object, false, .Some(from))
+            let keywords = granted_words(next_spell_grants_in(t, s, seat, object), cards.Keywords.of([]))
             let (grant_flags, grant_storms, grant_cascades) = consume_next_discounts(t, seat, object, mut s)
             if (grant_flags & state.NEXT_UNCOUNTERABLE) != 0 {
                 state.commit(mut s, .Choose { chosen: state.Chosen { uncounterable: true, ..s.chosen(object) } })
             }
             let empty: Vec<(state.Obj, cards.How)> = []
-            let mana = pay(t, seat, cost, state.NOTHING, mut s, .None, ctx, by, 0, any_mana, empty, during)?
+            let mana = pay(t, seat, cost, state.NOTHING, mut s, .Some(keywords), ctx, by, 0, any_mana, empty, during)?
             note_expend(t, seat, mana, mut s)
             state.commit(mut s, .CastWith { object, from, mana })
             state.commit(mut s, .Note { did: .Cast, object, seat, kinds: cards.Kinds.of([.Creature]) })
@@ -926,7 +935,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     let has_x = cost.xs > 0
     let col_red = colour_cost_reduction(t, s, seat, object, true)
     let kw = spell_keywords(t, s, seat, object, p)
-    let forbid_life = traits(t, s).forbids && forbid_pay_life(t, s, seat)
+    let forbid_life = forbid_pay_life(t, s, seat)
     let avail_life = if forbid_life { 0 } else { life_to_pay(s, seat, extra.life.to_i32()) }
     if p.kicker is .Some(more) {
         let kctx = PayFor.Spell { object, from, x_cost: has_x, kicked: true }
@@ -1167,9 +1176,13 @@ priv fn next_spell_grants(t: cards.Book, s: state.State, seat: state.Seat, objec
 }
 
 priv fn spell_keywords(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, p: cards.Printed) -> cards.Keywords {
-    let g = next_spell_grants(t, s, seat, object)
-    if (g & (state.NEXT_CONVOKE | state.NEXT_IMPROVISE)) == 0 { return p.keywords }
-    let bits = p.keywords.bits
+    granted_words(next_spell_grants(t, s, seat, object), p.keywords)
+}
+
+/// What the next cast gets while its total cost is being determined (CR 601.2f, 702.126a).
+priv fn granted_words(g: u8, words: cards.Keywords) -> cards.Keywords {
+    if (g & (state.NEXT_CONVOKE | state.NEXT_IMPROVISE)) == 0 { return words }
+    let bits = words.bits
     if (g & state.NEXT_CONVOKE) != 0 { bits = bits | cards.Keywords.of([.Convoke]).bits }
     if (g & state.NEXT_IMPROVISE) != 0 { bits = bits | cards.Keywords.of([.Improvise]).bits }
     cards.Keywords { bits }
@@ -1212,6 +1225,7 @@ priv fn consume_next_discounts(t: cards.Book, seat: state.Seat, object: state.Ob
     if mask != 0 { state.commit(mut s, .ConsumeNextDiscounts { mask }) }
     (flags, storms, cascades)
 }
+
 priv fn cost_at_x(cost: cards.Cost, x: u32) -> cards.Cost {
     let generic = std.num.min(cost.generic.to_u32() + x * cost.xs.to_u32(), 255u32).to_u8()
     cards.Cost { generic, xs: 0, ..cost }
@@ -1399,6 +1413,9 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     note_ability(t, mut s, active, .Activated)
     after_event(t, mut s)
     let object = top_of_stack(s)
+    if a.from is .Hand && !a.discards && !a.exiles && !a.extra.gives.any({ g => g.how.reveals() }) {
+        state.commit(mut s, .ShowFor { card: source, spell: object })
+    }
     let but = if a.tap { source } else { state.NOTHING }
     let c = state.Chosen { on: object }
     let e = Eye { you: seat, source, source_inc: std.num.min(s.object(source).incarnation, 65534u32).to_u16(), spell: object }
@@ -1409,7 +1426,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let base_cost = price_now(t, s, seat, source, a, true)
     let loyalty = if a.is_loyalty { loyalty_cost(t, s, seat, source, a.loyalty) } else { 0 }
     let ctx = PayFor.Ability { source, ability: text, x_cost: base_cost.xs > 0 || cap.is_some() }
-    let forbid_life = traits(t, s).forbids && forbid_pay_life(t, s, seat)
+    let forbid_life = forbid_pay_life(t, s, seat)
     let avail_life = if forbid_life { 0 } else { life_to_pay(s, seat, extra.life.to_i32()) }
     let (cost, goods) = if extra.needs_x() {
         choose_extra_x(t, s, extra, base_cost, 0, but, a.does, e, ctx, mut c, cap, promised, helping, 0)?
@@ -1497,7 +1514,7 @@ priv fn crew_power(t: cards.Book, s: state.State, o: state.Obj, crew_kind: u8) -
 /// Whether a player has what a cost asks for besides mana.
 priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_itself: bool = false, for_play: bool = false, crew_kind: u8 = 0) -> bool {
     if x.count == 0 && x.life == 0 && x.energy == 0 { return true }
-    if x.life > 0 && for_play && traits(t, s).forbids && forbid_pay_life(t, s, e.you) { return false }
+    if x.life > 0 && (if for_play { forbid_pay_life(t, s, e.you) } else { player_has_rule(s, e.you, .CantLoseLife) }) { return false }
     if (x.life > 0 && s.player(e.you).life < x.life.to_i32()) || s.player(e.you).energy < x.energy.to_u16() { return false }
     let to_mill: u64 = 0
     for i in 0..x.count.to_u64() {
