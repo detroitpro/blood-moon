@@ -12,7 +12,6 @@ The numbers in this section point to examples that still need engine work.
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Example 151 covers restrictions on the portion of a library searched.
 - Mana payments, casting choices and permissions (70, 74, 107, 161, 215). Several need to evaluate a proposed spell with the characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
-- Combat and declarations (171).
 - Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
 - Control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
@@ -218,7 +217,7 @@ command-zone activation (CR 902.3 to 902.7).
 168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 170. **702.19c** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). Both attackers' assignments count toward the planeswalker's loyalty. Deathtouch reduces the damage required for a blocker.
-171. **702.22h** Engine gap. Banding is unavailable.
+171. **702.22h** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). Blocking the flying attacker blocks its bandmate with swampwalk. The attacking player divides the blocker's damage.
 172. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). All four distributions of white and blue mana pay the three repeated symbols.
 173. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 174. **702.24b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).

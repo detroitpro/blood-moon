@@ -1,0 +1,128 @@
+/// Bands and combat-damage choices (CR 702.22).
+namespace rules
+
+priv fn band_qualities(t: cards.Book, s: state.State, object: state.Obj) -> u8 {
+    let matches: u8 = 0
+    let all = t.band_qualities()
+    let e = Eye { you: s.object(object).controller, source: object, spell: state.NOTHING }
+    for i in 0..all.len() {
+        let fits = match all[i] {
+            .Legendary => is_legendary(t, s, object),
+            .Subtype(word) => has_type(t, s, object, printed(t, s, object), word, e, true),
+            .Name(word) => std.text.lower(display_name(t, s, object)).replace(" ", "") == t.text(word),
+        }
+        if fits { matches |= 1u8 << (i + 1).to_u8() }
+    }
+    matches
+}
+
+priv fn fits_band(able: [BandMember], objects: [state.Obj]) -> bool {
+    if objects.is_empty() { return true }
+    let used: Set<state.Obj> = Set.new()
+    let aim: Option<state.Thing> = .None
+    let ordinary: u32 = 0
+    let shared = 254u8
+    let leads = 0u8
+    for object in objects {
+        if !used.insert(object) { return false }
+        let .Some(member) = (for candidate in able { if candidate.object == object { break Option.Some(candidate) } } else { .None }) else { return false }
+        if aim is .Some(at) && at != member.aim { return false }
+        aim = .Some(member.aim)
+        if member.banding { ordinary += 1 }
+        shared &= member.qualities
+        leads |= member.leads
+    }
+    (ordinary > 0 && ordinary.to_u64() + 1 >= objects.len()) || (shared & leads != 0)
+}
+
+priv fn choose_bands(t: cards.Book, s: state.State, seat: state.Seat, attackers: [state.Obj], aims: [state.Thing]) -> Map<state.Obj, u32> needs { Ask } fails { Paused } {
+    let bands: Map<state.Obj, u32> = Map.new()
+    if !t.has_banding() { return bands }
+    let able: Vec<BandMember> = []
+    for i in 0..attackers.len() {
+        let object = attackers[i]
+        let words = look(t, s, object).banding
+        let qualities = band_qualities(t, s, object)
+        able.push(BandMember { object, aim: aims[i], banding: words & 1 != 0, qualities, leads: words & qualities })
+    }
+    let band: u32 = 0
+    while able.any({ x => x.banding || x.leads != 0 }) {
+        let .Cards(members) = Ask.next() ?? fail Paused { question: .Band { seat, able } } else { break }
+        if members.is_empty() { break }
+        band += 1
+        for o in members { bands.insert(o, band) }
+        able.retain { x => !members.contains(x.object) }
+    }
+    bands
+}
+
+priv fn bandmates(s: state.State, object: state.Obj) -> Vec<state.Obj> {
+    let band = for a in s.attackers() { if a.object == object { break a.band } } else { 0u32 }
+    if band == 0 { return [] }
+    [a.object for a in s.attackers() if a.band == band && a.object != object]
+}
+
+/// Restrictions apply to declared blocks. Bandmates become blocked after those declarations (CR 702.22h).
+priv fn spread_band_blocks(s: state.State, mut pairs: Vec<state.Block>) {
+    let declared = pairs.len()
+    for i in 0..declared {
+        let pair = pairs[i]
+        for attacker in bandmates(s, pair.attacker) {
+            let linked = state.Block { blocker: pair.blocker, attacker }
+            if !pairs.contains(linked) { pairs.push(linked) }
+        }
+    }
+}
+
+priv fn banding_chooses(t: cards.Book, s: state.State, creatures: [Lethal]) -> bool {
+    if !t.has_banding() { return false }
+    for one in creatures {
+        let words = look(t, s, one.object).banding
+        if words & 1 != 0 { return true }
+        if words == 0 { continue }
+        let leads = words & band_qualities(t, s, one.object)
+        if leads != 0 && creatures.any({ x => x.object != one.object && band_qualities(t, s, x.object) & leads != 0 }) { return true }
+    }
+    false
+}
+
+/// Each chooser gets their assignments together, including the damage already assigned (CR 101.4, 510.1e).
+priv fn choose_attack_damage(t: cards.Book, s: state.State, pending: [PendingAttack], splits: [DamageSplit], fixed: [Hit]) -> Vec<u32> needs { Ask } fails { Paused } {
+    let assigned: Map<state.Obj, AssignedDamage> = Map.new()
+    for hit in fixed {
+        let object = hit.on ?? hit.at
+        if object == state.NOTHING { continue }
+        remember_damage(mut assigned, object, hit.amount, hit.on.is_some() && has(t, s, hit.from, .Deathtouch))
+    }
+    let output: Vec<Vec<u32>> = [[] for _ in splits]
+    for chooser in apnap(s) {
+        let indices = [i for i in 0..pending.len() if pending[i].chooser == chooser]
+        if indices.is_empty() { continue }
+        let rows = [splits[i].clone() for i in indices]
+        for row in mut rows {
+            if !row.trample { continue }
+            for target in mut row.targets {
+                let known = assigned.lookup(target.object) ?? AssignedDamage {}
+                target.damage = if (!target.loyalty && known.deathtouch) || known.amount >= target.damage.to_u64() { 0 } else { target.damage - known.amount.to_u32() }
+            }
+        }
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat: chooser, splits: rows } } else { return [] }
+        let offset: u64 = 0
+        for i in indices {
+            let row = splits[i]
+            output[i] = amounts[offset..offset + row.targets.len()].to_vec()
+            for target in row.targets {
+                remember_damage(mut assigned, target.object, amounts[offset], row.deathtouch && !target.loyalty)
+                offset += 1
+            }
+        }
+    }
+    let amounts: Vec<u32> = []
+    for row in output { for amount in row { amounts.push(amount) } }
+    amounts
+}
+
+priv fn remember_damage(mut assigned: Map<state.Obj, AssignedDamage>, object: state.Obj, amount: u32, deathtouch: bool) {
+    let previous = assigned.lookup(object) ?? AssignedDamage {}
+    assigned.insert(object, AssignedDamage { amount: previous.amount + amount.to_u64(), deathtouch: previous.deathtouch || (deathtouch && amount > 0) })
+}
