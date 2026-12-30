@@ -4,7 +4,7 @@ namespace rules
 priv struct DamageEvent { source: Dealer, on: state.Thing, amount: u32 }
 
 /// Choose replacements before applying any damage result (CR 120.4, 616.1).
-priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, combat: bool = false) -> Vec<Wound> needs { Ask } fails { Paused } {
+priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, combat: bool = false, announce: bool = true) -> Vec<Wound> needs { Ask } fails { Paused } {
     let wounds: Vec<Wound> = []
     let events: Vec<Proposal> = []
     let dealers: Vec<Dealer> = []
@@ -27,72 +27,132 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
             source_controller: hit.source.controller, source_incarnation: .Some(hit.source.incarnation), source_kinds: hit.source.kinds, amount: hit.amount, combat })
     }
     if events.is_empty() { return wounds }
-    let results = if shared { damage_with_shared_shields(t, events, mut s)? }
-        else if changes { [DamageResult { amount: r.amount, seat: r.seat, object: r.object } for r in rewrite_together(t, s, events)?] }
-        else { [DamageResult { amount: event.amount, seat: event.seat, object: event.object } for event in events] }
-    for i in 0..results.len() {
-        let result = results[i]
-        if result.amount == 0 { continue }
-        if result.object == state.NOTHING { record_player_damage(t, dealers[i], result.amount, result.seat, combat, mut wounds, mut s)? }
-        else { record_damage(t, dealers[i], result.amount, result.object, combat, mut wounds, mut s)? }
+    let spent: Vec<SpentShield> = []
+    let results = if shared { damage_with_shared_shields(t, events, mut spent, mut s)? }
+        else if changes {
+            let rewritten = rewrite_together(t, s, events)?
+            [DamageResult { amount: rewritten[i].amount, seat: rewritten[i].seat, object: rewritten[i].object, original: i } for i in 0..rewritten.len()]
+        } else {
+            [DamageResult { amount: events[i].amount, seat: events[i].seat, object: events[i].object, original: i } for i in 0..events.len()]
+        }
+    let echoes: Vec<DamageEvent> = []
+    for i in 0..spent.len() {
+        let hit = spent[i]
+        if hit.amount == 0 { continue }
+        let shield = s.guards()[hit.place.to_u64()]
+        match shield.report {
+            .None => {},
+            .GainLife => {
+                if spent[0..i].any({ x => x.place == hit.place }) { continue }
+                let amount: u32 = 0
+                for x in spent[i..] { if x.place == hit.place { amount += x.amount } }
+                gain_life(t, shield.controller, amount, mut s)?
+            }
+            .Reflect => if hit.dealer != NOBODY {
+                let from = if s.object(shield.issuer).incarnation == shield.issuer_incarnation { as_dealer(t, s, shield.issuer) } else {
+                    let was = shield.issuer_was
+                    Dealer { object: shield.issuer, keywords: was.keywords, colours: was.colours, controller: was.controller,
+                        incarnation: shield.issuer_incarnation, kinds: was.kinds }
+                }
+                echoes.push(DamageEvent { source: from, on: .Player(hit.dealer), amount: hit.amount })
+            },
+        }
     }
+    if results.len() > dealers.len() {
+        for i in 0..results.len() {
+            let part = results[i]
+            if part.amount == 0 { continue }
+            let from = dealers[part.original]
+            for j in 0..i {
+                let prior = results[j]
+                let other = dealers[prior.original]
+                if prior.amount > 0 && prior.seat == part.seat && prior.object == part.object && other.object == from.object && other.incarnation == from.incarnation {
+                    results[j].amount += part.amount
+                    results[i].amount = 0
+                    break
+                }
+            }
+        }
+    }
+    for result in results {
+        if result.amount == 0 { continue }
+        let source = dealers[result.original]
+        if result.object == state.NOTHING { record_player_damage(t, source, result.amount, result.seat, combat, mut wounds, mut s)? }
+        else { record_damage(t, source, result.amount, result.object, combat, mut wounds, mut s)? }
+    }
+    if announce { after_damage(t, wounds, mut s)? }
+    for e in echoes { let _ = damage_together(t, [e], mut s)? }
     wounds
 }
 
 /// Keep the remaining capacity of a prevention effect while choosing which simultaneous damage uses it.
-priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
+priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent: Vec<SpentShield>, mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
     let projection = s.twin()
+    let parts = [event for event in events]
+    let origin = [i for i in 0..events.len()]
+    let used = [Vec.new<Instead>() for _ in events]
     let results = [DamageResult { amount: 0, seat: event.seat, object: event.object } for event in events]
     let shielded = Set.new<state.Obj>()
-    let spent: Vec<SpentShield> = []
     let removed: Vec<state.Obj> = []
-    let order = apnap_indexes(s, [event.seat for event in events])
-    for seat in apnap(s) {
-        let pending = [i for i in order if events[i].seat == seat]
-        while !pending.is_empty() {
-            let choices: Map<u64, Vec<Instead>> = Map.new()
-            let uses: Map<u32, u64> = Map.new()
-            for i in pending {
-                let hit = events[i]
-                if shielded.contains(hit.object) { continue }
-                let options = [a for a in replacements_for(t, projection, hit, []) if applies(t, projection, hit, a)]
-                for a in options {
-                    if a.source != state.NOTHING { continue }
-                    let guard = projection.guards()[a.text.to_u64()]
-                    let need = if guard.once { 1u64 } else if a.how is .Minus { hit.amount.to_u64() } else { continue }
-                    uses.insert(a.text, (uses.lookup(a.text) ?? 0) + need)
-                }
-                choices.insert(i, options)
-            }
-            // Only a shield that can't cover everything makes the order matter.
-            let affected: Vec<u64> = []
-            for i in pending {
-                let .Some(options) = choices.get_view(i) else { continue }
-                if options.any({ a =>
-                    if a.source != state.NOTHING { false } else {
-                        let guard = projection.guards()[a.text.to_u64()]
-                        let limit = if guard.once { 1u64 } else { std.num.max(events[i].amount, guard.left).to_u64() }
-                        (uses.lookup(a.text) ?? 0) > limit
-                    }
-                }) { affected.push(i) }
-            }
-            let i = if affected.len() > 1 { next_replacement(s, seat, affected, events)? } else { pending[0] }
-            pending.retain { j => j != i }
-            let hit = events[i]
+    let pending = [i for i in 0..events.len()]
+    while !pending.is_empty() {
+        let seat = first_decider(s, [parts[i].seat for i in pending])
+        let mine = [i for i in pending if parts[i].seat == seat]
+        let choices: Map<u64, Vec<Instead>> = Map.new()
+        let uses: Map<u32, u64> = Map.new()
+        for i in mine {
+            let hit = parts[i]
             if shielded.contains(hit.object) { continue }
-            let result = rewrite_event(t, projection, hit, [])?
-            if !shielded.contains(result.object) {
-                results[i] = DamageResult { amount: result.amount, seat: result.seat, object: result.object }
+            let past = used[i]
+            let options = [a for a in replacements_for(t, projection, hit, []) if !past.any({ p => same_replacement(a, p) }) && applies(t, projection, hit, a)]
+            for a in options {
+                if a.source != state.NOTHING { continue }
+                let guard = projection.guards()[a.text.to_u64()]
+                let need = if guard.once { 1u64 } else if guard.left != state.ALL_OF_IT { hit.amount.to_u64() } else { continue }
+                uses.insert(a.text, (uses.lookup(a.text) ?? 0) + need)
             }
-            for g in result.spent {
-                spent.push(g)
-                state.commit(mut projection, .Guarded { place: g.place, by: g.amount })
-            }
-            if result.shield_counter {
-                let _ = shielded.insert(result.object)
-                removed.push(result.object)
-                let _ = take_counter_event(result.object, cards.SHIELD, 1, mut projection)
-            }
+            choices.insert(i, options)
+        }
+        // Only a shield that can't cover everything makes the order matter.
+        let affected: Vec<u64> = []
+        for i in mine {
+            let .Some(options) = choices.get_view(i) else { continue }
+            if options.any({ a =>
+                if a.source != state.NOTHING { false } else {
+                    let guard = projection.guards()[a.text.to_u64()]
+                    let limit = if guard.once { 1u64 } else { std.num.max(parts[i].amount, guard.left).to_u64() }
+                    (uses.lookup(a.text) ?? 0) > limit
+                }
+            }) { affected.push(i) }
+        }
+        let i = if affected.len() > 1 { next_replacement(s, seat, affected, parts)? } else { mine[0] }
+        pending.retain { j => j != i }
+        let hit = parts[i]
+        if shielded.contains(hit.object) { continue }
+        let result = rewrite_event(t, projection, hit, [], used[i])?
+        for g in result.spent {
+            spent.push(g)
+            state.commit(mut projection, .Guarded { place: g.place, by: g.amount })
+        }
+        if result.split is .Some(split) {
+            let new = parts.len()
+            parts[i] = split.remaining
+            used[i] = split.used.clone()
+            parts.push(split.redirected)
+            used.push(split.used)
+            origin.push(origin[i])
+            results.push(DamageResult { amount: 0, seat: split.redirected.seat, object: split.redirected.object })
+            pending.push(i)
+            pending.push(new)
+            continue
+        }
+        if !shielded.contains(result.object) {
+            results[i] = DamageResult { amount: result.amount, seat: result.seat, object: result.object, original: origin[i] }
+        }
+        if result.shield_counter {
+            let _ = shielded.insert(result.object)
+            removed.push(result.object)
+            let _ = take_counter_event(result.object, cards.SHIELD, 1, mut projection)
         }
     }
     for g in spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
