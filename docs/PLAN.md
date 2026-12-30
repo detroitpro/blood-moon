@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A page for reading and review is in [plan.html](plan.html); this file is the one to work from.
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.26. A page for reading and review is in [plan.html](plan.html); this file is the one to work from. How fast the engine is, and how that changed, is in [performance.html](performance.html).
 
 | Phase | State |
 | --- | --- |
