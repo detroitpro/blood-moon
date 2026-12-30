@@ -49,12 +49,17 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - When resolving a trigger that names its event object as the damage dealer, use `DealDamage` with `damage_source: "TriggeringSource"`.
 - To announce the source for `PreventDamage`, use an `And` filter with a `ParentTargetSlot` for the new target's index and the source filter. For a shield in both directions, use two prevention steps that refer to the same announced target.
 - To let the owner of each affected card play it from exile, use `GrantCastingPermission` with `grantee: {"type": "ObjectOwner"}` and the linked set as its target. A permanent permission follows that exile incarnation.
+- For a permission usable only during the controller's next turn, use the `UntilEndOfNextTurnOf` duration with `only_during_next_turn: true` on `PlayFromExile`.
+- To skip the untap step of an extra turn supplied by the same ability, follow `ExtraTurn` with `SkipNextStep` with `scope: "extra_turn"` and the same player.
+- For a generic spell cost change created during resolution, grant a `ModifyCost` static definition to the controller with `GrantStaticAbility` and `origin: "Resolution"`. Put the duration on the ability. The importer supports end of turn and the start of the controller's next turn.
+- To exile a targeted player's hand privately, use `ChangeZoneAll` from `Hand` to `Exile` with a `Player` target and `face_down: true`. `AtNextPhaseForPlayer` accepts `player: {"type": "ParentTarget"}` for that target and `gate: "AfterCreationTurn"` to exclude the current turn. A delayed instruction can refer to the exiled group as `TrackedSet`.
 - Individual games have no teammates. Read `your team` as the controller for player and control tests in these drafts.
 - Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
 - `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
+- For a permanent with a second ability tied to the cards its first ability exiles, set `ExileTop.link_to_source` on the first ability. Use `CardsExiledBySource` to count the linked cards and `ExiledBySource` to move them.
 - Use `ExileTop.face_down` to conceal a card immediately and `HideawayConceal` to let a specified player look at the linked exile group. Add a separate `GrantCastingPermission` when that player may play the cards.
 - Use `LandsPlayedThisTurn` for a land play count and `DamageDealtThisTurn` with an unrestricted source for total damage to a specific player. Damage is distinct from life lost, including when infect changes the damage result.
 - For additional land plays this turn, use `GenericEffect` with `UntilEndOfTurn` and an `AddStaticMode` modification for `MayPlayAdditionalLand` or `AdditionalLandDrop`. The permission applies after resolution and uses the usual land-play timing and limits.
