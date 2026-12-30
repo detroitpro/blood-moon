@@ -482,6 +482,43 @@ The accepted pairs use the following rulings and rules.
 | Starving Revenant | Count the cards the player kept on top while surveilling. Check the graveyard threshold for each draw (CR 603.4, 608.2c, 701.45a). |
 | Urdnan, Dromoka Warrior | An attacking creature with a +1/+1 counter is the announced target. Recheck its counter total for the result (CR 115.1d, 608.2b, 608.2h). |
 | Feast of the Victorious Dead | The intervening condition counts all creature deaths, and the counters are allocated during resolution without targets (CR 603.4, 608.2d, 700.4). |
+| Irencrag Feat | The limit counts spells cast after this one resolves, for its controller only (CR 611.2a). |
+| Plague of Vermin | A round in which nobody pays ends the process. Each player's Rats count everything that player paid (CR 119.4, 608.2c). |
+| Salvation Colossus | The second draft named a player counter as the cost. Energy is paid as such, and the unearth ability stays a keyword (CR 107.14, 702.84a). |
+| Zero Point Ballad | The return is a choice among creature cards that this spell destroyed, made on resolution. It uses the X that was paid (CR 400.7j, 608.2d). |
+| Marvo, Deep Operative | Winning any clash triggers, not only the one from its attack. The spell on the stack has to meet the mana value (CR 601.2, 701.30). |
+| Mob Verdict | Damage to each player and to their creatures is one event, and it counts the ballots for that player (CR 120.4, 701.38a). |
+| Demonlord Belzenlok | The damage counts the cards that reached the hand. The process looks at the mana value of the last one only (CR 608.2c). |
+| Fall of Cair Andros | The number is the excess over what was lethal, for each creature on its own (CR 120.10, 603.2c). |
+| Ashiok, Nightmare Muse | The permanent's owner chooses from their hand on resolution. The last ability looks at cards that opponents own (CR 108.3, 608.2d). |
+| Soul Partition | The surcharge is for a player who is an opponent of this spell's controller. The owner may also play a land (CR 601.2f, 611.2a). |
+| Gift of Doom | Attaching happens while it is turned face up and targets nothing. Declining sends it to the graveyard (CR 303.4f, 614.1e, 704.5m). |
+| Hostile Negotiations | The first three cards leave before the next three are looked at. Only its controller sees both piles (CR 406.3, 700.3). |
+| Warp World | Each owner counts their own permanents, tokens too. Creatures, artifacts and lands enter before enchantments (CR 608.2c, 701.24). |
+| Grothama, All-Devouring | The granted ability speaks of the permanent that granted it. Damage counts for who controlled its source at that time (CR 201.5, 608.2h). |
+| The Aesir Escape Valhalla | The card is chosen on resolution and linked to this Saga. Chapter two adds up the mana values if there are several (CR 607.2a, 608.2d). |
+| Sigarda's Splendor | The life total is noted again on every upkeep, also when no card was drawn (CR 608.2c). |
+| Desert Were-Worm | An earlier attack counts even before it was on the battlefield. A second strong attack does not (CR 508.1, 603.2). |
+| Change of Plans | Any number of the same targets phase out, chosen after they connived (CR 608.2c, 702.26). |
+| Cone of Cold | The tapped creatures stay tapped as a group. The last effect also reaches creatures that enter later (CR 611.2c, 614.1c). |
+| Averna, the Chaos Bloom | The land comes from the same exiled cards, after the last one and before the choice to cast (CR 702.85a). |
+| Keranos, God of Storms | Only the first card drawn in each own turn is revealed. Its type decides which ability triggers (CR 121.2, 603.2). |
+| Havoc Eater | One target for each opponent. The counters add up the power of the creatures that were goaded (CR 601.2c, 701.15a). |
+| Scriv, the Obligator | The token is attached to the announced creature as it enters, and its own trigger asks whom that creature attacks (CR 303.4f, 111.3). |
+| Game of Chaos | Whoever won the last flip decides. The stake doubles with each flip (CR 608.2c, 705.2). |
+| Jace, Architect of Thought | The watch lasts until the controller's next turn. The libraries are searched one after the other, and the cards can be cast from exile on resolution (CR 603.7b, 608.2g, 701.23). |
+| Nuka-Nuke Launcher | The watch is on the player who was attacked and lasts through that player's next turn (CR 508.5, 603.7b). |
+| Leonin Arbiter | Paying is a special action that any player may take whenever they have priority (CR 116.2d). |
+| Jon Irenicus, Shattered One | The effects on the creature last for the rest of the game, whoever controls it (CR 611.2a, 701.15). |
+| Danse Macabre | The bonus is the toughness of the creature its controller sacrificed. The choice is among all the sacrificed cards (CR 608.2h, 706.2). |
+| Vesuvan Shapeshifter | Entering and turning up offer the same copy. It ends when it is turned face down (CR 707.2, 708.2). |
+| Arna Kennerüd, Skycaptain | Every kind of counter is doubled first. Then a copy of each nontoken attachment enters attached to the same creature (CR 303.4g, 707.2). |
+| Kaito, Dancing Shadow | The choice is among the creatures that dealt the damage. The second activation needs the return (CR 603.2c, 606.3). |
+| Coram, the Undertaker | One land and one spell each turn from any graveyard, if the card came from a library this turn (CR 305.1, 601.3). |
+| Polluted Cistern | A card with two types counts for both, and each type counts once for the whole batch (CR 205.2a, 603.2c). |
+| Suppression Ray | Creatures that were tapped before are not chosen from. The energy paid is the limit (CR 107.14, 608.2d). |
+
+Karn Liberated waits for a rule that restarts the game (CR 728).
 
 ## Batch 21 independent review
 
