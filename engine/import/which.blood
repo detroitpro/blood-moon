@@ -46,6 +46,12 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             if has_that_player(r) { return .ThatPlayer }
         }
         "SourceChosenPlayer" => { return .ChosenOpponent }
+        "PlayersExceptTargetController" => {
+            only(n, kind, "|type|")?
+            let .Some((slot, 1)) = r.last else { fail Unsupported { what: "players excluded by an unclear target" } }
+            if !(r.targets[slot.to_u64()].what is .Permanent(_)) { fail Unsupported { what: "players excluded by a target outside the battlefield" } }
+            return .PlayersExceptTargetController(slot)
+        }
         "ChosenPlayer" => {
             only(n, kind, "|type|")?
             if !r.effects.any({ step => step.what is .ChoosePlayer { .. } }) { fail Unsupported { what: "a player who was not chosen" } }
@@ -342,8 +348,11 @@ priv fn filter(n: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.B
         let start = place
         for i in 0..of.len() {
             let here = start
-            parts.push(filter(item(of, i), mut here, r, mut b, only_which)?)
+            let choice = filter(item(of, i), mut here, r, mut b, only_which)?
             if i > 0 && here != place { fail Unsupported { what: "a choice between places" } }
+            if choice is .Either(children) {
+                for j in 0..children.count { parts.push(b.either(children, j)) }
+            } else { parts.push(choice) }
             place = here
         }
         return .Either(b.filters(parts))
@@ -363,7 +372,7 @@ priv fn names_a_kind(tests: Vec<cards.Test>) -> bool {
             .Permanent | .Fits(_) | .Subtype(_) | .Tribe(_) | .Token | .Host | .Itself | .Named(_) | .IsTarget(_) | .Not(_)
             | .SourceOrPaired | .Commander | .HasAttachment { .. } | .AttachedToSource | .AttachedTo(_) | .AttachedToOn | .AttachedToTarget(_)
             | .Counters { .. } | .Modified | .Goaded | .RingBearer | .Tapped | .Untapped | .Attacking | .Blocking | .Blocked | .Unblocked
-            | .Flag(_) | .FaceDown | .Legendary | .Historic | .NotHistoric | .Basic | .Snow | .ExiledBySource | .NotCreated | .Shares { .. } => return true,
+            | .Flag(_) | .FaceDown | .Legendary | .Historic | .NotHistoric | .Basic | .Snow | .ExiledBySource | .NotCreated | .Shares { .. } | .HasPartner(_) => return true,
             _ => {}
         }
     }
@@ -763,8 +772,16 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             let (than, n) = mana_cmp(text_in(p, "comparator"), number_in(p, "value").to_i32())?
             .ManaSymbols { colours: cols, than, n }
         }
-        "WithKeyword" => .Has(keyword_bit(p)?),
-        "WithoutKeyword" => .HasNot(keyword_bit(p)?),
+        "WithKeyword" | "WithoutKeyword" => {
+            if at(p, "value")?.get("Partner") is .Some(partner) {
+                only(p, kind, "|type|value|")?
+                only(at(p, "value")?, "a partner keyword", "|Partner|")?
+                let test_ = cards.Test.HasPartner(partner_kind(partner)?.to_u32())
+                if kind == "WithKeyword" { test_ }
+                else { .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([test_]) })) }
+            } else if kind == "WithKeyword" { .Has(keyword_bit(p)?) }
+            else { .HasNot(keyword_bit(p)?) }
+        }
         "HasAnyKeyword" => {
             only(p, kind, "|type|keywords|")?
             let names = at(p, "keywords")?
@@ -798,17 +815,19 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "SameName" => { only(p, kind, "|type|")?; .SameName }
         "SameNameAsExiledBySource" => { only(p, kind, "|type|")?; .Shares { by: .Name, with: .Exiled } }
         "SharesQuality" => {
-            only(p, kind, "|type|quality|reference|")?
+            only(p, kind, "|type|quality|reference|relation|")?
             let qname = text_in(p, "quality")
-            let ref_node = p.get("reference") ?? {
-                // Mutual constraint across a multi-target group, attached by `shared_quality_constraint`.
-                if !(r.several is .Some(all) && all.1 >= 2 && !r.later) { fail Unsupported { what: "property SharesQuality without reference" } }
+            let relation = text_in(p, "relation")
+            let ref_node = p.get("reference") ?? p
+            if p.get("reference").is_none() || ref_node.is_null() {
+                // Another slot in the group supplies the comparison.
+                let mutual = mutual_quality(qname, relation).is_some()
+                if !mutual || !(r.several is .Some(all) && all.1 >= 2 && !r.later) {
+                    fail Unsupported { what: "property SharesQuality without a supported comparison in its target group" }
+                }
                 return
             }
-            if ref_node.is_null() {
-                if !(r.several is .Some(all) && all.1 >= 2 && !r.later) { fail Unsupported { what: "property SharesQuality without reference" } }
-                return
-            }
+            if relation != "" && relation != "Shares" && relation != "DoesNotShare" { fail Unsupported { what: "property SharesQuality with relation $relation" } }
             let by = shared_kind(qname)?
             let with: cards.SharedWith = match tag(ref_node) {
                 "SelfRef" => .Source,
@@ -820,6 +839,20 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
                     else if r.on_permanent { .On }
                     else { fail Unsupported { what: "property SharesQuality $qname" } }
                 }
+                "Or" if by is .Name => {
+                    only(ref_node, "cards compared by name", "|type|filters|")?
+                    let choices = at(ref_node, "filters")?
+                    let all: Vec<cards.Slot> = []
+                    for i in 0..choices.len() {
+                        let what = target(item(choices, i), r, mut b)?
+                        if !(what is .Permanent(_) || what is .InGraveyard(_)) {
+                            fail Unsupported { what: "name comparison with a card in a different zone" }
+                        }
+                        all.push(cards.slot(what))
+                    }
+                    if all.is_empty() { fail Unsupported { what: "name comparison without cards" } }
+                    .NameAmong(b.targets(all))
+                }
                 "Typed" => {
                     if is_host(ref_node, r.attaches) { .Host } else {
                         let f_place = Place.Board
@@ -830,7 +863,10 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
                 }
                 _ => fail Unsupported { what: "property SharesQuality $qname" },
             }
-            .Shares { by, with }
+            let shares = cards.Test.Shares { by, with }
+            if relation == "DoesNotShare" {
+                .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([shares]) }))
+            } else { shares }
         }
         "Historic" => { only(p, kind, "|type|")?; .Historic }
         "NotHistoric" => { only(p, kind, "|type|")?; .NotHistoric }
@@ -946,7 +982,7 @@ priv fn is_steady(b: cards.Book, id: cards.AmountId, scoped: bool = false) -> bo
         .Sum { a, b: c } | .Greatest { a, b: c } | .Least { a, b: c } | .Difference { a, b: c } | .PositiveDifference { a, b: c } =>
             is_steady(b, a, scoped) && is_steady(b, c, scoped),
         .Times { a, .. } | .Half { a, .. } | .AtLeast { a, .. } => is_steady(b, a, scoped),
-        .Before | .Previous { .. } | .Excess | .Event | .Moved { .. } | .PlayersWhoDid(_) | .VotesFor(_) | .CountersAmong { .. } | .CounterKindsAmong(_) | .CounterKindsOnSelf | .RecipientValue | .ValueRevealedByPlayer | .SchemeDrawsLastTurn | .SchemeOpponentsCastSinceTurn | .SchemeCardsToGraveyard | .CreatedCount | .StationContribution => false,
+        .Before | .PreviousOf(_) | .Previous { .. } | .Excess | .Event | .Moved { .. } | .PlayersWhoDid(_) | .VotesFor(_) | .CountersAmong { .. } | .CounterKindsAmong(_) | .CounterKindsOnSelf | .RecipientValue | .ValueRevealedByPlayer | .SchemeDrawsLastTurn | .SchemeOpponentsCastSinceTurn | .SchemeCardsToGraveyard | .CreatedCount | .StationContribution => false,
         .Spent { what, .. } => what is .Itself,
         .ChosenNumber => true,
         .KindsIn(who) | .CastLastTurn(who) => who is .You || who is .EachPlayer || who is .EachOpponent || who is .RecipientController,
@@ -956,7 +992,7 @@ priv fn is_steady(b: cards.Book, id: cards.AmountId, scoped: bool = false) -> bo
         .Happened { .. } | .EnteredThisTurn { .. } | .Distinct { .. } | .SharedMax { .. } | .ColoursAmong { .. } | .Largest { .. } | .Smallest { .. } | .Total { .. } | .Party | .Domain | .Opponents | .EnergyOf(_) | .ExperienceOf(_) => true,
         .GainedBy(who) | .LostBy(who) | .DrawnBy(who) | .DiscardedBy(who) | .SpeedOf(who) => who is .You || who is .EachPlayer || who is .RecipientController || (scoped && who is .Their),
         .HighestSpeed | .OpponentsDealtDamage { .. } | .UnspentMana { .. } | .PlayersInGame => true,
-        .DieResultCount { .. } | .ChosenDie { .. } | .LandPlays { .. } | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .TurnsTaken => false,
+        .DieResultCount { .. } | .ChosenDie { .. } | .LandPlays { .. } | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .TurnsTaken | .DevotionToChosenColour => false,
     }
 }
 priv fn keyword_bit(p: std.json.DocNode) -> u32 fails { Unsupported } {
@@ -1076,6 +1112,7 @@ priv fn keyword_kind(word: str, not: bool, mut b: cards.Book) -> cards.Test fail
         "Flashback" => .HasFlashback,
         "Cycling" => .HasCycling,
         "Freerunning" => .HasCastWay(.Freerunning),
+        "Foretell" => .HasForetell,
         "Suspend" => .HasSuspend,
         other => fail Unsupported { what: "keyword kind $other" },
     }
@@ -1094,16 +1131,21 @@ priv fn shared_quality_constraint(n: std.json.DocNode) -> Vec<cards.AimConstrain
         for i in 0..all.len() {
             let p = item(all, i)
             if tag(p) == "SharesQuality" && (p.get("reference").is_none() || (p.get("reference") ?? p).is_null()) {
-                match text_in(p, "quality") {
-                    "CreatureType" => out.push(.SharesCreatureType),
-                    "CardType" => out.push(.SharesCardType),
-                    "Color" => out.push(.SharesColor),
-                    _ => {}
-                }
+                if mutual_quality(text_in(p, "quality"), text_in(p, "relation")) is .Some(x) { out.push(x) }
             }
         }
     }
     out
+}
+priv fn mutual_quality(kind: str, relation: str) -> Option<cards.AimConstraint> {
+    match (kind, relation) {
+        ("ManaValue", "DoesNotShare") => .Some(.DifferentManaValues),
+        ("CreatureType", "" | "Shares") => .Some(.SharesCreatureType),
+        ("CardType", "" | "Shares") => .Some(.SharesCardType),
+        ("PermanentType", "" | "Shares") => .Some(.SharesPermanentType),
+        ("Color", "" | "Shares") => .Some(.SharesColor),
+        _ => .None,
+    }
 }
 /// A filter that says what, for a player who is meant without being named.
 priv fn filter_of_side(n: std.json.DocNode, side: cards.Side, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {

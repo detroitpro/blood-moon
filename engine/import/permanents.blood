@@ -158,7 +158,15 @@ priv fn price(n: std.json.DocNode, mut a: cards.Ability, mut b: cards.Book, atta
         }
         "ReturnToHand" => { if n.get("filter") is .Some(f) && tag(f) == "SelfRef" { only(n, "cost ReturnToHand", "|type|filter|count|")?; a.returns = true } else { given_up(n, mut a.extra, mut b, attaches, allow_x)? } }
         "Exile" => {
-            if n.get("filter") is .Some(f) && tag(f) == "SelfRef" {
+            let target = tag(n.get("filter") ?? n)
+            if a.needs_giver && target == "GrantingObject" {
+                only(n, "exiling the granting permanent", "|type|filter|count|zone|")?
+                let zone = text_in(n, "zone")
+                if few(n, "exiling the granting permanent")? != 1 || a.giver_cost.is_some() || (zone != "" && zone != "Battlefield") {
+                    fail Unsupported { what: "another exile payment involving a granting permanent" }
+                }
+                a.giver_cost = .Some(.Exile)
+            } else if target == "SelfRef" {
                 only(n, "cost Exile", "|type|filter|count|zone|")?
                 a.exiles = true
                 a.from = match text_in(n, "zone") { "Graveyard" => .Graveyard, "Hand" => .Hand, "" | "Battlefield" => .Field, other => fail Unsupported { what: "cost Exile from $other" } }
@@ -626,12 +634,26 @@ priv fn condition_counter_kind(of: std.json.DocNode, context: str, mut b: cards.
 priv fn modes_of(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Modes fails { Unsupported } {
     let .Some(how) = n.get("modal") else { return cards.NO_MODES }
     if how.is_null() { return cards.NO_MODES }
-    only(n, "modes", "|kind|effect|description|modal|mode_abilities|cost|activation_restrictions|ability_tag|consumes_source|activation_zone|optional|activator_filter|")?
+    only(n, "modes", "|kind|effect|description|modal|mode_abilities|multi_target|cost|activation_restrictions|ability_tag|consumes_source|activation_zone|optional|activator_filter|")?
     if yes(n, "optional") { fail Unsupported { what: "modes that may be chosen" } }
     let e = at(n, "effect")?
     only(e, "modes", "|type|")?
     if tag(e) != "GenericEffect" { fail Unsupported { what: "modes and ${tag(e)}" } }
-    modes(at(n, "mode_abilities")?, how, r, mut b)?
+    let choices = modes(at(n, "mode_abilities")?, how, r, mut b)?
+    if has_field(n, "multi_target") {
+        let limit = at(n, "multi_target")?
+        only(limit, "target limit on modes", "|min|max|")?
+        // Each of these modes has one required target, so the same outer limit
+        // is already enforced by the number of modes that can be chosen.
+        if choices.most != 1 || number_in(limit, "min") != choices.least.to_u64() || fixed(limit, "max")? != 1 {
+            fail Unsupported { what: "a target limit different from the number of modes" }
+        }
+        for i in 0..choices.count {
+            let targets = b.mode(choices, i).targets
+            if targets.count != 1 || b.target(targets, 0).optional { fail Unsupported { what: "modes with independent target limits" } }
+        }
+    }
+    choices
 }
 /// A source that leaves combat is remembered with the exact blockers it had just before leaving.
 priv fn source_pairing(n: std.json.DocNode) -> u8 fails { Unsupported } {
@@ -700,7 +722,7 @@ priv fn trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<card
         return one_trigger(n, place, attaches, mut out, mut b, in_command, execution, bound, hideaway, dig_reveal, scheme)?
     }
     if text_in(n, "mode") != "ChangesZone" || has_field(n, "origin") || has_field(n, "destination") ||
-        has_field(n, "valid_card") || yes(n, "batched") || has_field(n, "constraint") {
+        has_field(n, "valid_card") || yes(n, "batched") || (has_field(n, "constraint") && clauses.len() != 1) {
         fail Unsupported { what: "zone change clauses with another event filter or constraint" }
     }
     for i in 0..clauses.len() {
@@ -728,6 +750,8 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
         out.push(compact_upkeep(n, place.to_u8(), mut b)?)
         return
     }
+    if !in_command && !bound && execution.is_none() && n.get("execute") is .Some(action) &&
+        banding_block_trigger(n, action, place, mut b)? is .Some(heard) { out.push(heard); return }
     only(n, "trigger", "|mode|damage_kind|damage_amount|execute|description|trigger_zones|valid_card|destination|destination_constraint|valid_target|valid_subject_player|valid_source|phase|constraint|optional|origin|condition|unless_pay|batched|per_defender|counter_filter|damage_received_grouping|saga_chapter|die_result|planar_result|coin_flip_result|taps_for_mana_produced|mana_ability_produced|attack_target_filter|attack_declaration_ordinal|spell_cast_origin|expend_threshold|attack_cost_condition|not_declared_as_attacker|zone_change_clauses|batched_by_attacker|")?
     let mode = text_in(n, "mode")
     if mode == "AttacksAndIsNotBlocked" { mode = "AttackerUnblocked" }
@@ -804,6 +828,7 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
         "SetInMotion" => [.SchemeSetInMotion],
         "ChaosEnsues" => [.ChaosEnsues], "PlaneswalksTo" => [.PlaneswalksTo], "PlaneswalksFrom" => [.PlaneswalksFrom],
         "PlanarDieRolled" => [.PlanarDieRolled],
+        "FirstDamageToPlayers" if in_command => [.FirstDamageToPlayers],
         "BecomesCrewed" => [.BecomesCrewed],
         "BecomesSaddled" => [.BecomesSaddled],
         "EntersOrHauntedCreatureDies" => [.Enters],
@@ -941,8 +966,9 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
     let nobody = Reading { on_permanent: true, attaches, scheme, event: if spell_event && mode != "PlayCard" { "spell" } else { "" } }
     let discard_event = mode == "Discarded" || mode == "DiscardedAll" || mode == "CycledOrDiscarded"
     let card_move = kinds[0] is .LeavesGraveyard || kinds[0] is .PutInGraveyard || kinds[0] is .LibraryToGraveyard || kinds[0] is .Milled
+    let revealed_draw = mode == "Drawn" && in_command
     let attacks_itself = mode == "Attacks" && attack == cards.AttackTarget.Any && !has_filter(n, "valid_card") && !has_filter(n, "valid_source") && !has_filter(n, "valid_target")
-    let whose: cards.Whose = if attacks_itself || (mode == "UnlockDoor" && !has_filter(n, "valid_card")) || (mode == "SetInMotion" && !has_filter(n, source_field)) { .Itself } else if !bound && source_filter is .Some(x) { if is_nothing(x) { .Anything } else { whose_it_is(x, nobody, spell_event || mode == "Cycled" || discard_event || card_move || mode == "Countered", mut b, hits)? } } else { .Anything }
+    let whose: cards.Whose = if attacks_itself || (mode == "UnlockDoor" && !has_filter(n, "valid_card")) || (mode == "SetInMotion" && !has_filter(n, source_field)) { .Itself } else if !bound && source_filter is .Some(x) { if is_nothing(x) { .Anything } else { whose_it_is(x, nobody, spell_event || mode == "Cycled" || discard_event || card_move || mode == "Countered" || revealed_draw, mut b, hits)? } } else { .Anything }
     let itself = whose == cards.Whose.Itself
     // The step happens to a player. A self reference here identifies the listener.
     if mode == "Phase" && itself { whose = .Anything }
@@ -1156,7 +1182,7 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
     if modes.count > 0 && keeps_attackers { fail Unsupported { what: "modes that refer to a batched group of attackers" } }
     if modes.count > 0 && yes(n, "optional") { fail Unsupported { what: "modes that may be chosen" } }
     let spell = if modes.count > 0 { cards.SpellId { at: 0 } } else {
-        let body = Reading { event_kind: .None, counts_uses: true, hideaway, aura_entry, instruction: text_in(n, "description"), ..context }
+        let body = Reading { event_kind: .None, counts_uses: true, hideaway, scheme_in_motion: mode == "SetInMotion", aura_entry, instruction: text_in(n, "description"), ..context }
         ability_body(does, false, yes(n, "optional"), mut body, mut b)?
     }
     if modes.count == 0 {
@@ -1393,6 +1419,10 @@ priv fn payer(x: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported 
         "Controller" | "OriginalController" => .You,
         "AllPlayers" => { only(x, "any payer", "|type|")?; .EachPlayer }
         "TriggeringPlayer" => .ThatPlayer,
+        "DefendingPlayer" if r.is_trigger && r.about_itself && r.other == "attack_target" => {
+            only(x, "the defending payer", "|type|")?
+            .Defending
+        }
         // shortcut: with more than two players, per-opponent unless_pay shares one `r.done`.
         "ScopedPlayer" => if r.scope is .Some(w) { w } else if has_that_player(r) { .ThatPlayer } else { fail Unsupported { what: "unless ScopedPlayer pays" } },
         "Player" | "ParentTarget" => {
@@ -1483,6 +1513,20 @@ priv fn whose_it_is(n: std.json.DocNode, r: Reading, anywhere: bool, mut b: card
 priv fn command_static(n: std.json.DocNode) -> Option<cards.CommandRule> fails { Unsupported } {
     let mode = at(n, "mode")?
     let affected = n.get("affected") ?? n
+    if text(mode) == "RevealDraws" {
+        only(n, "revealing cards as players draw them", "|mode|description|active_zones|")?
+        if size_in(n, "active_zones") != 1 || !has_word(n, "active_zones", "Command") {
+            fail Unsupported { what: "revealing draws from another zone" }
+        }
+        return .Some(.RevealDraws)
+    }
+    if text(mode) == "CantCastLibraryTopType" {
+        only(n, "casting restrictions from library tops", "|mode|description|active_zones|")?
+        if size_in(n, "active_zones") != 1 || !has_word(n, "active_zones", "Command") {
+            fail Unsupported { what: "a casting restriction from library tops in another zone" }
+        }
+        return .Some(.NoCastOfLibraryTopType)
+    }
     if mode.get("SkipStep") is .Some(skip) {
         only(n, "skipping each untap step", "|mode|affected|description|active_zones|")?
         only(mode, "skipping each untap step", "|SkipStep|")?
@@ -1528,6 +1572,7 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     if yes(n, "characteristic_defining") { own_size(n, mut out, mut b)?; return }
     if in_command && command_static(n)? is .Some(rule) {
         out.statics.push(cards.Static { whose: .Anything, change: .CommandRule(rule) })
+        if rule is .NoCastOfLibraryTopType { out.forbids = true }
         return
     }
     only(n, "static", "|mode|affected|modifications|description|condition|active_zones|protection_does_not_remove|bypass_beneficiary|attack_defended|")?
@@ -1541,6 +1586,14 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     if read_graveyard_static(n, mut out, mut b)? { return }
     if trigger_count_static(n, mut out, mut b)? { return }
     let mode_node = at(n, "mode")?
+    if mode_node.get("ControlPlayersDuringOwnLibrarySearch") is .Some(how) {
+        only(n, "control during library search", "|mode|description|")?
+        only(mode_node, "control during library search", "|ControlPlayersDuringOwnLibrarySearch|")?
+        only(how, "control during library search", "|who|")?
+        if in_command { fail Unsupported { what: "control during library search from the command zone" } }
+        out.statics.push(cards.Static { whose: .Anything, change: .ControlOwnSearch(forbid_who(text_in(how, "who"))?) })
+        return
+    }
     if mode_node.get("DamagePreventionDisabled") is .Some(how) {
         only(n, "a static damage prevention prohibition", "|mode|affected|description|")?
         only(mode_node, "a static damage prevention prohibition", "|DamagePreventionDisabled|")?
@@ -1864,7 +1917,11 @@ priv fn modification(m: std.json.DocNode, r: Reading, mut b: cards.Book) -> card
             if kind == "AddDynamicPower" { .Plus { power: n, toughness: zero } } else { .Plus { power: zero, toughness: n } }
         }
         "AddKeyword" => { only(m, kind, "|type|keyword|")?; .Gain(cards.Keywords { bits: lent_word(m)? }) }
-        "RemoveKeyword" => { only(m, kind, "|type|keyword|")?; .Lose(cards.Keywords { bits: lent_word(m)? }) }
+        "RemoveKeyword" => {
+            only(m, kind, "|type|keyword|")?
+            if text_in(m, "keyword") == "Banding" { .Be(b.add_loan(cards.Loan { flags: cards.LOAN_LOSE_BANDING })) }
+            else { .Lose(cards.Keywords { bits: lent_word(m)? }) }
+        }
         "SetColor" => { only(m, kind, "|type|colors|")?; .SetColours(if m.get("colors") is .Some(all) { colours(all)? } else { 0 }) }
         "AddColor" => { only(m, kind, "|type|color|")?; .AddColours(1u8 << std.EnumTag.tag(colour(text_in(m, "color"))?).to_u8()) }
         "AddType" => { only(m, kind, "|type|core_type|")?; .AddKinds(cards.Kinds.of([added_kind(m)?])) }
@@ -1938,7 +1995,17 @@ priv fn becomes(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards
                 if on_resolution { x.flags = x.flags | cards.LOAN_SNAPSHOT_TOUGHNESS }
             }
         }
-        "GrantStaticAbility" if continuous => grant_recipient_size(at(m, "definition")?, mut x, mut b)?,
+        "GrantStaticAbility" if continuous => {
+            let definition = at(m, "definition")?
+            if text_in(definition, "mode") == "CantBeBlocked" {
+                only(m, "a granted blocking rule", "|type|definition|")?
+                only(definition, "a granted blocking rule", "|mode|affected|description|")?
+                let recipient = at(definition, "affected")?
+                only(recipient, "the recipient of a blocking rule", "|type|")?
+                if tag(recipient) != "SelfRef" { fail Unsupported { what: "a granted blocking rule about a different permanent" } }
+                x.gains |= bit(.CantBeBlocked)
+            } else { grant_recipient_size(definition, mut x, mut b)? }
+        }
         "SetCardTypes" if continuous => {
             only(m, kind, "|type|core_types|")?
             let all = at(m, "core_types")?
@@ -2015,10 +2082,14 @@ priv fn becomes(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards
             let k = at(m, "keyword")?
             let word = text(k)
             let walk = special_landwalk(k)
+            let bands = band_keyword(k, mut b)?
             if walk != 0 {
                 only(m, kind, "|type|keyword|")?
                 only(k, "granted Landwalk", "|Landwalk|")?
-                x.flags |= walk.to_u32() << cards.LOAN_WALK_SHIFT
+                x.walks |= walk.to_u32()
+            } else if bands != 0 {
+                only(m, kind, "|type|keyword|")?
+                x.flags |= bands
             } else if word == "Melee" || word == "Dethrone" || word == "Myriad" {
                 only(m, kind, "|type|keyword|")?
                 if x.trigger != 0 { fail Unsupported { what: "giving two triggers in one loan" } }
@@ -2508,6 +2579,7 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
             let changes = at(s, "modifications")?
             for k in 0..changes.len() {
                 let m = item(changes, k)
+                if loses_special_bands(m, s) { loan.flags |= cards.LOAN_LOSE_BANDS_WITH_OTHER; continue }
                 let adds_ability = tag(m) == "GrantAbility" || (tag(m) == "AddKeyword" && m.get("keyword") is .Some(kw) && kw.get("Crew") is .Some(_))
                 let adds_trigger = tag(m) == "GrantTrigger" || (tag(m) == "AddKeyword" && m.get("keyword") is .Some(kw) && (kw.get("Ward") is .Some(_) || kw.get("Annihilator") is .Some(_) || kw.get("Afflict") is .Some(_) || kw.get("CumulativeUpkeep") is .Some(_) || kw.get("Renown") is .Some(_) || text(kw) == "Melee" || text(kw) == "Dethrone" || text(kw) == "Myriad" || text(kw) == "Exalted" || text(kw) == "Flanking" || text(kw) == "Provoke" || text(kw) == "Undying" || text(kw) == "Persist"))
                 if (adds_ability && loan.ability != 0) || (adds_trigger && loan.trigger != 0) {
@@ -2553,7 +2625,11 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
                             loan.devour = .Some(cards.Devour { what, counters: count.to_u32() })
                         } else { loan.gains = loan.gains | lent_word(m)? }
                     }
-                    "RemoveKeyword" => { only(m, "RemoveKeyword", "|type|keyword|")?; loan.loses = loan.loses | lent_word(m)? }
+                    "RemoveKeyword" => {
+                        only(m, "RemoveKeyword", "|type|keyword|")?
+                        if text_in(m, "keyword") == "Banding" { loan.flags |= cards.LOAN_LOSE_BANDING }
+                        else { loan.loses = loan.loses | lent_word(m)? }
+                    }
                     "SetColor" => {
                         only(m, "SetColor", "|type|colors|")?
                         loan.colours = (if m.get("colors") is .Some(all) { colours(all)? } else { 0 }).to_u32()
@@ -2605,6 +2681,7 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
         } else {
             match tag(affected) {
                 "Typed" | "Or" | "And" => (.None, on_board(affected, r, mut b)?),
+                "TriggeringSource" if r.event == "spell" && loan.devour.is_some() => (.Some(about(affected, 0, mut r, mut b)?), cards.NO_FILTER),
                 "ParentTarget" | "SelfRef" | "TriggeringSource" | "EventTarget" | "LastCreated" | "TrackedSet" | "OtherAttacker" => (.Some(about(affected, 0, mut r, mut b, false, true)?), cards.NO_FILTER),
                 other => fail Unsupported { what: "$other until end of turn" },
             }
@@ -2613,7 +2690,9 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut
             let eff: cards.Effect = if target_ref is .Some(t_ref) { .Lend { what: t_ref, loan: b.add_loan(extra_loan), until } } else { .LendAll { what: target_all, loan: b.add_loan(extra_loan), until } }
             lend_step(mut r, eff, gate)
         }
-        let what: cards.Effect = if target_ref is .Some(t_ref) { .Lend { what: t_ref, loan: b.add_loan(loan), until } } else { .LendAll { what: target_all, loan: b.add_loan(loan), until } }
+        let what: cards.Effect = if target_ref is .Some(t_ref) {
+            choose_banding_loan(s, t_ref, loan, until, mut b) ?? cards.Effect.Lend { what: t_ref, loan: b.add_loan(loan), until }
+        } else { .LendAll { what: target_all, loan: b.add_loan(loan), until } }
         if what is .Lend { what: who, .. } {
             let spell = (who is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) || ((who is .It || (who is .Itself && r.about_itself)) && r.event == "spell")
             let words = loan.gains & cards.Keywords.of([.Deathtouch, .Lifelink, .CantBeCountered]).bits
@@ -2642,11 +2721,12 @@ priv fn plus(a: cards.AmountId, more: cards.AmountId, mut b: cards.Book) -> card
 /// "Enters tapped", "enters with two +1/+1 counters": what phase calls replacements. Others are refused.
 priv fn entry(list: std.json.DocNode, attaches: u8, mut rare: cards.Rare, mut b: cards.Book) -> cards.Entry fails { Unsupported } {
     let out = cards.PLAIN_ENTRY
-    let replacements: Vec<cards.Replacement> = []
+    let replacements: Vec<cards.Replacement> = [b.replacement(i).to_owned() for i in rare.replacements.first..rare.replacements.first + rare.replacements.count]
     let special = cards.EntryAndTurnUp {}
     for i in 0..list.len() {
         let x = item(list, i)
         let event = text_in(x, "event")
+        if event == "SearchFound" { continue }
         let instead: Option<cards.Replacement> = if amount_replacement(x, attaches, mut b)? is .Some(rule) { .Some(rule) }
             else if tribute_replacement(x, mut b)? is .Some(rule) { .Some(rule) }
             else if devour_replacement(x, mut b)? is .Some(rule) { .Some(rule) }
@@ -2697,6 +2777,19 @@ priv fn entry(list: std.json.DocNode, attaches: u8, mut rare: cards.Rare, mut b:
                 }
                 if entry_choice(action, mut b)? is .Some(of) {
                     if out.asks is .Some(_) || (x.get("condition") is .Some(c) && !c.is_null()) { fail Unsupported { what: "choosing twice as it enters" } }
+                    if has_field(action, "sub_ability") {
+                        let next = at(action, "sub_ability")?
+                        let counter = at(next, "effect")?
+                        only(next, "entry counters after a choice", "|kind|effect|description|")?
+                        if of != cards.Choice.Tribe || out.counters != cards.NO_AMOUNT || text_in(next, "kind") != "Spell" ||
+                            tag(counter) != "PutCounter" || !mentions(at(counter, "count")?, "IsChosenCreatureType") {
+                            fail Unsupported { what: "an entry choice followed by a different instruction" }
+                        }
+                        enters_so(next, mut so, mut b)?
+                        if !(b.amount(so.counters) is .Count { zone: 0, .. }) { fail Unsupported { what: "entry counters without a battlefield count" } }
+                        out.counters = so.counters
+                        out.kind = so.kind
+                    }
                     out.asks = .Some(of)
                     continue
                 }
@@ -2846,7 +2939,7 @@ priv fn shown(n: std.json.DocNode, mut b: cards.Book) -> Option<cards.FilterId> 
 priv fn entry_choice(n: std.json.DocNode, mut b: cards.Book) -> Option<cards.Choice> fails { Unsupported } {
     let e = at(n, "effect")?
     if tag(e) != "Choose" { return .None }
-    only(n, "choosing as it enters", "|kind|effect|description|")?
+    only(n, "choosing as it enters", "|kind|effect|description|sub_ability|")?
     .Some(choice(e, mut b)?)
 }
 priv fn entry_player_choice(n: std.json.DocNode) -> str fails { Unsupported } {

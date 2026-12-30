@@ -16,7 +16,7 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
     let taxes: Vec<u8> = []
     let has_tax = false
     let has_phyrexian_tax = false
-    let srcs: Vec<Tap> = if check_tax { [x for x in mana_sources(t, s, seat) if tap_allows(t, s, seat, x, .Effect)] } else { [] }
+    let srcs: Vec<Tap> = if check_tax { sources_for(t, s, seat, mana_sources(t, s, seat), true, .Effect) } else { [] }
     let life = s.player(seat).life
     let banned = s.bans()
     for o in s.battlefield() {
@@ -145,6 +145,7 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
             }
         }
     }
+    let bands = choose_bands(t, s, seat, chosen, aims)?
     let exerted: Vec<(state.Obj, u32)> = []
     let tired: Vec<state.Obj> = Vec.with_capacity(chosen.len())
     for object in chosen {
@@ -170,7 +171,7 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
         aims = [aims[i] for i in kept]
         if chosen.is_empty() { return }
     }
-    for i in 0..chosen.len() { attack_at(t, chosen[i], aims[i], mut s) }
+    for i in 0..chosen.len() { attack_at(t, chosen[i], aims[i], mut s, true, bands.lookup(chosen[i]) ?? 0) }
     for (object, link) in exerted {
         // In a team each creature is exerted by the player who controls it.
         if chosen.contains(object) { exert_permanent(t, object, s.object(object).controller, mut s, link) }
@@ -284,10 +285,10 @@ priv fn choose_attack_targets(seat: state.Seat, attackers: [state.Obj], able: [s
     if a is .Things(things) { things } else { [] }
 }
 
-priv fn attack_at(t: cards.Book, object: state.Obj, aim: state.Thing, mut s: state.State, declared: bool = true) {
+priv fn attack_at(t: cards.Book, object: state.Obj, aim: state.Thing, mut s: state.State, declared: bool = true, band: u32 = 0) {
     match aim {
-        .Player(defender) => state.commit(mut s, .Attack { object, defender, at: state.NOTHING, declared }),
-        .Object { object: at, .. } => state.commit(mut s, .Attack { object, defender: attacked_object_defender(t, s, at), at, declared }),
+        .Player(defender) => state.commit(mut s, .Attack { object, defender, at: state.NOTHING, declared, band }),
+        .Object { object: at, .. } => state.commit(mut s, .Attack { object, defender: attacked_object_defender(t, s, at), at, declared, band }),
         .Nothing => {},
     }
 }
@@ -366,12 +367,15 @@ priv fn declare_blockers(t: cards.Book, mut s: state.State) needs { Ask } fails 
         }
         all
     }
+    if t.has_banding() { spread_band_blocks(s, mut blocks) }
     for b in blocks { state.commit(mut s, .Block { blocker: b.blocker, attacker: b.attacker }) }
     for i in 0..s.attackers().len() { let x = s.attackers()[i]; if x.blocked { tell(t, attack_news(s, x, s.object(x.object).controller, .BecomesBlocked), mut s) } }
+    let hears_blocks = anyone_hears(t, s, cards.When.Blocks.bit())
+    let blockers: Set<state.Obj> = Set.new()
     for b in blocks {
         let seat = s.object(b.blocker).controller
         let attacker = s.object(b.attacker).controller
-        tell(t, News { on: .Blocks, object: b.blocker, who: seat, other: s.thing(b.attacker) }, mut s)
+        if hears_blocks { tell(t, News { on: .Blocks, object: b.blocker, who: seat, other: s.thing(b.attacker), extra_block: !blockers.insert(b.blocker) }, mut s) }
         tell(t, News { on: .BlockedBy, object: b.attacker, who: attacker, other: s.thing(b.blocker), others_seat: seat }, mut s)
         ring_event(b.attacker, attacker, RING_BLOCKED, 3, s.thing(b.blocker), mut s)
     }
@@ -453,7 +457,7 @@ priv fn possible_blocks(t: cards.Book, s: state.State, seat: state.Seat, just_on
     let rules = block_rules(t, s)
     let crules = if t.has_combat_rules() { combat_rules(t, s) } else { [] }
     let btaxes = !crules.is_empty() && has_block_taxes(crules)
-    let bsrcs: Vec<Tap> = if btaxes { [x for x in mana_sources(t, s, seat) if tap_allows(t, s, seat, x, .Effect)] } else { [] }
+    let bsrcs: Vec<Tap> = if btaxes { sources_for(t, s, seat, mana_sources(t, s, seat), true, .Effect) } else { [] }
     let blife = if btaxes { s.player(seat).life } else { 0 }
     let ignored_lw = if !crules.is_empty() { ignored_landwalk_mask(crules) } else { 0u8 }
     let attackers: Vec<Blockable> = []
@@ -568,7 +572,10 @@ priv fn combat_damage(t: cards.Book, first: bool, mut s: state.State) needs { As
 priv fn attack_damage(t: cards.Book, s: state.State, first: bool, blocks_per_creature: Map<state.Obj, u32>, rules: [AssignmentRule], mut hits: Vec<Hit>) needs { Ask } fails { Paused } {
     let splits: Vec<DamageSplit> = []
     let pending: Vec<PendingAttack> = []
+    let choosers: Vec<state.Seat> = []
+    let bands = t.has_banding()
     let coupled = false
+    let active = s.turn().active
     for a in s.attackers() {
         let ways = assignment_flags(t, s, a.object, rules)
         let damage = assignment_size(t, s, a.object, ways)
@@ -580,16 +587,20 @@ priv fn attack_damage(t: cards.Book, s: state.State, first: bool, blocks_per_cre
         let trample = !a.target_gone && (over_walkers || words.has(.Trample))
         let deathtouch = words.has(.Deathtouch)
         let targets = [Lethal { object: b.blocker, damage: lethal(t, s, b.blocker) } for b in s.blocks() if b.attacker == a.object]
+        let defending_chooses = banding_chooses(t, s, targets)
         let through = words.has(.MustAssignUnblocked)
         if !through && ways & cards.LOAN_UNBLOCKED_DAMAGE != 0 && a.blocked && !a.target_gone && (targets.len() > 0 || !trample) {
-            through = (Ask.next() ?? fail Paused { question: .May { seat: s.object(a.object).controller, spell: a.object, unblocked: true } }) is .Yes
+            let seat = if defending_chooses { a.defender } else { s.object(a.object).controller }
+            through = (Ask.next() ?? fail Paused { question: .May { seat, spell: a.object, unblocked: true } }) is .Yes
         }
+        let chooser = if !through && defending_chooses { a.defender } else { active }
         if over_walkers && a.at != state.NOTHING && is(t, s, a.at, .Planeswalker) {
             if through { targets.clear() }
             targets.push(Lethal { object: a.at, damage: s.counters(a.at, cards.LOYALTY), loyalty: true })
             coupled = true
             splits.push(DamageSplit { source: a.object, damage, targets, trample, deathtouch })
             pending.push(PendingAttack { attacker: a, after: hits.len() })
+            if bands { choosers.push(chooser) }
         } else if !a.blocked || through || (targets.len() == 0 && trample) {
             if !a.target_gone { hits.push(Hit { from: a.object, amount: damage, on: .None, player: a.defender, at: a.at }) }
         } else if targets.len() > 0 {
@@ -602,11 +613,17 @@ priv fn attack_damage(t: cards.Book, s: state.State, first: bool, blocks_per_cre
                 coupled = coupled || covered
                 splits.push(DamageSplit { source: a.object, damage, targets, trample, deathtouch })
                 pending.push(PendingAttack { attacker: a, after: hits.len() })
+                if bands { choosers.push(chooser) }
             }
         }
     }
     if splits.len() == 0 { return }
-    let seat = s.turn().active
+    let seat = active
+    if choosers.any({ chooser => chooser != active }) {
+        let amounts = choose_attack_damage(t, s, choosers, splits, hits)?
+        assigned_attacks(pending, splits, amounts, mut hits)
+        return
+    }
     if coupled {
         // Forced assignments are already known. Only the unassigned part of lethal is relevant.
         let known: Map<state.Obj, AssignedDamage> = Map.new()
@@ -690,8 +707,9 @@ priv fn block_damage_of(t: cards.Book, s: state.State, seat: state.Seat, first: 
             hits.push(Hit { from: b.blocker, amount: damage, on: .Some(targets[0].object), player: active })
             continue
         }
+        let chooser = if banding_chooses(t, s, targets) { active } else { seat }
         let one: Vec<DamageSplit> = [DamageSplit { source: b.blocker, damage, targets, deathtouch: has(t, s, b.blocker, .Deathtouch) }]
-        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat, splits: one } } else { continue }
+        let .Amounts(amounts) = Ask.next() ?? fail Paused { question: .Assign { seat: chooser, splits: one } } else { continue }
         for i in 0..one[0].targets.len() {
             if amounts[i] > 0 { hits.push(Hit { from: b.blocker, amount: amounts[i], on: .Some(one[0].targets[i].object), player: active }) }
         }

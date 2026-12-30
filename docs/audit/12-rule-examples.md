@@ -12,9 +12,8 @@ The numbers in this section point to examples that still need engine work.
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Example 151 covers restrictions on the portion of a library searched.
 - Mana payments, casting choices and permissions (70, 74, 107, 161, 215). Several need to evaluate a proposed spell with the characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
-- Combat and declarations (171).
 - Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
-- Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
+- Restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
 ## Supplementary formats
 
@@ -60,10 +59,10 @@ command-zone activation (CR 902.3 to 902.7).
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 29. **120.4d** Partial in [damage_changes_tests.blood](../../engine/rules/damage_changes_tests.blood). Preventing damage can grant life while other damage is dealt. The conditional life floor is unavailable.
 30. **120.5** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-31. **123.6b** Engine gap. Name stickers are unavailable.
-32. **123.6c** Engine gap. Name stickers are unavailable.
-33. **123.6c** Engine gap. Name stickers are unavailable.
-34. **123.6c** Engine gap. Name stickers are unavailable.
+31. **123.6b** Format. Name stickers from Un-sets are outside the project's scope.
+32. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
+33. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
+34. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
 
 ## Chapter 2
 
@@ -218,7 +217,7 @@ command-zone activation (CR 902.3 to 902.7).
 168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 170. **702.19c** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). Both attackers' assignments count toward the planeswalker's loyalty. Deathtouch reduces the damage required for a blocker.
-171. **702.22h** Engine gap. Banding is unavailable.
+171. **702.22h** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). Blocking the flying attacker blocks its bandmate with swampwalk. The attacking player divides the blocker's damage.
 172. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). All four distributions of white and blue mana pay the three repeated symbols.
 173. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 174. **702.24b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
@@ -271,10 +270,10 @@ command-zone activation (CR 902.3 to 902.7).
 221. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A player chooses once whether to exile both cards.
 222. **713.8d** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). One replacement choice sends both parts to exile or puts both on the bottom of their owner's library.
 223. **723.3c** Tested in [prepare_tests.blood](../../engine/rulebook/prepare_tests.blood). A token that prepares on attacking produces the original prepare spell without the token's copy exceptions.
-224. **724.4** Engine gap. Controlling another player is unavailable.
-225. **724.5** Engine gap. Controlling another player is unavailable.
-226. **724.5** Engine gap. Controlling another player is unavailable.
-227. **724.5a** Engine gap. Controlling another player is unavailable.
+224. **724.4** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). Both players see the controlled player's hand and face-down creature.
+225. **724.5** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controller chooses a spell, its target and an option on resolution.
+226. **724.5** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controller declares an attacker, chooses its destination and divides its damage.
+227. **724.5a** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controlled player pays a discard cost from their hand.
 228. **724.5b** Illustration. Defines real-world decisions outside the engine's game actions.
 229. **728.2** Engine gap. Restarting a game with cards brought in from elsewhere is unavailable.
 230. **730.5** Engine gap. Subgames are unavailable.
