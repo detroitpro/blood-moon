@@ -9,7 +9,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 The numbers in this section are example numbers. Within each group, the first example is the next useful test when the supporting rule lands.
 
 - Graveyard move destinations and other replacements (59, 134, 141, 189). The most played missing records use the shuffle replacement from any zone. Battlefield moves and competing destinations share the rule now tested in examples 138, 155 and 222.
-- Search scope, restrictions, and card names (36, 149, 150, 151). A name can select cards across public and hidden zones and can be constrained by the rules of a search.
+- Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
 - Mana pools, payments, and mana counts (4, 25, 90, 144, 146, 161, 187, 215). Part E has work on mana doubling and waterbend. Part A has work on expend.
 - Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
 - Abilities and characteristics across layers or zones (18, 20, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
@@ -189,7 +189,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 148. **701.20c** Partial in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A card already shown to pay a spell cost can pay another reveal cost before the first spell resolves. Continuous hand revelation remains unavailable.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
 150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
-151. **701.23f** Engine gap. Search replacements that restrict the searched segment of a library are unavailable.
+151. **701.23f** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood). The player may find cards only in the allowed portion and still shuffles the whole library.
 152. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 153. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 154. **701.24d** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
