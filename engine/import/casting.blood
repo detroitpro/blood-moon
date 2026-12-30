@@ -157,8 +157,16 @@ priv fn cast_variant(name: str) -> cards.WayKind fails { Unsupported } {
         "Evoke" => .Evoke, "Escape" => .Escape, "Foretell" => .Foretell, "Warp" => .Warp,
         "Surge" => .Surge, "Spectacle" => .Spectacle, "Mayhem" => .Mayhem, "Dash" => .Dash,
         "Blitz" => .Blitz, "Overload" => .Overload, "Retrace" => .Retrace, "JumpStart" => .JumpStart, "Cleave" => .Cleave,
+        "Sneak" => .Sneak,
         other => fail Unsupported { what: "cast variant $other" },
     }
+}
+
+priv fn sneak(n: std.json.DocNode, mut b: cards.Book) -> cards.Way fails { Unsupported } {
+    let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([.Unblocked]) })
+    let extra = cards.NO_EXTRA
+    let _ = extra.add(cards.Give { how: .Return, what, count: 1 })
+    cards.Way { kind: .Sneak, cost: mana_of(n)?, extra, quick: true }
 }
 
 /// The alternate text supplies the spell's targets as well as its instructions (CR 702.148).
@@ -245,7 +253,7 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
         cast_later(e, group, mut r, mut b)?
         return true
     }
-    only(e, "CastFromZone", "|type|target|without_paying_mana_cost|mode|driver|additional_cost|cast_transformed|")?
+    only(e, "CastFromZone", "|type|target|without_paying_mana_cost|mode|driver|additional_cost|constraint|cast_transformed|")?
     let driver = at(e, "driver")?
     let count = if (driver.as_str() ?? "") == "DuringResolution" { 1u32 } else if driver.get("ResolutionWindow") is .Some(window) {
         only(driver, "CastFromZone driver", "|ResolutionWindow|")?
@@ -261,7 +269,21 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
     if how_long != "" || r.scope.is_some() { fail Unsupported { what: "CastFromZone with a duration or player scope" } }
     let lands = cast_lands(e)?
     let extra_mana: Option<u32> = if has_field(e, "additional_cost") { .Some(b.add_cost(cost(at(e, "additional_cost")?)? ?? cards.FREE)) } else { .None }
-    let offer = cards.CastOffer { count, lands, transformed: yes(e, "cast_transformed"), free: yes(e, "without_paying_mana_cost"), extra_mana }
+    let offer = cards.CastOffer { count, lands, transformed: yes(e, "cast_transformed"), free: yes(e, "without_paying_mana_cost"), extra_mana, up_to: driver.get("ResolutionWindow").is_some() }
+    let constraint = e.get("constraint")
+    if constraint is .Some(c) && !c.is_null() {
+        if !offer.free || offer.lands || tag(c) != "ManaValue" {
+            fail Unsupported { what: "CastFromZone with a constraint other than a free spell's mana value" }
+        }
+        only(c, "CastFromZone constraint", "|type|data|")?
+        let data = at(c, "data")?
+        only(data, "CastFromZone mana value", "|comparator|value|")?
+        let limit = at(data, "value")?
+        let (than, shift) = comparator(data)?
+        let value = cast_limit(limit, r, mut b)?
+        offer.value_than = than
+        offer.value = if shift == 0 { value } else { b.add_amount(.Sum { a: value, b: b.add_amount(.Fixed(shift)) }) }
+    }
     let target = at(e, "target")?
     // Phase can omit the comparison to the spell that triggered a reveal-and-cast.
     if r.event == "spell" && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Reveal { .. } && tag(target) == "ParentTarget" {
@@ -277,10 +299,40 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             only(target, "what to cast", "|type|")?
             offer.what = .Moved
         }
-        "TrackedSetFiltered" | "ExiledBySource" => { offer.what = exiled_here(target, r)? }
+        "TrackedSetFiltered" if offer.value != cards.NO_AMOUNT => {
+            only(target, "a filtered cast batch", "|type|id|caused_by|filter|")?
+            let cause = text_in(target, "caused_by")
+            if number_in(target, "id") != 0 || r.effects.len() == 0 || cause == "" || supported_move(r.effects[r.effects.len() - 1].what) != cause {
+                fail Unsupported { what: "cast from a different filtered tracked set" }
+            }
+            offer.what = .Moved
+            let place = Place.Stack
+            offer.filter = b.add_filter(filter(at(target, "filter")?, mut place, r, mut b, true)?)
+            if place != Place.Stack { fail Unsupported { what: "cast a filtered batch in a named zone" } }
+        }
+        "And" if offer.value != cards.NO_AMOUNT => {
+            only(target, "a combined cast filter", "|type|filters|")?
+            let filters = at(target, "filters")?
+            if filters.len() != 2 { fail Unsupported { what: "cast with several filters" } }
+            let first = item(filters, 0)
+            let second = item(filters, 1)
+            let (linked, what) = if tag(first) == "ExiledBySource" { (first, second) } else { (second, first) }
+            if tag(linked) != "ExiledBySource" { fail Unsupported { what: "cast with a combined filter outside an exile batch" } }
+            offer.what = exiled_here(linked, r, offer.up_to)?
+            let place = Place.Stack
+            offer.filter = b.add_filter(filter(what, mut place, r, mut b)?)
+            if place != Place.Stack { fail Unsupported { what: "cast an exile batch filtered by another zone" } }
+        }
+        "ExiledBySource" if r.hideaway && !offer.up_to => {
+            only(target, "ExiledBySource", "|type|")?
+            offer.what = .LinkedExile
+        }
+        "TrackedSetFiltered" | "ExiledBySource" => { offer.what = exiled_here(target, r, offer.up_to || offer.value != cards.NO_AMOUNT)? }
         "Typed" if r.by is .You && text_in(target, "controller") == "You" => {
             let place = Place.Board
-            offer.filter = b.add_filter(filter(target, mut place, r, mut b)?)
+            offer.filter = if offer.value != cards.NO_AMOUNT {
+                cast_choice_filter(target, at(constraint ?? e, "data")?, mut place, r, mut b)?
+            } else { b.add_filter(filter(target, mut place, r, mut b)?) }
             // A card in the caster's hand is chosen during the offer. A
             // graveyard filter is this kind of choice only if phase marks it so.
             offer.from = match place {
@@ -293,6 +345,32 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
     }
     add_step(mut r, b.offer_cast(offer))
     true
+}
+
+priv fn cast_limit(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
+    let qty = n.get("qty") ?? n
+    if r.is_trigger && tag(n) == "Ref" && tag(qty) == "EventContextAmount" {
+        only(qty, "cast's EventContextAmount", "|type|")?
+        return b.add_amount(.Event)
+    }
+    amount(n, r, mut b)?
+}
+
+/// Phase also writes the spell's comparison in the filter for the card to cast.
+priv fn cast_choice_filter(n: std.json.DocNode, constraint: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
+    only(n, "cast filter", "|type|type_filters|controller|properties|")?
+    let x = Asked { all_of: 0, none_of: 0, side: side_in(n, r)?, tests: [], place }
+    let all = at(n, "type_filters")?
+    for i in 0..all.len() { kind_test(item(all, i), false, mut x, mut b)? }
+    if n.get("properties") is .Some(props) {
+        for i in 0..props.len() {
+            let p = item(props, i)
+            if tag(p) == "Cmc" && text_in(p, "comparator") == text_in(constraint, "comparator") && is_same(at(p, "value")?, at(constraint, "value")?) { continue }
+            property(p, mut x, r, mut b)?
+        }
+    }
+    place = x.place
+    b.add_filter(.Is { all_of: x.all_of, none_of: x.none_of, side: x.side, tests: b.tests(x.tests) })
 }
 
 /// A lasting grant applies to the object in its current zone (CR 400.7, 611.2a).
@@ -326,10 +404,12 @@ priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards
 
 /// A spell with a single exile instruction can refer to that batch directly.
 /// A permanent's linked exile can include cards exiled on previous turns.
-priv fn exiled_here(target: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+priv fn exiled_here(target: std.json.DocNode, r: Reading, current_window: bool = false) -> cards.Ref fails { Unsupported } {
     if tag(target) == "ExiledBySource" {
         only(target, "ExiledBySource", "|type|")?
-        if r.on_permanent { fail Unsupported { what: "cast from a permanent's linked exile" } }
+        if r.on_permanent && (!current_window || r.effects.is_empty() || !(r.effects[r.effects.len() - 1].what is .ExileTop { .. })) {
+            fail Unsupported { what: "cast from a permanent's linked exile" }
+        }
     } else {
         only(target, "TrackedSetFiltered", "|type|id|caused_by|filter|")?
         if number_in(target, "id") != 0 || text_in(target, "caused_by") != "Exiled" || tag(at(target, "filter")?) != "Any" {
@@ -358,4 +438,14 @@ priv fn cast_lands(e: std.json.DocNode) -> bool fails { Unsupported } {
         "Play" => true,
         other => fail Unsupported { what: "CastFromZone mode $other" },
     }
+}
+
+test "a current cast window uses the cards just exiled by the source" {
+    let b = cards.Book.new()
+    let r = Reading { on_permanent: true, effects: [cards.always(.ExileTop { who: .EachPlayer, count: b.add_amount(.Fixed(1)) })] }
+    let doc = std.json.Doc.parse("{\"type\":\"CastFromZone\",\"target\":{\"type\":\"ExiledBySource\"},\"without_paying_mana_cost\":true,\"driver\":{\"ResolutionWindow\":{\"bounds\":{}}}}")?
+    assert casting_effect(doc.root(), "", 0, mut r, mut b)?
+    let .CastNow { offer } = r.effects[1].what else { assert false; return }
+    let cast = b.cast_offer(offer)
+    assert cast.what is .Moved && cast.up_to && cast.count == 0
 }
