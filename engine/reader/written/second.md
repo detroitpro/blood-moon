@@ -190,6 +190,14 @@ An independent pass drafted all 34 names before comparing records. Initially, 21
 | Tropical Storm | Calculate both contributions before dealing damage. Blue creatures without flying take one damage, and blue creatures with flying take one more than the chosen X in the same event (CR 608.2c, 120.4b). |
 | Sphere of Annihilation | Use the source's counters and select the whole exile batch before moving any of its members. The source and all qualifying permanents and creature cards move together. Phase's original record split this into two events. The approved correction replaces that trigger (CR 608.2f, 608.2h, 113.7a). |
 
+## Entry replacements and characteristic size
+
+| Card | Decision |
+| --- | --- |
+| Ajani Goldmane | The token has a characteristic-defining ability. Its size changes with its controller's life, including after the token changes controllers (CR 109.5, 604.3, 613.4a). |
+| Mariposa Military Base | Choosing tapped entry is sufficient to apply the counter instruction. A counter replacement can prevent the rad counters while the land still enters tapped (CR 614.1, 614.12, 609.3). |
+| Master Biomancer | Measure the existing source as the creature enters. The counters and the added subtype belong to one replacement, and the subtype persists even after the source leaves or if there are zero counters to place (CR 614.6, 614.12, 611.2a). |
+
 ## Second writer 7
 
 The independent draft is `second-7.json`. All 91 records cover their printed lines. The first comparison found 12 matching pairs, 15 compiled differences, and 64 pairs for which at least one record needed a different encoding or engine support. After reviewing the rules, 28 more records compiled with the agreed behavior. One of these was already accepted upstream. The other 51 are still open.
