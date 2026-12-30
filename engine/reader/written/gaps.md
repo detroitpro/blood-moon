@@ -86,79 +86,79 @@ Sorted by how many cards could be enabled by this gap alone, then by total affec
 
 | Gap | Only this gap | Needs gap | Cards that need only this gap |
 | --- | ---: | ---: | --- |
-| Event history | 6 | 34 | Ephara, God of the Polis; Ghost of Ramirez DePietro; Needle Drop; Revivify; Sentinel Tower; Visions of Phyrexia |
-| Casting cost choices | 4 | 24 | From Under the Floorboards; Invigorate; Open the Way; Razorfield Ripper |
-| Mana restrictions | 4 | 10 | Crypt Rats; Myr Superion; Oath of Nissa; Thran Turbine |
-| Granted abilities | 3 | 26 | Hammerheim; Urborg; Yidris, Maelstrom Wielder |
-| Cost adjustments | 3 | 24 | Belt of Giant Strength; Hinata, Dawn-Crowned; Shadow of Mortality |
-| Object choices | 3 | 16 | Creeping Renaissance; Kamiz, Obscura Oculus; Sigarda's Vanguard |
-| Conditional branches | 3 | 15 | Discerning Financier; Marcus, Mutant Mayor; Modify Memory |
+| Event history | 13 | 59 | Azula, Ruthless Firebender; Cut Short; Ephara, God of the Polis; Ghost of Ramirez DePietro; Kami of Transience; Karai, Future of the Foot; Knights of the Black Rose; Laboratory Drudge; Needle Drop; Power Surge; Revivify; Sentinel Tower; Visions of Phyrexia |
+| Conditional branches | 5 | 35 | Concord with the Kami; Discerning Financier; Marcus, Mutant Mayor; Modify Memory; Precipitous Drop |
+| Resolving quantities | 4 | 66 | Diligent Zookeeper; Lumbering Megasloth; Officious Interrogation; Surveyor's Scope |
+| Casting cost choices | 4 | 31 | From Under the Floorboards; Invigorate; Open the Way; Razorfield Ripper |
+| Cost adjustments | 4 | 31 | Battlefield Thaumaturge; Belt of Giant Strength; Hinata, Dawn-Crowned; Shadow of Mortality |
+| Mana restrictions | 4 | 16 | Crypt Rats; Myr Superion; Oath of Nissa; Thran Turbine |
+| Combat choices | 3 | 45 | Frenzied Saddlebrute; Plasma Caster; Predatory Focus |
+| Triggered choices | 3 | 44 | Flamescroll Celebrant; Jolly Gerbils; Ravenous Rotbelly |
+| Granted abilities | 3 | 42 | Hammerheim; Urborg; Yidris, Maelstrom Wielder |
+| Target scope | 3 | 38 | Erebos's Intervention; Legerdemain; V.A.T.S. |
+| Object choices | 3 | 32 | Creeping Renaissance; Kamiz, Obscura Oculus; Sigarda's Vanguard |
+| Last known characteristics | 3 | 26 | Gale's Redirection; Hateful Eidolon; Jason Bright, Glowing Prophet |
+| Continuous characteristics | 3 | 23 | Altar of the Pantheon; Symmetry Matrix; Wild Shape |
 | Action restrictions | 3 | 12 | Autumn's Veil; Detection Tower; Tomik, Distinguished Advokist |
-| Resolving quantities | 2 | 34 | Officious Interrogation; Surveyor's Scope |
-| Combat choices | 2 | 29 | Frenzied Saddlebrute; Plasma Caster |
-| Target scope | 2 | 21 | Erebos's Intervention; V.A.T.S. |
-| Last known characteristics | 2 | 20 | Hateful Eidolon; Jason Bright, Glowing Prophet |
-| Continuous characteristics | 2 | 14 | Altar of the Pantheon; Symmetry Matrix |
-| Cost selection | 2 | 14 | Axebane Ferox; Heirloom Epic |
-| Intrinsic token abilities | 2 | 14 | Daxos the Returned; Tarmogoyf Nest |
-| Loyalty adjustments | 2 | 7 | Carth the Lion; Nissa, Steward of Elements |
-| Attack history | 2 | 4 | O-Kagachi, Vengeful Kami; You Cannot Pass! |
-| Energy payments | 2 | 4 | Localized Destruction; Rampaging Aetherhood |
-| Exile casting permissions | 1 | 32 | Gandalf, Goblins' Bane |
-| Triggered choices | 1 | 24 | Ravenous Rotbelly |
-| Moved subset | 1 | 23 | Zero Point Ballad |
-| Counter changes | 1 | 16 | Slippery Bogbonder |
-| Mana production | 1 | 13 | Boseiju, Who Shelters All |
-| Commander rules | 1 | 10 | Commander's Insight |
-| Emblem abilities | 1 | 10 | Ob Nixilis of the Black Oath |
-| Keyword parameters | 1 | 9 | Pollywog Symbiote |
-| First qualifying event | 1 | 8 | Botanical Brawler |
-| Game outcomes | 1 | 7 | The Golden Throne |
-| Random choice | 1 | 7 | Last One Standing |
-| Turn usage limits | 1 | 7 | Irencrag Feat |
-| Life payments | 1 | 6 | Font of Agonies |
-| Radiation | 1 | 4 | Strong, the Brutish Thespian |
-| Casting timing | 1 | 3 | Final-Word Phantom |
-| Land subtype sets | 1 | 3 | Planar Nexus |
+| Cost selection | 2 | 32 | Axebane Ferox; Heirloom Epic |
+| Damage event amounts | 2 | 28 | Beastie Beatdown; Chandra, Bold Pyromancer |
+| Mana production | 2 | 20 | Boseiju, Who Shelters All; Mana Short |
+| Intrinsic token abilities | 2 | 16 | Daxos the Returned; Tarmogoyf Nest |
+| Game outcomes | 2 | 11 | Exquisite Archangel; The Golden Throne |
+| Loyalty adjustments | 2 | 11 | Carth the Lion; Nissa, Steward of Elements |
+| Attack history | 2 | 5 | O-Kagachi, Vengeful Kami; You Cannot Pass! |
+| Energy payments | 2 | 5 | Localized Destruction; Rampaging Aetherhood |
+| Grouped choices | 1 | 80 | Mind Funeral |
+| Exile casting permissions | 1 | 48 | Gandalf, Goblins' Bane |
+| Moved subset | 1 | 41 | Zero Point Ballad |
+| Entry characteristics | 1 | 36 | Urborg Lhurgoyf |
+| Mixed zone batch | 1 | 26 | Morality Shift |
+| Counter changes | 1 | 22 | Slippery Bogbonder |
+| Grouped library searches | 1 | 20 | Caravan Vigil |
+| Token batches | 1 | 16 | Ghired, Conclave Exile |
+| Emblem abilities | 1 | 14 | Ob Nixilis of the Black Oath |
+| Keyword parameters | 1 | 14 | Pollywog Symbiote |
+| Random choice | 1 | 12 | Last One Standing |
+| Commander rules | 1 | 11 | Commander's Insight |
+| Turn segments | 1 | 11 | Gibbering Descent |
+| First qualifying event | 1 | 10 | Botanical Brawler |
+| Turn usage limits | 1 | 10 | Irencrag Feat |
+| Life payments | 1 | 9 | Font of Agonies |
+| Casting timing | 1 | 5 | Final-Word Phantom |
+| Damage replacement | 1 | 5 | Elderscale Wurm |
+| Radiation | 1 | 5 | Strong, the Brutish Thespian |
+| Special actions | 1 | 5 | Leonin Arbiter |
+| Excess damage | 1 | 4 | Fall of Cair Andros |
+| Land subtype sets | 1 | 4 | Planar Nexus |
 | Planar actions | 1 | 3 | Fractured Powerstone |
-| Excess damage | 1 | 2 | Fall of Cair Andros |
-| Special actions | 1 | 2 | Leonin Arbiter |
-| Grouped choices | 0 | 45 | None |
-| Linked permissions | 0 | 33 | None |
-| Stack objects | 0 | 30 | None |
-| Owner and controller roles | 0 | 28 | None |
-| Entry characteristics | 0 | 22 | None |
-| Other players' zones | 0 | 20 | None |
-| Graveyard casting permissions | 0 | 17 | None |
-| Mixed zone batch | 0 | 16 | None |
-| Private visibility | 0 | 15 | None |
-| Repeated choices | 0 | 15 | None |
-| Trigger grouping | 0 | 15 | None |
-| Stored values | 0 | 14 | None |
-| Vote results | 0 | 14 | None |
-| Damage event amounts | 0 | 12 | None |
-| Die results | 0 | 12 | None |
-| Grouped library searches | 0 | 12 | None |
-| Library selection | 0 | 12 | None |
-| Face changes | 0 | 11 | None |
-| Target changes | 0 | 11 | None |
-| Copy exceptions | 0 | 10 | None |
-| Token batches | 0 | 10 | None |
-| Damage prevention | 0 | 8 | None |
-| Draw instructions | 0 | 8 | None |
-| Coin sequences | 0 | 7 | None |
-| Event-based duration | 0 | 7 | None |
+| Owner and controller roles | 0 | 72 | None |
+| Linked permissions | 0 | 59 | None |
+| Stack objects | 0 | 53 | None |
+| Other players' zones | 0 | 34 | None |
+| Private visibility | 0 | 26 | None |
+| Trigger grouping | 0 | 25 | None |
+| Graveyard casting permissions | 0 | 24 | None |
+| Library selection | 0 | 24 | None |
+| Stored values | 0 | 23 | None |
+| Repeated choices | 0 | 22 | None |
+| Event-based duration | 0 | 20 | None |
+| Face changes | 0 | 20 | None |
+| Vote results | 0 | 19 | None |
+| Damage prevention | 0 | 18 | None |
+| Target changes | 0 | 18 | None |
+| Copy exceptions | 0 | 15 | None |
+| Die results | 0 | 14 | None |
+| Draw instructions | 0 | 12 | None |
+| Coin sequences | 0 | 9 | None |
 | Exile sequences | 0 | 7 | None |
-| Turn segments | 0 | 6 | None |
-| Entry choices | 0 | 4 | None |
-| Pile choices | 0 | 4 | None |
-| Damage replacement | 0 | 3 | None |
+| Pile choices | 0 | 7 | None |
+| Entry choices | 0 | 6 | None |
+| Life total comparisons | 0 | 4 | None |
+| Text changes | 0 | 3 | None |
 | Class levels | 0 | 2 | None |
+| Delayed card casts | 0 | 2 | None |
 | Distribute counters | 0 | 2 | None |
-| Life total comparisons | 0 | 2 | None |
-| Text changes | 0 | 2 | None |
-| Delayed card casts | 0 | 1 | None |
-| Room doors | 0 | 1 | None |
+| Room doors | 0 | 2 | None |
 
 ## Drafting scope
 
