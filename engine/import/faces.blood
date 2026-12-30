@@ -3,20 +3,68 @@ namespace import
 
 /// The field of a card's record that has the record of its other face.
 pub const OTHER: str = "other_face"
+priv const TOKEN_CARDS: str = "named_token_cards"
 
 /// The records of all back faces of a card file, by oracle id.
 ///
 /// A few cards are in the file twice: once with one face, and once more under a longer name with both. `twins` has the
 /// second ones, by name.
-pub struct Backs { priv all: Map<str, Vec<u8>>, priv twins: Map<str, Vec<u8>> }
+pub struct Backs { priv all: Map<str, Vec<u8>>, priv twins: Map<str, Vec<u8>>, priv token_cards: Map<str, Vec<u8>> }
 pub fn Backs.read(file: [u8]) -> Backs fails { std.json.Bad } {
     let all: Map<str, Vec<u8>> = Map.new()
     let twins: Map<str, Vec<u8>> = Map.new()
+    let token_names: Set<str> = Set.new()
     let records = std.json.Cursor.new(file)
+    let doc = std.json.Doc.new()
     while records.next_field()? is .Some(f) {
         if is_back(f.value)? { all.insert(f.value.field("scryfall_oracle_id")?.as_str()?, f.value.raw()?.to_vec()) } else if std.text.from_utf8_lossy(f.key_raw).ends_with("]") { twins.insert(f.value.field("name")?.as_str()?, f.value.raw()?.to_vec()) }
+        let raw = f.value.raw()?
+        if !mentions_tokens(raw) { continue }
+        doc.parse_bytes_into(raw)?
+        for name in token_card_names(doc.root()) { let _ = token_names.insert(name.clone()) }
     }
-    Backs { all, twins }
+    let token_cards: Map<str, Vec<u8>> = Map.new()
+    if token_names.len() > 0 {
+        let records = std.json.Cursor.new(file)
+        while records.next_field()? is .Some(f) {
+            let name = f.value.field("name")?.as_str()?
+            if !token_names.contains(name) || token_cards.contains(name) { continue }
+            if f.value.opt_field("face_index")? is .Some(face) && face.raw()? != [110u8, 117, 108, 108] { continue }
+            // Phase also exports reference records for tokens. These are not the cards of CR 111.11.
+            let .Some(cost) = f.value.opt_field("mana_cost")? else { continue }
+            if cost.raw()? == [110u8, 117, 108, 108] { continue }
+            let raw = f.value.raw()?
+            if mentions_tokens(raw) { continue }
+            token_cards.insert(name, raw.to_vec())
+        }
+    }
+    Backs { all, twins, token_cards }
+}
+
+priv fn mentions_tokens(raw: [u8]) -> bool {
+    let json = std.text.from_utf8_lossy(raw)
+    json.contains("\"Token\"")
+}
+
+priv fn token_card_names(root: std.json.DocNode) -> Vec<str> {
+    let names: Vec<str> = []
+    collect_token_card_names(root, mut names)
+    names
+}
+
+priv fn collect_token_card_names(node: std.json.DocNode, mut names: Vec<str>) {
+    if node.kind() == std.json.Kind.Array {
+        for i in 0..node.len() { collect_token_card_names(item(node, i), mut names) }
+    } else if node.kind() == std.json.Kind.Object {
+        if tag(node) == "Token" && !has_field(node, "static_abilities") {
+            let name = text_in(node, "name")
+            let types = node.get("types") ?? node
+            let derived = for i in 0..types.len() { if text(item(types, i)) == name { break true } } else { false }
+            if name != "" && !derived && !names.contains(name) { names.push(name.clone()) }
+        }
+        let fields = node.fields()
+        while fields.next(node) is .Some(f) { collect_token_card_names(f.value, mut names) }
+    }
 }
 /// Whether this is a back face, and no card by itself.
 pub fn is_back(record: std.json.Cursor) -> bool fails { std.json.Bad } {
@@ -28,9 +76,80 @@ pub fn Backs.whole(b: Backs, record: std.json.Cursor) -> Vec<u8> fails { std.jso
     if b.twins.get_view(record.field("name")?.as_str()?) is .Some(other) {
         let twin = std.json.Cursor.new(other.view_of())
         // Another card can have the same name. The same card says the same.
-        if twin.field("oracle_text")?.raw()? == record.field("oracle_text")?.raw()? && twin.field("scryfall_oracle_id")?.raw()? != record.field("scryfall_oracle_id")?.raw()? { return b.joined(twin)? }
+        if twin.field("oracle_text")?.raw()? == record.field("oracle_text")?.raw()? && twin.field("scryfall_oracle_id")?.raw()? != record.field("scryfall_oracle_id")?.raw()? { return b.with_token_cards(b.joined(twin)?)? }
     }
-    b.joined(record)?
+    b.with_token_cards(b.joined(record)?)?
+}
+
+/// A supplied catalogue record names the whole card, even if another card has a face with that name.
+pub fn Backs.exact(b: Backs, record: std.json.Cursor) -> Vec<u8> fails { std.json.Bad } {
+    if b.twins.get_view(record.field("name")?.as_str()?) is .Some(other) {
+        let twin = std.json.Cursor.new(other.view_of())
+        // Some front records omit the layout even when their matching catalogue entry has both faces.
+        if twin.field("scryfall_oracle_id")?.as_str()? == record.field("scryfall_oracle_id")?.as_str()? {
+            return b.with_token_cards(b.joined(twin)?)?
+        }
+    }
+    b.with_token_cards(b.joined(record)?)?
+}
+
+priv fn Backs.with_token_cards(b: Backs, move bytes: Vec<u8>) -> Vec<u8> fails { std.json.Bad } {
+    if b.token_cards.len() == 0 || !mentions_tokens(bytes) { return bytes }
+    let doc = std.json.Doc.new()
+    doc.parse_bytes_into(bytes)?
+    let names = token_card_names(doc.root())
+    let candidates: Vec<str> = []
+    let model = std.json.Doc.new()
+    for name in names {
+        if b.token_cards.get_view(name) is .Some(template) {
+            model.parse_bytes_into(template.view_of())?
+            if has_token_body(doc.root(), name, model.root()) { candidates.push(name.clone()) }
+        }
+    }
+    if candidates.is_empty() { return bytes }
+    let full = std.bytes.Bytes.new()
+    full.push_bytes(bytes[0..bytes.len() - 1])
+    full.push_str(",\"$TOKEN_CARDS\":[")
+    for i in 0..candidates.len() {
+        if i > 0 { full.push_byte(',') }
+        if b.token_cards.get_view(candidates[i]) is .Some(template) { full.push_bytes(template.view_of()) }
+    }
+    full.push_str("]}")
+    full.view_of().to_vec()
+}
+
+/// A token can share a name with a card without copying it. Require the same printed body.
+priv fn has_token_body(node: std.json.DocNode, name: str, model: std.json.DocNode) -> bool {
+    if node.kind() == std.json.Kind.Array {
+        return for i in 0..node.len() { if has_token_body(item(node, i), name, model) { break true } } else { false }
+    }
+    if node.kind() != std.json.Kind.Object { return false }
+    if tag(node) == "Token" && text_in(node, "name") == name && !has_field(node, "static_abilities") {
+        return same_token_body(node, model)
+    }
+    let fields = node.fields()
+    while fields.next(node) is .Some(f) { if has_token_body(f.value, name, model) { return true } }
+    false
+}
+
+priv fn same_token_body(token: std.json.DocNode, model: std.json.DocNode) -> bool {
+    for key in ["power", "toughness"] {
+        let .Some(stat) = token.get(key) else { return false }
+        let .Some(value) = stat.get("value") else { return false }
+        let .Some(value) = value.as_i64() else { return false }
+        let .Some(printed) = model.get(key) else { return false }
+        let base = if tag(printed) == "Fixed" { (printed.get("value") ?? printed).as_i64() } else { (try std.num.parse_i64(text(printed))).ok() }
+        if tag(stat) != "Fixed" || base != .Some(value) { return false }
+    }
+    let .Some(typeline) = model.get("card_type") else { return false }
+    let same: Set<str> = Set.new()
+    for key in ["types", "supertypes"] {
+        if token.get(key) is .Some(all) { for i in 0..all.len() { let _ = same.insert(text(item(all, i)).clone()) } }
+    }
+    for key in ["core_types", "supertypes", "subtypes"] {
+        if typeline.get(key) is .Some(all) { for i in 0..all.len() { if !same.remove(text(item(all, i))) { return false } } }
+    }
+    same.len() == 0
 }
 priv fn Backs.joined(b: Backs, record: std.json.Cursor) -> Vec<u8> fails { std.json.Bad } {
     let front = record.raw()?

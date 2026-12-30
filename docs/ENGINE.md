@@ -72,6 +72,7 @@ $B done                    # everything, before you report
 
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
 
+The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
 ### Invariant checks in storm
 
 Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number. Checked games are also cut off once the battlefield and stack together reach 300 objects.
