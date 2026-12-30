@@ -67,6 +67,8 @@ Measured with Blood 0.0.26 on 36,409 records, 102 MB of JSON, using 319 types wi
 
 - A table only grows. To change a node, build a new table.
 - Fields that hold either of two shapes aren't supported.
+- An enum has at most 1,024 variants. With more, it doesn't compile. Up to version 0.1.1 the limit was 256, and a larger enum was read back wrong without an error.
+- A file saved by version 0.1 has to be made again.
 
 ## Licence
 
