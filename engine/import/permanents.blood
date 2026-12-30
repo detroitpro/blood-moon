@@ -263,7 +263,9 @@ priv fn activated(n: std.json.DocNode, place: u64, mut out: Text, mut b: cards.B
     }
     a.modes = modes_of(n, true, false, out.attaches, mut b)?
     if a.modes.count > 0 && a.counters is .X { fail Unsupported { what: "a modal ability that costs X counters" } }
-    a.does = if a.modes.count > 0 { cards.SpellId { at: 0 } } else { text_of(n, true, false, out.attaches, false, mut b, "", "", !(a.counters is .None))? }
+    let sacrifice_cost = (a.sacrifice && a.extra.count == 0) ||
+        (!a.sacrifice && a.extra.count == 1 && a.extra.gives[0].how is .Sacrifice && a.extra.gives[0].count == 1)
+    a.does = if a.modes.count > 0 { cards.SpellId { at: 0 } } else { text_of(n, true, false, out.attaches, false, mut b, "", "", !(a.counters is .None), sacrifice_cost)? }
     // "Only once" is counted for this ability of this permanent. A text of its own tells it apart.
     if (a.once || a.once_ever) && a.does.at == 0 { a.does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([]) }) }
     out.abilities.push(a)
@@ -311,9 +313,10 @@ priv fn modes_of(n: std.json.DocNode, activated: bool, about_itself: bool, attac
     modes(at(n, "mode_abilities")?, how, Reading { on_permanent: true, about_itself, attaches, is_trigger: !activated }, mut b)?
 }
 /// Everything one ability says, as a spell.
-priv fn text_of(n: std.json.DocNode, activated: bool, about_itself: bool, attaches: u8, may: bool, mut b: cards.Book, event: str = "", other: str = "", counter_cost: bool = false) -> cards.SpellId fails { Unsupported } {
-    let r = Reading { on_permanent: true, about_itself, attaches, is_trigger: !activated, counts_uses: true, event: event.clone(), other: other.clone(), counter_cost }
+priv fn text_of(n: std.json.DocNode, activated: bool, about_itself: bool, attaches: u8, may: bool, mut b: cards.Book, event: str = "", other: str = "", counter_cost: bool = false, sacrifice_cost: bool = false) -> cards.SpellId fails { Unsupported } {
+    let r = Reading { on_permanent: true, about_itself, attaches, is_trigger: !activated, counts_uses: true, event: event.clone(), other: other.clone(), counter_cost, sacrifice_cost }
     chain(n, activated, mut r, mut b)?
+    if r.effects.len() == 0 { fail Unsupported { what: "an ability without an instruction" } }
     // Asking somebody to pay is a question already.
     if may && !(r.effects[0].what is .AskToPay { .. }) { r.effects[0].may = true }
     aims_as_said(text_in(n, "description"), r.targets)?
@@ -532,8 +535,9 @@ priv fn trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<card
             let x = if tag(x) == "EventTime" { if x.len() > 2 { fail Unsupported { what: "a condition with more" } }; only_once = true; at(x, "condition")? } else { x }
             let of_event = itself || of_a_player && !spell_event || mode == "YouAttack"
             let departing = (kinds[0] is .Dies || kinds[0] is .Leaves || kinds[0] is .Sacrificed) && (only_once || about_departure(x))
-            only_once = only_once || departing
-            only = condition(x, Reading { about_itself: itself, is_trigger: true, departing, event: if of_event { "" } else if spell_event { "spell" } else { "object" }, ..nobody }, mut b)?
+            let event_kind: Option<cards.When> = if (only_once || is_event_condition(x)) && kinds.len() == 1 { .Some(kinds[0]) } else { .None }
+            only_once = only_once || departing || event_kind.is_some()
+            only = condition(x, Reading { about_itself: itself, is_trigger: true, departing, event_kind, event: if of_event { "" } else if spell_event { "spell" } else { "object" }, ..nobody }, mut b)?
             // "Attacks alone" says when it triggers. It isn't an "if".
             // The level grants the ability before it triggers (CR 716.2a).
             only_once = only_once || tag(x) == "ClassLevelGE" || tag(x) == "MinCoAttackers" ||
@@ -557,7 +561,8 @@ priv fn trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<card
     if modes.count == 0 { let all = b.spell(spell).targets; aims_as_said(text_in(n, "description"), [b.target(all, i) for i in 0..all.count])? }
     if n.get("unless_pay") is .Some(x) && !x.is_null() {
         if modes.count > 0 { fail Unsupported { what: "modes, unless someone pays" } }
-        spell = unless_first(x, spell, Reading { on_permanent: true, attaches, is_trigger: true, about_itself: itself }, mut b)?
+        let event = if !about_event { "" } else if hits { "source" } else if spell_event { "spell" } else { "object" }
+        spell = unless_first(x, spell, Reading { on_permanent: true, attaches, is_trigger: true, about_itself: itself, event, other: other_is }, mut b)?
     }
     let batched = yes(n, "batched") || mode == "CounterRemovedOnce" || mode == "ChangesZoneAll" || mode == "DamageDoneOnceByController" || mode == "DiscardedAll" || mode == "RolledDie" || (mode == "YouAttack" && has_filter(n, "valid_card"))
     let per_defender = attack != cards.AttackTarget.Any && !batched && !has_filter(n, "valid_card") && (mode == "YouAttack" || mode == "AttackersDeclared" || has_filter(n, "valid_source"))
@@ -596,12 +601,35 @@ priv fn unless_first(x: std.json.DocNode, does: cards.SpellId, r: Reading, mut b
     let text = b.spell(does)
     let steps = [b.effect(text.effects, i) for i in 0..text.effects.count]
     if steps.len() == 0 || steps[0].only != cards.If.Always { fail Unsupported { what: "unless, with a condition" } }
-    let all: Vec<cards.Do> = [cards.always(.AskToPay { who: payer(x)?, price: price_for(at(x, "cost")?, r, mut b)? })]
+    let targets = [b.target(text.targets, i) for i in 0..text.targets.count]
+    let last: Option<(u32, u32)> = if targets.len() == 1 { .Some((0, 1)) } else { .None }
+    let pay = payer(at(x, "payer")?, Reading { targets, last, ..r.clone() })?
+    let all: Vec<cards.Do> = [cards.always(.AskToPay { who: pay, price: price_for(at(x, "cost")?, r, mut b)? })]
     for i in 0..steps.len() { let step = steps[i]; if step.only is .Always { step.only = if i == 0 { .NotDone } else { .AsBefore } }; all.push(step) }
     b.add_spell(cards.Spell { targets: text.targets, effects: b.effects(all), by_x: text.by_x, divided: text.divided })
 }
-priv fn payer(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
-    match tag(at(x, "payer")?) { "Controller" | "OriginalController" => .You, "TriggeringPlayer" => .ThatPlayer, other => fail Unsupported { what: "unless $other pays" } }
+priv fn payer(x: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+    match tag(x) {
+        "Controller" | "OriginalController" => .You,
+        "TriggeringPlayer" => .ThatPlayer,
+        "ScopedPlayer" if r.scope.is_none() && has_that_player(r) => .ThatPlayer,
+        "Player" | "ParentTarget" => {
+            let n = r.their ?? (if r.last is .Some(k) && k.1 == 1 { k.0 } else { EACH_OPPONENT })
+            if n == EACH_OPPONENT || !(r.targets[n.to_u64()].what is .Player(_)) { fail Unsupported { what: "unless a player who wasn't chosen pays" } }
+            .Target(n)
+        }
+        "ParentTargetController" => {
+            if r.last is .Some(k) && k.1 == 1 { .TargetController(k.0) } else { fail Unsupported { what: "unless nobody pays" } }
+        }
+        "TriggeringSpellController" if r.event == "spell" => .ThatPlayer,
+        "TriggeringSpellController" => {
+            if r.last is .Some(k) && k.1 == 1 && r.targets[k.0.to_u64()].what is .Spell(_) { .TargetController(k.0) }
+            else { fail Unsupported { what: "unless the controller of no spell pays" } }
+        }
+        "EventTargetController" if r.other == "target" => .OtherController,
+        "EventTargetController" if r.other == "source" && r.event == "object" => .ItsController,
+        other => fail Unsupported { what: "unless $other pays" },
+    }
 }
 /// What has to be paid while something resolves.
 priv fn price_for(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> u32 fails { Unsupported } {
@@ -653,7 +681,7 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     if at(n, "mode")?.get("ModifyCost") is .Some(how) { changed_cost(n, how, mut out, mut b)?; return }
     if paying_static(n, mut out, mut b)? { return }
     let mode = text_in(n, "mode")
-    let more = at(n, "mode")?.get("AdditionalLandDrop")
+    let more = land_drops(at(n, "mode")?)?
     if mode == "CantLoseTheGame" || mode == "CantWinTheGame" {
         let affected = at(n, "affected")?
         let sides: cards.Side = if tag(affected) == "Controller" { .You } else if tag(affected) == "Player" { .Anyone }
@@ -672,7 +700,12 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         } else if !in_command { fail Unsupported { what: "static $mode without affected" } }
         if (out.rare.lands > 0 || out.rare.no_limit) && out.rare.for_all != for_all { fail Unsupported { what: "static $mode for two groups" } }
         out.rare.for_all = for_all
-        if mode == "NoMaximumHandSize" { out.rare.no_limit = true } else { out.rare.lands += if more is .Some(x) { number_in(x, "count").to_u8() } else { 1 } }
+        if mode == "NoMaximumHandSize" { out.rare.no_limit = true }
+        else {
+            let total = out.rare.lands.to_u64() + (more ?? 1).to_u64()
+            if total > 255 { fail Unsupported { what: "too many additional land plays" } }
+            out.rare.lands = total.to_u8()
+        }
         return
     }
     let attaches = out.attaches
@@ -680,7 +713,23 @@ priv fn static_ability(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     let affected = at(n, "affected")?
     let whose: cards.Whose = if attaches != 0 && is_host(affected, attaches) { .Host } else { whose_it_is(affected, nobody, mode == "CantBeCountered", mut b)? }
     let gate = cards.ALWAYS
-    if n.get("condition") is .Some(c) { if !c.is_null() { gate = condition(c, nobody, mut b)? } }
+    if n.get("condition") is .Some(c) && !c.is_null() {
+        // The export can drop keywords from this conditional group of modifications.
+        if tag(c) == "SourceIsEnchanted" { fail Unsupported { what: "a conditional enchantment bonus without all its modifications" } }
+        let named = if tag(c) == "Not" { at(c, "condition")? } else { c }
+        if tag(named) == "RecipientMatchesFilter" {
+            only(named, "recipient", "|type|filter|")?
+            if tag(c) == "Not" { only(c, "not the recipient", "|type|condition|")? }
+            if attaches != 0 && whose is .Itself { fail Unsupported { what: "a recipient condition on the attachment itself" } }
+            let place = Place.Stack
+            let f = b.add_filter(filter(at(named, "filter")?, mut place, nobody, mut b)?)
+            if place != Place.Stack { fail Unsupported { what: "a recipient condition in a different zone" } }
+            let tests: Vec<cards.Test> = []
+            match whose { .Itself => tests.push(.Itself), .Host => tests.push(.Host), .Fits(base) => tests.push(.Fits(base)), .Anything => {} }
+            tests.push(if tag(c) == "Not" { .Not(f) } else { .Fits(f) })
+            whose = .Fits(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests(tests) }))
+        } else { gate = condition(c, nobody, mut b)? }
+    }
     if mode == "UntapsDuringEachOtherPlayersUntapStep" {
         only(n, mode, if in_command { "|mode|affected|condition|description|active_zones|" } else { "|mode|affected|condition|description|" })?
         out.statics.push(cards.Static { whose, change: .UntapOnOtherTurns, only: gate })
@@ -767,6 +816,15 @@ priv fn rule_words(mode: str) -> u64 {
         "CanAttackWithDefender" => bit(.CanAttackWithDefender), "MustBlock" => bit(.MustBlock), _ => 0,
     }
 }
+/// The same allowance can come from a static ability or a resolving instruction (CR 305.2).
+priv fn land_drops(mode: std.json.DocNode) -> Option<u32> fails { Unsupported } {
+    if mode.as_str() == .Some("MayPlayAdditionalLand") { return .Some(1) }
+    let .Some(x) = mode.get("AdditionalLandDrop") else { return .None }
+    only(x, "additional land plays", "|count|")?
+    let count = number_in(x, "count")
+    if count > std.u32.MAX.to_u64() { fail Unsupported { what: "too many additional land plays" } }
+    .Some(count.to_u32())
+}
 /// Rule words from a static mode, including structured modes like `MustBeBlocked` and `CantBeBlockedByMoreThan`.
 priv fn rule_words_node(m: std.json.DocNode) -> u64 fails { Unsupported } {
     if m.as_str() is .Some(s) { return rule_words(s) }
@@ -807,7 +865,7 @@ priv fn modification(m: std.json.DocNode, r: Reading, mut b: cards.Book) -> card
         }
         "AddDynamicPower" | "AddDynamicToughness" => {
             only(m, kind, "|type|value|")?
-            let n = amount(at(m, "value")?, r, mut b)?
+            let n = amount(at(m, "value")?, Reading { amount_on: "Recipient", ..r.clone() }, mut b)?
             if kind == "AddDynamicPower" { .Plus { power: n, toughness: zero } } else { .Plus { power: zero, toughness: n } }
         }
         "AddKeyword" => { only(m, kind, "|type|keyword|")?; .Gain(cards.Keywords { bits: lent_word(m)? }) }
@@ -873,6 +931,24 @@ priv fn becomes(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards
             let words = [b.subtype(x.subtypes, i) for i in 0..x.subtypes.count]
             words.push(b.add_name(text_in(m, "subtype")))
             x.subtypes = b.subtypes(words)
+        }
+        "AddAllCreatureTypes" => {
+            only(m, kind, "|type|")?
+            let words = [b.subtype(x.subtypes, i) for i in 0..x.subtypes.count]
+            for i in 0..cards.TRIBES.len() {
+                let tribe = b.tribe(i.to_u32())
+                if !words.contains(tribe) { words.push(tribe) }
+            }
+            x.subtypes = b.subtypes(words)
+        }
+        "AddStaticMode" => {
+            only(m, kind, "|type|mode|")?
+            let mode = at(m, "mode")?
+            let words = rule_words_node(mode)?
+            let extra = extra_blockers(mode)?
+            if words == 0 && extra == 0 { fail Unsupported { what: "granting static ${mode.as_str() ?? "mode"}" } }
+            x.gains = x.gains | words
+            x.extra_blocks = if x.extra_blocks == 255 || extra == 255 { 255 } else { std.num.min(x.extra_blocks + extra.to_u32(), 254u32) }
         }
         "RemoveAllSubtypes" => { only(m, kind, "|type|set|")?; if text_in(m, "set") != "Creature" { fail Unsupported { what: "losing subtypes of ${text_in(m, "set")}" } }; x.only_these = true }
         "AddKeyword" => {
@@ -968,23 +1044,49 @@ priv fn lent_word(m: std.json.DocNode) -> u64 fails { Unsupported } {
 }
 
 /// "Gets +1/+1 and gains flying until end of turn", as phase writes it: static abilities inside an effect.
-priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, until: cards.Until, mut b: cards.Book) fails { Unsupported } {
+priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, duration: str, mut b: cards.Book) fails { Unsupported } {
     only(e, "GenericEffect", "|type|static_abilities|duration|target|")?
+    let until = until_when(duration)?
     if until.needs_host() && !r.on_permanent { fail Unsupported { what: "lasting only while a nonpermanent stays" } }
     let targeted: Option<cards.Ref> = if e.get("target") is .Some(x) && !x.is_null() { .Some(about(x, group, mut r, mut b)?) } else { .None }
     let all = at(e, "static_abilities")?
     for i in 0..all.len() {
         let s = item(all, i)
-        only(s, "a lasting effect", "|mode|affected|modifications|description|protection_does_not_remove|")?
+        only(s, "a lasting effect", "|mode|affected|modifications|description|protection_does_not_remove|condition|")?
+        let mode_node = at(s, "mode")?
         let mode = text_in(s, "mode")
-        if mode == "MayPlayAdditionalLand" && until is .EndOfTurn {
-            let changes = at(s, "modifications")?
-            let m = item(changes, 0)
-            if targeted.is_some() || tag(at(s, "affected")?) != "Controller" || changes.len() != 1 ||
-                tag(m) != "AddStaticMode" || text_in(m, "mode") != mode { fail Unsupported { what: "MayPlayAdditionalLand until end of turn" } }
-            only(m, "AddStaticMode", "|type|mode|")?
-            add_step(mut r, .ExtraLand)
+        let gate: cards.If = if s.get("condition") is .Some(check) && !check.is_null() {
+            if until is .Always || r.only != cards.If.Always || r.may || r.scope.is_some() {
+                fail Unsupported { what: "a lasting effect with a condition in another scope or duration" }
+            }
+            .When(condition(check, r, mut b)?)
+        } else { .Always }
+        if land_drops(mode_node)? is .Some(count) {
+            if until != cards.Until.EndOfTurn { fail Unsupported { what: "extra land plays with another duration" } }
+            if s.get("modifications") is .Some(changes) && changes.len() > 0 {
+                let m = item(changes, 0)
+                only(m, "extra land plays", "|type|mode|")?
+                if changes.len() != 1 || tag(m) != "AddStaticMode" || !is_same(at(m, "mode")?, mode_node) {
+                    fail Unsupported { what: "extra land plays with another instruction" }
+                }
+            }
+            let affected = at(s, "affected")?
+            let who: cards.Ref = match tag(affected) {
+                "Controller" => you(r), "Player" | "AllPlayers" => .EachPlayer,
+                other => fail Unsupported { what: "extra land plays for $other" },
+            }
+            lend_step(mut r, .AdditionalLandPlays { who, count }, gate)
             continue
+        }
+        if duration == "" && mode != "Continuous" && mode != "CantBeCountered" {
+            fail Unsupported { what: "a lasting rule without a duration" }
+        }
+        if mode == "CantBeCountered" && s.get("modifications") is .Some(changes) && changes.len() > 0 {
+            let m = item(changes, 0)
+            only(m, mode, "|type|mode|")?
+            if changes.len() != 1 || tag(m) != "AddStaticMode" || !is_same(at(m, "mode")?, mode_node) {
+                fail Unsupported { what: "a rule against countering with a different modification" }
+            }
         }
         let affected = at(s, "affected")?
         if tag(affected) == "Controller" {
@@ -1008,7 +1110,7 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, until: cards.Until
                     }
                 }
             }
-            add_step(mut r, .ProtectPlayer { who: .You, until, keyword })
+            lend_step(mut r, .ProtectPlayer { who: .You, until, keyword }, gate)
             continue
         }
         let prot_keeps: u32 = match text_in(s, "protection_does_not_remove") { "" => 0, "Source" => 1, "Auras" => 2, other => fail Unsupported { what: "protection_does_not_remove $other" } }
@@ -1038,18 +1140,43 @@ priv fn lend(e: std.json.DocNode, group: u64, mut r: Reading, until: cards.Until
                 }
             }
         } else if loan.gains == 0 && loan.extra_blocks == 0 { fail Unsupported { what: "$mode until end of turn" } }
+        else if s.get("modifications") is .Some(changes) && changes.len() > 0 {
+            let m = item(changes, 0)
+            only(m, "lasting rule", "|type|mode|")?
+            if changes.len() != 1 || tag(m) != "AddStaticMode" || !is_same(at(m, "mode")?, mode_node) {
+                fail Unsupported { what: "a lasting rule with another instruction" }
+            }
+        }
         let what: cards.Effect = if targeted is .Some(tgt) && e.get("target") is .Some(et) && is_same(affected, et) {
             if tgt is .You || tgt is .Their || tgt is .ThatPlayer || tgt is .EachPlayer || tgt is .EachOpponent { fail Unsupported { what: "giving permanent abilities to a player" } }
             .Lend { what: tgt, loan: b.add_loan(loan), until }
         } else {
             match tag(affected) {
                 "Typed" | "Or" | "And" => .LendAll { what: on_board(affected, r, mut b)?, loan: b.add_loan(loan), until },
-                "ParentTarget" | "SelfRef" | "TriggeringSource" | "LastCreated" | "TrackedSet" => .Lend { what: about(affected, 0, mut r, mut b, false, true)?, loan: b.add_loan(loan), until },
+                "ParentTarget" | "SelfRef" | "TriggeringSource" | "EventTarget" | "LastCreated" | "TrackedSet" => .Lend { what: about(affected, 0, mut r, mut b)?, loan: b.add_loan(loan), until },
                 other => fail Unsupported { what: "$other until end of turn" },
             }
         }
-        add_step(mut r, what)
+        if what is .Lend { what: who, .. } {
+            let spell = (who is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) || ((who is .It || (who is .Itself && r.about_itself)) && r.event == "spell")
+            let words = loan.gains & cards.Keywords.of([.Deathtouch, .Lifelink, .CantBeCountered]).bits
+            if spell && loan != (cards.Loan { colours: loan.colours, chosen: loan.chosen & cards.COLOURED, gains: words }) {
+                fail Unsupported { what: "a lasting effect on a spell" }
+            }
+            if mode == "CantBeCountered" && !spell { fail Unsupported { what: "a resolution rule against countering something other than a spell" } }
+        } else if mode == "CantBeCountered" {
+            fail Unsupported { what: "a resolution rule against countering without one spell" }
+        }
+        lend_step(mut r, what, gate)
     }
+}
+
+/// This condition belongs to one lasting instruction, not the other changes it is listed with.
+priv fn lend_step(mut r: Reading, what: cards.Effect, gate: cards.If) {
+    if gate == cards.If.Always { add_step(mut r, what); return }
+    r.only = gate
+    add_step(mut r, what)
+    r.only = .Always
 }
 
 /// The sum of two amounts, where the first can be nothing yet.
