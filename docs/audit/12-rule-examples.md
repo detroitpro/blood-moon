@@ -22,7 +22,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 14. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 15. **111.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 16. **111.11** Tested in [token_cards_tests.blood](../../engine/import/token_cards_tests.blood) and [permanent_rulings_tests.blood](../../engine/rulebook/permanent_rulings_tests.blood). A named token receives the matching card's abilities and mana cost and can be created by a combat damage trigger.
-17. **111.12** Engine gap. Linked exile does not preserve a card association for copying the exiled card later.
+17. **111.12** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 18. **112.4** Engine gap. The engine does not carry a colour change from a spell to the permanent it becomes.
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
 20. **113.6k** Engine gap. Haunt and triggers linked to a card in exile are unavailable.
@@ -47,7 +47,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 36. **201.4a** Engine gap. The engine has no card-name choice checked against Oracle types from the full card catalogue.
 37. **201.5a** Engine gap. A token's ability cannot refer to a specific saved source of its creation.
 38. **201.5b** Engine gap. Copying all activated abilities of another permanent and rebinding their sources is unavailable.
-39. **201.5b** Engine gap. Splice is unavailable.
+39. **201.5b** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 40. **201.5b** Engine gap. A copy effect cannot use the sacrificed-cost reference. The engine preserves only numbers for that reference.
 41. **202.2a** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 42. **202.3** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
@@ -91,9 +91,9 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 68. **601.2c** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 69. **601.2h** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 70. **601.3a** Engine gap. The engine lacks a casting restriction based on odd or even mana value.
-71. **601.3b** Engine gap. Bestow is unavailable.
-72. **601.3e** Engine gap. The engine lacks ongoing permission based on the top card of a library.
-73. **601.3e** Engine gap. The engine lacks ongoing permission based on the top card of a library.
+71. **601.3b** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
+72. **601.3e** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
+73. **601.3e** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 74. **601.4** Engine gap. Kicker does not currently change the number of selectable modes.
 75. **602.1a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 76. **603.2c** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
@@ -201,13 +201,13 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 175. **702.26b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 176. **702.26b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 177. **702.44c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-178. **702.47a** Engine gap. Splice is unavailable.
-179. **702.47c** Engine gap. Splice is unavailable.
+178. **702.47a** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
+179. **702.47c** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 180. **702.51b** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 181. **702.65b** Engine gap. Aura swap is unavailable.
 182. **702.65b** Engine gap. Aura swap is unavailable.
-183. **702.103d** Engine gap. Bestow is unavailable.
-184. **702.103d** Engine gap. Bestow and ongoing top-of-library cast permissions are unavailable.
+183. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
+184. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 185. **702.164b** Engine gap. The engine stores printed toxic but cannot grant another instance.
 186. **702.177b** Engine gap. Exhaust tracks use across turns. The continuous permission to reuse an exhaust ability and check for another activation in progress is unavailable.
 187. **702.184c** Engine gap. The ordinary station payment works. The engine lacks a continuous effect that substitutes toughness for power for eligible creatures.
