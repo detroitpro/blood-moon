@@ -17,7 +17,7 @@ use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::sync::Arc;
 
-use engine::ai_support::legal_actions;
+use engine::ai_support::{build_decision_context_for_semantic_owner, legal_actions};
 use engine::database::card_db::CardDatabase;
 use engine::database::combo_table::ComboTable;
 use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
@@ -321,6 +321,15 @@ fn next_to_act(state: &GameState) -> PlayerId {
 
 /// During mulligans phase lists what everyone may do. Only what `who` has to decide counts.
 fn legal_for(state: &GameState, who: PlayerId) -> Vec<GameAction> {
+    if state.archenemy.is_some() && matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+        // The flat list mixes teammates' actions. Keep only this seat's offers (CR 805.5a).
+        return build_decision_context_for_semantic_owner(state, who)
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.action)
+            .filter(|action| !action.is_mana_ability())
+            .collect();
+    }
     let mut legal = legal_actions(state);
     let asks = serde_json::to_value(&state.waiting_for).unwrap();
     if let Some(pending) = asks["data"]["pending"].as_array() {
