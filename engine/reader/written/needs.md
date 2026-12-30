@@ -1611,14 +1611,17 @@ are in [accepted.json](accepted.json).
   (CR 608.2c, 701.17a and 110.4a).
 
 [Corrections](part-i-round2-corrected.json) and
-[new first drafts](part-i-round3-first.json) await independent writing. The
-following cards still need a representation or a rule before a complete
+[new first drafts](part-i-round3-first.json) await independent writing.
+Grixis and Stormcage Containment Facility also need the reader and engine to
+apply the card's own mana cost to the granted graveyard ability.
+
+The following cards still need a representation or a rule before a complete
 first draft can be checked.
 
 | Needed | Cards |
 | --- | --- |
 | Phasing effects that expire at a planeswalk | The Doctor's Childhood Barn, Unyaro |
-| Granted escape, foretell, or unearth with a cost based on the card's mana cost | Grixis, Singing Towers of Darillium, Stormcage Containment Facility |
+| Granted foretell with a cost based on the card's mana cost | Singing Towers of Darillium |
 | Suspend a card with a specified number of time counters | Amy's Home, Talon Gates |
 | Attacks against each other opponent, sacrifices chosen by the opposing team, or a trigger for exactly two attackers | Kharasha Foothills, My Forces Are Innumerable, Valor's Reach |
 | A randomly announced target, linked control exchange, different mana values in one choice, or control of the cards left after a second selection | Furnace Layer, Glen Elendra, My Will Is Irresistible, Running Is Useless |
