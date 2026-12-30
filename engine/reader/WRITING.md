@@ -51,6 +51,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - To let the owner of each affected card play it from exile, use `GrantCastingPermission` with `grantee: {"type": "ObjectOwner"}` and the linked set as its target. A permanent permission follows that exile incarnation.
 - For a permission usable only during the controller's next turn, use the `UntilEndOfNextTurnOf` duration with `only_during_next_turn: true` on `PlayFromExile`.
 - To skip the untap step of an extra turn supplied by the same ability, follow `ExtraTurn` with `SkipNextStep` with `scope: "extra_turn"` and the same player.
+- For a generic spell cost change created during resolution, grant a `ModifyCost` static definition to the controller with `GrantStaticAbility` and `origin: "Resolution"`. Put the duration on the ability. The importer supports end of turn and the start of the controller's next turn.
 - Individual games have no teammates. Read `your team` as the controller for player and control tests in these drafts.
 - Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
