@@ -613,3 +613,21 @@ settled in batch 22 in the meantime. 52 readings compiled to the same rules. The
 | Jhoira's Timebug, Shivan Sand-Mage, Timecrafting | Equivalent. A suspended card has suspend, is in exile and has a time counter. | CR 702.62b |
 | Malignant Growth | Equivalent. Counters are read as they last were when the source is gone, and the damage counts cards that were drawn. | CR 121.2, 608.2h |
 | Anurid Scavenger, Cry of the Carnarium, Daxos the Returned, Equal Treatment, Spiritualize, Tarmogoyf Nest, Weaver of Lies, Worzel, the Protector | Equivalent. Only the form of the record differs. | |
+
+## Batches 20 and 25 to 27, first part
+
+My readings of these cards were written before I opened the drafts. Most drafts use words that the importer doesn't have, so I
+compared the two by reading them. They mean the same, except for these:
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Crown of Doom | Second. Only its controller can activate it, and only in their own turn. The draft let everybody do it. | CR 602.2 |
+| Critical Hit | Second. Double strike goes to the target, not to every creature. The number on the die counts, before modifiers. | CR 115.1a, 706.2 |
+| Study Hall | Second. A commander is yours if you own it. | CR 903.3, ruling for the same words |
+| Rise and Shine | Second. The normal spell changes its target only. Overload changes each of them. | CR 702.96a |
+| Ob Nixilis of the Black Oath | Equivalent. The size of the sacrificed creature is what it was on the battlefield. | CR 608.2h |
+| Beastie Beatdown | Equivalent. Both targets are announced first, and the damage is dealt by the first one. | CR 115.1a, 120.1 |
+| Thrasta, Tempest's Roar | Equivalent. The spell itself is not yet cast while its cost is worked out, so it doesn't count. | CR 601.2f, 601.2i |
+| Tithe | Equivalent. One search for one card, or for up to two. | CR 608.2h, 701.23b |
+| Show of Confidence | Second. The other spells are counted as the trigger resolves, so a spell cast in response counts too. | CR 608.2h |
+| Avatar Destiny | Equivalent. The two cards go back one after the other here, and nothing can tell the difference. | CR 608.2c |
