@@ -56,7 +56,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.origins != 0 && g.origins & (1u8 << std.EnumTag.tag(n.origin).to_u8()) == 0 { return }
     if kept.is_none() {
         if happens_to_a_card(n.on) && by_itself != (g.whose == cards.Whose.Itself) { return }
-        if !by_itself && g.from_graveyard != (x.zone == state.Zone.Graveyard) { return }
+        if !by_itself && (g.from_graveyard != (x.zone == state.Zone.Graveyard) || g.from_exile != (x.zone == state.Zone.Exile)) { return }
     }
     if g.discarded_to_exile && x.zone != state.Zone.Exile { return }
     let group = if kept is .Some(a) { a.group } else { 0 }
@@ -91,6 +91,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.on is .Exerts && g.whose == cards.Whose.Itself && n.amount == 0 { return }
     if g.on is .ClassLevel && g.reach > 0 && n.amount != g.reach.to_u32() { return }
     if g.on is .Targeted && ((g.by_spell && !n.is_spell) || !on_side(s, n.others_seat, g.others_side, e)) { return }
+    if g.on is .Targeted && g.whose == cards.Whose.Itself && traits(t, s).forbids && (k == WARD2_TRIGGER || is_ward_trigger(t, g)) && ward_suppressed(t, s, o) { return }
     if g.other != cards.NO_FILTER { if n.other is .Object { object, .. } { if !fits_filter(t, s, g.other, object, e) { return } } else { return } }
     if suppressed_trigger(t, s, n, o, kept.is_some(), heard) { return }
     let add_more = !g.once && kept.is_none() && !heard.rules.is_empty()
@@ -156,8 +157,9 @@ priv fn as_it_was(t: cards.Book, s: state.State, o: state.Obj) -> state.Was {
         x: c.x, kicked: c.kicked, kicker_mask: c.kicker_mask, kicker_count: c.kicker_count, bargained: c.bargained, gift: c.gift, way: c.way,
         seen: true, power: l.power, toughness: l.toughness, plus: s.object(o).plus.to_u32(), kind: cards.PLUS, count: 0, other: cards.PLUS, others: 0,
         tapped: s.object(o).tapped, came: s.object(o).came, spent: s.object(o).spent, controller: s.object(o).controller, keywords: l.keywords, card: s.card_of(o),
-        owner: .Some(s.object(o).owner), value: .Some(value_of(t, s, o)),
+        owner: .Some(s.object(o).owner), value: value_of(t, s, o),
         host: if s.object(o).host == state.NOTHING { .Nothing } else { s.thing(s.object(o).host) }, chosen_colour: s.remembered(o, .Colour), chosen_label: s.remembered(o, .Label),
+        incarnation: s.object(o).incarnation,
     }
     w.colours = l.colours
     w.kinds = l.kinds
@@ -169,7 +171,6 @@ priv fn as_it_was(t: cards.Book, s: state.State, o: state.Obj) -> state.Was {
         w.token = x.token
         w.face_down = s.is_face_down(o)
         w.legendary = is_legendary(t, s, o)
-        w.name = name_of(t, s, o).n
         w.flags = x.flags
     }
     w.defender = attacking_defender(s, o)
@@ -338,16 +339,21 @@ priv fn after_damage(t: cards.Book, wounds: [Wound], mut s: state.State) needs {
             }
         }
     }
+    // One source with lifelink is the usual case. Only several of them need a list.
+    let only: Option<Proposal> = .None
     let gains: Vec<Proposal> = []
     for i in 0..wounds.len() {
         let w = wounds[i]
         if !w.from.keywords.has(.Lifelink) || wounds[0..i].any({ x => x.from.object == w.from.object }) { continue }
         let sum: u32 = 0
         for x in wounds[i..] { if x.from.object == w.from.object { sum += x.amount } }
-        gains.push(Proposal { on: .GainLife, seat: w.from.controller, amount: sum })
+        let gain = Proposal { on: .GainLife, seat: w.from.controller, amount: sum }
+        if only is .None { only = .Some(gain); continue }
+        if gains.is_empty() && only is .Some(first) { gains.push(first) }
+        gains.push(gain)
     }
-    if gains.len() == 1 { gain_life(t, gains[0].seat, gains[0].amount, mut s, false)? }
-    else if gains.len() > 1 { let _ = life_together(t, gains, mut s, false)? }
+    if !gains.is_empty() { let _ = life_together(t, gains, mut s, false)? }
+    else if only is .Some(gain) { gain_life(t, gain.seat, gain.amount, mut s, false)? }
     // Cipher: whenever an encoded creature deals combat damage to a player, its controller may cast a free copy (CR 702.99a).
     if s.encoded().len() > 0 {
         let encoded_list = s.encoded().to_vec()
@@ -440,7 +446,7 @@ priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.S
         let position = library_position(library, i, if positions.is_empty() { from_top } else { positions[s.object(all[i]).owner.n.to_u64()] })
         plans.push((all[i], plan_meld_move(s, all[i], part, zone, position, by)?))
     }
-    move_group(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans, library)
+    move_group(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans, false, library)
 }
 
 priv struct LibraryMoves {
@@ -474,9 +480,9 @@ priv fn library_position(moves: LibraryMoves, i: u64, fallback: u32) -> u32 {
     match moves.placement[i] { .Some(.Bottom) => 0, .Some(_) => 1, .None => fallback }
 }
 
-priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s: state.State, sacrificed: bool = false, destinations: [state.Zone] = [], from_top: u32 = 1, positions: [u32] = [], melds: [(state.Obj, state.MeldMove)] = [], layout: LibraryMoves = LibraryMoves {}) {
+priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s: state.State, sacrificed: bool = false, destinations: [state.Zone] = [], from_top: u32 = 1, positions: [u32] = [], melds: [(state.Obj, state.MeldMove)] = [], resolved_spell: bool = false, layout: LibraryMoves = LibraryMoves {}) {
     let heard = hearing(t, s)
-    let grave: Vec<state.Obj> = []
+    let grave: Vec<(state.Obj, state.Zone)> = []
     let library: Vec<state.Obj> = []
     let before: Vec<(state.Obj, state.Thing)> = []
     for i in 0..all.len() {
@@ -493,14 +499,23 @@ priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s:
         }
         let grave_events = cards.When.PutInGraveyard.bit() | cards.When.LibraryToGraveyard.bit()
         if first is .Graveyard && x.zone != first && (part != state.NOTHING || anyone_hears(t, s, grave_events) || t.hears(s.card_of(object)) & grave_events != 0) {
-            grave.push(object)
+            // CR 702.55a: Haunt on an instant or sorcery triggers only when put into a graveyard during its resolution.
+            let from = if x.zone is .Stack && !resolved_spell { state.Zone.Nowhere } else { x.zone }
+            grave.push((object, from))
             if x.zone is .Library { library.push(object) }
         }
-        if second is .Graveyard && part != state.NOTHING { grave.push(part) }
+        if second is .Graveyard && part != state.NOTHING { grave.push((part, x.zone)) }
         if x.zone != state.Zone.Battlefield { continue }
         if sacrificed { listen(t, s, News { on: .Sacrificed, object, who: x.controller, origin: x.zone, destination: to }, mut heard) }
         listen(t, s, News { on: .Leaves, object, who: x.controller, origin: x.zone, destination: to }, mut heard)
-        if to == state.Zone.Graveyard { listen(t, s, News { on: .Dies, object, who: x.controller, origin: x.zone, destination: to }, mut heard) }
+        if to == state.Zone.Graveyard {
+            listen(t, s, News { on: .Dies, object, who: x.controller, origin: x.zone, destination: to }, mut heard)
+            for h in s.haunts() {
+                if h.target == object && h.target_inc == x.incarnation && s.object(h.card).zone == state.Zone.Exile {
+                    listen_to(t, s, News { on: .HauntedDies, object: h.card, who: s.object(h.card).owner, other: s.thing(object) }, cards.When.HauntedDies.bit(), h.card, false, Givers {}, mut heard)
+                }
+            }
+        }
         if to is .Exile && anyone_hears(t, s, cards.When.ExiledFromField.bit()) { listen(t, s, News { on: .ExiledFromField, object, who: x.controller, origin: x.zone, destination: to }, mut heard) }
         if to is .Hand && anyone_hears(t, s, cards.When.ReturnedFromField.bit()) { listen(t, s, News { on: .ReturnedFromField, object, who: x.controller, origin: x.zone, destination: to }, mut heard) }
     }
@@ -594,9 +609,9 @@ priv fn hear_grave_departure(t: cards.Book, s: state.State, object: state.Obj, m
 }
 
 /// A card that arrives in a graveyard is normally seen there after the move (CR 603.10).
-priv fn grave_arrivals(t: cards.Book, all: [state.Obj], from_library: [state.Obj], mut s: state.State) {
-    let news = [News { on: .PutInGraveyard, object, who: s.object(object).owner } for object in all]
-    for object in from_library { news.push(News { on: .LibraryToGraveyard, object, who: s.object(object).owner }) }
+priv fn grave_arrivals(t: cards.Book, all: [(state.Obj, state.Zone)], from_library: [state.Obj], mut s: state.State) {
+    let news = [News { on: .PutInGraveyard, object: pair.0, who: s.object(pair.0).owner, origin: pair.1, destination: .Graveyard } for pair in all]
+    for object in from_library { news.push(News { on: .LibraryToGraveyard, object, who: s.object(object).owner, origin: .Library, destination: .Graveyard }) }
     tell_all(t, news, mut s)
 }
 
@@ -654,7 +669,7 @@ priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.Stat
         for o in all { state.commit(mut s, .Discarded { seat: s.object(o).owner }) }
     }
     if !all.is_empty() {
-        let gone = [o for o in all if s.object(o).zone == state.Zone.Graveyard]
+        let gone = [(o, state.Zone.Hand) for o in all if s.object(o).zone == state.Zone.Graveyard]
         grave_arrivals(t, gone, [], mut s)
     }
     if cycled { for object in all { tell(t, News { on: .Cycles, object, who: s.object(object).owner }, mut s) } }
@@ -712,6 +727,7 @@ priv fn arrived(t: cards.Book, all: Vec<state.Obj>, mut s: state.State, created:
 }
 
 priv fn gain_life(t: cards.Book, seat: state.Seat, whole: u32, mut s: state.State, state_event: bool = true) needs { Ask } fails { Paused } {
+    if life_gain_forbidden(t, s, seat) { return }
     let amount = replaced(t, s, Proposal { on: .GainLife, seat, amount: whole })?
     if amount == 0 { return }
     state.commit(mut s, .Life { seat, by: amount.to_i32() })
@@ -913,7 +929,13 @@ priv fn let_go(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused }
     for h in [h for h in s.held()] {
         if h.host is .Object { object: host, .. } { if s.thing(host) == h.host { continue } }
         state.commit(mut s, .LetGo { card: h.card })
-        if h.card is .Object { object: card, .. } { if s.thing(card) == h.card { back.push(card) } }
+        if h.returns { if h.card is .Object { object: card, .. } { if s.thing(card) == h.card { back.push(card) } } }
     }
     enter(t, back, state.NOTHING, false, mut s)?
+}
+/// Whether trigger `g` is a Ward trigger (CR 702.21a: targeted by opponent -> counter unless they pay).
+priv fn is_ward_trigger(t: cards.Book, g: cards.Trigger) -> bool {
+    if !(g.on is .Targeted) || g.others_side != cards.Side.Opponent || g.does.at == 0 { return false }
+    let sp = t.spell(g.does)
+    sp.effects.count == 2 && t.effect(sp.effects, 0).what is .AskToPay { who: .ThatPlayer, .. } && t.effect(sp.effects, 1).what is .Counter(.Other)
 }
