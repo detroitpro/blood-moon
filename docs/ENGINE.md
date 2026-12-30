@@ -77,6 +77,7 @@ $B record                  # games with them on phase's engine, replayed on ours
 $B look GAME STEP          # what happened there
 $B storm known             # crashes, stuck questions, slow answers
 $B speed                   # one answer before and now, and what takes more time
+$B cost [known]            # instructions per answer by function, compared with your base
 $B done                    # everything, before you report
 ```
 
@@ -86,13 +87,17 @@ The command alternates the order of 150 pairs of 200-game runs on the same CPU a
 
 On Linux x86-64, CI also uses Callgrind to count instructions in the lab executable during the 60 fixed games. The count excludes shared-library instructions and rounds down to 100,000 instructions to absorb small differences in process startup. Up to half a percent above the best value still passes, because the compiler folds other functions together after each change. The best value stays, so that small steps don't add up. It does not need kernel performance counters. To run the same check locally, set `MOON_CALLGRIND` to the path to `valgrind` and run `blood run work.main -- count`.
 
-To trace an increase, build the two revisions of `lab` with `--release --symbols` and run the following command on each binary. Compare the reports with `callgrind_annotate`, starting with the functions whose own instruction counts grew.
+### When the instruction count rises
 
-```sh
-valgrind --tool=callgrind --collect-atstart=no \
-  '--toggle-collect=*lab_lab.play_games*' --callgrind-out-file=/tmp/moon.callgrind \
-  dist/bin/lab play 60
-```
+Run `bench base` on your starting revision once, then `bench build` on your change. Run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
+
+- If a new rule does work on every priority pass or state-based check, use the card book's existing capability flags to skip it when no card in the game can use it. Add a flag when compiling the rule if there is no suitable one already.
+- If a new check scans the same zone for each candidate, collect the relevant sources once per question and pass them to the check. Keep the list in rule order so choices and answers stay the same.
+- If a checkpoint copies new fields on every answer, group rarely used lists under the existing state-copy hint. Set it when a list becomes live and restore it when loading a save. Copy in both directions so taking back a partial announcement also clears those lists.
+
+Run `bench cost` again after the fix. If the compiler moved work between functions, compare the attributed rows and the total. Confirm the change with `bench old` and the full tests.
+
+`bench cost known` compares the known-card workload used by the second ratchet. It plays the same seeded 16 games with two players and 16 with four. The catalogue key list fixes the pool sampled from known cards so teaching the importer a new card cannot reshuffle these decks. Callgrind counts the lab's instructions while answering questions. The ratchet divides by the number of answers and rounds down to 100 instructions per answer, with the same half-percent tolerance. [Catalogue key list](../apps/house_rules/storm-card-keys.txt)
 
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
 
