@@ -181,3 +181,11 @@ An independent pass drafted all 34 names before comparing records. Initially, 21
 | Rhoda, Geist Avenger | Use the existing +1/+1 counter kind. A tap caused by declaration is excluded (CR 122.1a, 508.1f). |
 | Sting, the Glinting Dagger, and Trailblazer's Torch | Use current blocking relations. The Torch's trigger refers to the creature from its event, even if the Equipment was moved to a different host (CR 506.4, 509.1h, 113.7a). |
 | Brutal Hordechief | Both drafts set a global chooser for blocks. Keep the record out until the chooser can be limited to creatures the controller's opponents control, including during a shared team turn (CR 508.1a, 509.1a, 102.3). |
+
+## Delayed mana, combined damage, and simultaneous exile
+
+| Card | Decision |
+| --- | --- |
+| Conduit of Storms | The attack creates one delayed trigger for its controller's next main phase that turn. If no such main phase occurs, the trigger expires. The front gives one red mana, and the back gives two colorless mana (CR 603.7a, 603.7b, 113.7a). |
+| Tropical Storm | Calculate both contributions before dealing damage. Blue creatures without flying take one damage, and blue creatures with flying take one more than the chosen X in the same event (CR 608.2c, 120.4b). |
+| Sphere of Annihilation | Use the source's counters and select the whole exile batch before moving any of its members. The source and all qualifying permanents and creature cards move together. Phase's original record split this into two events. The approved correction replaces that trigger (CR 608.2f, 608.2h, 113.7a). |
