@@ -163,7 +163,7 @@ The historical build at `c07be65` reproduced game 9619884. The storm's card pool
 
 After the multiplayer merge, the best of three `lab stress` runs took 662 ms to resolve 5,747 abilities, with a longest setup answer of 13 ms and a longest resolution answer of 1.371 ms in that run. The best longest answer in the 10,000-attacker combat was 4.595 ms. Growing to 16,384 Squirrels had a best longest answer of 9.246 ms, and growing to 262,144 took 169 ms at best.
 
-On the same pinned CPU, the multiplayer-merged build's best `play 60` time was 1,491 ns per answer. The exact original B4 build measured 1,944 ns and the afternoon reference `ba3b098` measured 1,299 ns in the same twelve alternating runs. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
+In twelve alternating `play 60` runs pinned to the same CPU, the best time per answer was 1,840 ns on main at `2c144ac` and 1,416 ns with the speed changes. The afternoon reference `ba3b098` took 1,274 ns in the same series. Every run played 15,749 answers. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
 
 ## The performance reviews
 
