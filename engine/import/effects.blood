@@ -6,6 +6,7 @@ priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails {
         "" => .Itself,
         "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(k.0) } else { fail Unsupported { what: "damage by nobody" } } }
         "AttachedTo" if r.attaches != 0 => .Host,
+        "EventTarget" if r.is_trigger && r.other == "source" && (r.event == "object" || r.about_itself) => .It,
         "TriggeringSource" if r.about_itself && r.other != "source" => .Itself,
         "TriggeringSource" if (r.event == "object" || r.event == "spell" || r.event == "source") && r.other != "source" && r.other != "partner" && r.other != "aim" => .It,
         other => fail Unsupported { what: "damage by $other" },
@@ -88,7 +89,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, .MeasureCommander)
         r.commander_value = true
     }
-    if mentions(e, "TargetZoneCardCount") {
+    if mentions(e, "TargetZoneCardCount") || (kind == "Mana" && text_in(e.get("target") ?? e, "role") == "CountSource") {
         let subject = e.get("player") ?? (e.get("target") ?? e)
         if kind == "Mana" && text_in(subject, "role") == "CountSource" {
             only(subject, "mana counted for a target", "|role|count_source|")?
@@ -97,6 +98,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             if !(r.targets[slot.to_u64()].what is .Player(_)) { fail Unsupported { what: "mana counted for a nonplayer target" } }
             r.counted_player = .Some(.Target(slot))
+            r.their = .Some(slot)
         } else if r.step_player && !r.delayed && r.targets.is_empty() && text_in(subject, "controller") == "ScopedPlayer" &&
             !mentions(e, "TargetPlayer", "TargetZoneCardCount") && !mentions(e, "TargetOpponent") {
             // A phase trigger supplies the same player to the subject and its zone count.
@@ -277,13 +279,24 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "DealDamage" => {
             only(e, kind, "|type|amount|target|damage_source|")?
+            let quantity = at(e, "amount")?
+            let target = at(e, "target")?
+            let measured = quantity.get("qty") ?? quantity
+            // On an Aura's entry, an anaphoric power and a first "another" target describe its host.
+            let host_damage = text_in(e, "damage_source") == "" && r.aura_entry && r.targets.is_empty() && r.last.is_none() &&
+                tag(quantity) == "Ref" && tag(measured) == "Power" && tag(measured.get("scope") ?? measured) == "Anaphoric" && is_any_other(target)
+            if host_damage {
+                only(quantity, "power of the host", "|type|qty|")?
+                only(measured, "power of the host", "|type|scope|")?
+                only(at(measured, "scope")?, "power of the host", "|type|")?
+            }
             // "Target creature you control deals damage equal to its power to target creature": the first target.
-            let from = read_damage_source(e, r)?
+            let from = if host_damage { cards.Ref.Host } else { read_damage_source(e, r)? }
             // "Return target card. It deals damage equal to that card's mana value to another target": the first one.
             let speaks_of_it = r.last is .Some(_)
-            let before = if from is .Itself && !speaks_of_it { cards.NO_AMOUNT } else { amount(at(e, "amount")?, r, mut b)? }
-            let to = about(at(e, "target")?, group, mut r, mut b, true)?
-            .Damage { amount: if from is .Itself && !speaks_of_it { amount(at(e, "amount")?, r, mut b)? } else { before }, to, from }
+            let before = if host_damage { b.add_amount(.PowerOf(.Host)) } else if from is .Itself && !speaks_of_it { cards.NO_AMOUNT } else { amount(quantity, r, mut b)? }
+            let to = about(target, group, mut r, mut b, true, false, false, false, from is .Host)?
+            .Damage { amount: if before == cards.NO_AMOUNT { amount(quantity, r, mut b)? } else { before }, to, from }
         }
         "DamageAll" => {
             only(e, kind, "|type|amount|target|player_filter|damage_source|additional_damage|")?
@@ -300,7 +313,9 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 return
             }
             let from = read_damage_source(e, r)?
-            if !(from is .Itself) && r.on_permanent && mentions(t_, "Another") { fail Unsupported { what: "another creature relative to a different damage source" } }
+            if !(from is .Itself) && text_in(e, "damage_source") != "EventTarget" && r.on_permanent && mentions(t_, "Another") {
+                fail Unsupported { what: "another creature relative to a different damage source" }
+            }
             if has_field(e, "additional_damage") {
                 if players.is_some() || from != cards.Ref.Itself || r.scope.is_some() || is_ref_target(t_) {
                     fail Unsupported { what: "additional damage with a separate player, source, or target" }
@@ -534,12 +549,20 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let event_spell = r.event == "spell" && (what is .It || (what is .Itself && r.about_itself))
             let ok = event_spell || what is .It || what is .Other || (what is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) || (what is .Targets { first, .. } && r.targets[first.to_u64()].what is .Spell(_))
             if !ok { fail Unsupported { what: "Counter of something else" } }
-            let exile = if e.get("countered_spell_zone") is .Some(to) && !to.is_null() {
+            if e.get("countered_spell_zone") is .Some(to) && !to.is_null() {
                 only(to, "countered spell zone", "|type|")?
-                if tag(to) != "Exile" { fail Unsupported { what: "countering into ${tag(to)}" } }
-                true
-            } else { false }
-            if exile { .CounterToExile(what) } else { .Counter(what) }
+                match tag(to) {
+                    "Exile" => .CounterToExile(what), "Hand" => .CounterToHand(what),
+                    other => fail Unsupported { what: "countering into $other" },
+                }
+            } else { .Counter(what) }
+        }
+        "CounterAll" => {
+            only(e, kind, "|type|target|")?
+            let place = Place.Stack
+            let what = filter(at(e, "target")?, mut place, r, mut b, true)?
+            if place != Place.Stack { fail Unsupported { what: "countering objects that are not on the stack" } }
+            .CounterAll(b.add_filter(what))
         }
         "Draw" => {
             only(e, kind, "|type|count|target|")?
