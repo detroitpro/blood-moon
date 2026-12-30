@@ -184,7 +184,14 @@ priv fn quick_taps(t: cards.Book, s: state.State, seat: state.Seat, source: stat
     if (a.extra.life > 0 && forbid_pay_life(t, s, seat)) || (a.sacrifice && traits(t, s).forbids && forbid_pay_sac(t, s, seat, source)) { return }
     if a.only != cards.ALWAYS && !holds(t, s, a.only, resolving_static(s, source, s.object(source))) { return }
     let x = adds_now(t, s, a.adds, source)
-    let n: u8 = if x.count == cards.NO_AMOUNT { 1u8 } else { match t.amount(x.count) { .Fixed(k) => std.num.clamp(k, 1, 255).to_u8(), _ => 1u8 } }
+    let n: u8 = if x.count == cards.NO_AMOUNT { 1u8 } else {
+        match t.amount(x.count) {
+            .Fixed(k) => std.num.clamp(k, 1, 255).to_u8(),
+            .CountersOn { what: .Itself, kind } => std.num.min(s.counters(source, kind), 200u32).to_u8(),
+            _ => 1u8,
+        }
+    }
+    if n == 0 { return }
     let is_snow = is_snow(t, s, source)
     let flags: u8 = TAP_PAYS | (if a.sacrifice || a.exiles { TAP_GONE } else { 0 }) | (if x.limit != cards.NO_LIMIT { TAP_RESTRICTED } else { 0 }) | (if x.grant != cards.NO_GRANT { TAP_GRANTS } else { 0 }) | (if is_snow { TAP_SNOW } else { 0 })
     let tap_ = Tap { source, colour: .Colourless, makes: n, hurts: a.extra.life, flags, ability }
@@ -417,6 +424,34 @@ priv fn spend_generic_from(mut left: u8, avail: cards.Mana, mut given: cards.Man
 
 /// Whether `sources` can pay `cost` (with no life paid for Phyrexian symbols).
 pub fn can_pay(cost: cards.Cost, sources: [Tap]) -> bool { can_pay_with_life(cost, sources, 0) }
+
+@derive(Copy) priv struct FixedMana { of: [u32; 6], total: u32 }
+
+/// Totals unrestricted sources that each offer a single way to make mana.
+priv fn fixed_mana(pool: cards.Mana, sources: [Tap]) -> Option<FixedMana> {
+    let of = [0u32; 6]
+    let total = pool.total()
+    for colour in 0..cards.COLOURS { of[colour] = pool.of[colour].to_u32() }
+    let previous = state.NOTHING
+    for source in sources {
+        if source.flags != 0 || source.also != cards.NO_MANA || source.source == previous { return .None }
+        previous = source.source
+        of[std.EnumTag.tag(source.colour)] += source.makes.to_u32()
+        total += source.makes.to_u32()
+    }
+    .Some(FixedMana { of, total })
+}
+
+/// Spends the exact symbols before counting what remains for generic mana (CR 601.2h).
+@inline priv fn pays_fixed_mana(mana: FixedMana, cost: cards.Cost) -> bool {
+    let left = mana.total
+    for colour in 0..cards.COLOURS {
+        let amount = cost.coloured.of[colour].to_u32()
+        if mana.of[colour] < amount { return false }
+        left -= amount
+    }
+    left >= cost.generic.to_u32()
+}
 
 /// Whether `sources` and up to `life` life (for Phyrexian symbols and life-paying mana sources) can pay `cost` (CR 107.4e, 107.4f, 107.4h, 119.4).
 pub fn can_pay_with_life(cost: cards.Cost, sources: [Tap], life: i32) -> bool {
@@ -749,6 +784,7 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
         state.commit(mut s, .AddMana { seat, colour: from.colour })
         return
     }
+    let event = activating(t, s, from.source, seat, 1)
     let taps_source = from.ability == NO_ABILITY || t.ability(from.ability).tap
     let exiles = from.ability != NO_ABILITY && t.ability(from.ability).exiles
     if from.is_counter_cost() {
@@ -798,6 +834,7 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
         let _ = damage_together(t, [DamageEvent { source: as_dealer(t, s, from.source), on: .Player(seat), amount: from.hurts.to_u32() }], mut s)?
     }
     if from.is_gone() && !exiles { move_all(t, [from.source], .Graveyard, mut s, true)? }
+    if event is .Some(n) { tell(t, n, mut s) }
     if has_taps_triggers {
         let prod_bits = 1u8 << std.EnumTag.tag(from.colour).to_u8()
         for c in 0..cards.COLOURS { if own_also.of[c] > 0 { prod_bits = prod_bits | (1u8 << c.to_u8()) } }
@@ -844,7 +881,7 @@ priv fn with_helpers(t: cards.Book, s: state.State, seat: state.Seat, spell: sta
 }
 
 priv fn ctx_spell(ctx: PayFor) -> state.Obj {
-    match ctx { .Spell { object, .. } => object, .Ability { source, .. } => source, .Effect | .Suspend { .. } => state.NOTHING }
+    match ctx { .Spell { object, .. } => object, .Ability { source, .. } => source, .Effect | .UnlockDoor | .TurnFaceUp | .Suspend { .. } => state.NOTHING }
 }
 
 /// Whether mana in the pool could pay one of the Phyrexian symbols.
@@ -886,6 +923,10 @@ priv fn cost_with_phyrexian_life(c: cards.Cost, pay_life_n: u32) -> cards.Cost {
 ///
 /// `helping` is what else can pay for this spell, see `with_helpers`. Returns the mana that was spent.
 priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, mut s: state.State, helping: Option<cards.Keywords> = .None, ctx: PayFor = .Effect, by: i32 = 0, reserve_life: i32 = 0, any_mana: u8 = 0, promised: Vec<(state.Obj, cards.How)> = [], during: bool = false) -> cards.Mana needs { Ask } fails { Paused } {
+    if t.has_mana_conversion() && changed(cost, by).value() > 0 && traits(t, s).has_feature(.ManaConversion) && !paying_conversion(t, ctx) {
+        let p = ConversionPayment { seat, cost, by, ctx, reserve: reserve_life, any_mana, blocked: [but], promised: promised.clone() }
+        offer_mana_conversions(t, p, helping, mut s)?
+    }
     let helped = cards.NO_MANA
     let pay_cost = cost
     let pay_reserve = reserve_life
@@ -1008,6 +1049,7 @@ priv fn make_mana(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat,
 }
 priv fn use_mana_ability(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
     let a = t.ability(text)
+    let event = activating(t, s, source, seat, 1)
     let e = Eye { you: seat, source, spell: source }
     let r = resolving_static(s, source, s.object(source))
     r.eye.you = seat
@@ -1055,6 +1097,7 @@ priv fn use_mana_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     if a.exiles { move_all(t, [source], .Exile, mut s)? }
     if a.returns { move_all(t, [source], .Hand, mut s)? }
     if a.to_bottom { move_all(t, [source], .Library, mut s, false, 0)? }
+    if event is .Some(n) { tell(t, n, mut s) }
     let made = add_mana(t, seat, adds, r, mut s, chosen, factor)?
     if a.tap && made != cards.NO_MANA {
         let prod_bits: u8 = 0
