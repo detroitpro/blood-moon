@@ -176,7 +176,7 @@ The 30,000-attacker regression started with the multiplayer merge `1760f6f`. Its
 | `b15b8aa` | 45 ms | 38 ms | 6.919 ms |
 | `9ad89a7` | 50 ms | 43 ms | 7.602 ms |
 
-The declaration now prepares attack events only when a battlefield, graveyard, or delayed ability can hear them. Against `c5bd223`, the best of three alternating runs took 13 ms for the 30,000-attacker combat, down from 45 ms. The best longest answer fell from 38 ms to 6.554 ms and the best declaration phase from 39 ms to 6.930 ms. Over the same 15,749 ordinary answers, allocations fell from 68,898 to 68,285. Buffer copies stayed at 1,909.
+The declaration now prepares attack events only when a permanent, command-zone, graveyard, or delayed ability can hear them. Against `c5bd223`, the best of three alternating runs took 13 ms for the 30,000-attacker combat, down from 45 ms. The best longest answer fell from 38 ms to 6.554 ms and the best declaration phase from 39 ms to 6.930 ms. With 10,000 attackers the best longest answer fell from 4.193 ms to 1.256 ms. Over the same 15,749 ordinary answers, allocations fell from 68,898 to 68,285. Buffer copies stayed at 1,909. Across 150 alternating pairs of those games, the median ratio was 1.001 for wall time and 0.993 for thread CPU time.
 
 ## The performance reviews
 
