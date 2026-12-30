@@ -130,6 +130,17 @@ Worth knowing, because each was a rule we had read and still got wrong:
 
 Phase's time includes listing legal actions and writing the board, so it is not a fair race. It shows that comparing is limited by phase, not by us.
 
+### 2026-12-29
+
+In twelve interleaved `lab play 60` runs, the best thread CPU time at `ba3b098` was 1,136 ns per answer on this machine. That reference and the following measurements use the same 15,749 answers.
+
+| Change | Before | After |
+| --- | ---: | ---: |
+| Skip bestowed characteristics when the book has no Bestow | 1,838 ns | 1,646 ns |
+| Bytes passed to libc copy and fill calls over the 60 games | 221.9 MB | 138.3 MB |
+
+B4's common printed-card lookup copied a 312-byte record into a local value before testing for Bestow, then copied it again into the result. Calls reached from mana discovery, legal plays, and board characteristics accounted for most of the added copy volume. The uncommon lookup now runs out of line.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
