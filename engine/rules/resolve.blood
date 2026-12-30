@@ -57,6 +57,11 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
             state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
             return
         }
+        if a.triggered && a.text == ENCORE_SACRIFICE {
+            sacrifice_encore(t, a.group, mut s)?
+            state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
+            return
+        }
         if a.triggered && a.text >= RING_LIFE && a.text <= RING_LOOT {
             ring_resolution(t, a, mut s)?
             state.commit(mut s, .Move { object, to: .Nowhere, tapped: false })
@@ -121,6 +126,18 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
         let resolved = follow(t, texts(t, p, r.chosen.modes), r, mut s)?
         // "Exile this spell": it can be gone already.
         if s.object(object).incarnation != r_incarnation { return }
+        // Cipher (CR 702.99a): if this spell card is represented by a card (not a copy/token), you may exile it encoded on a creature you control.
+        if resolved && p.keywords.has(.Cipher) && !s.object(object).token {
+            let creatures = [s.thing(o) for o in s.battlefield() if s.object(o).controller == you && is(t, s, o, .Creature)]
+            if !creatures.is_empty() {
+                let a = Ask.next() ?? fail Paused { question: .Pick { seat: you, spell: object, able: creatures, least: 0, most: 1 } }
+                if a is .Things(picked) && picked.len() == 1 && picked[0] is .Object { object: host, incarnation: host_inc } {
+                    move_group(t, [object], .Exile, mut s)
+                    state.commit(mut s, .Encode { encoded: state.Encoded { card: object, incarnation: s.object(object).incarnation, on: host, on_incarnation: host_inc } })
+                    return
+                }
+            }
+        }
         // An Adventure goes on in exile (CR 716.3d).
         let goes_on = resolved && p.shape is .Adventure && p.is_back
         // An Omen goes back into the library (CR 721.3d). Phase shuffles twice, and only so our libraries are the same.
@@ -146,7 +163,7 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
 /// How the source of a trigger was cast. It may have left since, and then it's what it was (CR 603.10a).
 priv fn chosen_then(s: state.State, a: state.Ability) -> state.Chosen {
     let here = s.object(a.source).zone == state.Zone.Battlefield || s.object(a.source).zone == state.Zone.Stack
-    if here || !a.source_was.seen { s.chosen(a.source) } else { state.Chosen { on: a.source, x: a.source_was.x, kicked: a.source_was.kicked, way: a.source_was.way } }
+    if here || !a.source_was.seen { s.chosen(a.source) } else { state.Chosen { on: a.source, x: a.source_was.x, kicked: a.source_was.kicked, kicked_times: a.source_was.kicked_times, way: a.source_was.way } }
 }
 /// Where a card goes that leaves the stack without becoming a permanent (CR 702.34a, 608.2n).
 priv fn off_the_stack(s: state.State, object: state.Obj) -> state.Zone {
@@ -232,7 +249,8 @@ priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.St
     let path: Option<cards.Effects> = if now && step.what is .Branch { when, yes, no } { .Some(if may_proceed(t, s, when, r) { yes } else { no }) } else { .None }
     r.went = now
     // "If you do" after something that wasn't even tried isn't true.
-    if !now { if step.may || step.only is .When(_) { r.done = false }; no_result(step, mut r); return }
+    // Skipping an `.Otherwise` branch means the prior alternative ran and keeps its moved/reported result.
+    if !now { if step.may || step.only is .When(_) { r.done = false }; if !(step.only is .Otherwise) { no_result(step, mut r) }; return }
     // Nobody is asked to do what they can't (CR 608.2d).
     if step.may || step.what is .Pay { .. } || step.what is .PayLife(_) || step.what is .PayEnergy(_) {
         let possible = if path is .Some(body) { body.count > 0 && is_possible(t, s, t.effect(body, 0).what, r) } else { is_possible(t, s, step.what, r) }
@@ -427,6 +445,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .Half { a, up } => { let n = amount(t, s, a, r); (n + (if up { 1 } else { 0 })) / 2 }
         .AtLeast { a, least } => std.num.max(amount(t, s, a, r), least),
         .X => r.chosen.x.to_i32(),
+        .KickedTimes => r.chosen.kicked_times.to_i32(),
         .Event => r.event,
         .Happened { did, who, what } => {
             let n: i32 = 0
@@ -732,6 +751,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .CopySpell { what, copier, count, loan, may_retarget } => copy_spell(t, what, copier, count, loan, may_retarget, r, mut s)?,
         .ChangeTargets { what, scope, forced } => change_targets(t, what, scope, forced, r, mut s)?,
         .BecomeCopy { what, onto, each, loan, until } => become_copy(t, what, onto, each, loan, until, r, mut s),
+        .Encore { haste, must_attack } => encore(t, haste, must_attack, mut r, mut s)?,
         .OneOf(options) => {
             let a = Ask.next() ?? fail Paused { question: .Modes { seat: r.eye.you, spell: r.eye.spell, able: [i for i in 0..options.count], least: 1, most: 1 } }
             if a is .Modes(chosen) {
@@ -1256,7 +1276,12 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                     _ => objects(of, r, s),
                 }
             }
-            let cards_: Vec<(state.Obj, u16, bool)> = [(o, s.card_of(o), true) for o in originals]
+            let cards_: Vec<(state.Obj, u16, bool)> = if each == cards.NO_FILTER && of is .Itself && s.object(r.eye.source).incarnation != r.incarnation {
+                let card = if r.source_was.seen { r.source_was.card } else { s.card_of(r.eye.source) }
+                [(r.eye.source, card, false)]
+            } else {
+                [(o, s.card_of(o), true) for o in originals]
+            }
             // A token that is gone is remembered by the trigger that saw it go.
             if each == cards.NO_FILTER && r.about_was.seen && (of is .It || (of is .Kept && cards_.len() == 0)) { cards_ = [(r.eye.source, r.about_was.card, false)] }
             r.created = []
