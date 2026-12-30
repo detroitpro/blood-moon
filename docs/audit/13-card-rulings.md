@@ -763,6 +763,17 @@ The most played cards first, only where no test said it yet. Every card in these
 | Enduring Vitality | It returns as an enchantment and no creature. A token doesn't return. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
 | Oracle of Mul Daya | The next land on top can be played too, up to the number of land plays. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
 | Relic of Legends | A legendary creature that just came can be tapped for the cost. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Curiosity | It listens for damage to its own controller's opponents, also on an opponent's creature. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Darksteel Mutation | The creature stays legendary, and keeps its colour, its counters and abilities it gets later. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Saw in Half | The copies have half the last size and no counters. A creature that wasn't destroyed leaves none. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Culling Ritual | Each mana can be either colour. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Champion of Lambholt | The powers are compared when blockers are declared, also when it doesn't attack. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Thespian's Stage | It stays tapped, gets no entry counters and triggers nothing. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Mayhem Devil | It sees every player's sacrifices and its own, before the ability they paid for. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Cathars' Crusade, Sword of Feast and Famine | The new creature gets a counter too. Lands untap although nothing was discarded. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Maze of Ith | The creature is still attacking after it was untapped. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Emry, Lurker of the Loch | An artifact land can't be played this way. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Second Harvest | Every token is copied, without its counters. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
 
 ### Checked casting games
 
