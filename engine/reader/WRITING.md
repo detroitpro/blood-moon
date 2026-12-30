@@ -74,3 +74,4 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 
 - To choose one permanent from earlier targets as a spell resolves, use `ChooseFromZone` with `zone: "Battlefield"`, `candidate_source: "ParentTargets"`, and `count: 1`. The following instruction uses `ParentTarget` for the selection. Repeat the choice when the instructions allow the same permanent to receive two different counters.
 - For a choice from permanents that just entered, use `candidate_source: "Tracked"`. The choice uses the actual arrivals and excludes objects that have since left.
+- When a private look offers one card onto the battlefield tapped or, if declined, requires a card into hand, put the random bottom order on the first `Dig`. Follow it with a `Dig` that uses `source: "prior_look"` and negates `OptionalEffectPerformed`. The second step uses the same cards.
