@@ -8,6 +8,7 @@ namespace rules
 /// A spell or ability that is resolving.
 priv struct Resolving {
     link_stamp: u32 = 0
+    granted_turn: u32 = 0
     departed_incarnation: Option<u32> = .None
     eye: Eye
     /// Which object the source was then.
@@ -169,7 +170,7 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
         let texts = if a.triggered { said(t, t.trigger(a.text).does, t.trigger(a.text).modes, s.chosen(object).modes) } else { said(t, t.ability(a.text).does, t.ability(a.text).modes, s.chosen(object).modes) }
         // "Whenever ..., if ...": it has to be true again (CR 603.4).
         if !a.triggered || t.trigger(a.text).only_once || holds(t, s, t.trigger(a.text).only, r) { let _ = follow(t, texts, r, mut s)? }
-        if s.turn().stage is .Over || s.turn().ending { return }
+        if s.turn().stage is .Over || s.turn().interrupted() { return }
         if !a.triggered && t.ability(a.text).is_crew && s.object(a.source).zone == state.Zone.Battlefield && s.object(a.source).incarnation == a.incarnation && anyone_hears(t, s, cards.When.BecomesCrewed.bit()) {
             tell(t, News { on: .BecomesCrewed, object: a.source, who: a.controller }, mut s)
         }
@@ -363,7 +364,7 @@ priv fn no_result(step: cards.Do, mut r: Resolving) {
     if (step.track_objects && step.what is .Proliferate) || (step.what.keeps_moved() && !(step.may && step.what is .PutOntoField { what: .Moved, .. })) { r.moved.clear() }
 }
 priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    if s.turn().stage is .Over || s.turn().ending { return }
+    if s.turn().stage is .Over || s.turn().interrupted() { return }
     r.eye.previous_kinds = permanent_type_bits(r.gone.kinds.to_u32())
     let now = may_proceed(t, s, step.only, r)
     // A branch may test the result of the preceding instruction.
@@ -666,18 +667,25 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .ColoursOf(what) => (measured(t, s, what, r).colours & 31).popcount().to_i32(),
         .CountersOn { what, kind } => {
             if is_gone(s, what, r) { return (if what is .It { r.about_was } else { r.source_was }).counters(kind).to_i32() }
+            if what is .Other && r.other is .Object { .. } && still_there(s, r.other).is_none() {
+                let was = if s.ability(r.eye.spell) is .Some(a) { s.ability_snapshot(a).other } else { r.other_was }
+                return was.counters(kind).to_i32()
+            }
             let n: i32 = 0
             for o in objects(what, r, s) { n += s.counters(o, kind).to_i32() }
             n
         }
         .CountersAmong { what, kind } => counters_among(t, s, what, kind, r.eye),
+        .CounterKindsAmong(what) => counter_kinds_among(s, every(t, s, what, r.eye)),
+        .CounterKindsOnSelf => {
+            if is_gone(s, .Itself, r) { r.source_was.counter_kinds.to_i32() } else { counter_kinds_among(s, objects(.Itself, r, s)) }
+        }
         .Before => { if r.eye.their != NOBODY { for x in r.each { if x.0 == r.eye.their { return x.1 } } }; r.before }
         .PlayersWhoDrew => {
             let n: i32 = 0
             for (_, drawn) in r.each { if drawn > 0 { n += 1 } }
             n
         }
-        .TurnsTaken => s.player(r.eye.you).turns_taken.to_i32(),
         .Previous { how } => {
             if r.each.len() == 0 || how is .Sum { return r.before }
             let n = r.each[0].1
@@ -755,6 +763,16 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             for seat in players(who, r, s) { n += s.player(seat).damage_received.to_u64() }
             std.num.min(n, std.i32.MAX.to_u64()).to_i32()
         }
+        .DamageThisTurn { target, from_source, combat, max_per_player } => turn_damage(s, target, from_source, combat, max_per_player, r),
+        .Descended => {
+            let n: i32 = 0
+            for h in s.happened() {
+                // A token is never a card, and a card destined for a graveyard has its front face there (CR 700.11, 712.8a).
+                if h.did is .ChangedZone && h.to is .Graveyard && h.seat == r.eye.you && !h.token && t.card(h.card).is_permanent() { n += 1 }
+            }
+            n
+        }
+        .TurnsTaken => s.player(r.eye.you).turns_taken.to_i32(),
         .DiscardedBy(who) => { let n: u32 = 0; for seat in players(who, r, s) { n += s.player(seat).discarded.to_u32() }; n.to_i32() }
         .Distinct { what, of, zone } => {
             let seen: Vec<i32> = []
@@ -1135,7 +1153,7 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             let count: i32 = 0
             if !activated || !a.triggered {
                 for h in s.happened() {
-                    if h.did == did && h.object == a.source && h.incarnation == a.incarnation && h.text == a.text { count += 1 }
+                    if h.did == did && h.object == a.source && h.incarnation == a.incarnation && h.detail == state.HistoryDetail.AbilityText(a.text) { count += 1 }
                 }
             }
             compare(count, than, n.to_i32())
@@ -1153,7 +1171,9 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             }
             false
         }
-        .FirstCombat => s.turn().combats == 1,
+        .FirstCombat => s.turn().combats == 1 && s.turn().step >= state.Step.BeginCombat && s.turn().step <= state.Step.EndCombat,
+        .FirstEndStep => s.turn().step is .End && s.turn().end_steps == 1,
+        .IsExtraTurn => s.turn().extra_turn_mark != 0,
         .SourceAttacked => s.happened().any({ h => h.did is .Attacked && h.object == r.eye.source && h.incarnation == r.incarnation }),
         .Kicked => r.chosen.kicked,
         .KickerPaid(i) => r.chosen.kicker_mask & (1u32 << i) != 0 || (i == 0 && r.chosen.kicked && r.chosen.kicker_mask == 0),
@@ -1170,7 +1190,7 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             s.remembered(r.eye.source, memo) == what
         }
         .CastAs(kind) => r.chosen.way > 0 && t.way(r.chosen.way - 1).kind == kind,
-        .SpellCastAsThisTurn(kind) => s.happened().any({ h => h.did is .Cast && h.seat == r.eye.you && h.way > 0 && t.way(h.way - 1).kind == kind }),
+        .SpellCastAsThisTurn(kind) => s.happened().any({ h => h.seat == r.eye.you && h.detail is .CastWay(way) && way > 0 && t.way(way - 1).kind == kind }),
         .WasCast { what, from, by_controller, owned_by_controller } => {
             let (zone, caster, owner): (state.Zone, state.Seat, Option<state.Seat>) = if is_gone(s, what, r) {
                 let was = if what is .It { r.about_was } else { r.source_was }
@@ -1926,7 +1946,12 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
         }
         .SetLife { who, amount } => set_life_totals(t, who, amount, mut r, mut s)?,
-        .ExtraTurns { who, count, skip_untap } => extra_turns(t, who, count, skip_untap, mut r, mut s),
+        .ExtraTurns { who, count, skip_untap } => {
+            let before = s.extra_turns().len()
+            extra_turns(t, who, count, skip_untap, mut r, mut s)
+            let after = s.extra_turns().len()
+            r.granted_turn = if after == before + 1 { s.extra_turns()[before].mark } else { 0 }
+        }
         .BecomeMonarch(who) => { for seat in players(who, r, s) { become_monarch(t, seat, mut s) } }
         .TakeInitiative => take_initiative(r.eye.you, mut s),
         .Venture => venture(t, r.eye.you, r.eye.spell, false, mut s)?,
@@ -1970,6 +1995,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .ExtraCombat { count, after_main, after_combat, with_main } => extra_combat(count_of(t, s, count, r), after_main, after_combat, with_main, mut s),
         .Skip { who, count, what } => schedule_skip(t, who, count, what, mut r, mut s),
         .EndTurn => end_turn(t, mut s)?,
+        .EndCombat => end_combat(t, mut s)?,
         .ExtraUpkeep { who, count, after_phase } => extra_upkeep(t, who, count, after_phase, r, mut s),
         .LoseLife { who, amount, when } => {
             let all = player_counts_for(t, s, who, amount, mut r, when)
@@ -2546,6 +2572,13 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             if until.needs_host() && !host_still_there(s, until, r) { return }
             let host = if until.needs_host() { r.eye.source } else { state.NOTHING }
             for object in objects(what, r, s) { if can_change_control(s, object) { state.commit(mut s, .GiveTo { object, seat: r.eye.you, until_end_of_turn: until == cards.Until.EndOfTurn, host, host_until: until }) } }
+        }
+        .GainControlWhileCounted { what, threshold } => {
+            for object in objects(what, r, s) {
+                if can_change_control(s, object) {
+                    state.commit(mut s, .GiveTo { object, seat: r.eye.you, until_end_of_turn: false, counter_duration: .Some(threshold) })
+                }
+            }
         }
         .GainControlAll { what, until } => {
             if until.needs_host() && !host_still_there(s, until, r) { return }
@@ -3355,7 +3388,8 @@ priv fn lend_to(t: cards.Book, all: Vec<state.Obj>, loan: cards.LoanId, until: c
             state.commit(mut s, .Boost { boost: state.Boost {
                 on, power: p[i], toughness: q[i], base_power: base_power.get_cloned(i) ?? 0, base_toughness: base_toughness.get_cloned(i) ?? 0,
                 seat: if until is .Untap { x.controller } else { r.eye.you }, ..boost
-            } })
+            },
+                counter_duration: l.counter_duration })
         }
     }
 }
