@@ -473,3 +473,8 @@ and chooses a face-down creature during resolution (CR 508.3, 608.2d).
   applying any entry replacement (CR 608.2h, 614.12).
 - Planar Nexus applies every nonbasic land subtype in all zones
   (CR 205.3i, 604.3, 613.1d).
+
+Battle Angels of Tyr retains its printed myriad trigger. Its three tests each
+compare the damaged player to every other player during resolution
+(CR 603.2c, 608.2h). Sab-Sunen checks all kinds of counters, including the
+counter just placed by its main-phase trigger (CR 122.1, 608.2c).
