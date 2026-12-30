@@ -16,6 +16,9 @@ priv fn entering_characteristics(a: std.json.DocNode, e: std.json.DocNode, mut r
     if text_in(a, "entry_onset") != "WithEntry" || r.effects.is_empty() { return false }
     let i = r.effects.len() - 1
     let .PutOntoField { what, tapped, yours, counters, with_loan, transformed } = r.effects[i].what else { return false }
+    if duration_of(e) == "UntilHostLeavesPlay" && mentions(e, "SetCardTypes") {
+        fail Unsupported { what: "setting card types on entry with a host-dependent duration" }
+    }
     if counters == cards.NO_ENTRY_COUNTS { return false }
     if tag(e) != "GenericEffect" { fail Unsupported { what: "another effect as it enters" } }
     only(e, "an effect as it enters", "|type|duration|static_abilities|target|")?
@@ -43,10 +46,18 @@ priv fn entering_characteristics(a: std.json.DocNode, e: std.json.DocNode, mut r
 
 /// "Gain control of target creature", and "exile it until this leaves the battlefield".
 priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
-    if tag(e) == "GainControl" {
-        only(e, "GainControl", "|type|target|")?
-        let until = match duration { "UntilEndOfTurn" => true, "" | "Permanent" => false, other => fail Unsupported { what: "GainControl $other" } }
-        add_step(mut r, .GainControl { what: about(at(e, "target")?, group, mut r, mut b)?, until_end_of_turn: until })
+    let kind = tag(e)
+    if kind == "GainControl" || kind == "GainControlAll" {
+        only(e, kind, "|type|target|")?
+        let until = match duration { "UntilEndOfTurn" => true, "" | "Permanent" => false, other => fail Unsupported { what: "$kind $other" } }
+        let target = at(e, "target")?
+        if kind == "GainControl" || is_ref_target(target) { add_step(mut r, .GainControl { what: about(target, group, mut r, mut b)?, until_end_of_turn: until }) }
+        else {
+            if mentions(target, "AttachedTo") && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Destroy { .. } {
+                fail Unsupported { what: "gaining control of what was attached to a destroyed target" }
+            }
+            add_step(mut r, .GainControlAll { what: on_board(target, r, mut b)?, until_end_of_turn: until })
+        }
         return
     }
     only(e, "ChangeZone", "|type|origin|destination|target|")?
@@ -57,8 +68,8 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
     add_step(mut r, .Hold(what))
 }
 /// "Prevent the next 3 damage that would be dealt to it this turn."
-priv fn prevent(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|")?
+priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|")?
     let all_of_them = match tag(at(e, "recipient_scope")?) { "Single" => false, "All" => true, other => fail Unsupported { what: "PreventDamage for $other" } }
     let combat = match text_in(e, "scope") { "CombatDamage" => true, "AllDamage" => false, other => fail Unsupported { what: "PreventDamage of $other" } }
     let n = at(e, "amount")?
@@ -72,13 +83,13 @@ priv fn prevent(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Bo
         from = match tag(x) { "SelfRef" => .Itself, "ParentTarget" => about(x, group, mut r, mut b)?, other => fail Unsupported { what: "PreventDamage by $other" } }
     }
     let to = at(e, "target")?
-    if all_of_them && tag(to) == "Player" { return .Prevent { to: .EachPlayer, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat } }
+    if all_of_them && tag(to) == "Player" { return .Prevent { to: .EachPlayer, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until } }
     // "All damage", and nobody is named: then it's about everything. With a number it's a target.
-    if all_of_them { return .Prevent { to: .You, each: on_board(to, r, mut b)?, anyone: false, from, by_it, amount: how_much, combat } }
+    if all_of_them { return .Prevent { to: .You, each: on_board(to, r, mut b)?, anyone: false, from, by_it, amount: how_much, combat, until } }
     // "The next 1 damage that would be dealt by this", to whomever.
-    if (all || by_it) && tag(to) == "Any" { return .Prevent { to: .You, each: cards.NO_FILTER, anyone: true, from, by_it, amount: how_much, combat } }
+    if (all || by_it) && tag(to) == "Any" { return .Prevent { to: .You, each: cards.NO_FILTER, anyone: true, from, by_it, amount: how_much, combat, until } }
     let on: cards.Ref = if tag(to) == "Controller" { .You } else { about(to, group, mut r, mut b, true)? }
-    .Prevent { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat }
+    .Prevent { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until }
 }
 
 /// Resolve the dealer before reading new targets on the damage instruction.
@@ -90,7 +101,8 @@ priv fn damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsu
             if r.last is .Some(k) && k.1 == 1 { return .Target(k.0) }
             fail Unsupported { what: "damage by nobody" }
         }
-        "TriggeringSource" if (r.event == "object" || r.event == "source") && !r.delayed && r.other != "source" && r.other != "partner" && r.other != "aim" => .It,
+        "TriggeringSource" if r.about_itself && r.other != "source" => .Itself,
+        "TriggeringSource" if (r.event == "object" || r.event == "source" || r.event == "spell") && !r.delayed && r.other != "source" && r.other != "partner" && r.other != "aim" => .It,
         other => fail Unsupported { what: "damage by $other" },
     }
 }
@@ -98,55 +110,11 @@ priv fn damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsu
 /// Reads an effect of this part. False when it isn't one.
 priv fn changing_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
-        "Double" => {
-            only(e, "Double", "|type|target_kind|target|")?
-            let kind = at(e, "target_kind")?
-            only(kind, "what doubles", "|type|data|")?
-            let target = at(e, "target")?
-            let what: cards.Effect = match tag(kind) {
-                "LifeTotal" => cards.Effect.DoubleLife(about(target, group, mut r, mut b)?),
-                "Counters" => {
-                    let data = at(kind, "data")?
-                    only(data, "counters to double", "|counter_type|")?
-                    let ref_ = about(target, group, mut r, mut b)?
-                    let name = text_in(data, "counter_type")
-                    if name == "" { .DoubleCounterKinds(ref_) } else { .DoubleCounters { what: ref_, kind: counter_kind(name, mut b)? } }
-                }
-                other => fail Unsupported { what: "doubling $other" },
-            }
-            add_step(mut r, what)
-            true
-        }
         "SkipNextStep" | "SkipNextTurn" => {
             add_step(mut r, skipped_section(e, group, mut r, mut b)?)
             true
         }
         "EndTheTurn" => { only(e, "EndTheTurn", "|type|")?; add_step(mut r, .EndTurn); true }
-        "GiveControl" => {
-            only(e, "GiveControl", "|type|target|recipient|")?
-            let target = at(e, "target")?
-            let before = r.last
-            let several = std.mem.replace(mut r.several, .None)
-            let to = about(at(e, "recipient")?, 0, mut r, mut b)?
-            r.several = several
-            let what: cards.Ref = if tag(target) == "ParentTarget" && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Pick { .. } {
-                .Picked
-            } else if tag(target) == "ParentTarget" {
-                let following = std.mem.replace(mut r.last, before)
-                let what = about(target, group, mut r, mut b)?
-                r.last = following
-                what
-            } else { about(target, group, mut r, mut b)? }
-            add_step(mut r, .GiveControl { what, to, until_end_of_turn: how_long == "UntilEndOfTurn" })
-            true
-        }
-        "ExchangeControl" => {
-            only(e, "ExchangeControl", "|type|target_a|target_b|")?
-            let a = about(at(e, "target_a")?, group, mut r, mut b)?
-            let z = about(at(e, "target_b")?, 0, mut r, mut b)?
-            add_step(mut r, .ExchangeControl { a, b: z })
-            true
-        }
         "ExchangeLifeTotals" => {
             only(e, "ExchangeLifeTotals", "|type|player_a|player_b|")?
             let a = about(at(e, "player_a")?, group, mut r, mut b)?

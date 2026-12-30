@@ -186,7 +186,7 @@ fn view(state: &GameState) -> Value {
         .iter()
         .map(|id| {
             let o = &state.objects[id];
-            let mut v = json!({"id": id.0, "c": o.controller.0, "pt": [o.power(Reader::Outside), o.toughness(Reader::Outside)]});
+            let mut v = json!({"id": id.0, "c": o.controller.0, "pt": [o.power(Reader::Outside), o.toughness(Reader::Outside)], "phased": o.is_phased_out()});
             let mut put = |name: &str, value: Value| {
                 if value != json!(0) && value != json!(false) && value != json!({}) {
                     v[name] = value;
