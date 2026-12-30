@@ -182,6 +182,9 @@ pub struct Boost {
     pub chosen: u32 = cards.NOT_CHOSEN
     pub source: Obj = NOTHING
 }
+/// A resolution effect ends the first time its recipient lacks these counters (CR 611.2b).
+@derive(Copy, Eq, Show, bind.Pack)
+priv struct CounterDuration { on: Obj, stamp: u32, threshold: cards.CounterMinimum, control: bool = false }
 /// A rule for a while, about everything that fits, also what comes later: "lands you control don't untap" (CR 611.2c).
 /// `words` is as in `Keywords.bits`, and `seat` is "you".
 @derive(Copy, Eq, Show, bind.Pack) pub struct Standing { pub what: cards.FilterId, pub words: u64, pub until: cards.Until, pub seat: Seat, pub source: Obj }
@@ -542,6 +545,7 @@ pub struct State {
     priv aims: Vec<Aim>
     priv aims_with_control: u32 = 0
     priv boosts: Vec<Boost>
+    priv counter_durations: Vec<CounterDuration> = []
     priv copies: Vec<Copied>
     priv departed: Vec<Departed>
     priv gone_aims: Vec<GoneAim>
@@ -665,7 +669,7 @@ pub enum Change {
     Unpair { object: Obj }
     /// The end of a turn: damage and everything that lasts until then (CR 514.2).
     WearOff
-    Boost { boost: Boost }
+    Boost { boost: Boost, counter_duration: Option<cards.CounterMinimum> = .None }
     /// Puts counters on it, or takes them off when `by` is negative. It never has less than none.
     Count { object: Obj, kind: cards.Counter, by: i32 }
     Choose { chosen: Chosen }
@@ -675,7 +679,7 @@ pub enum Change {
     ForbidCast { ban: Ban }
     AddNextDiscount { discount: NextDiscount }
     ConsumeNextDiscounts { mask: u64 }
-    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING, host_until: cards.Until = .HostLeaves }
+    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING, host_until: cards.Until = .HostLeaves, counter_duration: Option<cards.CounterMinimum> = .None }
     Hold { held: Held }
     /// Records that `held.card` was exiled by `held.host` for linked `ExiledBySource` abilities (CR 607.2a).
     /// It isn't held any more: it has come back, or will never.
@@ -1333,13 +1337,21 @@ pub fn commit(mut s: State, change: Change) {
             s.control_effects.retain { c => !c.temporary }
             for object in expired { apply_control(mut s, object) }
         }
-        .Boost { boost } => {
+        .Boost { boost, counter_duration } => {
+            let now = stamp(s)
+            if counter_duration is .Some(threshold) {
+                if s.object(boost.on).zone != Zone.Battlefield || s.counters(boost.on, threshold.kind) < threshold.minimum { return }
+                s.counter_durations.push(CounterDuration { on: boost.on, stamp: now, threshold })
+            }
             if boost.until is .WhileHostTapped { s.looks.rare_lists = true }
-            s.boosts.push(Boost { stamp: stamp(s), ..boost })
+            s.boosts.push(Boost { stamp: now, ..boost })
         }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
-        .GiveTo { object, seat, until_end_of_turn, host, host_until } => {
+        .GiveTo { object, seat, until_end_of_turn, host, host_until, counter_duration } => {
             if s.player(seat).out { return }
+            if counter_duration is .Some(threshold) {
+                if s.object(object).zone != Zone.Battlefield || s.counters(object, threshold.kind) < threshold.minimum { return }
+            }
             if s.object(object).zone is .Battlefield {
                 let now = stamp(s)
                 if host != NOTHING {
@@ -1350,6 +1362,7 @@ pub fn commit(mut s: State, change: Change) {
                     s.host_controls.push(HostControl { on: object, seat, host, stamp: now, until: host_until })
                 } else {
                     s.control_effects.push(ControlEffect { on: object, seat, stamp: now, temporary: until_end_of_turn })
+                    if counter_duration is .Some(threshold) { s.counter_durations.push(CounterDuration { on: object, stamp: now, threshold, control: true }) }
                 }
             }
             give_to(mut s, object, seat)
@@ -1373,6 +1386,7 @@ pub fn commit(mut s: State, change: Change) {
             s.zones[list_of(s, x.owner, .Battlefield)].retain { at => at != o }
             s.zones[list_of(s, x.owner, .Phased)].push(o)
             s.objects[o.n.to_u64()].zone = .Phased
+            if s.counter_durations.len() > 0 { expire_counter_durations(mut s, o, .None) }
             s.looks.rare_lists = true
             s.phased.push(permanent)
             remove_attack_target(mut s, o)
@@ -1730,7 +1744,11 @@ priv fn add_special_mana(mut s: State, mana: SpecialMana) {
 priv fn count_on(mut s: State, object: Obj, kind: cards.Counter, by: i32) {
     if by == 0 { return }
     let now = std.num.clamp(s.counters(object, kind).to_i64() + by.to_i64(), 0i64, MOST.to_i64()).to_u32()
-    if kind == cards.PLUS { s.objects[object.n.to_u64()].plus = now.to_u16(); return }
+    if kind == cards.PLUS {
+        s.objects[object.n.to_u64()].plus = now.to_u16()
+        if by < 0 && s.counter_durations.len() > 0 { expire_counter_durations(mut s, object, .Some(kind)) }
+        return
+    }
     s.counters.retain { c => !(c.on == object && c.kind == kind) }
     if now > 0 { s.counters.push(Counters { on: object, kind, count: now }) }
     let loan = kind.loan()
@@ -1738,6 +1756,32 @@ priv fn count_on(mut s: State, object: Obj, kind: cards.Counter, by: i32) {
         s.boosts.retain { b => b.on != object || b.loan != loan }
         if now > 0 { s.boosts.push(Boost { on: object, loan, until: .Always, stamp: stamp(s) }) }
     }
+    if by < 0 && s.counter_durations.len() > 0 { expire_counter_durations(mut s, object, .Some(kind)) }
+}
+
+/// A later counter cannot restart an effect whose duration has ended.
+priv fn expire_counter_durations(mut s: State, object: Obj, changed: Option<cards.Counter>) {
+    let ending: Vec<CounterDuration> = []
+    for d in s.counter_durations {
+        if d.on != object { continue }
+        if changed is .Some(kind) {
+            if (d.threshold.kind != kind && d.threshold.kind != cards.EVERY_COUNTER) ||
+                s.counters(object, d.threshold.kind) >= d.threshold.minimum { continue }
+        }
+        ending.push(d)
+    }
+    if ending.is_empty() { return }
+    s.counter_durations.retain { d => !ending.contains(d) }
+    let lost_control = false
+    for d in ending {
+        if d.control {
+            s.control_effects.retain { c => c.on != object || c.stamp != d.stamp }
+            lost_control = true
+        } else {
+            s.boosts.retain { b => b.on != object || b.stamp != d.stamp }
+        }
+    }
+    if lost_control { apply_control(mut s, object) }
 }
 
 /// Whether the game may have to react to a change that doesn't matter to looks.
@@ -1933,6 +1977,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
     if was.zone == Zone.Exile && to != Zone.Exile && s.haunts.len() > 0 { s.haunts.retain { h => h.card != object } }
     if was.zone == Zone.Phased { s.phased.retain { p => p.on != object } }
     if was.zone == Zone.Battlefield || was.zone == Zone.Phased {
+        if s.counter_durations.len() > 0 { s.counter_durations.retain { d => d.on != object } }
         if s.guards.len() > 0 { s.guards.retain { g => g.issuer != object || !g.until.needs_host() } }
         remove_attack_target(mut s, object)
         leave_combat(mut s, object)
@@ -2198,6 +2243,7 @@ pub fn State.twin(s: State) -> State {
         attacked_objs: s.attacked_objs.clone(),
         crewed_turn: s.crewed_turn.clone(),
         haunts: s.haunts.clone(),
+        counter_durations: s.counter_durations.clone(),
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(), blocked_combat: s.blocked_combat.clone(), blocked_turn: s.blocked_turn.clone(), struck: s.struck.clone(),
         aims: s.aims.clone(), aims_with_control: s.aims_with_control, boosts: s.boosts.clone(), copies: s.copies.clone(), departed: s.departed.clone(), gone_aims: s.gone_aims.clone(), gone_copies: s.gone_copies.clone(), encoded: s.encoded.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), mode_history: s.mode_history.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), control_effects: s.control_effects.clone(), host_controls: s.host_controls.clone(), pairs: s.pairs.clone(), prepared: s.prepared.clone(), held: s.held.clone(), shown_for: s.shown_for.clone(), linked_exile: s.linked_exile.clone(), spliced: s.spliced.clone(), announcing: s.announcing, draws_during_announcement: s.draws_during_announcement.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), faces: s.faces.clone(), revealed: s.revealed.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), skips: s.skips.clone(), phases: s.phases.clone(),
         version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), mutations: s.mutations.clone(), split_mutations: s.split_mutations.clone(), merged_abilities: s.merged_abilities, first_previous_life_loss: s.first_previous_life_loss, second_previous_life_loss: s.second_previous_life_loss, turn_counts: s.turn_counts.clone(), worlds: s.worlds.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(), next_discounts: s.next_discounts.clone(),
@@ -2209,6 +2255,7 @@ pub fn State.twin(s: State) -> State {
 /// Makes `to` the same game as `from`, in the memory `to` already has. One of them must have started as a
 /// copy of the other: what `to` knows about a board they both had stays.
 pub fn copy_into(from: State, mut to: State) {
+    copy_list(from.counter_durations, mut to.counter_durations)
     copy_list(from.commanders, mut to.commanders)
     copy_list(from.attack_orders, mut to.attack_orders)
     to.monarch = from.monarch
