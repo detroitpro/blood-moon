@@ -31,6 +31,12 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
     let c: cards.Condition = match kind {
         "DuringYourTurn" | "IsYourTurn" => { only(x, kind, "|type|")?; .YourTurn }
         "SourceAttachedToCreature" => { only(x, kind, "|type|")?; .SourceAttached { kinds: cards.Kinds.of([.Creature]).bits } }
+        "WasType" => {
+            only(x, kind, "|type|card_type|")?
+            if !r.departing || !r.is_trigger { fail Unsupported { what: "an earlier card type outside a departure trigger" } }
+            let .Some(k) = kind_named(text_in(x, "card_type")) else { fail Unsupported { what: "an earlier unknown card type" } }
+            .DepartureMatches { what: b.add_filter(.Is { all_of: cards.Kinds.of([k]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) }) }
+        }
         "SourceAttachedTo" => {
             only(x, kind, "|type|required_type|")?
             let word = text_in(x, "required_type")
@@ -104,9 +110,12 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             return a
         }
         "QuantityComparison" | "QuantityCheck" | "OnlyIfQuantity" => {
-            only(x, kind, "|type|lhs|rhs|comparator|")?
+            only(x, kind, if kind == "OnlyIfQuantity" { "|type|lhs|rhs|comparator|active_player_req|" } else { "|type|lhs|rhs|comparator|" })?
             let comparison = compared(amount(at(x, "lhs")?, r, mut b)?, text_in(x, "comparator"), amount(at(x, "rhs")?, r, mut b)?, mut b)?
-            if follows_discover(r) && mentions(x, "ObjectManaValue") && mentions(x, "CostPaidObject") {
+            if has_field(x, "active_player_req") {
+                if text_in(x, "active_player_req") != "You" || !r.on_permanent { fail Unsupported { what: "a quantity check on a different player's turn" } }
+                .Both { a: b.add_condition(.YourTurn), b: b.add_condition(comparison) }
+            } else if follows_discover(r) && mentions(x, "ObjectManaValue") && mentions(x, "CostPaidObject") {
                 .Both { a: b.add_condition(.DiscoveredCard), b: b.add_condition(comparison) }
             } else { comparison }
         }
@@ -229,17 +238,24 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                 let def_side: cards.Side = match text_in(who, "controller") { "You" => .You, "Opponent" => .Opponent, other => fail Unsupported { what: "condition $kind controller $other" } }
                 let what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.AttackingSide { side: def_side, direct }]) })
                 .Compare { left: b.add_amount(.Count { what, times: 1 }), than, right: b.add_amount(.Fixed(cnt)) }
+            } else if tag(who) == "CurrentCombat" {
+                only(who, "condition $kind", "|type|exclude_source|")?
+                let excl = text_in(who, "exclude_source") == "Exclude"
+                .Compare { left: b.add_amount(.CombatDeclaredAttackers { exclude_source: excl }), than, right: b.add_amount(.Fixed(cnt)) }
             } else {
-                if tag(who) != "Controller" || text_in(who, "scope") != "You" || text_in(x, "comparator") != "GE" || number_in(x, "count") == 0 { fail Unsupported { what: "condition $kind of others" } }
+                if tag(who) != "Controller" { fail Unsupported { what: "condition $kind of others" } }
                 only(who, "condition $kind", "|type|scope|filter|")?
+                let side: cards.Side = match text_in(who, "scope") { "You" => .You, "Opponent" => .Opponent, "" | "All" => .Anyone, other => fail Unsupported { what: "condition $kind of $other" } }
                 if who.get("filter") is .Some(f) && !f.is_null() {
-                    // "If a Pirate attacked": of those who attack now, so many are like this.
-                    let .Is { all_of, none_of, side, tests } = b.filter(on_board(f, r, mut b)?) else { fail Unsupported { what: "condition $kind of one of several" } }
-                    let list = [b.test(tests, i) for i in 0..tests.count]
-                    list.push(.Attacking)
-                    let what = b.add_filter(.Is { all_of, none_of, side, tests: b.tests(list) })
-                    .Compare { left: b.add_amount(.Count { what, times: 1 }), than: .AtLeast, right: b.add_amount(.Fixed(number_in(x, "count").to_i32())) }
-                } else { .OthersAttack((number_in(x, "count") - 1).to_u32()) }
+                    let fid = on_board(f, r, mut b)?
+                    let what = b.add_filter(.Is { all_of: 0, none_of: 0, side, tests: b.tests([.Attacking, .Fits(fid)]) })
+                    .Compare { left: b.add_amount(.Count { what, times: 1 }), than, right: b.add_amount(.Fixed(cnt)) }
+                } else if side is .You && text_in(x, "comparator") == "GE" && number_in(x, "count") > 0 {
+                    .OthersAttack((number_in(x, "count") - 1).to_u32())
+                } else {
+                    let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side, tests: b.tests([.Attacking]) })
+                    .Compare { left: b.add_amount(.Count { what, times: 1 }), than, right: b.add_amount(.Fixed(cnt)) }
+                }
             }
         }
         "MinCoAttackers" => {
@@ -285,7 +301,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                 .MovedIs(b.add_filter(what))
             } else if !lki && r.condition_target is .Some((n, false)) { .TargetIs { n, what: b.add_filter(what) } }
             else if lki && r.departing && r.scope.is_none() && (r.event == "object" || r.about_itself) { .DepartureMatches { what: b.add_filter(what) } }
-            else if !lki && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Pick { plan } && b.pick_plan(plan).most == 1 { .PickedIs { what: b.add_filter(what) } }
+            else if !lki && kept_pick(r) is .Some(plan) && b.pick_plan(plan).most == 1 { .PickedIs { what: b.add_filter(what) } }
             else if r.event == "object" && !lki { .ItIs(b.add_filter(what)) }
             else if r.attaches != 0 && !lki { .HostMatches(b.add_filter(what)) }
             else { fail Unsupported { what: "condition $kind without a target" } }
@@ -372,6 +388,9 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "SourceAttackedThisCombat" => { only(x, kind, "|type|")?; .SourceAttackedThisCombat }
         "SourceIsBlocking" => { only(x, kind, "|type|")?; .SourceIsBlocking }
         "SourceIsBlocked" => { only(x, kind, "|type|")?; .SourceIsBlocked }
+        "SourceBlockedThisCombat" => { only(x, kind, "|type|")?; .SourceBlockedThisCombat }
+        "SourceIsSolved" => { only(x, kind, "|type|")?; .SourceIsSolved }
+        "SolveConditionMet" => { only(x, kind, "|type|")?; .SolveConditionMet }
         "SourceAttackingAlone" => { only(x, kind, "|type|")?; .SourceAttackingAlone }
         "SourceIsAttackingOrBlocking" => { only(x, kind, "|type|")?; .SourceIsAttackingOrBlocking }
         "EnchantedIsFaceDown" => { only(x, kind, "|type|")?; .EnchantedIsFaceDown }
@@ -391,7 +410,13 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             let bit = 1u32 << std.EnumTag.tag(colour(text_in(col, "color"))?).to_u32()
             .Compare { left: b.add_amount(.Spent { what: .Itself, of: .Only(bit) }), than: .AtLeast, right: b.add_amount(.Fixed(number_in(x, "minimum").to_i32())) }
         }
-        "SourceMatchesFilter" => { only(x, kind, "|type|filter|")?; .SourceIs(on_board(at(x, "filter")?, r, mut b)?) }
+        "SourceMatchesFilter" => {
+            only(x, kind, "|type|filter|")?
+            let place = Place.Board
+            let f = filter(at(x, "filter")?, mut place, r, mut b, true)?
+            if place != Place.Board { fail Unsupported { what: "condition $kind elsewhere" } }
+            .SourceIs(b.add_filter(f))
+        }
         "SourceIsPaired" => {
             only(x, kind, "|type|")?
             .SourceIs(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Paired]) }))
@@ -455,13 +480,43 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                     "Controller" => .You,
                     "ScopedPlayer" if r.scope.is_some() => .Their,
                     "TriggeringPlayer" | "ScopedPlayer" if has_that_player(r) => .ThatPlayer,
-                    "DefendingPlayer" if r.is_trigger && text_in(p, "reading") == "AsDeclared" => .Defending,
+                    "DefendingPlayer" if (r.is_trigger || r.on_permanent) && (text_in(p, "reading") == "" || text_in(p, "reading") == "AsDeclared") => .Defending,
+                    "RecipientController" => .RecipientController,
                     other => fail Unsupported { what: "$kind for $other" },
                 }
             }
             .IsMonarch(who)
         }
         "NoMonarch" => { only(x, kind, "|type|")?; .NoMonarch }
+        "ControlsMost" => {
+            only(x, kind, "|type|player|filter|")?
+            let p = at(x, "player")?
+            only(p, kind, "|type|")?
+            let who: cards.Ref = match tag(p) {
+                "Controller" => .You,
+                "DefendingPlayer" => .Defending,
+                "ScopedPlayer" if r.scope.is_some() => .Their,
+                "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+                other => fail Unsupported { what: "$kind for $other" },
+            }
+            .ControlsMost { who, what: on_board(at(x, "filter")?, r, mut b)? }
+        }
+        "AttackingPlayerAlone" => { only(x, kind, "|type|")?; .AttackingPlayerAlone }
+        "AttacksDifferentPlayers" => { only(x, kind, "|type|")?; .AttacksDifferentPlayers }
+        "OneOtherAttacker" => { only(x, kind, "|type|")?; .OneOtherAttacker }
+        "AnyPlayerMatches" => {
+            only(x, kind, "|type|players|condition|")?
+            let ps = at(x, "players")?
+            only(ps, kind, "|type|")?
+            let who: cards.Ref = match tag(ps) {
+                "BeingAttacked" => .BeingAttacked,
+                "Opponent" => .EachOpponent,
+                "AllPlayers" => .EachPlayer,
+                other => fail Unsupported { what: "$kind for $other" },
+            }
+            let scoped = Reading { scope: .Some(.Their), ..r.clone() }
+            .ForPlayer { who, only: condition(at(x, "condition")?, scoped, mut b)? }
+        }
         "CostPaidObjectMatchesFilter" => {
             only(x, kind, "|type|filter|")?
             let place = Place.Stack
@@ -521,7 +576,7 @@ priv fn is_event_condition(n: std.json.DocNode) -> bool {
 }
 priv fn about_departure(x: std.json.DocNode) -> bool {
     match tag(x) {
-        "HadCounters" | "DealtDamageBySourceThisTurn" => true,
+        "HadCounters" | "DealtDamageBySourceThisTurn" | "WasType" => true,
         "TargetMatchesFilter" => yes(x, "use_lki") && !has_field(x, "subject") && !has_field(x, "subject_slot"),
         "Not" => { if x.get("condition") is .Some(inner) { about_departure(inner) } else { false } }
         "And" | "Or" => {
