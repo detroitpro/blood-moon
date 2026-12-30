@@ -12,14 +12,21 @@ fn cast_now(t: cards.Book, offer: cards.CastOffer, optional: bool, who: cards.Re
         .Graveyard => s.own(seat, .Graveyard).to_vec(),
         .Exile => [o for o in s.exile() if !s.exile_face_down(o)],
     }
-    r.done = play_offered(t, offer, optional, seat, [s.thing(o) for o in candidates], r.eye, mut s)?
+    let min = std.i32.MIN
+    let max = std.i32.MAX
+    if offer.value != cards.NO_AMOUNT {
+        let n = amount(t, s, offer.value, r)
+        if offer.value_than != cards.Than.AtMost { min = n }
+        if offer.value_than != cards.Than.AtLeast { max = n }
+    }
+    r.done = play_offered(t, offer, optional || offer.up_to, seat, [s.thing(o) for o in candidates], r.eye, mut s, max, min)?
 }
 
 /// A player may make each of these plays in any order (CR 608.2g).
-fn play_offered(t: cards.Book, offer: cards.CastOffer, optional: bool, seat: state.Seat, move remaining: Vec<state.Thing>, e: Eye, mut s: state.State, max_value: i32 = std.i32.MAX) -> bool needs { Ask } fails { Paused } {
+fn play_offered(t: cards.Book, offer: cards.CastOffer, optional: bool, seat: state.Seat, move remaining: Vec<state.Thing>, e: Eye, mut s: state.State, max_value: i32 = std.i32.MAX, min_value: i32 = std.i32.MIN) -> bool needs { Ask } fails { Paused } {
     let count: u32 = 0
     while offer.count == 0 || count < offer.count {
-        let plays = offer_plays(t, s, offer, remaining, seat, e, max_value)
+        let plays = offer_plays(t, s, offer, remaining, seat, e, max_value, min_value)
         if plays.len() == 0 { break }
         let chose = optional || plays.len() > 1
         let next: Play = if !chose { plays[0] } else {
@@ -76,7 +83,7 @@ priv fn blocked_announcement(q: Question) -> bool {
     }
 }
 
-priv fn offer_plays(t: cards.Book, s: state.State, offer: cards.CastOffer, remaining: Vec<state.Thing>, seat: state.Seat, e: Eye, max_value: i32) -> Vec<Play> {
+priv fn offer_plays(t: cards.Book, s: state.State, offer: cards.CastOffer, remaining: Vec<state.Thing>, seat: state.Seat, e: Eye, max_value: i32, min_value: i32 = std.i32.MIN) -> Vec<Play> {
     let out: Vec<Play> = []
     let sources = mana_sources(t, s, seat)
     let has_restricted = sources.any({ x => x.is_restricted() || x.is_grants() })
@@ -85,13 +92,14 @@ priv fn offer_plays(t: cards.Book, s: state.State, offer: cards.CastOffer, remai
     for card in remaining {
         let .Object { object, .. } = card else { continue }
         let x = s.object(object)
-        if s.thing(object) != card || x.token || s.is_face_down(object) { continue }
+        if s.thing(object) != card || x.token || s.undisclosed_draw(object) || s.is_face_down(object) { continue }
         if !in_cast_zone(x.zone) || !s.can_look_in_exile(seat, object) { continue }
-        let front_fits = offer.filter == cards.NO_FILTER || fits_filter(t, s, offer.filter, object, e)
+        let spell_filter = offer.value != cards.NO_AMOUNT && offer.filter != cards.NO_FILTER
+        let card_fits = spell_filter || offer.filter == cards.NO_FILTER || fits_filter(t, s, offer.filter, object, e)
         let p = printed(t, s, object)
-        if p.is(.Land) && lands && front_fits { out.push(.Land(object)) }
+        if !offer.transformed && p.is(.Land) && lands && card_fits { out.push(.Land(object)) }
         let other = p.other != cards.NO_CARD && (if offer.transformed { p.shape is .Turns } else { p.shape.can_play_other() })
-        if (offer.transformed || p.is(.Land) || !front_fits) && !other { continue }
+        if (offer.transformed || p.is(.Land) || !card_fits) && !other && !has_way(t, p, .Prototype) { continue }
         // Test the announcement with the spell on the stack. For a copy of a card
         // (CR 707.12), the original stays in its zone while the copy goes onto the stack.
         let proposed = s.twin()
@@ -104,19 +112,33 @@ priv fn offer_plays(t: cards.Book, s: state.State, offer: cards.CastOffer, remai
             move_to_stack(object, seat, mut proposed)
             object
         }
-        if !offer.transformed && front_fits && !p.is(.Land) && mana_value(p) <= max_value && (offer.free || offer.replace_mana.is_some() || p.cost.is_some()) {
+        let front_fits = card_fits && (!spell_filter || fits_filter(t, proposed, offer.filter, prop_obj, e))
+        let value = mana_value(p)
+        let value_fits = value >= min_value && value <= max_value
+        if !offer.transformed && front_fits && !p.is(.Land) && value_fits && (offer.free || offer.replace_mana.is_some() || p.cost.is_some()) {
             if can_announce(t, proposed, seat, prop_obj, p, offer_price(t, p, offer, NO_WAY), sources, pool, has_restricted, .Some(x.zone)) { out.push(.Cast(object)) }
         }
-        if !offer.transformed && front_fits && !offer.free && offer.replace_mana.is_none() && !p.is(.Land) {
-            if x.zone is .Graveyard && x.owner == seat && p.flashback.is_some() && can_announce(t, proposed, seat, prop_obj, p, offer_price(t, p, offer, FLASHBACK_WAY), sources, pool, has_restricted, .Some(x.zone)) {
+        if !offer.transformed && !p.is(.Land) {
+            let offers_other_costs = !offer.free && offer.replace_mana.is_none()
+            if front_fits && value_fits && offers_other_costs && x.zone is .Graveyard && x.owner == seat && p.flashback.is_some() && can_announce(t, proposed, seat, prop_obj, p, offer_price(t, p, offer, FLASHBACK_WAY), sources, pool, has_restricted, .Some(x.zone)) {
                 out.push(.As { object, way: FLASHBACK_WAY })
             }
             for i in 0..p.ways.count {
                 let w = t.way(p.ways.first + i)
+                if w.face != cards.NO_CARD {
+                    let selected = mana_value(t.card(w.face))
+                    if selected > max_value || selected < min_value { continue }
+                    if spell_filter || w.kind is .Prototype {
+                        let both = proposed.twin()
+                        state.commit(mut both, .Face { object: prop_obj, card: w.face })
+                        if offer.filter != cards.NO_FILTER && !fits_filter(t, both, offer.filter, prop_obj, e) { continue }
+                    } else if !card_fits { continue }
+                } else if !front_fits || !value_fits || !offers_other_costs { continue }
                 if w.kind is .Sooner || w.from is .Exile || (w.from is .Graveyard && (x.zone != state.Zone.Graveyard || x.owner != seat)) { continue }
                 if !way_allowed(s, seat, object, w.kind) { continue }
                 if w.only != cards.ALWAYS && !holds(t, proposed, w.only, resolving_static(proposed, prop_obj, proposed.object(prop_obj))) { continue }
-                if can_announce(t, proposed, seat, prop_obj, p, offer_price(t, p, offer, i), sources, pool, has_restricted, .Some(x.zone)) { out.push(.As { object, way: i }) }
+                let way = i + (if offer.free && w.face != cards.NO_CARD { FREE_FACE_WAY } else { 0 })
+                if can_announce(t, proposed, seat, prop_obj, p, offer_price(t, p, offer, way), sources, pool, has_restricted, .Some(x.zone)) { out.push(.As { object, way }) }
             }
         }
         if !other { continue }
@@ -124,10 +146,11 @@ priv fn offer_plays(t: cards.Book, s: state.State, offer: cards.CastOffer, remai
         state.commit(mut proposed, .Face { object: prop_obj, card: p.other })
         // A split card is both halves off the stack (CR 709.4b). An Adventure
         // or modal back face is evaluated as the proposed spell (CR 715.3a, 712.8b).
-        let back_fits = if p.shape is .Split { front_fits } else { offer.filter == cards.NO_FILTER || fits_filter(t, proposed, offer.filter, prop_obj, e) }
+        let back_fits = if p.shape is .Split && !spell_filter { card_fits } else { offer.filter == cards.NO_FILTER || fits_filter(t, proposed, offer.filter, prop_obj, e) }
         if !back_fits { continue }
         if back.is(.Land) { if lands { out.push(.As { object, way: OTHER_FACE }) }; continue }
-        if mana_value(back) > max_value || !(offer.free || offer.replace_mana.is_some() || back.cost.is_some()) { continue }
+        let back_value = if offer.transformed { if offer.copy { 0 } else { value } } else { mana_value(back) }
+        if back_value > max_value || back_value < min_value || !(offer.free || offer.replace_mana.is_some() || back.cost.is_some()) { continue }
         if can_announce(t, proposed, seat, prop_obj, back, offer_price(t, back, offer, OTHER_FACE), sources, pool, has_restricted, .Some(x.zone)) { out.push(.As { object, way: OTHER_FACE }) }
     }
     out
@@ -139,6 +162,10 @@ priv fn offer_price(t: cards.Book, p: cards.Printed, offer: cards.CastOffer, way
     } else {
         let mana = if offer.free { cards.FREE } else if offer.replace_mana is .Some(i) { t.cost(i) } else { p.cost ?? cards.FREE }
         CastPrice { mana, extra: p.extra }
+    }
+    if way < PLOT && t.way(p.ways.first + way_index(way)).face != cards.NO_CARD {
+        if offer.free { price.mana = cards.FREE }
+        else if offer.replace_mana is .Some(i) { price.mana = t.cost(i) }
     }
     if offer.extra_mana is .Some(i) { price.mana = price.mana.plus(t.cost(i)) }
     price
