@@ -452,3 +452,33 @@ Akuba needs damage history for its current incarnation (CR 115.1d, 400.7).
 Vengeful Pharaoh needs verification of simultaneous damage grouping by
 recipient (CR 510.2, 603.2c, 603.4). Escape Detection awaits freerunning
 support from part A (CR 702.173).
+
+## Batch 22
+
+The second writer drafted all 60 records before reading the first drafts.
+The accepted pairs use the following rulings and rules.
+
+| Card | Review decision |
+| --- | --- |
+| The Balrog, Durin's Bane | The reduction counts permanents sacrificed by any player before the spell's price is fixed, including during earlier priority windows (CR 601.2f, 701.17a). |
+| Jin Sakai, Ghost of Tsushima | The mode is chosen when the trigger goes on the stack. The intervening condition checks the same defender and other attackers again on resolution (CR 603.3c, 603.4). |
+| Mythos of Snapdax | Both colors must have been spent to change who chooses. A permanent may satisfy multiple types, and the sacrifice follows all choices (CR 101.4, 601.2h, 701.17a). |
+| Underdark Rift | The target is announced before rolling. A result deeper than the library puts the card on the bottom (CR 602.2b, 401.7). |
+| Botanical Brawler | A prior placement still counts when the observer entered later or the counters were removed. Entry counters are placements (CR 122.2, 122.6). |
+| Plasm Capture | The stored mana value includes X on the stack. The ruling of 2013-04-15 applies it even when the spell cannot be countered. The delayed trigger waits for the next first main phase (CR 202.3e, 603.7c). |
+| Grolnok, the Omnivore | The counter belongs to the exile incarnation. Any owned card bearing the counter qualifies, regardless of the source that put it there (CR 122.1, 400.7 and the ruling of 2021-11-19). |
+| Iron Mastiff | One roll per attacked player produces one applicable result. The middle result uses the original defending player (CR 508.5, 706.2). |
+| Lily Bowen, Raging Grandma | Measure power before the branch. Its life gain counts counters actually removed (CR 608.2c, 608.2h). |
+| Nissa, Steward of Elements | The optional move uses the top card and current or last known loyalty. The targeted lands retain their land type (CR 608.2h, 613.1d and rulings of 2017-04-18). |
+| Vendilion Clique | The ability controller looks privately. Only the chosen nonland card is revealed, and only a choice causes a draw (CR 608.2d, 701.20a). |
+| Belt of Giant Strength | The announced equip target supplies its power before the price is paid. The attached effect sets base power and toughness (CR 602.2b, 613.4b, 702.6a). |
+| Anax, Hardened in the Forge | Read last known power. The self-death trigger also applies to a token copy of the source (CR 603.10a, 608.2h, 700.7). |
+| Nightkin Ambusher | The player's radiation counters apply when that player declares blockers (CR 122.1, 508.5, 509.1b). |
+| Sigurd, Jarl of Ravensthorpe | Boast checks that Sigurd attacked. The lore-counter placer is the relevant player, even when someone else controls the Saga (CR 702.142a, 714.3). |
+| Berserker's Frenzy | Preserve the casting window, ignore one lower roll, and distinguish required blockers from control of the declaration (CR 509.1a, 509.1c, 601.2e, 706.6). |
+| Pia's Revolution | The announced opponent makes the damage choice. The card returns to its owner's hand if they decline (CR 115.1d, 400.7e, 608.2d). |
+| Celebr-8000 | Check the equality of both results after rolling them. Apply each bonus once even when both dice show the same number (CR 608.2c, 706.2). |
+| Creeping Renaissance | One permanent card type is chosen on resolution. The type list includes battles (CR 205.2a, 608.2d). |
+| Starving Revenant | Count the cards the player kept on top while surveilling. Check the graveyard threshold for each draw (CR 603.4, 608.2c, 701.45a). |
+| Urdnan, Dromoka Warrior | An attacking creature with a +1/+1 counter is the announced target. Recheck its counter total for the result (CR 115.1d, 608.2b, 608.2h). |
+| Feast of the Victorious Dead | The intervening condition counts all creature deaths, and the counters are allocated during resolution without targets (CR 603.4, 608.2d, 700.4). |
