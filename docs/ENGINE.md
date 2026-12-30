@@ -53,6 +53,8 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 
 `lab storm dist/cards.json FROM TO pairs SEATS` checks three games per pair of mechanics in the given range. Use a single pair number and the same seat count to reproduce an anomaly. The log includes the seed of each game.
 
+`lab storm dist/cards.json FROM TO known check casts` writes the names of the faces actually cast to standard output. The game log goes to standard error. `lab cover dist/cards.json FACES FROM TO` takes a priority list with one printed face name per line and tries the selected range in checked games with mana, targets and cast permissions already available. Each output row gives the list index, face and result. Try the same index and list to reproduce a finding.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
@@ -88,6 +90,23 @@ Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of
 Add `offers` to try the answers to sampled play, target, number and payment questions. Each answer gets a twin made from the same save. The lab follows an announcement through payment or checks that it can be taken back. The summary counts tested plays, alternate answers and reversals.
 
 Run `lab stress dist/cards.json offers` to use the offer checker on four-player boards. It tries all offers from each seat with a thousand creatures in play and again with a thousand abilities on the stack. The checks report which seat and position supplied an invalid offer.
+
+### Supplementary decks
+
+`Game.archenemy` takes the archenemy's seat and a scheme deck. `Game.planechase`
+takes one communal planar deck or one deck per seat. Put the top card last when
+passing preshuffled decks. `Game.vanguard` takes one vanguard per seat and reads
+its hand and life modifiers from the book. Hidden supplementary decks are
+private state. The command-zone view includes face-up cards, and a rule can
+explicitly reveal a card to everyone.
+
+Add `archenemy`, `planechase`, `personal-planar`, or `vanguard` to a storm
+with two to five seats. With `check`, the storm also checks deck privacy and
+save and restore in those formats. Phase has built-in default Archenemy and
+communal Planechase formats for the recorder. The Phase export leaves paper
+card legalities empty for these variants, so the importer checks printing sets
+to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
+and seven-card starting values use the signed modifiers on those printings.
 
 ## One group of cards, from start to end
 

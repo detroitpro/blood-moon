@@ -19,10 +19,22 @@ The numbers in this section are example numbers. Within each group, the first ex
 - Commander deck rules (278). Part G has this and the remaining part of example 274.
 - Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
+## Supplementary formats
+
+Archenemy tests cover the first turn, visibility, scheme motion, abandonment,
+and shared turns and victory (CR 701.33, 805.4, 805.5, 904.5 to 904.11).
+Planechase tests cover the starting plane, the planar die, phenomena, players
+leaving and deck visibility (CR 311.7, 312.7, 701.31, 901.5 to 901.10).
+Vanguard tests cover ownership, opening hands, mulligans, cleanup and
+command-zone activation (CR 902.3 to 902.7).
+[Archenemy](../../engine/rulebook/archenemy_tests.blood),
+[Planechase](../../engine/rulebook/planechase_tests.blood),
+[Vanguard](../../engine/rulebook/vanguard_tests.blood).
+
 ## Chapter 1
 
 1. **101.2** Engine gap. Engine has additional land plays but no rule that forbids playing lands.
-2. **101.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
+2. **101.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood) and [choice_order_tests.blood](../../engine/rulebook/choice_order_tests.blood). Players choose discards or sacrifices in turn order before any card moves.
 3. **106.5** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 4. **106.6** Engine gap. The engine has restricted mana but no effect for doubling an existing pool.
 5. **106.7** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
@@ -122,7 +134,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 84. **603.8** An empty hand or a life total can trigger during resolution, even when the condition becomes false before priority. The ability can trigger again after it resolves or is countered. Tested in [state_trigger_tests.blood](../../engine/rulebook/state_trigger_tests.blood).
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
-87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
+87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood) and [variable_cost_tests.blood](../../engine/rulebook/variable_cost_tests.blood). A reflexive trigger uses the X paid during resolution to choose and recheck its target.
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
@@ -329,6 +341,8 @@ The numbers in this section are example numbers. Within each group, the first ex
 Unearth returns the card with haste, makes it leave for exile, and creates a delayed trigger for the next end step (CR 702.84). Exploit sees its own sacrifice (CR 702.110). Transmute reveals only the chosen card (CR 702.53). The same file covers scavenge, recover, and web-slinging (CR 702.97, 702.59, 702.188). [Keyword tests](../../engine/rulebook/zone_keywords_tests.blood)
 
 A characteristic-defining ability from a lower component can set a mutated creature's size (CR 604.3, 702.140e). [Mutation tests](../../engine/rulebook/mutate_tests.blood)
+
+Spells and abilities share one X across costs paid during announcement. A resolution payment can instead use the announced target's mana value, or ask the payer for X when its value is still open (CR 107.3a, 107.3f). [Variable cost tests](../../engine/rulebook/variable_cost_tests.blood)
 
 The ability lookup now uses the recipients determined in the first applicable layer (CR 613.6). Two regressions cover an activated ability whose recipient stops matching the original filter and a triggered ability whose source loses its abilities after the first layer. [Layer tests](../../engine/rulebook/layers_tests.blood)
 

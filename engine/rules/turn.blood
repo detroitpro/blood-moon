@@ -1,9 +1,6 @@
 /// The turn and priority (CR 500 to 514, 117).
 namespace rules
 
-const OPENING_HAND: u32 = 7
-const HAND_SIZE: u64 = 7
-
 /// Plays from one safe point to the next. Returns true when only passing priority changed the game.
 ///
 /// The state says exactly where the game is, so this needs no memory of its own.
@@ -11,12 +8,16 @@ pub fn go_on(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pa
     match s.turn().stage {
         .Shuffling => {
             for n in 0..s.seats() { state.commit(mut s, .Shuffle { seat: state.Seat { n } }) }
+            if s.archenemy().is_some() { state.commit(mut s, .ShuffleSchemes) }
+            if s.planar_controller().is_some() { state.commit(mut s, .ShufflePlanar) }
             state.commit(mut s, .Now { turn: state.Turn { stage: .Dealing, ..s.turn() } })
         }
         .Dealing => {
             deal_hands(t, mut s)?
             let first = still(s, s.turn().active)
+            if t.has_opening_actions() { opening_actions(t, first, mut s)? }
             state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, active: first, holder: first, number: 1, step: .Untap, passes: 0, ..s.turn() } })
+            if s.planar_controller().is_some() { starting_plane(t, first, mut s) }
             untap(t, mut s)?
             next_step(t, mut s)?
         }
@@ -31,7 +32,7 @@ pub fn go_on(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pa
 /// Deals, and lets each player mulligan in turn order (CR 103.5).
 priv fn deal_hands(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
     let seat = still(s, s.turn().active)
-    for _i in 0..s.still_in() { draw_cards(t, seat, OPENING_HAND, mut s); seat = s.after(seat) }
+    for _i in 0..s.still_in() { draw_cards(t, seat, s.hand_size(seat), mut s); seat = s.after(seat) }
     let deciding: Vec<state.Seat> = []
     for _i in 0..s.still_in() { deciding.push(seat); seat = s.after(seat) }
     while deciding.len() > 0 {
@@ -42,9 +43,9 @@ priv fn deal_hands(t: cards.Book, mut s: state.State) needs { Ask } fails { Paus
             let hand: Vec<state.Obj> = [o for o in s.own(who, .Hand)]
             put_on_bottom(hand, mut s)
             state.commit(mut s, .Shuffle { seat: who })
-            draw_cards(t, who, OPENING_HAND, mut s)
+            draw_cards(t, who, s.hand_size(who), mut s)
         }
-        deciding = [who for who in again if cards_to_bottom(s, who) < OPENING_HAND]
+        deciding = [who for who in again if cards_to_bottom(s, who) < s.hand_size(who)]
     }
     for _i in 0..s.still_in() {
         let count = cards_to_bottom(s, seat)
@@ -143,7 +144,13 @@ priv fn act(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pau
     let .Play(play) = Ask.next() ?? fail Paused { question: .Act { seat, plays: legal_plays(t, s, seat), during: false } } else { return false }
     match play {
         .Pass => {
-            if turn.passes + 1 < s.still_in() {
+            if s.archenemy().is_some() {
+                let passed = turn.passes | (1u8 << seat.n)
+                if s.next_priority(seat, passed) is .Some(holder) {
+                    state.commit(mut s, .Now { turn: state.Turn { passes: passed, holder, ..turn } })
+                    return true
+                }
+            } else if turn.passes + 1 < s.still_in() {
                 state.commit(mut s, .Now { turn: state.Turn { passes: turn.passes + 1, holder: s.after(seat), ..turn } })
                 return true
             }
@@ -183,6 +190,7 @@ priv fn act(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pau
             do_turn_face_up_action(t, object, seat, mut s)?
             give_priority(t, seat, mut s)?
         }
+        .RollPlanarDie => { roll_planar(t, seat, mut s)?; give_priority(t, seat, mut s)? }
     }
     false
 }
@@ -235,26 +243,32 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         state.commit(mut s, .Now { turn: state.Turn { step: to, drew_in_step: false, combats, end_steps, ..s.turn() } })
         after_event(t, mut s)
         let active_in = !s.player(active).out
-        if active_in && to == state.Step.Upkeep { state.commit(mut s, .BeginUpkeep { seat: active }); initiative_upkeep(active, mut s) }
+        if to == state.Step.Main1 && s.archenemy() == .Some(active) && active_in { set_top_scheme(t, active, mut s) }
+        if active_in && to == state.Step.Upkeep {
+            state.commit(mut s, .BeginUpkeep { seat: active })
+            initiative_upkeep(active, mut s)
+        }
+        if s.archenemy().is_some() && to == state.Step.Upkeep {
+            for seat in other_turn_players(s) { state.commit(mut s, .BeginUpkeep { seat }); initiative_upkeep(seat, mut s) }
+        }
         // Sagas go on (CR 714.3c). Face-down permanents are not Sagas (CR 708.2a).
-        if active_in && to == state.Step.Main1 { for o in [o for o in s.battlefield() if s.object(o).controller == active && printed(t, s, o).chapters > 0] { add_counters(t, o, cards.LORE, 1, mut s, false)? } }
+        if to == state.Step.Main1 { for o in [o for o in s.battlefield() if s.is_active(s.object(o).controller) && printed(t, s, o).chapters > 0] { add_counters(t, o, cards.LORE, 1, mut s, false)? } }
         tell(t, News { on: .StepBegins, object: state.NOTHING, who: active, step: std.EnumTag.tag(to).to_u8() }, mut s)
+        if s.archenemy().is_some() {
+            for seat in other_turn_players(s) { tell(t, News { on: .StepBegins, object: state.NOTHING, who: seat, step: std.EnumTag.tag(to).to_u8(), team_step: true }, mut s) }
+        }
         if active_in && to == state.Step.End { monarch_end(active, mut s) }
         if active_in && to == state.Step.Main1 { radiation_begins(active, mut s) }
         match to {
+            .Draw if s.archenemy().is_some() => draw_for_team(t, mut s)?,
             .Draw if active_in => draw(t, active, 1, mut s)?,
             .DeclareAttackers => declare_attackers(t, mut s)?,
             .DeclareBlockers => declare_blockers(t, mut s)?,
             .FirstStrikeDamage => combat_damage(t, true, mut s)?,
             .CombatDamage => combat_damage(t, false, mut s)?,
             .Cleanup => {
-                let hand = s.own(active, .Hand)
-                if hand.len() > HAND_SIZE && !rares_for(t, s, active).any({ x => x.no_limit }) {
-                    let count = (hand.len() - HAND_SIZE).to_u32()
-                    if (Ask.next() ?? fail Paused { question: .Discard { seat: active, hand: [o for o in hand], count } }) is .Cards(chosen) {
-                        discard(t, chosen, false, mut s)?
-                    }
-                }
+                cleanup_hand(t, active, mut s)?
+                if s.archenemy().is_some() { team_step(t, to, mut s)? }
                 if s.seats() > 2 { cleanup_borrowing(t, mut s) }
                 state.commit(mut s, .WearOff)
                 // Nobody gets priority here unless something happened (CR 514.3).
@@ -262,9 +276,18 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
             }
             _ => {}
         }
+        if s.archenemy().is_some() && to != state.Step.Cleanup { team_step(t, to, mut s)? }
         give_priority(t, active, mut s)?
         return
     }
+}
+
+priv fn cleanup_hand(t: cards.Book, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
+    let hand = s.own(seat, .Hand)
+    let maximum = s.hand_size(seat).to_u64()
+    if hand.len() <= maximum || rares_for(t, s, seat).any({ x => x.no_limit }) { return }
+    let count = (hand.len() - maximum).to_u32()
+    if (Ask.next() ?? fail Paused { question: .Discard { seat, hand: [o for o in hand], count } }) is .Cards(chosen) { discard(t, chosen, false, mut s)? }
 }
 
 /// Empties mana pools as a step ends, applying any `KeepMana` retention or transformation rules (CR 500.4).
@@ -309,17 +332,18 @@ priv fn untap(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } 
     let active = s.turn().active
     if s.turn().skip_untap || take_skip(active, .Step(std.EnumTag.tag(state.Step.Untap).to_u32()), mut s) { return }
     phasing_before_untap(t, active, mut s)
+    if s.archenemy().is_some() { for seat in other_turn_players(s) { phasing_before_untap(t, seat, mut s) } }
     // Decide what can untap first, then untap them all at once (CR 502.3).
     let able: Vec<state.Obj> = []
     let guests = other_untaps(t, s, active)
     // Untapping can itself end a control effect. The restriction expires in the step where it applied.
     let due = [b.on for b in s.boosts() if b.until is .Untap && s.object(b.on).controller == active]
     // A resolving spell can prevent an untap even if the permanent loses all its abilities.
-    let stopped = [b.on for b in s.boosts() if b.loan != cards.NO_LOAN && (b.loan != cards.STAYS_TAPPED_LOAN || b.seat == active) && cards.Keywords { bits: t.loan(b.loan).gains }.has(.StaysTapped)]
+    let stopped = [b.on for b in s.boosts() if b.loan != cards.NO_LOAN && (b.loan != cards.STAYS_TAPPED_LOAN || s.is_active(b.seat)) && cards.Keywords { bits: t.loan(b.loan).gains }.has(.StaysTapped)]
     for object in s.battlefield() {
         let o = s.object(object)
         if !o.tapped { continue }
-        if o.controller == active {
+        if s.is_active(o.controller) {
             if stopped.contains(object) || has(t, s, object, .StaysTapped) { continue }
             if marked(t, s, object, .MayStayTapped) &&
                 (Ask.next() ?? fail Paused { question: .May { seat: active, spell: object, stay_tapped: true } }) is .Yes { continue }
@@ -336,4 +360,5 @@ priv fn untap(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } 
         if news.len() > 0 { tell_all(t, news, mut s) }
     }
     state.expire_untap(mut s, active, due)
+    if s.archenemy().is_some() { for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .Untap, seat }) } }
 }

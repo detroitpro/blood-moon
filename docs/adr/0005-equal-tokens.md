@@ -22,6 +22,8 @@ With reusable buffers, copying a 10,000-token state took about 14 µs and making
 
 The fixed-deck replay of storm game 9619884 reached 196,016 permanents. After removing shifts from full staging batches and reusing printed ability sources on large boards, the answer that doubled the board to 196,015 fell from 8.416 s to 537 ms. A later answer still took 983 ms, which gives a second benchmark for a grouped representation alongside the 65,000-object game. The decks and matched answers are described in the [speed audit](../audit/09-engine.md#speed).
 
+On Blood 0.0.27, the same deck still reached 196,016 permanents in 1,784 answers. Validating and recording a crew payment of 97,985 creatures took 6.463 s of thread CPU time at best. An ID set for the selected creatures and one for the turn's crew history reduced the best time for that answer to 187 ms. The best longest answer in two runs was 957 ms.
+
 ## Proposed representation
 
 Keep the distinct identity of every token. A batch of eligible tokens made together starts with one row of shared object fields and a range of stable IDs, with enough information to recover each timestamp and incarnation. Keep ordinary cards and everything that already needs its own fields in the existing individual representation. Initially group only consecutive IDs from one creation batch and expand members when they first acquire individual state. Leave coalescing, arbitrary ID sets and recycling of grouped ID ranges for a later decision.
