@@ -187,9 +187,14 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             .AcrossPlayers { who, value: b.add_amount(.Count { what, times: 1 }), how: aggregate_named(text_in(q, "aggregate"))? }
         }
         "Devotion" => {
+            only(q, "Devotion", "|type|colors|")?
             let of = at(q, "colors")?
-            if tag(of) != "Fixed" { fail Unsupported { what: "Devotion to ${tag(of)}" } }
-            .Devotion(colours(at(of, "value")?)?.to_u32())
+            let hues = if of.kind() is .Array { of } else {
+                only(of, "Devotion colors", "|type|value|")?
+                if tag(of) != "Fixed" { fail Unsupported { what: "Devotion to ${tag(of)}" } }
+                at(of, "value")?
+            }
+            .Devotion(colours(hues)?.to_u32())
         }
         "ManaSymbolsInManaCost" => {
             only(q, "ManaSymbolsInManaCost", "|type|scope|color|")?
@@ -476,7 +481,18 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             let kind = text_in(q, "counter_type")
             .CountersOn { what, kind: if kind == "" { cards.EVERY_COUNTER } else { counter_kind(kind, mut b)? } }
         }
+        "LastKnownCounters" => {
+            only(q, kind, "|type|target|counter_type|previous_zone|")?
+            let zone = text_in(q, "previous_zone")
+            if !r.departing || (zone != "" && zone != "Battlefield") || text_in(q, "counter_type") != "P1P1" {
+                fail Unsupported { what: "a different last-known counter snapshot" }
+            }
+            let what = earlier_object(at(q, "target")?, r)?
+            if !(what is .It || what is .Itself) { fail Unsupported { what: "last-known counters of an object other than the departure subject" } }
+            .CountersOn { what, kind: cards.PLUS }
+        }
         "EventContextAmount" => { only(q, "EventContextAmount", "|type|")?; context_amount(r)? }
+        "DamageDealtByPreviousEffect" | "ActualCardsDrawnByPreviousEffect" => previous_total(q, r)?,
         "CostXPaid" => { only(q, "CostXPaid", "|type|")?; x_paid(r)? }
         "RepeatedPaymentCount" if r.paid_repeatedly => { only(q, "RepeatedPaymentCount", "|type|")?; .Event }
         "AdditionalCostPaymentCountFor" => {
@@ -513,6 +529,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         "Power" => .PowerOf(measured_thing(q, r, b)?),
         "Toughness" => .ToughnessOf(measured_thing(q, r, b)?),
+        "LastKnownPower" | "LastKnownToughness" | "ObjectPowerWithLastKnown" | "ObjectPower" | "ObjectToughness" => object_size(q, r, b)?,
         "SelfManaValue" if r.on_permanent => { only(q, "SelfManaValue", "|type|")?; .ValueOf(.Itself) }
         "ChosenDieResult" | "OtherDieResult" => {
             only(q, kind, "|type|")?
@@ -546,6 +563,23 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         other => fail Unsupported { what: "amount $other" },
     }
+}
+
+/// A follow-up can use the total actually dealt or drawn (CR 608.2h, 120.4).
+priv fn previous_total(q: std.json.DocNode, r: Reading) -> cards.Amount fails { Unsupported } {
+    let kind = tag(q)
+    only(q, kind, "|type|aggregate|")?
+    let aggregate = text_in(q, "aggregate")
+    if r.effects.len() <= r.branch_start || (aggregate != "" && aggregate != "Sum") {
+        fail Unsupported { what: "the previous effect without a single total" }
+    }
+    let prior = r.effects[r.effects.len() - 1].what
+    if kind == "DamageDealtByPreviousEffect" &&
+        (prior is .Damage { .. } || prior is .DamageAll { .. } || prior is .ShareDamage || prior is .SourcesDeal { .. }) {
+        return .Before
+    }
+    if kind == "ActualCardsDrawnByPreviousEffect" && (prior is .Draw { .. } || prior is .DrawUpTo { .. }) { return .Before }
+    fail Unsupported { what: "a total from an unrelated preceding effect" }
 }
 
 priv fn follows_discover(r: Reading) -> bool {
@@ -965,6 +999,59 @@ priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<c
     }
     (who, .None)
 }
+priv fn earlier_object(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
+    only(n, "the object before it left", "|type|")?
+    if r.departing && tag(n) == "SelfRef" && r.about_itself { return .Itself }
+    if r.departing && tag(n) == "TriggeringSource" && r.other == "" {
+        if r.about_itself { return .Itself }
+        if r.event == "object" { return .It }
+    }
+    if tag(n) == "ParentTarget" && r.last is .Some((slot, 1u32)) && r.effects.len() > r.branch_start {
+        let prior = r.effects[r.effects.len() - 1]
+        if prior.what is .Destroy { what: .Target(i), .. } && i == slot && r.targets[slot.to_u64()].what is .Permanent(_) &&
+            prior.only is .Always && !prior.may {
+            return .Sacrificed
+        }
+    }
+    fail Unsupported { what: "last-known characteristics of an unbound object" }
+}
+
+priv fn object_size(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.Amount fails { Unsupported } {
+    let kind = tag(q)
+    let previous = kind == "LastKnownPower" || kind == "LastKnownToughness"
+    let what: cards.Ref = if has_field(q, "scope") && !previous {
+        only(q, kind, "|type|scope|")?
+        measured_thing(q, r, b)?
+    } else {
+        let field = if has_field(q, "object") { "object" } else { "target" }
+        only(q, kind, "|type|$field|")?
+        let object = at(q, field)?
+        if previous { earlier_object(object, r)? } else {
+            only(object, "the object being measured", if tag(object) == "ParentTargetSlot" { "|type|index|" } else { "|type|" })?
+            match tag(object) {
+                "SelfRef" if r.on_permanent => .Itself,
+                "Enchanted" if r.attaches == 1 => .Host,
+                "TriggeringSource" if r.is_trigger && !r.delayed && !r.reflex => {
+                    if r.other == "source" || r.other == "partner" || r.other == "aim" { .Other }
+                    else if r.about_itself { .Itself }
+                    else if r.event == "object" { .It }
+                    else { fail Unsupported { what: "the size of an unclear triggering object" } }
+                }
+                "ParentTarget" | "ParentTargetSlot" => {
+                    let slot = if tag(object) == "ParentTargetSlot" { at(object, "index")?.as_u64() ?? std.u64.MAX } else {
+                        let .Some((i, 1u32)) = r.last else { fail Unsupported { what: "the size of no single preceding target" } }
+                        i.to_u64()
+                    }
+                    if slot >= r.targets.len() || !(r.targets[slot].what is .Permanent(_)) { fail Unsupported { what: "the size of an unbound target" } }
+                    .Target(slot.to_u32())
+                }
+                word => fail Unsupported { what: "the size of $word" },
+            }
+        }
+    }
+    if kind == "ObjectToughness" || kind == "LastKnownToughness" { .ToughnessOf(what) } else { .PowerOf(what) }
+}
+
 priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.Ref fails { Unsupported } {
     let kind = tag(at(q, "scope")?)
     if kind == "Recipient" && !r.reflex && !r.delayed && r.recipient is .Some(what) &&
