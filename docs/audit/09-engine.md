@@ -212,6 +212,8 @@ Battlefield, graveyard and exile scans decode the filter once for the whole scan
 
 Each change is the median of the paired ratios. The two-player runs stayed below 2 ms of thread CPU time per answer. The four-player runs still had answers over 2 ms. In 24 paired rounds of ordinary play, the median ratio was 0.973.
 
+The fixed-deck game 9619884 still reached 196,016 permanents with Blood 0.0.27 and finished in 1,784 answers. Answer 1738 selected 97,985 creatures to crew. Validation now uses an ID set for large crew choices. The best thread CPU time for the answer across two runs of each build fell from 6.463 s to 4.475 s. In 24 paired ordinary-play rounds the median ratio was 1.002.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
