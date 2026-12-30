@@ -51,7 +51,7 @@ All 154 cards were written independently before reading the first writer's files
 | Taeko, the Patient Avalanche | First | Schema | `destination_constraint` with `NotEquals: Graveyard` exists in the catalog; second wrongly left the card out. |
 | Tezzeret, Betrayer of Flesh | Second | Schema | First invented `first_matching_activation_each_turn` and `activation_controller`; the catalog uses `frequency: OncePerTurn` and `activator`. |
 | The Motherlode, Excavator | Second | Ruling 2024-03-08 | First missed that the source data dropped the non-flying blocking restriction on the attack trigger and left a duration on `Destroy`. |
-| The Red Terror | Second | Schema | First used `DamageDoneOnce`; the catalog and importer use `DamageDone` with `batched: true`. |
+| The Red Terror | Second, and the importer | CR 603.2c, schema | First used `DamageDoneOnce`; the catalog and importer use `DamageDone` with `batched: true`. The importer then made it once for everything at that moment. It is once for each source now, and a test has two red attackers. |
 | Transmutation Font | Neither | CR 201.2 | First invented `distinct_names` on sacrifice costs; no distinct-names cost constraint exists in the vocabulary. |
 | Vivien, Champion of the Wilds | Second | Schema | First used nonexistent `spell_filter` on `PlayFromExile`; the schema field is `card_filter`. |
 | Warchanter Skald | Second | CR 700.7, Ruling 2021-02-05 | Self-reference applies even if the permanent is no longer a creature; first wrongly required it to be a creature in both trigger and condition. |

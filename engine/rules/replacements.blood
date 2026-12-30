@@ -9,6 +9,9 @@ priv struct Proposal {
     object: state.Obj = state.NOTHING
     source: state.Obj = state.NOTHING
     source_colours: Option<u8> = .None
+    source_controller: state.Seat = NOBODY
+    source_incarnation: Option<u32> = .None
+    source_kinds: cards.Kinds = cards.Kinds { bits: 0 }
     counter: cards.Counter = cards.PLUS
     by_effect: bool = true
     combat: bool = false
@@ -23,7 +26,12 @@ priv struct Instead {
     change: cards.EventChange = .Amount, intrinsic: bool = false
 }
 @derive(Copy)
-priv struct SpentShield { place: u32, amount: u32 }
+priv struct SpentShield { place: u32, amount: u32, dealer: state.Seat = NOBODY }
+priv struct SplitDamage {
+    remaining: Proposal
+    redirected: Proposal
+    used: Vec<Instead>
+}
 priv struct Rewritten {
     amount: u32
     spent: Vec<SpentShield>
@@ -34,9 +42,18 @@ priv struct Rewritten {
     dredge: Option<(state.Obj, u32)> = .None
     shield_counter: bool = false
     regenerate: bool = false
+    seat: state.Seat = NOBODY
+    object: state.Obj = state.NOTHING
+    split: Option<SplitDamage> = .None
+    armor: state.Obj = state.NOTHING
+}
+
+priv fn same_replacement(a: Instead, b: Instead) -> bool {
+    a.source == b.source && a.text == b.text && a.intrinsic == b.intrinsic
 }
 
 priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> bool {
+    if a.change is .Redirect && redirect_recipient(t, s, event, a) is .Nothing { return false }
     if a.source == state.NOTHING || a.intrinsic { return true }
     let x = t.replacement(a.text)
     if x.on != event.on || (x.only_by_effect && !event.by_effect) || (x.counter is .Some(k) && k != event.counter) { return false }
@@ -75,12 +92,18 @@ priv fn adjusted(n: u32, by: cards.Quantity) -> u32 {
 
 /// Only skip the order question for transformations whose order cannot affect the outcome.
 priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: Proposal, total: u64) -> bool {
-    if options.any({ a => a.change is .ShieldCounter || a.change is .Regenerate }) { return false }
+    if options.any({ a => a.change is .ShieldCounter || a.change is .Regenerate || a.change is .UmbraArmor }) { return false }
+    if options.any({ a => a.change is .Redirect }) {
+        let to = redirect_recipient(t, s, event, options[0])
+        let first = options[0]
+        return options.all({ a => a.change is .Redirect && !a.optional && redirect_recipient(t, s, event, a) == to &&
+            (if first.source == state.NOTHING { equivalent_guard(s, first, a) } else { a.source != state.NOTHING }) })
+    }
     if event.on is .Draw {
         if options.all({ a => !a.optional && a.change is .Amount && a.how is .Prevent }) { return true }
         return options.len() == total && options.all({ a => !a.optional && a.change is .DrawCards && t.replacement(a.text).only == cards.ALWAYS })
     }
-    if event.on is .Discard { return options.all({ a => a.change is .DiscardOnTop }) }
+    if event.on is .Discard { return options.all({ a => !a.optional && a.change is .DiscardOnTop }) }
     if event.on is .Enter {
         let tap: Option<bool> = .None
         for a in options {
@@ -94,15 +117,12 @@ priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: 
     }
     // Identical shields have the same remaining capacity and cover the same future damage.
     let first = options[0]
-    if first.source == state.NOTHING {
-        let guard = state.Guard { issuer: state.NOTHING, ..s.guards()[first.text.to_u64()] }
-        if options.all({ a => a.source == state.NOTHING && (state.Guard { issuer: state.NOTHING, ..s.guards()[a.text.to_u64()] }) == guard }) { return true }
-    }
+    if first.source == state.NOTHING && options.all({ a => equivalent_guard(s, first, a) }) { return true }
     let n = event.amount
     let all_subtract = true
     let needed: u64 = 0
     for a in options {
-        if a.optional || (!a.intrinsic && a.source != state.NOTHING && t.replacement(a.text).amount_test) { return false }
+        if a.optional || (a.source == state.NOTHING && (s.guards()[a.text.to_u64()].once || s.guards()[a.text.to_u64()].report != cards.PreventionReport.None)) || (!a.intrinsic && a.source != state.NOTHING && t.replacement(a.text).amount_test) { return false }
         if a.how is .Minus(amount) { needed += amount.to_u64() } else { all_subtract = false }
     }
     if all_subtract && needed <= n.to_u64() { return true }
@@ -126,6 +146,14 @@ priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: 
         }
     }
     true
+}
+
+priv fn equivalent_guard(s: state.State, a: Instead, b: Instead) -> bool {
+    if b.source != state.NOTHING { return false }
+    let first = s.guards()[a.text.to_u64()]
+    let second = s.guards()[b.text.to_u64()]
+    if first.report is .Reflect { first == second }
+    else { first == (state.Guard { issuer: first.issuer, ..second }) }
 }
 
 priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excluding: [state.Obj]) -> Vec<Instead> {
@@ -162,15 +190,29 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
     }
     if event.on is .Damage && s.guards().len() != 0 {
         let on: state.Thing = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
-        let from = s.thing(event.source)
+        let from = if event.source == state.NOTHING { state.Thing.Nothing } else { state.Thing.Object { object: event.source, incarnation: event.source_incarnation ?? s.object(event.source).incarnation } }
         for i in 0..s.guards().len() {
             let g = s.guards()[i]
             if g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on) || (g.from != state.Thing.Nothing && g.from != from) { continue }
+            if (g.scope is .Player && event.object != state.NOTHING) || (g.scope is .Object && event.object == state.NOTHING) { continue }
+            let eye = Eye { you: g.controller, source: g.issuer, spell: g.issuer }
+            if !on_side(s, event.seat, g.side, eye) ||
+                (g.subject != cards.NO_FILTER && event.object != state.NOTHING && !fits_filter(t, s, g.subject, event.object, eye)) { continue }
+            if g.source != cards.NO_FILTER {
+                if event.source == state.NOTHING { continue }
+                let left = event.source_incarnation is .Some(incarnation) && s.object(event.source).incarnation != incarnation
+                let fits = if left && g.chosen_source {
+                    source_snapshot_fits(t, s, g.source, event.source_kinds, event.source_colours ?? 0, event.source_controller, eye)
+                } else { fits_filter(t, s, g.source, event.source, eye) }
+                if !fits { continue }
+            }
             if g.keyword is .ProtectionFrom(mask) {
                 let colours = event.source_colours ?? if event.source == state.NOTHING { 0u8 } else { look(t, s, event.source).colours }
                 if colours.to_u32() & mask == 0 { continue }
             }
-            sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how: if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) } })
+            let redirects = g.redirect != state.GuardRedirect.None
+            let how: cards.Quantity = if redirects { .Times(1) } else if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) }
+            sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how, change: if redirects { .Redirect } else { .Amount } })
         }
     }
     if event.on is .Move && event.destination != state.Zone.Exile && s.boosts().len() != 0 &&
@@ -180,8 +222,11 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
     if event.on is .Move && event.destination == state.Zone.Graveyard && s.object(event.object).zone == state.Zone.Battlefield && s.counters(event.object, cards.FINALITY) > 0 {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ExileInstead })
     }
-    if (event.on is .Damage || event.on is .Destroy) && event.object != state.NOTHING && s.counters(event.object, cards.SHIELD) > 0 {
+    if (event.on is .Damage || (event.on is .Destroy && event.by_effect)) && event.object != state.NOTHING && s.counters(event.object, cards.SHIELD) > 0 {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ShieldCounter, how: .Prevent })
+    }
+    if event.on is .Damage && event.object != state.NOTHING && is_protected(t, s, event.object, event.source) {
+        sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .Protection, how: .Prevent })
     }
     if event.on is .Destroy && event.can_regenerate && s.has_shield(event.object) {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .Regenerate, how: .Prevent })
@@ -189,19 +234,23 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
     sources
 }
 
-priv fn rewrite_event(t: cards.Book, s: state.State, initial: Proposal, excluding: [state.Obj]) -> Rewritten needs { Ask } fails { Paused } {
-    rewrite(t, s, initial, replacements_for(t, s, initial, excluding))?
+priv fn rewrite_event(t: cards.Book, s: state.State, initial: Proposal, excluding: [state.Obj], previous: [Instead] = []) -> Rewritten needs { Ask } fails { Paused } {
+    let candidates = replacements_for(t, s, initial, excluding)
+    if !previous.is_empty() { candidates.retain { a => !previous.any({ p => same_replacement(a, p) }) } }
+    rewrite(t, s, initial, move candidates, previous)?
 }
 
-priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidates: Vec<Instead>) -> Rewritten needs { Ask } fails { Paused } {
+priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidates: Vec<Instead>, previous: [Instead] = []) -> Rewritten needs { Ask } fails { Paused } {
     let event = initial
     let spent: Vec<SpentShield> = []
     let counters: Vec<EnteringCount> = []
     let sources = candidates
+    let used = [a for a in previous]
     let draw_used: Vec<Instead> = []
     let dredge: Option<(state.Obj, u32)> = .None
     let shield_counter = false
     let regenerate = false
+    let armor = state.NOTHING
     while event.amount > 0 {
         if event.on is .Move && event.destination == state.Zone.Exile { break }
         if event.on is .Discard && event.destination != state.Zone.Graveyard { break }
@@ -212,20 +261,24 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
             let choices: Vec<ReplacementChoice> = []
             for a in options {
                 let after = match a.change { .DrawCards(n) => n, .Dredge(_) => 0, _ => adjusted(event.amount, a.how) }
+                let redirect = if a.change is .Redirect { redirect_recipient(t, s, event, a) } else { state.Thing.Nothing }
                 if a.source == state.NOTHING {
                     let g = s.guards()[a.text.to_u64()]
-                    choices.push(ReplacementChoice { source: g.issuer, after, shield: g.left, combat: g.combat })
+                    let guarded = if g.on is .Object { object, .. } { object } else { state.NOTHING }
+                    choices.push(ReplacementChoice { source: g.issuer, after, shield: g.left, combat: g.combat, redirect, guarded,
+                        protection: g.keyword is .Protection || g.keyword is .ProtectionFrom(_) })
                 } else {
                     let tap: Option<bool> = if a.change is .EnterTapped(tapped) { .Some(tapped) } else { .None }
-                    choices.push(ReplacementChoice { source: a.source, after, tap, spends_counter: a.change is .ShieldCounter, regenerates: a.change is .Regenerate })
+                    choices.push(ReplacementChoice { source: a.source, after, tap, redirect, spends_counter: a.change is .ShieldCounter,
+                        regenerates: a.change is .Regenerate, protection: a.change is .Protection, umbra_armor: a.change is .UmbraArmor })
                 }
             }
             if (Ask.next() ?? fail Paused { question: .Replace { seat: event.seat, choices } }) is .Number(i) { next = options[i.to_u64()] }
         }
-        // Each effect has one opportunity (CR 614.5). Identical options to put this card on top
-        // give its owner the same choice, so their answer settles all such options for this card.
-        sources = [a for a in sources if a != next && !(next.change is .DiscardOnTop && a.change is .DiscardOnTop)]
+        // A declined optional effect leaves the other effects available (CR 614.5, 616.1f).
+        sources = [a for a in sources if a != next]
         if event.on is .Draw { draw_used.push(next) }
+        if event.on is .Damage { used.push(next) }
         if next.optional {
             let to_top = if next.change is .DiscardOnTop { event.object } else { state.NOTHING }
             if (Ask.next() ?? fail Paused { question: .May { seat: s.object(next.source).controller, spell: next.source, to_top } }) is .No { continue }
@@ -233,24 +286,48 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
         match next.change {
             .Amount => {
                 let after = adjusted(event.amount, next.how)
-                if next.source == state.NOTHING && next.how is .Minus { spent.push(SpentShield { place: next.text, amount: event.amount - after }) }
+                if next.source == state.NOTHING {
+                    let guard = s.guards()[next.text.to_u64()]
+                    if next.how is .Minus || guard.once || guard.report != cards.PreventionReport.None {
+                        spent.push(SpentShield { place: next.text, amount: event.amount - after, dealer: event.source_controller })
+                    }
+                }
                 event.amount = after
             }
             .EnterTapped(tapped) => event.tapped = tapped,
-            .EnterWith(c) => {
+            .EnterWith { kind, amount } => {
                 let r = resolving_static(s, next.source, s.object(next.source))
-                include_entry_count(mut counters, c.kind, count_of(t, s, c.amount, r), true)
+                include_entry_count(mut counters, kind, count_of(t, s, amount, r), true)
             }
             .ExileInstead => event.destination = .Exile,
             .DrawCards(n) => { event.amount = n; break }
             .Dredge(n) => { dredge = .Some((next.source, n)); event.amount = 0 }
             .DiscardOnTop => event.destination = .Library,
+            .Redirect => {
+                let to = redirect_recipient(t, s, event, next)
+                let redirected = if next.source == state.NOTHING { std.num.min(s.guards()[next.text.to_u64()].left, event.amount) } else { event.amount }
+                if next.source == state.NOTHING {
+                    let guard = s.guards()[next.text.to_u64()]
+                    if guard.once || guard.left != state.ALL_OF_IT { spent.push(SpentShield { place: next.text, amount: redirected }) }
+                }
+                let remaining = event
+                if to is .Player(seat) { event.seat = seat; event.object = state.NOTHING }
+                if to is .Object { object, .. } { event.seat = s.object(object).controller; event.object = object }
+                event.amount = redirected
+                if redirected < remaining.amount {
+                    let split = SplitDamage { remaining: Proposal { amount: remaining.amount - redirected, ..remaining }, redirected: event, used }
+                    return Rewritten { amount: 0, spent, tapped: false, counters, split: .Some(split) }
+                }
+                sources = [a for a in replacements_for(t, s, event, []) if !used.any({ p => same_replacement(a, p) })]
+            }
+            .Protection => event.amount = 0,
             .ShieldCounter => { shield_counter = true; event.amount = 0 }
             .Regenerate => { regenerate = true; event.amount = 0 }
             .DiscardIntoExile => event.destination = .Exile,
+            .UmbraArmor => { armor = next.source; event.amount = 0 }
         }
     }
-    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, draw_used, dredge, shield_counter, regenerate }
+    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, draw_used, dredge, shield_counter, regenerate, seat: event.seat, object: event.object, armor }
 }
 
 /// The permanent is projected onto the battlefield before asking what would change its entry (CR 614.12).
@@ -270,20 +347,47 @@ priv fn entry_change(t: cards.Book, s: state.State, object: state.Obj, tapped: b
     rewrite_event(t, s, event, excluding)?.amount
 }
 
+/// A recipient that has left or become an invalid recipient cannot take redirected damage (CR 614.9).
+priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> state.Thing {
+    let dealer = if event.source_controller != NOBODY { event.source_controller }
+        else if event.source != state.NOTHING { s.object(event.source).controller } else { NOBODY }
+    let current: state.Thing = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
+    let result: state.Thing = if a.source == state.NOTHING {
+        match s.guards()[a.text.to_u64()].redirect {
+            .None => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
+        }
+    } else {
+        match t.replacement(a.text).redirect {
+            .You => .Player(s.object(a.source).controller),
+            .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
+            .Host => { let o = s.object(a.source).host; if o == state.NOTHING { .Nothing } else { s.thing(o) } },
+            .Itself => s.thing(a.source),
+            .Chosen => .Nothing,
+        }
+    }
+    if result == current { return .Nothing }
+    match result {
+        .Player(seat) => if s.player(seat).out { .Nothing } else { result },
+        .Object { object, .. } => if s.object(object).zone == state.Zone.Battlefield && s.thing(object) == result &&
+            look(t, s, object).kinds.bits & cards.Kinds.of([.Creature, .Planeswalker, .Battle]).bits != 0 { result } else { .Nothing },
+        .Nothing => .Nothing,
+    }
+}
+
+@derive(Copy) priv struct DamageResult { amount: u32, seat: state.Seat, object: state.Obj, shield: bool = false, original: u64 = 0 }
+
 @inline priv fn damage_now(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None) -> u32 needs { Ask } fails { Paused } {
-    let (amount, _) = damage_with_shield(t, source, whole, seat, object, combat, mut s, source_colours)?
-    amount
+    damage_with_shield(t, source, whole, seat, object, combat, mut s, source_colours)?.amount
 }
 
-@inline priv fn damage_with_shield(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None) -> (u32, bool) needs { Ask } fails { Paused } {
-    if whole == 0 || (t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0 && (object == state.NOTHING || s.counters(object, cards.SHIELD) == 0)) { return (whole, false) }
-    let result = rewrite_event(t, s, Proposal { on: .Damage, seat, amount: whole, object, source, combat, source_colours }, [])?
+@inline priv fn damage_with_shield(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None, source_controller: state.Seat = NOBODY, source_incarnation: Option<u32> = .None, source_kinds: cards.Kinds = cards.Kinds { bits: 0 }) -> DamageResult needs { Ask } fails { Paused } {
+    if whole == 0 { return DamageResult { amount: 0, seat, object } }
+    if t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0 && (object == state.NOTHING || s.counters(object, cards.SHIELD) == 0) {
+        let stopped = object != state.NOTHING && is_protected(t, s, object, source)
+        return DamageResult { amount: if stopped { 0 } else { whole }, seat, object }
+    }
+    let result = rewrite_event(t, s, Proposal { on: .Damage, seat, amount: whole, object, source, combat, source_colours, source_controller, source_incarnation, source_kinds }, [])?
     for g in result.spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
-    if result.shield_counter { let _ = remove_counters(t, object, cards.SHIELD, 1, mut s) }
-    (result.amount, result.shield_counter)
-}
-
-/// A shield counter protects against an effect that destroys a permanent (CR 122.1c).
-priv fn destruction(t: cards.Book, s: state.State, object: state.Obj, can_regenerate: bool) -> Rewritten needs { Ask } fails { Paused } {
-    rewrite_event(t, s, Proposal { on: .Destroy, seat: s.object(object).controller, amount: 1, object, can_regenerate }, [])?
+    if result.shield_counter { let _ = remove_counters(t, result.object, cards.SHIELD, 1, mut s) }
+    DamageResult { amount: result.amount, seat: result.seat, object: result.object, shield: result.shield_counter }
 }

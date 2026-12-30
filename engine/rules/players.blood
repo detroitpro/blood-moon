@@ -1,6 +1,6 @@
 namespace rules
 
-priv fn choose_opponent(s: state.State, seat: state.Seat, source: state.Obj) -> Option<state.Remembered> needs { Ask } fails { Paused } {
+priv fn choose_opponent(s: state.State, seat: state.Seat, source: state.Obj, memo: cards.Memo = .Opponent) -> Option<state.Remembered> needs { Ask } fails { Paused } {
     let able: Vec<state.Thing> = []
     let who = s.after(seat)
     for _ in 0..s.still_in() {
@@ -8,13 +8,59 @@ priv fn choose_opponent(s: state.State, seat: state.Seat, source: state.Obj) -> 
         able.push(.Player(who))
         who = s.after(who)
     }
+    let .Some(picked) = choose_player(seat, source, move able)? else { return .None }
+    .Some(state.Remembered { on: source, memo, what: picked.n.to_u32() })
+}
+
+priv fn choose_player(seat: state.Seat, spell: state.Obj, move able: Vec<state.Thing>) -> Option<state.Seat> needs { Ask } fails { Paused } {
     if able.is_empty() { return .None }
-    let who = able[0]
-    if able.len() > 1 {
-        let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat, spell: source, able, least: 1, most: 1 } } else { return .None }
-        who = chosen[0]
+    if able.len() == 1 && able[0] is .Player(only) { return .Some(only) }
+    let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat, spell, able, least: 1, most: 1 } } else { return .None }
+    if chosen.len() == 1 && chosen[0] is .Player(picked) { .Some(picked) } else { .None }
+}
+
+priv fn choose_kept(s: state.State, seat: state.Seat, spell: state.Obj, able: [state.Obj], least: u32, most: u32, earlier: [state.Obj], category: Option<cards.Kind> = .None) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    if most == 0 || able.is_empty() { return [] }
+    if least.to_u64() == able.len() { return [o for o in able] }
+    let choices = [s.thing(o) for o in able]
+    let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat, spell, able: choices, least, most, kept: [o for o in earlier], category } } else { return [] }
+    [object for x in chosen if x is .Object { object, .. }]
+}
+
+priv fn keep_kinds(t: cards.Book, s: state.State, seat: state.Seat, spell: state.Obj, able: [state.Obj], categories: cards.Kinds, earlier: [state.Obj]) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    let kept: Vec<state.Obj> = []
+    let kinds: [cards.Kind; 6] = [.Artifact, .Battle, .Creature, .Enchantment, .Land, .Planeswalker]
+    for kind in kinds {
+        if !categories.has(kind) { continue }
+        let choices = [o for o in able if is(t, s, o, kind)]
+        for o in choose_kept(s, seat, spell, choices, 1, 1, earlier, .Some(kind))? { if !kept.contains(o) { kept.push(o) } }
     }
-    if who is .Player(picked) { .Some(state.Remembered { on: source, memo: .Opponent, what: picked.n.to_u32() }) } else { .None }
+    kept
+}
+
+priv fn keep_by_power(t: cards.Book, s: state.State, seat: state.Seat, spell: state.Obj, able: [state.Obj], cap: u32, earlier: [state.Obj]) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    let kept: Vec<state.Obj> = []
+    let left = [(o, power(t, s, o).to_i64()) for o in able]
+    let total: i64 = 0
+    let negatives: i64 = 0
+    for (_, p) in left { negatives += std.num.min(0i64, p) }
+    while !left.is_empty() {
+        // Any subset is reachable, including those that need a negative-power creature to fit.
+        let choices = [o for (o, p) in left if total + negatives + std.num.max(0i64, p) <= cap.to_i64()]
+        if choices.is_empty() { break }
+        let least = if total > cap.to_i64() { 1u32 } else { 0u32 }
+        let shown = [o for o in earlier]
+        for object in kept { shown.push(object) }
+        let picked = choose_kept(s, seat, spell, choices, least, 1, shown)?
+        if picked.is_empty() { break }
+        let object = picked[0]
+        let p = power(t, s, object).to_i64()
+        total += p
+        negatives -= std.num.min(0i64, p)
+        left.retain { x => x.0 != object }
+        kept.push(object)
+    }
+    kept
 }
 
 priv fn chosen_opponent(s: state.State, e: Eye) -> Option<state.Seat> {
@@ -28,7 +74,7 @@ priv fn attacking_defender(s: state.State, object: state.Obj) -> Option<state.Se
     .None
 }
 
-/// The defender is the player being attacked, or the controller of the attacked planeswalker (CR 802.2a).
+/// The defender is the player being attacked, the controller of the attacked planeswalker, or the battle’s protector (CR 802.2a).
 priv fn defending_seat(s: state.State, e: Eye) -> Option<state.Seat> {
     if e.defender.is_some() { return e.defender }
     if e.about is .Object { object, .. } && s.thing(object) == e.about {
@@ -43,23 +89,45 @@ priv fn defending_seat(s: state.State, e: Eye) -> Option<state.Seat> {
     if s.still_in() == 2 && !s.player(s.turn().active).out && step >= state.Step.BeginCombat && step <= state.Step.EndCombat {
         return .Some(s.after(s.turn().active))
     }
-    // shortcut: a spell or ability that names no attacker does not ask which of several defenders it means.
     .None
 }
 
-priv fn sees_attack(s: state.State, what: cards.AttackTarget, target: state.Thing) -> bool {
+/// If the instruction does not identify an attacker, its controller chooses a defender (CR 508.5a).
+priv fn choose_defender(s: state.State, r: Resolving) -> Option<state.Seat> needs { Ask } fails { Paused } {
+    if defending_seat(s, r.eye) is .Some(seat) { return .Some(seat) }
+    let turn = s.turn()
+    if turn.step < state.Step.BeginCombat || turn.step > state.Step.EndCombat { return .None }
+    let able: Vec<state.Thing> = []
+    for a in r.aimed {
+        if a.legal && a.at is .Object { object, .. } && attacking_defender(s, object) is .Some(seat) {
+            if !able.contains(.Player(seat)) && !s.player(seat).out { able.push(.Player(seat)) }
+        }
+    }
+    if able.is_empty() {
+        let seat = still(s, turn.active)
+        for _ in 0..s.still_in() {
+            if seat != turn.active { able.push(.Player(seat)) }
+            seat = s.after(seat)
+        }
+    }
+    choose_player(r.eye.you, r.eye.spell, move able)?
+}
+
+priv fn sees_attack(t: cards.Book, s: state.State, what: cards.AttackTarget, target: state.Thing) -> bool {
     match what {
         .Any => true,
         .Player => target is .Player(_),
-        .PlayerOrPlaneswalker => !(target is .Nothing),
-        .Planeswalker => target is .Object { .. },
+        .PlayerOrPlaneswalker => target is .Player(_) || (target is .Object { object, .. } && is(t, s, object, .Planeswalker)),
+        .Planeswalker => target is .Object { object, .. } && is(t, s, object, .Planeswalker),
         .Monarch => target is .Player(seat) && s.monarch() == .Some(seat),
+        .Battle => target is .Object { object, .. } && is(t, s, object, .Battle),
     }
 }
 
-priv fn goad(t: cards.Book, all: [state.Obj], by: state.Seat, mut s: state.State) {
+priv fn goad(t: cards.Book, all: [state.Obj], by: state.Seat, mut s: state.State) -> Vec<state.Obj> {
     let affected = [o for o in all if s.object(o).zone == state.Zone.Battlefield && is(t, s, o, .Creature)]
     for object in affected { state.commit(mut s, .Goad { object, by }) }
+    affected
 }
 
 priv fn host_goads(t: cards.Book, s: state.State) -> Vec<state.Goaded> {
@@ -79,12 +147,15 @@ priv fn host_goads(t: cards.Book, s: state.State) -> Vec<state.Goaded> {
 }
 
 /// Goad adds one attack requirement plus one requirement per distinct goading player (CR 701.15).
-priv fn goad_targets(t: cards.Book, s: state.State, attacker: state.Obj, able: [state.Thing], check_tax: bool, attached: [state.Goaded] = []) -> Vec<state.Thing> {
+priv fn required_attack_targets(t: cards.Book, s: state.State, attacker: state.Obj, able: [state.Thing], check_tax: bool, attached: [state.Goaded] = []) -> Vec<state.Thing> {
     let by = [g.by for g in s.goaded() if g.object == attacker]
     for g in attached { if g.object == attacker && !by.contains(g.by) { by.push(g.by) } }
-    if by.is_empty() { return [aim for aim in able] }
+    let ordered = [a.seat for a in s.attack_orders() if a.object == attacker]
+    if by.is_empty() && ordered.is_empty() { return [aim for aim in able] }
     let need: u64 = 0
-    let scores = [if aim is .Player(seat) { by.len() - (if by.contains(seat) { 1u64 } else { 0u64 }) } else { 0u64 } for aim in able]
+    let scores = [if aim is .Player(seat) {
+        by.len() - (if by.contains(seat) { 1u64 } else { 0u64 }) + (if ordered.contains(seat) { 1u64 } else { 0u64 })
+    } else { 0u64 } for aim in able]
     for i in 0..able.len() {
         if (!check_tax || tax_at(t, s, attacker, able[i]) == cards.FREE) && scores[i] > need { need = scores[i] }
     }
@@ -96,7 +167,9 @@ pub const MONARCH_DRAW: u32 = 4294967292
 pub const MONARCH_TRANSFER: u32 = 4294967291
 pub const RAD_TRIGGER: u32 = 4294967290
 
-pub fn is_builtin_trigger(text: u32) -> bool { text >= MYRIAD_EXILE }
+pub fn is_builtin_trigger(text: u32) -> bool {
+    text >= MYRIAD_EXILE || text == INITIATIVE_VENTURE || text == INITIATIVE_TRANSFER || text == ENCORE_SACRIFICE
+}
 
 priv fn radiation_begins(seat: state.Seat, mut s: state.State) {
     if s.player(seat).rad == 0 { return }
