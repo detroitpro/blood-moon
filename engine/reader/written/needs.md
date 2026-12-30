@@ -1614,6 +1614,11 @@ are in [accepted.json](accepted.json).
 [new first drafts](part-i-round3-first.json) await independent writing.
 Grixis and Stormcage Containment Facility also need the reader and engine to
 apply the card's own mana cost to the granted graveyard ability.
+TARDIS Bay needs cascade on the first matching cast during the controller's
+turn. The Pit needs each player to choose a token before the chosen tokens
+are created together.
+Edge of Malacol needs an untap replacement that puts counters on the
+creature in the untap event.
 
 The following cards still need a representation or a rule before a complete
 first draft can be checked.
@@ -1631,7 +1636,6 @@ first draft can be checked.
 | Continued moves that retain each owner's card group | Morphic Tide, Nature Demands an Offering |
 | Public draws and testing spell types against visible library tops | Sea of Sand, Skybreen |
 | Linked permissions and triggers on a land play or cast from the linked set | The Matrix of Time |
-| A granted cast keyword, or a choice for each card type an opponent controls | Only I Know What Awaits, Strixhaven, TARDIS Bay |
-| Replacing an untap or the mana types produced by a land | Edge of Malacol, Mirri |
+| A granted cast keyword, or a choice for each card type an opponent controls | Only I Know What Awaits, Strixhaven |
+| Replacing the mana types produced by a land | Mirri |
 | The first damage event from each creature each turn | Stensia |
-| Each player chooses a token before all chosen tokens are created | The Pit |
