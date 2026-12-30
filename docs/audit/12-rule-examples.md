@@ -104,7 +104,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 81. **603.7a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 82. **603.7a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 83. **603.7c** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-84. **603.8** Engine gap. The engine has event triggers but no trigger for a state that can become temporarily true during resolution.
+84. **603.8** An empty hand or a life total can trigger during resolution, even when the condition becomes false before priority. The ability can trigger again after it resolves or is countered. Tested in [state_trigger_tests.blood](../../engine/rulebook/state_trigger_tests.blood).
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
 87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
