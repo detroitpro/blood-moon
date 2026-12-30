@@ -1595,3 +1595,26 @@ Each card is listed once under its main blocker. These notes describe the missin
 | add mana matching a card's mana cost | 2 | Elemental Resonance, Charmed Pendant |
 | remove a single subtype or goad status | 2 | Serene Sleuth, Dancing Sword |
 | modal targeting across different players or targets | 1 | Casey & Raph, Hotheads |
+
+## Paper supplementary cards
+
+[First drafts](part-i-first.json) await independent writing and comparison.
+These records still need a representation or a rule before a complete first
+draft can be checked.
+
+| Needed | Cards |
+| --- | --- |
+| Attack, game outcome, and phasing effects that expire at a planeswalk | Agyrem, Celestine Reef, Unyaro |
+| Suspending a chosen card and granting unearth from a mana cost | Amy's Home, Grixis, Talon Gates |
+| Revealing and rearranging groups of planar cards, including multiple face-up planes and chaos on a revealed plane | Interplanar Tunnel, Norn's Seedcore, Pools of Becoming, Spatial Merging, The Fertile Lands of Saulvinia |
+| Shared turns, team choices and requirements for particular attackers | Choose Your Champion, For Each of You, a Gift, Kharasha Foothills, My Forces Are Innumerable, Rotted Ones, Lay Siege, Valor's Reach |
+| A randomly announced target, linked control exchange, or different mana values in one choice | Furnace Layer, Glen Elendra, Running Is Useless |
+| A copy for every legal target or several uses of one mode | Glimmervoid Basin, I Will Savor Your Agony |
+| Several distinct announced opponents with separate prohibitions | Know Evil |
+| Continued moves that retain each player's card group | Grand Ossuary, Morphic Tide, Nature Demands an Offering |
+| Public draw identities and permissions across more than one library | Sea of Sand, Skybreen, Windriddle Palaces |
+| Linked permissions and triggers on a land play or cast from the linked set | The Matrix of Time |
+| Adding demonstrate and resolving a token choice separately for each player | Strixhaven, The Pit |
+| A color-filtered change of card type followed by a second affected group | Esper |
+| One damage event spanning an announced player or planeswalker and related creatures | Which of You Burns Brightest? |
+| Choosing among opponents tied for the highest life | Your Inescapable Doom |
