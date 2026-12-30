@@ -377,3 +377,7 @@ These are rule judgments for the open records. Both means the drafts agree on th
 | Watcher of Hours | Second | CR 113.6b, 603.2, 702.62a | Match the actual counter-removal actor while the card is in exile. |
 | Windriddle Palaces | Second | CR 305.1, 601.2, 901.6 | Grant the planar controller top-card play access to every library without relaxing normal timing. |
 | Your Own Face Mocks You | Both | CR 608.2b, 614.1a, 707.2 | Both require the actual copy batch size after replacements to compute the number of fallback tokens. |
+
+## The third reader's decision
+
+Read on 2026-12-30 against the printed texts and the rules named above. The preferred draft counts for 63 of the 65 cards, and may go to `accepted.json` as soon as the importer reads it and the comparison is clean. Two need a third draft, because neither draft says the whole: I Call on the Ancient Magics (all other players finish their searches before the controller's, and everybody shuffles at the end) and Otherworldly Escort (what it was when it died is the condition, and it already is a Spirit Detective as it returns).
