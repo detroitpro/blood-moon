@@ -503,11 +503,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         return 0
     }
     // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 730.1).
-    if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" &&
-        w.g.asking() is .Some(.Target { spell, .. }) && w.g.state().ability(spell).is_none() && !w.is_on_their_stack(spell, after) {
-        try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unaffordable target is $why" } }
-        w.prune_tokens()
-        return 0
+    if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" && w.g.asking() is .Some(.Target { spell, able, checks_payment, .. }) {
+        let s = w.g.state()
+        let canceled = if s.ability(spell) is .Some(a) {
+            !a.triggered && checks_payment && size(field(after, "stack")) + 1 == s.stack().len() &&
+                !able.contains(thing(w, field(data, "target")))
+        } else { !w.is_on_their_stack(spell, after) }
+        if canceled {
+            try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unaffordable target is $why" } }
+            w.prune_tokens()
+            return 0
+        }
     }
     // The rules have X and additional costs before targets (CR 601.2b and c). Phase asks for them later.
     if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { purpose: .Casting, .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. }) || w.g.asking() is .Some(.Pick { announcing: true, .. })) {
@@ -1499,6 +1505,66 @@ priv fn recorded_mana(view: std.json.DocNode) -> Vec<(state.Seat, cards.Mana)> {
     out
 }
 
+/// The ordinary mana left after a recorded payment says which types paid its generic part.
+priv fn recorded_spend(q: rules.Question, seat: state.Seat, after: std.json.DocNode, choices: rules.ManaSpending) -> cards.Mana {
+    let pool = field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana")
+    let .Some(left) = ordinary_mana(pool) else { return choices.suggested }
+    let used = cards.NO_MANA
+    for c in 0..cards.COLOURS {
+        if choices.available.of[c] < left.of[c] { return choices.suggested }
+        used.of[c] = choices.available.of[c] - left.of[c]
+    }
+    if rules.fits(q, .Mana(used)) { used } else { choices.suggested }
+}
+
+/// Undo the ambiguity in automatic payments when several observed sources have choices.
+/// An exact solution must produce both the recorded remainder and a legal payment.
+priv fn taps_for_recorded_pool(observed: [rules.Tap], cost: cards.Cost, life: i32, chosen_life: Option<i32>, left: cards.Mana) -> Option<Vec<rules.Tap>> {
+    let groups: Vec<Vec<rules.Tap>> = []
+    for tap in observed {
+        if tap.is_restricted() || tap.is_snow() || tap.is_grants() || tap.ability == rules.HELPS || tap.ability == rules.DELVED { return .None }
+        let group = for i in 0..groups.len() { if groups[i][0].payment_group() == tap.payment_group() { break i } } else { groups.len() }
+        if group == groups.len() { groups.push([tap]) } else { groups[group].push(tap) }
+    }
+    if !groups.any({ choices => choices.len() > 1 }) || groups.len() > 32 { return .None }
+    let routes = [(c, l) for (c, l) in rules.expand_cost(cost, 0, (life / 2).to_u32()) if chosen_life.is_none() || chosen_life == .Some(l.to_i32())]
+    let most = 0u32
+    for (route, _) in routes { most = std.num.max(most, route.value() + left.total()) }
+    let taps: Vec<rules.Tap> = []
+    let work: u32 = 512
+    if find_recorded_taps(groups, 0, left, routes, most, life, cards.NO_MANA, mut work, mut taps) { .Some(taps) } else { .None }
+}
+
+priv fn find_recorded_taps(groups: [Vec<rules.Tap>], at: u64, left: cards.Mana, routes: [(cards.Cost, u32)], most: u32, life: i32, made: cards.Mana, mut work: u32, mut taps: Vec<rules.Tap>) -> bool {
+    if work == 0 || made.total() > most || life < 0 { return false }
+    work -= 1
+    if at == groups.len() {
+        let paid = cards.NO_MANA
+        for c in 0..cards.COLOURS {
+            if made.of[c] < left.of[c] { return false }
+            paid.of[c] = made.of[c] - left.of[c]
+        }
+        for (cost, cost_life) in routes {
+            if cost_life.to_i32() <= life && paid.total() == cost.value() && rules.use_pool(cost, paid).0 == cards.FREE { return true }
+        }
+        return false
+    }
+    for tap in groups[at] {
+        let more = made
+        let primary = std.EnumTag.tag(tap.colour)
+        let fits = for c in 0..cards.COLOURS {
+            let sum = made.of[c].to_u32() + tap.also.of[c].to_u32() + (if c == primary { tap.makes.to_u32() } else { 0 })
+            if sum > 255 { break false }
+            more.of[c] = sum.to_u8()
+        } else { true }
+        if !fits { continue }
+        taps.push(tap)
+        if find_recorded_taps(groups, at + 1, left, routes, most, life - tap.hurts.to_i32(), more, mut work, mut taps) { return true }
+        taps.truncate(at)
+    }
+    false
+}
+
 /// Automatic payments can leave different colors after spending generic mana.
 priv fn plays_for_recorded_pool(w: Walk, who: state.Seat, before: [(state.Seat, cards.Mana)]) -> Option<Vec<rules.Play>> {
     let s = w.g.state()
@@ -1941,6 +2007,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         } else { false }
         let a: rules.Answer = match q {
             .Choose { of: .SearchZones, .. } if theirs == "Priority" => .Number(1),
+            .Colour { spending: .Some(p), .. } => .Mana(recorded_spend(q, seat, after, p)),
             // They can skip a defending seat when its only pair is an illegal block.
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
@@ -2073,7 +2140,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
             .Pay { sources, cost, life: available_life, any_colour, .. } => {
                 if theirs == "TargetSelection" && paying_strive(w.g) { break }
-                let life = if cost.has_phyrexian() { std.mem.replace(mut w.phyrexian_life, .None) ?? available_life } else { available_life }
+                let life = if cost.has_phyrexian() { w.phyrexian_life ?? available_life } else { available_life }
                 let tapped: Vec<rules.Tap> = []
                 let board = field(after, "board")
                 for i in 0..size(board) {
@@ -2151,26 +2218,11 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                         }
                     }
                 }
-                // A triggered mana ability can make several colours from one land tap.
-                // When this is the only source, its exact leftover mana identifies the choice.
-                if taps.len() == 1 && !any_colour && !cost.has_flexible() && cost.snow == 0 &&
-                    w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 &&
-                    ordinary_mana(pool_after) is .Some(left) {
-                    let chosen = taps[0]
-                    for x in observed {
-                        if x.source != chosen.source || x.hurts != chosen.hurts || x.is_restricted() || x.is_snow() ||
-                            x.ability == rules.HELPS || x.ability == rules.DELVED { continue }
-                        let made = x.also
-                        made.of[std.EnumTag.tag(x.colour)] += x.makes
-                        let (owed, spent) = rules.use_pool(cost, made)
-                        let matches = for c in 0..cards.COLOURS {
-                            if made.of[c] - spent.of[c] != left.of[c] { break false }
-                        } else { true }
-                        if owed == cards.FREE && matches {
-                            taps[0] = x
-                            break
-                        }
-                    }
+                if !any_colour && cost.snow == 0 && !pool_after.is_null() &&
+                    w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 {
+                    let left = if left_after == 0 { Option.Some(cards.NO_MANA) } else { ordinary_mana(pool_after) }
+                    let paid_life: Option<i32> = if cost.has_phyrexian() { w.phyrexian_life } else { .None }
+                    if left is .Some(left) && taps_for_recorded_pool(observed, cost, life, paid_life, left) is .Some(exact) { taps = exact }
                 }
                 .Taps(taps)
             }

@@ -109,7 +109,7 @@ pub fn mana_sources(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Tap>
             out = unique
         }
     }
-    if (tr.hears & cards.When.TapsForMana.bit()) != 0 { apply_taps_for_mana_bonus(t, s, seat, mut out) }
+    if (tr.hears & cards.When.TapsForMana.bit()) != 0 || delayed_mana_hears(s) { apply_taps_for_mana_bonus(t, s, seat, mut out) }
     out
 }
 
@@ -131,7 +131,8 @@ pub fn mana_sources(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Tap>
 }
 
 priv fn taps_for_mana(t: cards.Book, x: Tap) -> bool {
-    if x.ability == NO_ABILITY { !x.is_gone() } else { t.ability(x.ability).tap }
+    if x.ability == NO_ABILITY { return !x.is_gone() }
+    x.ability != HELPS && x.ability != DELVED && t.ability(x.ability).tap
 }
 
 priv fn tap_mana_effect(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj) -> (u32, Option<(cards.Colour, bool)>) {
@@ -358,8 +359,8 @@ pub fn use_pool(cost: cards.Cost, pool: cards.Mana) -> (cards.Cost, cards.Mana) 
     (left, given)
 }
 
-/// Spends up to `left` generic mana from `avail - given`, preferring colourless first,
-/// then colours not in `cost_coloured`, then colours with the most remaining mana (CR 601.2h).
+/// Suggests spending colourless first, then colours absent from the cost, then the most abundant colours.
+/// Any otherwise eligible type can pay generic mana (CR 107.4b).
 priv fn spend_generic_from(mut left: u8, avail: cards.Mana, mut given: cards.Mana, cost_coloured: cards.Mana) {
     if left == 0 { return }
     let c5 = std.num.min(left, avail.of[5] - given.of[5])
@@ -733,7 +734,7 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
         state.commit(mut s, .AddMana { seat, colour: from.colour })
         return
     }
-    let taps_source = from.ability == NO_ABILITY || t.ability(from.ability).tap
+    let taps_source = taps_for_mana(t, from)
     let exiles = from.ability != NO_ABILITY && t.ability(from.ability).exiles
     if from.is_counter_cost() {
         let a = t.ability(from.ability)
@@ -744,7 +745,7 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
     if exiles { move_all(t, [from.source], .Exile, mut s)? }
     // Separate the source's own extra colours from any `TapsForMana` trigger bonus carried in `from.also`.
     let own_also = cards.NO_MANA
-    let has_taps_triggers = taps_source && (traits(t, s).hears & cards.When.TapsForMana.bit()) != 0
+    let has_taps_triggers = taps_source && ((traits(t, s).hears & cards.When.TapsForMana.bit()) != 0 || delayed_mana_hears(s))
     if !has_taps_triggers {
         own_also = from.also
     } else if from.ability != NO_ABILITY {
@@ -785,7 +786,7 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
     if has_taps_triggers {
         let prod_bits = 1u8 << std.EnumTag.tag(from.colour).to_u8()
         for c in 0..cards.COLOURS { if own_also.of[c] > 0 { prod_bits = prod_bits | (1u8 << c.to_u8()) } }
-        fire_taps_for_mana(t, from.source, seat, from.colour, prod_bits, bonus_also, mut s)?
+        fire_taps_for_mana(t, from.source, seat, prod_bits, bonus_also, mut s)?
     }
     if from.ability != NO_ABILITY {
         let does = t.ability(from.ability).does
@@ -971,7 +972,34 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
             }
         }
     }
-    let mana = spend_pool_with_life(t, seat, pay_cost, by, ctx, mut s, pay_reserve, any_mana)
+    // A source chosen for this payment can produce both the Phyrexian colour and
+    // other mana. The player may still pay life and keep that colour (CR 107.4f).
+    let adjustment = by
+    if need_ask && eff.has_phyrexian() && avail_life >= 2 {
+        let max_life = (life_to_pay(s, seat, pay_reserve) / 2).to_u32()
+        let choices: Vec<u32> = []
+        let routes = expand_cost(eff, by, max_life)
+        for (route, life) in routes {
+            if !choices.contains(life / 2) && use_pool_for(t, s, seat, route, ctx, any_mana).0 == cards.FREE { choices.push(life / 2) }
+        }
+        if choices.len() > 1 {
+            let a = Ask.next() ?? fail Paused { question: .Number { seat, spell: ctx_spell(ctx), most: choices[choices.len() - 1], only: choices, purpose: .Phyrexian } }
+            let picked = if a is .Number(n) { n } else { choices[0] }
+            for (route, life) in expand_cost(pay_cost, by, picked) {
+                if life / 2 != picked || use_pool_for(t, s, seat, route, ctx, any_mana).0 != cards.FREE { continue }
+                pay_cost = route
+                adjustment = 0
+                chosen_p_life = life
+                pay_reserve += life.to_i32()
+                break
+            }
+        }
+    }
+    let spend: Option<cards.Mana> = if any_mana == 0 && (pay_cost.generic > 0 || adjustment > 0) { choose_plain_spend(seat, changed(pay_cost, adjustment), ctx, s)? } else { .None }
+    let mana = if spend is .Some(chosen) {
+        state.commit(mut s, .SpendMana { seat, mana: chosen })
+        chosen
+    } else { spend_pool_with_life(t, seat, pay_cost, adjustment, ctx, mut s, pay_reserve, any_mana) }
     if chosen_p_life > 0 { state.commit(mut s, .Life { seat, by: 0 - chosen_p_life.to_i32() }); life_lost(t, seat, chosen_p_life, mut s); after_event(t, mut s) }
     // What helped isn't mana (CR 702.51b).
     for c in 0..cards.COLOURS { mana.of[c] -= std.num.min(mana.of[c], helped.of[c]) }
@@ -1042,10 +1070,8 @@ priv fn use_mana_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let made = add_mana(t, seat, adds, r, mut s, chosen, factor)?
     if a.tap && made != cards.NO_MANA {
         let prod_bits: u8 = 0
-        let first_c = cards.Colour.Colourless
-        let found_c = false
-        for c in 0..cards.COLOURS { if made.of[c] > 0 { prod_bits = prod_bits | (1u8 << c.to_u8()); if !found_c { first_c = cards.colour_at(c); found_c = true } } }
-        fire_taps_for_mana(t, source, seat, first_c, prod_bits, cards.NO_MANA, mut s)?
+        for c in 0..cards.COLOURS { if made.of[c] > 0 { prod_bits |= 1u8 << c.to_u8() } }
+        fire_taps_for_mana(t, source, seat, prod_bits, cards.NO_MANA, mut s)?
     }
     if a.does.at != 0 { let _ = follow(t, [t.spell(a.does)], r, mut s)? }
 }

@@ -378,6 +378,31 @@ priv fn spend_pool_with_life(t: cards.Book, seat: state.Seat, cost: cards.Cost, 
     spend_pool_for(t, seat, changed(cost, by), ctx, mut s, any_mana)
 }
 
+/// A player may keep different ordinary mana after paying generic symbols (CR 106.4a, 107.4b).
+priv fn choose_plain_spend(seat: state.Seat, cost: cards.Cost, ctx: PayFor, s: state.State) -> Option<cards.Mana> needs { Ask } fails { Paused } {
+    if cost.generic == 0 || cost.snow != 0 || cost.either[0] != 0 || s.special_mana().len() != 0 { return .None }
+    let pool = s.player(seat).mana
+    if pool.total() <= cost.value() { return .None }
+    let available = cards.NO_MANA
+    let able: u8 = 0
+    for c in 0..cards.COLOURS {
+        if pool.of[c] < cost.coloured.of[c] { return .None }
+        available.of[c] = pool.of[c] - cost.coloured.of[c]
+        if available.of[c] > 0 { able |= 1u8 << c.to_u8() }
+    }
+    if able.popcount() < 2 { return .None }
+    let (_, automatic) = use_pool(cost, pool)
+    let suggested = cards.NO_MANA
+    for c in 0..cards.COLOURS { suggested.of[c] = automatic.of[c] - cost.coloured.of[c] }
+    let a = Ask.next() ?? fail Paused { question: .Colour {
+        seat, spell: ctx_spell(ctx), able, count: cost.generic.to_u32(), mixed: true,
+        spending: .Some(ManaSpending { available, suggested }),
+    } }
+    let .Mana(chosen) = a else { return .None }
+    for c in 0..cards.COLOURS { chosen.of[c] += cost.coloured.of[c] }
+    .Some(chosen)
+}
+
 /// Spends a concrete `cost` from `seat`'s pool for `ctx` using the same plan as `use_pool_for`,
 /// and applies any grants on spent mana (CR 106.6).
 priv fn spend_pool_for(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: PayFor, mut s: state.State, any_mana: u8 = 0) -> cards.Mana {
@@ -487,10 +512,14 @@ priv fn is_mana_trigger(t: cards.Book, g: cards.Trigger) -> bool {
     true
 }
 
-/// All `TapsForMana` triggers on the battlefield matching `tapped_obj` being tapped for mana by `seat`
+priv fn delayed_mana_hears(s: state.State) -> bool {
+    s.delayed().any({ d => d.at is .Event { listens, repeat: true } && listens & cards.When.TapsForMana.bit() != 0 })
+}
+
+/// All `TapsForMana` triggers matching `tapped_obj` being tapped for mana by `seat`
 /// producing mana colours in `produced_bits` (CR 106.12).
-priv fn matching_taps_for_mana(t: cards.Book, s: state.State, tapped_obj: state.Obj, seat: state.Seat, produced_bits: u8) -> Vec<(state.Obj, u32)> {
-    let out: Vec<(state.Obj, u32)> = []
+priv fn matching_taps_for_mana(t: cards.Book, s: state.State, tapped_obj: state.Obj, seat: state.Seat, produced_bits: u8) -> Vec<(state.Obj, u32, state.Seat)> {
+    let out: Vec<(state.Obj, u32, state.Seat)> = []
     let bit = cards.When.TapsForMana.bit()
     let sources = givers(t, s)
     let silences = traits(t, s).silences
@@ -501,12 +530,22 @@ priv fn matching_taps_for_mana(t: cards.Book, s: state.State, tapped_obj: state.
         if !silent && (t.hears(s.card_of(o)) & bit) != 0 {
             let p = printed(t, s, o)
             for k in p.triggers.first..p.triggers.first + p.triggers.count {
-                if taps_for_mana_fits(t, s, o, x, k, tapped_obj, seat, produced_bits) { out.push((o, k)) }
+                if taps_for_mana_fits(t, s, o, x, k, tapped_obj, seat, produced_bits) { out.push((o, k, x.controller)) }
             }
         }
         if gives && x.zone == state.Zone.Battlefield {
             for k in given_by(t, s, sources, o, true) {
-                if taps_for_mana_fits(t, s, o, x, k, tapped_obj, seat, produced_bits) { out.push((o, k)) }
+                if taps_for_mana_fits(t, s, o, x, k, tapped_obj, seat, produced_bits) { out.push((o, k, x.controller)) }
+            }
+        }
+    }
+    for d in s.delayed() {
+        if d.at is .Event { listens, repeat: true } && listens & bit != 0 {
+            let a = d.ability
+            let source = s.object(a.source)
+            source.controller = a.controller
+            if taps_for_mana_fits(t, s, a.source, source, a.text, tapped_obj, seat, produced_bits) {
+                out.push((a.source, a.text, a.controller))
             }
         }
     }
@@ -537,7 +576,7 @@ priv fn taps_for_mana_fits(t: cards.Book, s: state.State, o: state.Obj, x: state
     true
 }
 
-/// What mana a `TapsForMana` triggered mana ability produces when `tapped_obj` is tapped for `first_colour`.
+/// What mana a `TapsForMana` triggered mana ability produces.
 @derive(Copy) priv enum TriggerBonus {
     Fixed { mana: cards.Mana }
     /// `count` mana of one colour from `colours` (or any combination of `count` colours when `mixed`).
@@ -546,16 +585,22 @@ priv fn taps_for_mana_fits(t: cards.Book, s: state.State, o: state.Obj, x: state
 
 /// Computes the recipient, `Adds` descriptor, and mana produced by a `TapsForMana` trigger (CR 106.12).
 /// Shared by `apply_taps_for_mana_bonus` (planning) and `fire_taps_for_mana` (execution) so they agree.
-priv fn trigger_mana_bonus(t: cards.Book, s: state.State, trig_obj: state.Obj, k: u32, tapped_obj: state.Obj, seat: state.Seat, first_colour: cards.Colour, max_cnt: u32) -> Option<(state.Seat, cards.Adds, TriggerBonus)> {
+priv fn trigger_mana_bonus(t: cards.Book, s: state.State, trig_obj: state.Obj, k: u32, controller: state.Seat, tapped_obj: state.Obj, seat: state.Seat, produced_bits: u8, max_cnt: u32) -> Option<(state.Seat, cards.Adds, TriggerBonus)> {
     let g = t.trigger(k)
     if !is_mana_trigger(t, g) { return .None }
     let .AddMana(adds_id) = t.effect(t.spell(g.does).effects, 0).what else { return .None }
     let adds = adds_now(t, s, adds_id, trig_obj)
     let x = s.object(trig_obj)
-    let to_seat = match adds.recipient { 1 => s.object(tapped_obj).controller, 2 => seat, _ => x.controller }
+    let to_seat = match adds.recipient { 1 => s.object(tapped_obj).controller, 2 => seat, _ => controller }
     if adds.event_type {
+        if produced_bits.popcount() > 1 {
+            return .Some((to_seat, adds, .Choice { colours: produced_bits, count: 1, mixed: false }))
+        }
         let m = adds.fixed
-        m.of[std.EnumTag.tag(first_colour)] = std.num.min(m.of[std.EnumTag.tag(first_colour)].to_u32() + 1, 255u32).to_u8()
+        if produced_bits != 0 {
+            let c = produced_bits.trailing_zeros().to_u64()
+            m.of[c] = std.num.min(m.of[c].to_u32() + 1, 255u32).to_u8()
+        }
         return .Some((to_seat, adds, .Fixed(m)))
     }
     if adds.colours != 0 {
@@ -577,7 +622,7 @@ priv fn trigger_mana_bonus(t: cards.Book, s: state.State, trig_obj: state.Obj, k
 priv fn apply_taps_for_mana_bonus(t: cards.Book, s: state.State, seat: state.Seat, mut taps: Vec<Tap>) {
     let out: Vec<Tap> = []
     for tap_ in taps {
-        if tap_.ability != NO_ABILITY && (tap_.ability == HELPS || tap_.ability == DELVED || !t.ability(tap_.ability).tap) {
+        if !taps_for_mana(t, tap_) {
             out.push(tap_)
             continue
         }
@@ -586,19 +631,19 @@ priv fn apply_taps_for_mana_bonus(t: cards.Book, s: state.State, seat: state.Sea
         let matched = matching_taps_for_mana(t, s, tap_.source, seat, prod_bits)
         if matched.len() == 0 { out.push(tap_); continue }
         let variants: Vec<Tap> = [tap_]
-        for (trig_obj, k) in matched {
-            let .Some((rec_seat, _, bonus)) = trigger_mana_bonus(t, s, trig_obj, k, tap_.source, seat, tap_.colour, 20) else { continue }
+        for (trig_obj, k, controller) in matched {
+            let .Some((rec_seat, adds, bonus)) = trigger_mana_bonus(t, s, trig_obj, k, controller, tap_.source, seat, prod_bits, 20) else { continue }
             if rec_seat != seat { continue }
-            match bonus {
-                .Fixed(m) => {
-                    if m != cards.NO_MANA {
-                        for v in mut variants {
-                            for c in 0..cards.COLOURS { v.also.of[c] = std.num.min(v.also.of[c].to_u32() + m.of[c].to_u32(), 255u32).to_u8() }
-                        }
-                    }
+            let fixed = if bonus is .Fixed(m) { m } else { adds.fixed }
+            if fixed != cards.NO_MANA {
+                for v in mut variants {
+                    for c in 0..cards.COLOURS { v.also.of[c] = std.num.min(v.also.of[c].to_u32() + fixed.of[c].to_u32(), 255u32).to_u8() }
                 }
+            }
+            match bonus {
+                .Fixed(_) => {}
                 .Choice { colours, count: cnt, mixed } => {
-                    if !mixed {
+                    if !mixed || cnt == 1 {
                         if variants.len() <= 16 {
                             let expanded: Vec<Tap> = []
                             for v in variants {
@@ -657,20 +702,21 @@ priv fn apply_taps_for_mana_bonus(t: cards.Book, s: state.State, seat: state.Sea
 
 /// Fires all `TapsForMana` triggers when `tapped_obj` is tapped for mana by `seat` (CR 106.12, 605.1b).
 /// Triggered mana abilities resolve immediately; other triggers wait for the stack.
-priv fn fire_taps_for_mana(t: cards.Book, tapped_obj: state.Obj, seat: state.Seat, first_colour: cards.Colour, produced_bits: u8, bonus_choice: cards.Mana, mut s: state.State) needs { Ask } fails { Paused } {
-    if (traits(t, s).hears & cards.When.TapsForMana.bit()) == 0 { return }
+priv fn fire_taps_for_mana(t: cards.Book, tapped_obj: state.Obj, seat: state.Seat, produced_bits: u8, bonus_choice: cards.Mana, mut s: state.State) needs { Ask } fails { Paused } {
+    if (traits(t, s).hears & cards.When.TapsForMana.bit()) == 0 && !delayed_mana_hears(s) { return }
     let matched = matching_taps_for_mana(t, s, tapped_obj, seat, produced_bits)
     let rem_bonus = bonus_choice
     // Subtract deterministic bonuses from `rem_bonus` first so multi-colour choices read only their own colours.
-    for (trig_obj, k) in matched {
-        if trigger_mana_bonus(t, s, trig_obj, k, tapped_obj, seat, first_colour, 200) is .Some((to_seat, _, .Fixed(m))) && to_seat == seat {
+    for (trig_obj, k, controller) in matched {
+        if trigger_mana_bonus(t, s, trig_obj, k, controller, tapped_obj, seat, produced_bits, 200) is .Some((to_seat, adds, bonus)) && to_seat == seat {
+            let m = if bonus is .Fixed(fixed) { fixed } else { adds.fixed }
             for c in 0..cards.COLOURS { rem_bonus.of[c] -= std.num.min(rem_bonus.of[c], m.of[c]) }
         }
     }
-    for (trig_obj, k) in matched {
+    for (trig_obj, k, controller) in matched {
         let g = t.trigger(k)
         let x = s.object(trig_obj)
-        let .Some((to_seat, adds, bonus)) = trigger_mana_bonus(t, s, trig_obj, k, tapped_obj, seat, first_colour, 200) else {
+        let .Some((to_seat, adds, bonus)) = trigger_mana_bonus(t, s, trig_obj, k, controller, tapped_obj, seat, produced_bits, 200) else {
             let ab = state.Ability { object: state.NOTHING, controller: x.controller, source: trig_obj, incarnation: x.incarnation, triggered: true, text: k, about: s.thing(tapped_obj), who: seat }
             let snapshot = state.AbilitySnapshot { source: as_it_was(t, s, trig_obj), about: as_it_was(t, s, tapped_obj) }
             wait_for(t, ab, mut s, snapshot)
@@ -692,9 +738,15 @@ priv fn fire_taps_for_mana(t: cards.Book, tapped_obj: state.Obj, seat: state.Sea
                     }
                 } else {
                     let chosen_c = for c in 0..cards.COLOURS {
-                        if (colours >> c.to_u8()) & 1 == 1 && rem_bonus.of[c] >= cnt { rem_bonus.of[c] -= cnt; break c }
+                        if to_seat == seat && (colours >> c.to_u8()) & 1 == 1 && rem_bonus.of[c] >= cnt { rem_bonus.of[c] -= cnt; break c }
                     } else {
-                        for c in 0..cards.COLOURS { if (colours >> c.to_u8()) & 1 == 1 { break c } } else { 0u64 }
+                        let picked = if adds.event_type {
+                            let answer = Ask.next() ?? fail Paused { question: .Colour { seat: to_seat, spell: trig_obj, able: colours, count: 1, mixed: false } }
+                            if answer is .Mana(chosen) { chosen } else { cards.NO_MANA }
+                        } else { cards.NO_MANA }
+                        for c in 0..cards.COLOURS {
+                            if picked.of[c] > 0 || (picked == cards.NO_MANA && (colours >> c.to_u8()) & 1 == 1) { break c }
+                        } else { 0u64 }
                     }
                     m.of[chosen_c] += cnt
                 }
