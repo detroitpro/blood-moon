@@ -1,0 +1,168 @@
+/// Suspend's special action and triggered abilities (CR 702.62).
+namespace rules
+
+pub const SUSPEND_UPKEEP: u32 = 4294967276
+pub const SUSPEND_PLAY: u32 = 4294967275
+
+priv fn has_suspend(t: cards.Book, s: state.State, object: state.Obj) -> bool {
+    suspend_instances(t, s, object) > 0
+}
+
+priv fn suspend_instances(t: cards.Book, s: state.State, object: state.Obj) -> u64 {
+    if s.is_face_down(object) || (s.object(object).zone is .Exile && s.exile_face_down(object)) { return 0 }
+    let p = printed(t, s, object)
+    let n: u64 = 0
+    for i in p.ways.first..p.ways.first + p.ways.count { if t.way(i).kind is .Suspend { n += 1 } }
+    for b in s.boosts() { if b.on == object && b.loan == cards.SUSPEND_LOAN { n += 1 } }
+    n
+}
+
+priv fn suspended_card(t: cards.Book, s: state.State, object: state.Obj) -> bool {
+    s.object(object).zone is .Exile && s.counters(object, cards.TIME) > 0 && has_suspend(t, s, object)
+}
+
+/// Starting the cast ignores targets and payments, while timing and prohibitions still apply (CR 702.62c).
+priv fn can_suspend(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, p: cards.Printed, w: cards.Way, slow: bool, sources: [Tap]) -> bool {
+    let .Some(cost) = w.prepare else { return false }
+    if cost.generic.to_u32() + cost.xs.to_u32() > std.u8.MAX.to_u32() { return false }
+    if split_second(t, s, object) { return false }
+    let begins = if p.shape is .Split {
+        let proposed = s.twin()
+        move_to_stack(object, seat, mut proposed)
+        can_begin_suspend_cast(t, proposed, seat, object, p, slow)
+    } else { can_begin_suspend_cast(t, s, seat, object, p, slow) }
+    if !begins {
+        if p.other == cards.NO_CARD || !p.shape.can_play_other() { return false }
+        let back = s.twin()
+        state.commit(mut back, .Face { object, card: p.other })
+        if p.shape is .Split { move_to_stack(object, seat, mut back) }
+        if !can_begin_suspend_cast(t, back, seat, object, t.card(p.other), slow) { return false }
+    }
+    let e = Eye { you: seat, source: object, spell: object }
+    if !can_give_up(t, s, w.extra, e, false, true) || (w.extra.life > 0 && forbid_pay_life(t, s, seat)) { return false }
+    let ctx = PayFor.Suspend { x_cost: cost.xs != 0 }
+    let taps = [tap for tap in sources if tap.source != object && tap_allows(t, s, seat, tap, ctx)]
+    let life = if forbid_pay_life(t, s, seat) { 0 } else { s.player(seat).life - w.extra.life.to_i32() }
+    let payable = if w.suspend_count == 0 { cost_at_x(cost, 1) } else { cost }
+    can_afford_beside(t, s, seat, w.extra, payable, 0, taps, life, ctx, e, 0)
+}
+
+priv fn can_begin_suspend_cast(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, p: cards.Printed, slow: bool) -> bool {
+    if p.is(.Land) || !(slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) { return false }
+    if p.cast_from_own && s.object(object).owner != seat { return false }
+    let hand = 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8()
+    if p.cast_zones != 0 && p.cast_zones & hand == 0 { return false }
+    let r = resolving_static(s, object, s.object(object))
+    r.eye.you = seat
+    holds(t, s, p.cast_only, r) && !cast_forbidden(t, s, seat, object, slow, .Some(.Hand))
+}
+
+priv fn suspend_from_hand(t: cards.Book, object: state.Obj, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
+    let p = printed(t, s, object)
+    for i in p.ways.first..p.ways.first + p.ways.count {
+        let w = t.way(i)
+        if w.kind != cards.WayKind.Suspend { continue }
+        let .Some(cost) = w.prepare else { return }
+        let ctx = PayFor.Suspend { x_cost: cost.xs != 0 }
+        let e = Eye { you: seat, source: object, spell: object }
+        let chosen = state.Chosen { on: object }
+        let life = if forbid_pay_life(t, s, seat) { 0 } else { s.player(seat).life - w.extra.life.to_i32() }
+        // shortcut: Cost stores generic mana in a byte. Bound X before cost_at_x can saturate the payment.
+        let cap: Option<u32> = if cost.xs == 0 { .None } else { .Some((std.u8.MAX.to_u32() - cost.generic.to_u32()) / cost.xs.to_u32()) }
+        let final_cost = choose_x(t, s, cost, 0, object, cards.SpellId { at: 0 }, e, ctx, mut chosen, life, cap, [], .None, w.extra, 0, 1)?
+        let given = choose_costs(t, s, w.extra, e, false, true)?
+        let _ = pay(t, seat, final_cost, object, mut s, .None, ctx, 0, s.player(seat).life - life, 0, promised_costs(w.extra, given))?
+        give_up(t, w.extra, given, seat, state.NOTHING, mut s)?
+        let count = if w.suspend_count == 0 { chosen.x } else { w.suspend_count }
+        move_all(t, [object], .Exile, mut s)?
+        if s.object(object).zone is .Exile { add_counters(t, object, cards.TIME, count, mut s, false, .Some(seat))? }
+        return
+    }
+}
+
+priv fn suspend_upkeep(t: cards.Book, mut s: state.State) {
+    let cards = [o for o in s.exile() if s.is_active(s.object(o).owner) && !s.player(s.object(o).owner).out && suspended_card(t, s, o)]
+    for object in cards { for _ in 0..suspend_instances(t, s, object) { queue_suspend(t, object, SUSPEND_UPKEEP, mut s) } }
+}
+
+priv fn suspend_last_counter(t: cards.Book, news: News, mut s: state.State) {
+    if news.counter != cards.TIME || news.had != news.amount || s.object(news.object).zone != state.Zone.Exile { return }
+    for _ in 0..suspend_instances(t, s, news.object) { queue_suspend(t, news.object, SUSPEND_PLAY, mut s) }
+}
+
+priv fn queue_suspend(t: cards.Book, source: state.Obj, text: u32, mut s: state.State) {
+    let x = s.object(source)
+    let snapshot = state.AbilitySnapshot { source: as_it_was(t, s, source) }
+    state.commit(mut s, .Wait { ability: state.Ability {
+        object: state.NOTHING, controller: x.owner, source, incarnation: x.incarnation,
+        triggered: true, text, about: s.thing(source), who: x.owner,
+    }, snapshot })
+}
+
+priv fn resolve_suspend(t: cards.Book, ability: state.Ability, mut s: state.State) needs { Ask } fails { Paused } {
+    let object = ability.source
+    if s.thing(object) != ability.about || s.object(object).zone != state.Zone.Exile { return }
+    if ability.text == SUSPEND_UPKEEP {
+        if suspended_card(t, s, object) { let _ = remove_counters(t, object, cards.TIME, 1, mut s) }
+    } else {
+        let offer = cards.CastOffer { free: true, lands: true, suspended: true }
+        let eye = Eye { you: ability.controller, source: object, spell: ability.object }
+        let _ = play_offered(t, offer, true, ability.controller, [ability.about], eye, mut s)?
+    }
+}
+
+priv fn grant_suspend(t: cards.Book, all: [state.Obj], mut s: state.State, only_new: bool = false) {
+    for object in all {
+        if s.object(object).zone is .Exile && !s.exile_face_down(object) && (!only_new || !has_suspend(t, s, object)) {
+            state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: cards.SUSPEND_LOAN, until: .Always } })
+        }
+    }
+}
+
+priv fn exile_with_time(t: cards.Book, what: cards.Ref, count: cards.AmountId, from_zones: u32, track: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all = [o for o in objects_or_card(what, r, s) if s.object(o).zone != state.Zone.Exile &&
+        (from_zones == 0 || (from_zones >> std.EnumTag.tag(s.object(o).zone).to_u8()) & 1 == 1)]
+    move_and_count(t, track, all, .Exile, mut r, mut s)?
+    let exiled = [o for o in all if s.object(o).zone is .Exile]
+    let counts = for_all(t, s, exiled, count, mut r)
+    add_counters_together(t, [(exiled[i], std.num.max(counts[i], 0).to_u32()) for i in 0..exiled.len()], cards.TIME, r.eye.you, mut s)?
+    record_exiled_by(r, exiled, mut s)
+    r.moved = moved_cards(s, exiled, .Some(.Exile))
+    r.done = !r.moved.is_empty()
+}
+
+/// Both sets are chosen before any time counter changes (CR 701.56a, 608.2d).
+priv fn time_travel(t: cards.Book, e: Eye, mut s: state.State) needs { Ask } fails { Paused } {
+    let eligible = [s.thing(o) for o in s.battlefield() if s.object(o).controller == e.you && s.counters(o, cards.TIME) > 0]
+    for o in s.exile() { if s.object(o).owner == e.you && suspended_card(t, s, o) { eligible.push(s.thing(o)) } }
+    if eligible.is_empty() { return }
+    let .Things(remove) = Ask.next() ?? fail Paused { question: .Pick {
+        seat: e.you, spell: e.spell, able: eligible.clone(), least: 0, most: eligible.len().to_u32(), time_counters: -1,
+    } } else { return }
+    let rest = [x for x in eligible if !remove.contains(x)]
+    let add: Vec<state.Thing> = []
+    if !rest.is_empty() {
+        let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick {
+            seat: e.you, spell: e.spell, able: rest.clone(), least: 0, most: rest.len().to_u32(), time_counters: 1,
+        } } else { return }
+        add = chosen
+    }
+    let events = [Proposal { on: .Counters, object: o, seat: s.object(o).controller, actor: .Some(e.you), counter: cards.TIME, amount: 1 }
+        for x in add if x is .Object { object: o, .. }]
+    let counts = simultaneous_amounts(t, s, events)?
+    let news: Vec<News> = []
+    for i in 0..events.len() {
+        let o = events[i].object
+        if counts[i] == 0 { continue }
+        let had = s.counters(o, cards.TIME)
+        state.commit(mut s, .Count { object: o, kind: cards.TIME, by: std.num.min(counts[i], 1000000u32).to_i32() })
+        if s.object(o).zone is .Battlefield { news.push(News { on: .GetsCounters, object: o, who: e.you, counter: cards.TIME, had, amount: counts[i] }) }
+    }
+    for x in remove {
+        if x is .Object { object, .. } && take_counter_event(object, cards.TIME, 1, mut s) is .Some(lost) {
+            if s.object(object).zone is .Exile { suspend_last_counter(t, lost, mut s) }
+            news.push(lost)
+        }
+    }
+    tell_all(t, news, mut s)
+}

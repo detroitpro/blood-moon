@@ -7,6 +7,7 @@ The names in the Gap column of each batch use the definitions below. A record co
 | Gap | Meaning |
 | --- | --- |
 | Action restrictions | Apply the specified limit to targeting, casting, attacking, activating, or another named action. |
+| Ante | Track an optional ante game's cards, zone changes, and ownership changes. |
 | Attack history | Retain which creatures or players took part in earlier attacks and any requirements that applied. |
 | Casting cost choices | Check alternate or additional casting costs and payment conditions at the correct casting step. |
 | Casting timing | Permit spells at the stated timing and restrict the permission to the eligible player, duration, and cards. |
@@ -59,6 +60,7 @@ The names in the Gap column of each batch use the definitions below. A record co
 | Object choices | Choose and retain legal objects with the stated constraints without introducing targets. |
 | Other players' zones | Use the specified player's library, hand, or graveyard and carry its identity through the next instruction. |
 | Owner and controller roles | Keep the owner, controller, activator, chooser, and recipient distinct when an effect changes control or moves an object. |
+| Physical card actions | Resolve effects that depend on how a physical card lands in the playing area. |
 | Pile choices | Keep separated piles distinct and preserve each player's partition and selection role. |
 | Planar actions | Use the planar controller or die as required without confusing the action with a player casting or activating normally. |
 | Private visibility | Limit access to looked-at, face-down, or secretly selected material to the specified players. |
@@ -70,6 +72,7 @@ The names in the Gap column of each batch use the definitions below. A record co
 | Special actions | Offer the nonstack action only to eligible players at the permitted time. |
 | Stack objects | Find, counter, copy, or change control of the specific spell or ability in scope. |
 | Stored values | Save and update a value associated with the correct source incarnation. |
+| Subgames | Start a separate game from the specified decks and resume the original game with the subgame results. |
 | Target changes | Choose or randomize new targets for a spell or an ability within its target restrictions. |
 | Target scope | Announce the permitted number and grouping of targets and keep their resolution-time legality. |
 | Text changes | Change linked card text while preserving the affected object and the duration of the change. |
@@ -86,79 +89,82 @@ Sorted by how many cards could be enabled by this gap alone, then by total affec
 
 | Gap | Only this gap | Needs gap | Cards that need only this gap |
 | --- | ---: | ---: | --- |
-| Event history | 13 | 59 | Azula, Ruthless Firebender; Cut Short; Ephara, God of the Polis; Ghost of Ramirez DePietro; Kami of Transience; Karai, Future of the Foot; Knights of the Black Rose; Laboratory Drudge; Needle Drop; Power Surge; Revivify; Sentinel Tower; Visions of Phyrexia |
-| Conditional branches | 5 | 35 | Concord with the Kami; Discerning Financier; Marcus, Mutant Mayor; Modify Memory; Precipitous Drop |
-| Resolving quantities | 4 | 66 | Diligent Zookeeper; Lumbering Megasloth; Officious Interrogation; Surveyor's Scope |
-| Casting cost choices | 4 | 31 | From Under the Floorboards; Invigorate; Open the Way; Razorfield Ripper |
-| Cost adjustments | 4 | 31 | Battlefield Thaumaturge; Belt of Giant Strength; Hinata, Dawn-Crowned; Shadow of Mortality |
-| Mana restrictions | 4 | 16 | Crypt Rats; Myr Superion; Oath of Nissa; Thran Turbine |
-| Combat choices | 3 | 45 | Frenzied Saddlebrute; Plasma Caster; Predatory Focus |
-| Triggered choices | 3 | 44 | Flamescroll Celebrant; Jolly Gerbils; Ravenous Rotbelly |
-| Granted abilities | 3 | 42 | Hammerheim; Urborg; Yidris, Maelstrom Wielder |
-| Target scope | 3 | 38 | Erebos's Intervention; Legerdemain; V.A.T.S. |
-| Object choices | 3 | 32 | Creeping Renaissance; Kamiz, Obscura Oculus; Sigarda's Vanguard |
-| Last known characteristics | 3 | 26 | Gale's Redirection; Hateful Eidolon; Jason Bright, Glowing Prophet |
-| Continuous characteristics | 3 | 23 | Altar of the Pantheon; Symmetry Matrix; Wild Shape |
-| Action restrictions | 3 | 12 | Autumn's Veil; Detection Tower; Tomik, Distinguished Advokist |
-| Cost selection | 2 | 32 | Axebane Ferox; Heirloom Epic |
-| Damage event amounts | 2 | 28 | Beastie Beatdown; Chandra, Bold Pyromancer |
-| Mana production | 2 | 20 | Boseiju, Who Shelters All; Mana Short |
-| Intrinsic token abilities | 2 | 16 | Daxos the Returned; Tarmogoyf Nest |
-| Game outcomes | 2 | 11 | Exquisite Archangel; The Golden Throne |
+| Event history | 16 | 144 | Azula, Ruthless Firebender; Cut Short; Ephara, God of the Polis; Ghost of Ramirez DePietro; Kami of Transience; Karai, Future of the Foot; Knights of the Black Rose; Laboratory Drudge; Mindstorm Crown; Needle Drop; Power Surge; Revivify; Sentinel Tower; Simulacrum; Spiny Starfish; Visions of Phyrexia |
+| Mana restrictions | 8 | 41 | Crypt Rats; Cultivator Drone; Imperiosaur; Myr Superion; Oath of Nissa; Sunglasses of Urza; Thran Turbine; Unblinking Observer |
+| Resolving quantities | 5 | 219 | Diligent Zookeeper; Freelance Muscle; Lumbering Megasloth; Officious Interrogation; Surveyor's Scope |
+| Conditional branches | 5 | 67 | Concord with the Kami; Discerning Financier; Marcus, Mutant Mayor; Modify Memory; Precipitous Drop |
+| Cost adjustments | 4 | 46 | Battlefield Thaumaturge; Belt of Giant Strength; Hinata, Dawn-Crowned; Shadow of Mortality |
+| Casting cost choices | 4 | 41 | From Under the Floorboards; Invigorate; Open the Way; Razorfield Ripper |
+| Target scope | 3 | 215 | Erebos's Intervention; Legerdemain; V.A.T.S. |
+| Combat choices | 3 | 140 | Frenzied Saddlebrute; Plasma Caster; Predatory Focus |
+| Triggered choices | 3 | 95 | Flamescroll Celebrant; Jolly Gerbils; Ravenous Rotbelly |
+| Granted abilities | 3 | 94 | Hammerheim; Urborg; Yidris, Maelstrom Wielder |
+| Last known characteristics | 3 | 85 | Gale's Redirection; Hateful Eidolon; Jason Bright, Glowing Prophet |
+| Continuous characteristics | 3 | 48 | Altar of the Pantheon; Symmetry Matrix; Wild Shape |
+| Action restrictions | 3 | 42 | Autumn's Veil; Detection Tower; Tomik, Distinguished Advokist |
+| Object choices | 3 | 33 | Creeping Renaissance; Kamiz, Obscura Oculus; Sigarda's Vanguard |
+| Attack history | 3 | 21 | O-Kagachi, Vengeful Kami; War Historian; You Cannot Pass! |
+| Cost selection | 2 | 140 | Axebane Ferox; Heirloom Epic |
+| Damage event amounts | 2 | 57 | Beastie Beatdown; Chandra, Bold Pyromancer |
+| Mana production | 2 | 37 | Boseiju, Who Shelters All; Mana Short |
+| Damage replacement | 2 | 35 | Elderscale Wurm; Equal Treatment |
+| Commander rules | 2 | 27 | Commander's Insight; Tolabow, Loch Rascal |
+| Intrinsic token abilities | 2 | 26 | Daxos the Returned; Tarmogoyf Nest |
+| Game outcomes | 2 | 15 | Exquisite Archangel; The Golden Throne |
 | Loyalty adjustments | 2 | 11 | Carth the Lion; Nissa, Steward of Elements |
-| Attack history | 2 | 5 | O-Kagachi, Vengeful Kami; You Cannot Pass! |
 | Energy payments | 2 | 5 | Localized Destruction; Rampaging Aetherhood |
-| Grouped choices | 1 | 80 | Mind Funeral |
-| Exile casting permissions | 1 | 48 | Gandalf, Goblins' Bane |
-| Moved subset | 1 | 41 | Zero Point Ballad |
-| Entry characteristics | 1 | 36 | Urborg Lhurgoyf |
-| Mixed zone batch | 1 | 26 | Morality Shift |
-| Counter changes | 1 | 22 | Slippery Bogbonder |
-| Grouped library searches | 1 | 20 | Caravan Vigil |
-| Token batches | 1 | 16 | Ghired, Conclave Exile |
+| Grouped choices | 1 | 177 | Mind Funeral |
+| Entry characteristics | 1 | 70 | Urborg Lhurgoyf |
+| Counter changes | 1 | 68 | Slippery Bogbonder |
+| Exile casting permissions | 1 | 68 | Gandalf, Goblins' Bane |
+| Moved subset | 1 | 68 | Zero Point Ballad |
+| Mixed zone batch | 1 | 58 | Morality Shift |
+| Damage prevention | 1 | 45 | Hyperion, Supreme Hero |
+| Grouped library searches | 1 | 43 | Caravan Vigil |
+| Keyword parameters | 1 | 38 | Pollywog Symbiote |
+| Random choice | 1 | 30 | Last One Standing |
+| Turn segments | 1 | 27 | Gibbering Descent |
+| Token batches | 1 | 22 | Ghired, Conclave Exile |
+| Turn usage limits | 1 | 22 | Irencrag Feat |
+| Casting timing | 1 | 19 | Final-Word Phantom |
+| Special actions | 1 | 16 | Leonin Arbiter |
+| First qualifying event | 1 | 15 | Botanical Brawler |
 | Emblem abilities | 1 | 14 | Ob Nixilis of the Black Oath |
-| Keyword parameters | 1 | 14 | Pollywog Symbiote |
-| Random choice | 1 | 12 | Last One Standing |
-| Commander rules | 1 | 11 | Commander's Insight |
-| Turn segments | 1 | 11 | Gibbering Descent |
-| First qualifying event | 1 | 10 | Botanical Brawler |
-| Turn usage limits | 1 | 10 | Irencrag Feat |
+| Land subtype sets | 1 | 10 | Planar Nexus |
 | Life payments | 1 | 9 | Font of Agonies |
-| Casting timing | 1 | 5 | Final-Word Phantom |
-| Damage replacement | 1 | 5 | Elderscale Wurm |
+| Excess damage | 1 | 5 | Fall of Cair Andros |
 | Radiation | 1 | 5 | Strong, the Brutish Thespian |
-| Special actions | 1 | 5 | Leonin Arbiter |
-| Excess damage | 1 | 4 | Fall of Cair Andros |
-| Land subtype sets | 1 | 4 | Planar Nexus |
 | Planar actions | 1 | 3 | Fractured Powerstone |
-| Owner and controller roles | 0 | 72 | None |
-| Linked permissions | 0 | 59 | None |
-| Stack objects | 0 | 53 | None |
-| Other players' zones | 0 | 34 | None |
-| Private visibility | 0 | 26 | None |
-| Trigger grouping | 0 | 25 | None |
-| Graveyard casting permissions | 0 | 24 | None |
-| Library selection | 0 | 24 | None |
-| Stored values | 0 | 23 | None |
-| Repeated choices | 0 | 22 | None |
-| Event-based duration | 0 | 20 | None |
-| Face changes | 0 | 20 | None |
+| Owner and controller roles | 0 | 129 | None |
+| Private visibility | 0 | 92 | None |
+| Stored values | 0 | 91 | None |
+| Linked permissions | 0 | 86 | None |
+| Stack objects | 0 | 85 | None |
+| Other players' zones | 0 | 82 | None |
+| Event-based duration | 0 | 68 | None |
+| Library selection | 0 | 57 | None |
+| Graveyard casting permissions | 0 | 48 | None |
+| Trigger grouping | 0 | 37 | None |
+| Entry choices | 0 | 35 | None |
+| Face changes | 0 | 34 | None |
+| Repeated choices | 0 | 33 | None |
+| Draw instructions | 0 | 29 | None |
+| Copy exceptions | 0 | 27 | None |
+| Target changes | 0 | 27 | None |
 | Vote results | 0 | 19 | None |
-| Damage prevention | 0 | 18 | None |
-| Target changes | 0 | 18 | None |
-| Copy exceptions | 0 | 15 | None |
-| Die results | 0 | 14 | None |
-| Draw instructions | 0 | 12 | None |
-| Coin sequences | 0 | 9 | None |
-| Exile sequences | 0 | 7 | None |
-| Pile choices | 0 | 7 | None |
-| Entry choices | 0 | 6 | None |
-| Life total comparisons | 0 | 4 | None |
-| Text changes | 0 | 3 | None |
-| Class levels | 0 | 2 | None |
-| Delayed card casts | 0 | 2 | None |
-| Distribute counters | 0 | 2 | None |
-| Room doors | 0 | 2 | None |
+| Pile choices | 0 | 16 | None |
+| Die results | 0 | 15 | None |
+| Coin sequences | 0 | 14 | None |
+| Exile sequences | 0 | 11 | None |
+| Life total comparisons | 0 | 10 | None |
+| Ante | 0 | 9 | None |
+| Text changes | 0 | 6 | None |
+| Distribute counters | 0 | 5 | None |
+| Delayed card casts | 0 | 4 | None |
+| Class levels | 0 | 3 | None |
+| Room doors | 0 | 3 | None |
+| Physical card actions | 0 | 2 | None |
+| Subgames | 0 | 1 | None |
 
 ## Drafting scope
 
@@ -166,18 +172,22 @@ The intake starts with front faces on the bench unread list and also checks for 
 
 | Inventory group | Cards at intake |
 | --- | --- |
-| Eligible with no existing draft | 1,425 |
+| Eligible with no existing draft | 1,376 |
 | Already drafted or accepted | 593 |
 | Paper Ninjutsu cards with an importer being built | 36 |
-| Digital-only | 256 |
+| Digital-only | 257 |
 | Conspiracy | 37 |
 | Un-sets | 349 |
-| Stickers and attractions | 2 |
+| Stickers and attractions | 50 |
 | Other cards outside paper formats | 863 |
 
 The counts classify the intake once. A card in more than one excluded category appears in the first matching class. An out-of-scope first draft such as Celebr-8000 stays in its earlier batch for reference and does not enter the gap table.
 
 The inventory includes explicit unread markers and excludes intentional runtime handlers from that category.
+
+After the first 600 drafts, the refreshed refusal list no longer included 29 names from the remaining intake. The next 300 drafts use the refreshed list in the same play order.
+
+At the 1,200-draft checkpoint, the updated lab no longer refused Stabilizer. A final catalogue check identified 48 sticker sheets and one digital-only card in the unranked tail. The inventory above includes those exclusions. Of the resulting 1,376 eligible cards, 1,346 have drafts in batches 23 to 45 and 30 no longer needed a draft when the refusal list was refreshed.
 
 ## Being built
 

@@ -52,6 +52,27 @@ priv fn exile_member_target(target: std.json.DocNode, optional: bool, mut r: Rea
     what
 }
 
+/// An adjacent list slot can add another set to the same exile instruction (CR 608.2f).
+priv fn join_exile(start: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    if start <= r.branch_start || r.effects.len() != start + 1 {
+        fail Unsupported { what: "an exile list slot without the other objects" }
+    }
+    let prior = r.effects[start - 1]
+    let next = r.effects[start]
+    if prior.may || next.may || prior.only != cards.If.Always || next.only != cards.If.Always ||
+        prior.link_exile || !(next.what is .MoveAll { from: .Field, to: .Exile, face_down: false, .. }) {
+        fail Unsupported { what: "a shared exile with separate conditions or visibility" }
+    }
+    let steps: Vec<cards.Do> = match prior.what {
+        .Exile { face_down: false, more: false, .. } => [prior],
+        .ExileTogether(all) => [b.effect(all, i) for i in 0..all.count],
+        _ => fail Unsupported { what: "an exile list slot after another instruction" },
+    }
+    steps.push(next)
+    r.effects.truncate(start - 1)
+    r.effects.push(cards.Do { what: .ExileTogether(b.effects(steps)), ..prior })
+}
+
 priv fn tuck_choice(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
     only(e, "a library placement choice", "|type|target|chooser|top_position|")?
     let who = e.get("chooser") ?? e
@@ -136,13 +157,22 @@ priv fn read_detach(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
 }
 
 /// "Search your library for a card, then shuffle and put that card on top."
-priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, group: u64, scope: Option<std.json.DocNode>, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let put = at(shuffle, "sub_ability")?
     let to = at(put, "effect")?
-    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|")?
+    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|player_scope|")?
+    if r.scope.is_some() || has_field(shuffle, "player_scope") || has_field(put, "player_scope") {
+        let .Some(declared) = scope else { fail Unsupported { what: "a different player shuffling after a search" } }
+        if !r.in_each || tag(declared) != "DeclaredPlayers" ||
+            !is_same(declared, at(shuffle, "player_scope")?) || !is_same(declared, at(put, "player_scope")?) ||
+            tag(at(at(shuffle, "effect")?, "target")?) != "Controller" ||
+            has_field(e, "target_player") {
+            fail Unsupported { what: "a search, shuffle, and placement by different players" }
+        }
+    }
     if tag(to) != "PutAtLibraryPosition" || tag(at(to, "target")?) != "Any" || tag(at(to, "position")?) != "Top" || number_in(at(to, "count")?, "value") != 1 { fail Unsupported { what: "SearchLibrary, Shuffle and then ${tag(to)}" } }
     let (what, count) = searched(e, r, mut b)?
-    let who: cards.Ref = .You
+    let who = you(r)
     if e.get("target_player") is .Some(target) && !target.is_null() && tag(target) != "Controller" {
         who = about(target, group, mut r, mut b)?
         if !(who is .Target(slot) && r.targets[slot.to_u64()].what is .Player(_)) {
@@ -153,7 +183,15 @@ priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, group: u64, m
             fail Unsupported { what: "a search and a shuffle for different players" }
         }
     }
-    let require_count = tag(at(e, "filter")?) == "Any" && tag(at(e, "count")?) != "UpTo"
+    let require_count = tag(at(e, "count")?) != "UpTo" &&
+        b.filter(what) is .Is { all_of: 0, none_of: 0, side: .Anyone, tests } && tests.count == 0
+    if r.in_each {
+        if who != cards.Ref.Their || b.amount(count) != cards.Amount.Fixed(1) {
+            fail Unsupported { what: "a separate placement of multiple found cards" }
+        }
+        add_step(mut r, .Search { who, what, count, to: .TopOfLibrary, require_count })
+        return
+    }
     add_step(mut r, .Find { who, what, count, require_count })
     add_step(mut r, .Shuffle(who))
     add_step(mut r, .Tuck { what: .Picked, from_top: 1 })
@@ -267,7 +305,7 @@ priv fn found_batch(n: std.json.DocNode) -> bool fails { Unsupported } {
 }
 
 /// Phase finds the cards in one step and moves them in the next.
-priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, reveal_first: bool = false, shared_reveal: bool = false) -> cards.Ref fails { Unsupported } {
+priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, reveal_first: bool = false, shared_reveal: bool = false, per_seat: bool = false) -> cards.Ref fails { Unsupported } {
     only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|forward_result|face_down_in_exile|forward_result|")?
     let to = at(put, "effect")?
     let or_graveyard = has_field(e, "source_zones")
@@ -307,7 +345,8 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
         fail Unsupported { what: "a face-down search with other terms" }
     }
     let by_controller = false
-    let who: cards.Ref = if e.get("target_player") is .Some(x) && !x.is_null() {
+    let who: cards.Ref = if per_seat && !face_down && !or_graveyard { .Their }
+    else if e.get("target_player") is .Some(x) && !x.is_null() {
         if face_down {
             if !is_player(x) || text_in(x, "controller") != "Opponent" { fail Unsupported { what: "a face-down search by another player" } }
             let .Target(n) = about(x, group, mut r, mut b)? else { fail Unsupported { what: "a face-down search of an unclear library" } }
@@ -331,6 +370,50 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
     }
     add_step(mut r, .Search { who, what, count, to: into, reveal: reveal_first || shared_reveal || yes(e, "reveal"), forward_result, require_count, common_land_type, or_graveyard, face_down, by_controller })
     who
+}
+
+/// Each search is an instruction of its own. Shuffling is a separate instruction (CR 701.23).
+priv fn repeated_search(a: std.json.DocNode, e: std.json.DocNode, put: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    if r.may || r.scope.is_some() || r.other != "" || r.several.is_some() || has_field(a, "unless_pay") ||
+        has_field(a, "else_ability") {
+        fail Unsupported { what: "repeated searches with separate choices or destinations" }
+    }
+    let repeating = at(a, "repeat_for")?
+    let start = r.effects.len()
+    if has_field(e, "target_player") {
+        let owner = at(e, "target_player")?
+        only(owner, "the controller of each moved object", "|type|")?
+        let qty = at(repeating, "qty")?
+        if tag(repeating) != "Ref" || !(tag(qty) == "TrackedSetSize" || tag(qty) == "FilteredTrackedSetSize") ||
+            tag(owner) != "ParentTargetController" || text_in(qty, "caused_by") == "" ||
+            start <= r.branch_start || text_in(qty, "caused_by") != supported_move(r.effects[start - 1].what) ||
+            has_field(e, "source_zones") || !r.instruction.contains("its controller searches") {
+            fail Unsupported { what: "repeated searches without the controller of each moved object" }
+        }
+        only(repeating, "a repeated search count", "|type|qty|")?
+        let after = at(put, "sub_ability")?
+        let shuffle = at(after, "effect")?
+        only(after, "shuffling after the repeated searches", "|kind|effect|description|sub_ability|sub_link|")?
+        only(shuffle, "shuffling the libraries searched", "|type|target|")?
+        if tag(shuffle) != "Shuffle" || !is_same(owner, at(shuffle, "target")?) {
+            fail Unsupported { what: "repeated searches without a shuffle by the same players" }
+        }
+        let times = b.add_amount(moved_amount(qty, r, mut b, true)?)
+        let found_by = search(e, put, 0, mut r, mut b, false, false, true)?
+        if found_by != cards.Ref.Their || r.effects.len() != start + 1 { fail Unsupported { what: "a repeated search with a separate chooser" } }
+        let instruction = cards.always(r.effects[start].what)
+        r.effects.truncate(start)
+        add_step(mut r, .SearchForEach { who: .EachPlayer, search: b.effects([instruction]), times, shuffle: true })
+        r.has_each = true
+        return true
+    }
+    let count = amount(repeating, r, mut b)?
+    let who = search(e, put, 0, mut r, mut b)?
+    if who != cards.Ref.You || r.effects.len() != start + 1 { fail Unsupported { what: "a repeated search with another instruction" } }
+    let single = cards.always(r.effects[start].what)
+    r.effects.truncate(start)
+    add_step(mut r, .Repeat { count, steps: b.effects([single]) })
+    false
 }
 
 /// A target player decides whether to search for a named card, then shuffles if they searched (CR 702.124j).
@@ -593,6 +676,17 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     }
     let entering = from == "Hand" && to == "Battlefield" && r.may && !yes(e, "enter_transformed")
     let what: cards.Ref = if names_self { .Itself } else if from_moved { pick_from_move(named, mut r, mut b)? } else { about(named, group, mut r, mut b, false, false, entering)? }
+    if to == "Exile" && has_field(e, "enter_with_counters") {
+        only(e, "exiling a card with time counters", "|type|origin|destination|target|enter_with_counters|")?
+        r.amount_on = "Recipient"
+        r.recipient = .None
+        let counters = entry_counts(e, r, mut b)?
+        if counters.count != 1 { fail Unsupported { what: "exiling a card with mixed counters" } }
+        let entry = b.entry_count(counters, 0)
+        if entry.kind != cards.TIME { fail Unsupported { what: "exiling a card with counters other than time" } }
+        let from_zones = if from == "" { 0 } else { zone_bit(from)?.to_u32() }
+        return .ExileWithTime { what, count: entry.amount, from_zones }
+    }
     if what is .Picked && r.picked_from is .Any && kept_pick(r) is .Some(id) {
         let plan = b.pick_plan(id)
         if plan.explicit_choice { r.picked_from = plan.what }
