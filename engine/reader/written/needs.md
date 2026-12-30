@@ -1615,6 +1615,5 @@ draft can be checked.
 | Public draw identities and permissions across more than one library | Sea of Sand, Skybreen, Windriddle Palaces |
 | Linked permissions and triggers on a land play or cast from the linked set | The Matrix of Time |
 | Adding demonstrate and resolving a token choice separately for each player | Strixhaven, The Pit |
-| A color-filtered change of card type followed by a second affected group | Esper |
 | One damage event spanning an announced player or planeswalker and related creatures | Which of You Burns Brightest? |
 | Choosing among opponents tied for the highest life | Your Inescapable Doom |
