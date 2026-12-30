@@ -421,6 +421,7 @@ priv fn once_trigger_key(t: cards.Book, k: u32) -> u32 {
 priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.State, sacrificed: bool = false, from_top: u32 = 1, positions: [u32] = [], by: Option<state.Seat> = .None) needs { Ask } fails { Paused } {
     if all.is_empty() { return }
     let destinations: Vec<state.Zone> = []
+    let library = LibraryMoves {}
     let finality = to == state.Zone.Graveyard && s.other_counters().any({ c => c.kind == cards.FINALITY })
     let commander_move = !s.commanders().is_empty() && (to == state.Zone.Hand || to == state.Zone.Library)
     if to != state.Zone.Exile && to != state.Zone.Nowhere && (commander_move || t.replaces() & cards.Proposed.Move.bit() != 0 || s.boosts().len() > 0 || finality || all.any({ o => s.object(o).zone == state.Zone.Stack && s.chosen(o).flashback })) {
@@ -431,19 +432,55 @@ priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.S
             let dest = if x.zone == state.Zone.Stack && s.chosen(o).flashback { state.Zone.Exile } else { to }
             events.push(Proposal { on: .Move, seat: x.controller, amount: 1, object: o, destination: dest })
         }
-        destinations = [change.destination for change in rewrite_together(t, s, events, !s.commanders().is_empty())?]
+        let rewritten = rewrite_together(t, s, events, !s.commanders().is_empty())?
+        destinations = [change.destination for change in rewritten]
+        if rewritten.any({ change => change.destination is .Library && change.library.is_some() }) {
+            library = library_moves(s, all, rewritten)?
+        }
     }
     let plans: Vec<(state.Obj, state.MeldMove)> = []
     for i in 0..all.len() {
         let part = s.meld_part(all[i])
         if part == state.NOTHING { continue }
         let zone = if destinations.is_empty() { to } else { destinations[i] }
-        let position = if positions.is_empty() { from_top } else { positions[s.object(all[i]).owner.n.to_u64()] }
+        let position = library_position(library, i, if positions.is_empty() { from_top } else { positions[s.object(all[i]).owner.n.to_u64()] })
         plans.push((all[i], plan_meld_move(s, all[i], part, zone, position, by)?))
     }
-    move_group(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans)
+    move_group(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans, false, library)
 }
-priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s: state.State, sacrificed: bool = false, destinations: [state.Zone] = [], from_top: u32 = 1, positions: [u32] = [], melds: [(state.Obj, state.MeldMove)] = [], resolved_spell: bool = false) {
+
+priv struct LibraryMoves {
+    placement: Vec<Option<cards.LibraryPlacement>> = []
+    order: Vec<u64> = []
+    shuffle_before: u64 = std.u64.MAX
+    shuffle_seats: Vec<state.Seat> = []
+}
+
+/// Cards with a fixed position stay outside a simultaneous shuffle (CR 701.24g).
+priv fn library_moves(s: state.State, all: [state.Obj], rewritten: [Rewritten]) -> LibraryMoves needs { Ask } fails { Paused } {
+    let placement: Vec<Option<cards.LibraryPlacement>> = [if change.destination is .Library { change.library } else { .None } for change in rewritten]
+    let order = [i for i in 0..all.len() if placement[i].is_none() || placement[i] is .Some(.Shuffle)]
+    let shuffle_before = order.len()
+    let shuffle_seats: Vec<state.Seat> = []
+    for seat in apnap(s) {
+        let mine = [i for i in 0..all.len() if s.object(all[i]).owner == seat]
+        if mine.any({ i => placement[i] is .Some(.Shuffle) }) { shuffle_seats.push(seat) }
+        for fixed in [cards.LibraryPlacement.Top, .Bottom] {
+            let at = [i for i in mine if placement[i] == .Some(fixed)]
+            let ordered = same_player_order(s, seat, [all[i] for i in at])?
+            if fixed is .Top { ordered.reverse() }
+            for object in ordered { for i in at { if all[i] == object { order.push(i); break } } }
+        }
+    }
+    LibraryMoves { placement, order, shuffle_before, shuffle_seats }
+}
+
+priv fn library_position(moves: LibraryMoves, i: u64, fallback: u32) -> u32 {
+    if moves.placement.is_empty() { return fallback }
+    match moves.placement[i] { .Some(.Bottom) => 0, .Some(_) => 1, .None => fallback }
+}
+
+priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s: state.State, sacrificed: bool = false, destinations: [state.Zone] = [], from_top: u32 = 1, positions: [u32] = [], melds: [(state.Obj, state.MeldMove)] = [], resolved_spell: bool = false, layout: LibraryMoves = LibraryMoves {}) {
     let heard = hearing(t, s)
     let grave: Vec<(state.Obj, state.Zone)> = []
     let library: Vec<state.Obj> = []
@@ -502,14 +539,16 @@ priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s:
         }
     }
     let kinds_then = [without_size(t, s, o).kinds for o in all]
-    for i in 0..all.len() {
+    for step in 0..all.len() {
+        if step == layout.shuffle_before { for seat in layout.shuffle_seats { state.commit(mut s, .Shuffle { seat }) } }
+        let i = if layout.order.is_empty() { step } else { layout.order[step] }
         let object = all[i]
         let to = if destinations.is_empty() { fallback } else { destinations[i] }
         let x = s.object(object)
         if sacrificed && x.zone == state.Zone.Battlefield && t.history() & cards.Did.Sacrificed.bit() != 0 {
             state.commit(mut s, .Note { did: .Sacrificed, object, seat: x.controller, kinds: kinds_then[i] })
         }
-        let position = if positions.is_empty() { from_top } else { positions[x.owner.n.to_u64()] }
+        let position = library_position(layout, i, if positions.is_empty() { from_top } else { positions[x.owner.n.to_u64()] })
         let meld = for (o, p) in melds { if o == object { break Option.Some(p) } } else { .None }
         state.commit(mut s, if meld is .Some(plan) { .SplitMeld { object, plan } }
             else if position != 1 && to is .Library { .ToLibrary { object, from_top: position } }
@@ -520,6 +559,7 @@ priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s:
             if to == state.Zone.Graveyard { state.commit(mut s, .Note { did: .Died, object, seat: x.controller, kinds }) }
         }
     }
+    if layout.shuffle_before == all.len() { for seat in layout.shuffle_seats { state.commit(mut s, .Shuffle { seat }) } }
     // "When it dies this turn": the delayed trigger speaks of what it became.
     if !dies.is_empty() {
         let i: u32 = 0

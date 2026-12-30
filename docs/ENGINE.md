@@ -81,6 +81,8 @@ The recorder also takes `--commander` after the names file. It deals four 100-ca
 
 Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number. Checked games are also cut off once the battlefield and stack together reach 300 objects.
 
+Add `offers` to try the answers to sampled play, target, number and payment questions. Each answer gets a twin made from the same save. The lab follows an announcement through payment or checks that it can be taken back. The summary counts tested plays, alternate answers and reversals.
+
 ## One group of cards, from start to end
 
 1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.

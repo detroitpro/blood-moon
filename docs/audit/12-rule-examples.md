@@ -4,6 +4,21 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 **Tested** links to a test file. **Partial** records what the test exercises and what is missing. **Engine gap** means a required mechanic is unavailable. **Engine error** names a rules mismatch that still needs a fix. **Format** means the example needs a variant the engine does not implement. **Illustration** means the example describes syntax or real-world procedure. **Open** marks an example that still needs investigation or a test. When one scenario exercises several examples, each example links to that scenario's file.
 
+## Engine work by mechanic
+
+The numbers in this section are example numbers. Within each group, the first example is the next useful test when the supporting rule lands.
+
+- Graveyard move destinations and other replacements (59, 134, 141, 189). The most played missing records use the shuffle replacement from any zone. Battlefield moves and competing destinations share the rule now tested in examples 138, 155 and 222.
+- Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
+- Mana pools, payments, and mana counts (4, 25, 90, 144, 146, 161, 187, 215). Part E has work on mana doubling and waterbend. Part A has work on expend.
+- Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
+- Abilities and characteristics across layers or zones (18, 20, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
+- Combat and declarations (61, 62, 170, 171). Part H has the two declaration examples. Example 56 also has a related partial test for effects of crewing a Vehicle.
+- Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
+- Splitting a set of cards into piles (143).
+- Commander deck rules (278). Part G has this and the remaining part of example 274.
+- Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
+
 ## Chapter 1
 
 1. **101.2** Engine gap. Engine has additional land plays but no rule that forbids playing lands.
@@ -158,7 +173,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 135. **615.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 137. **615.11** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
-138. **616.1f** Engine gap. Shared move replacement supports exile but lacks a choice of shuffle into the library instead.
+138. **616.1f** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The affected permanent's controller chooses which destination replaces the graveyard move.
 139. **616.1f** Engine gap. Copy-as-entry exists for the entering card. A different permanent cannot supply a continuous copy-as-entry replacement.
 140. **616.1g** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 141. **616.2** Engine gap. The engine lacks both cross-event replacements used here, changing life gain into draws and draws into graveyard returns.
@@ -174,11 +189,11 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 148. **701.20c** Partial in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A card already shown to pay a spell cost can pay another reveal cost before the first spell resolves. Continuous hand revelation remains unavailable.
 149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
 150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
-151. **701.23f** Engine gap. Search replacements that restrict the searched segment of a library are unavailable.
+151. **701.23f** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood). The player may find cards only in the allowed portion and still shuffles the whole library.
 152. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 153. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 154. **701.24d** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-155. **701.24g** Engine gap. The engine lacks competing intrinsic graveyard replacements for top placement and shuffling.
+155. **701.24g** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). A card sent to the top stays there while another is shuffled into the library at the same time.
 156. **701.27c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 157. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 158. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -245,7 +260,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 219. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A delayed return reaches both components and gives each a counter.
 220. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A death trigger on an Aura returns both cards under its controller's control.
 221. **713.8c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A player chooses once whether to exile both cards.
-222. **713.8d** Engine gap. There is no replacement that puts a card on the bottom of its owner's library instead of into a graveyard.
+222. **713.8d** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). One replacement choice sends both parts to exile or puts both on the bottom of their owner's library.
 223. **723.3c** Tested in [prepare_tests.blood](../../engine/rulebook/prepare_tests.blood). A token that prepares on attacking produces the original prepare spell without the token's copy exceptions.
 224. **724.4** Engine gap. Controlling another player is unavailable.
 225. **724.5** Engine gap. Controlling another player is unavailable.
