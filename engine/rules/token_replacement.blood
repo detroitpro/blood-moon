@@ -1,0 +1,148 @@
+/// Replacing an event that creates several kinds of token (CR 614.5, 616.1).
+namespace rules
+
+priv struct TokenPart {
+    card: u16
+    count: u32
+    origin: Option<u64> = .None
+    copies: Vec<state.Copied> = []
+}
+
+priv fn token_part_matches(t: cards.Book, part: TokenPart, rule: cards.TokenReplacement) -> bool {
+    if rule.kinds.bits == 0 && rule.subtypes.count == 0 { return true }
+    let face = for copy in part.copies {
+        if copy.card != cards.NO_CARD { break copy.card }
+    } else { part.card }
+    let card = t.card_view(face)
+    let kinds = if part.copies.is_empty() { card.kinds } else { copied_kinds(t, card.kinds, part.copies) }
+    if rule.kinds.bits != 0 && (kinds.bits & rule.kinds.bits) == 0 { return false }
+    if rule.subtypes.count == 0 { return true }
+    for i in 0..rule.subtypes.count {
+        let wanted = t.subtype(rule.subtypes, i)
+        let type_kinds = cards.subtype_kinds(t.text(wanted))
+        if type_kinds != 0 && kinds.bits & type_kinds == 0 { continue }
+        let has = in_list(t, card.subtypes, wanted)
+        for copy in part.copies {
+            if copy.loan == cards.NO_LOAN { continue }
+            let loan = t.loan(copy.loan)
+            if loan.only_these && type_kinds & cards.Kinds.of([.Creature, .Kindred]).bits != 0 { has = false }
+            if in_list(t, loan.subtypes, wanted) { has = true }
+        }
+        if has { return true }
+    }
+    false
+}
+
+priv fn batch_count(parts: [TokenPart]) -> u32 {
+    let total: u64 = 0
+    for part in parts { total += part.count.to_u64() }
+    std.num.min(total, 1000000u64).to_u32()
+}
+
+priv fn updated_tokens(t: cards.Book, parts: [TokenPart], a: Instead) -> Vec<TokenPart> {
+    let rule = t.replacement(a.text).tokens
+    let result: Vec<TokenPart> = []
+    let matched: u64 = 0
+    for part in parts {
+        if token_part_matches(t, part, rule) {
+            matched += part.count.to_u64()
+            if !rule.replace_matching {
+                let n = adjusted(part.count, a.how)
+                if n > 0 { result.push(TokenPart { count: n, ..part.clone() }) }
+            }
+        } else { result.push(part.clone()) }
+    }
+    if matched == 0 || rule.additions.count == 0 { return result }
+    let factor = if rule.add_per_match { matched } else { 1u64 }
+    for i in 0..rule.additions.count {
+        let .Token { card, count, .. } = t.effect(rule.additions, i).what else { continue }
+        let .Fixed(n) = t.amount(count) else { continue }
+        result.push(TokenPart { card: card.to_u16(), count: std.num.min(n.to_u64() * factor, 1000000u64).to_u32() })
+    }
+    result
+}
+
+priv fn token_replacement_changes_order(t: cards.Book, options: [Instead]) -> bool {
+    if options.any({ a => a.optional || t.replacement(a.text).amount_test }) { return true }
+    let first = t.replacement(options[0].text)
+    if options.all({ a => a.how == first.how && t.replacement(a.text).tokens == first.tokens }) { return false }
+    options.any({ a => t.replacement(a.text).tokens.additions.count != 0 || !(a.how is .Times || a.how is .Prevent) })
+}
+
+priv fn has_token_replacements(t: cards.Book, s: state.State) -> bool {
+    (t.replaces() & cards.Proposed.Tokens.bit() != 0 && (!s.is_fresh() || s.replacement_count() != 0)) ||
+        t.grave_replaces() & cards.Proposed.Tokens.bit() != 0
+}
+
+priv fn rewrite_tokens(t: cards.Book, s: state.State, seat: state.Seat, initial: [TokenPart]) -> Vec<TokenPart> needs { Ask } fails { Paused } {
+    let parts = [part.clone() for part in initial if part.count > 0]
+    if parts.is_empty() || !has_token_replacements(t, s) { return parts }
+    let event = Proposal { on: .Tokens, seat, amount: batch_count(parts) }
+    let pending = replacements_for(t, s, event, [])
+    while event.amount > 0 && !pending.is_empty() {
+        let options = [a for a in pending if applies(t, s, event, a) &&
+            parts.any({ p => token_part_matches(t, p, t.replacement(a.text).tokens) })]
+        if options.is_empty() { break }
+        let choice = 0u32
+        if options.len() > 1 && token_replacement_changes_order(t, options) {
+            let choices = [ReplacementChoice { source: a.source, after: batch_count(updated_tokens(t, parts, a)) } for a in options]
+            if (Ask.next() ?? fail Paused { question: .Replace { seat, choices } }) is .Number(n) { choice = n }
+        }
+        let picked = options[choice.to_u64()]
+        pending.retain { a => a != picked }
+        if accepts_replacement(t, s, event, picked)?.is_none() { continue }
+        parts = updated_tokens(t, parts, picked)
+        event.amount = batch_count(parts)
+    }
+    let limited = event.amount
+    for part in mut parts {
+        part.count = std.num.min(part.count, limited)
+        limited -= part.count
+    }
+    [part.clone() for part in parts if part.count > 0]
+}
+
+priv struct TokenBatch { seat: state.Seat, parts: Vec<TokenPart> }
+priv struct PendingTokenBatch {
+    before: TokenBatch
+    after: Vec<TokenPart> = []
+    replies: Vec<Answer> = []
+    question: Option<Question> = .None
+}
+
+priv fn advance_tokens(t: cards.Book, s: state.State, mut pending: PendingTokenBatch) {
+    pending.question = .None
+    pending.after = try {
+        provide { ChoiceReplies(pending.replies) } { rewrite_tokens(t, s, pending.before.seat, pending.before.parts)? }
+    } catch { Paused { question, .. } => { pending.question = .Some(question); [] } }
+}
+
+priv fn rewrite_token_batches(t: cards.Book, s: state.State, move batches: Vec<TokenBatch>) -> Vec<TokenBatch> needs { Ask } fails { Paused } {
+    if !has_token_replacements(t, s) { return batches }
+    if batches.len() <= 1 {
+        for batch in mut batches { batch.parts = rewrite_tokens(t, s, batch.seat, batch.parts)? }
+        return batches
+    }
+    let pending: Vec<PendingTokenBatch> = []
+    for batch in batches {
+        let work = PendingTokenBatch { before: batch.clone() }
+        advance_tokens(t, s, mut work)
+        pending.push(work)
+    }
+    while true {
+        let looking = [i for i in 0..pending.len() if pending[i].question.is_some()]
+        if looking.is_empty() { break }
+        let seats = [if pending[i].question is .Some(q) { q.seat() } else { pending[i].before.seat } for i in looking]
+        let seat = first_decider(s, seats)
+        let mine = [looking[i] for i in 0..looking.len() if seats[i] == seat]
+        let at = if mine.any({ i => pending[i].question is .Some(.May { .. }) }) {
+            let events = [Proposal { on: .Tokens, seat: p.before.seat, amount: batch_count(p.before.parts) } for p in pending]
+            next_replacement(s, seat, mine, events)?
+        } else { mine[0] }
+        let .Some(q) = pending[at].question else { break }
+        let answer = Ask.next() ?? fail Paused { question: q.clone() }
+        pending[at].replies.push(answer)
+        advance_tokens(t, s, mut pending[at])
+    }
+    [TokenBatch { seat: work.before.seat, parts: work.after.clone() } for work in pending]
+}
