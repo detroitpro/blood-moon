@@ -49,6 +49,8 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 
 Use `bots.position` with `hand`, `field`, `grave` and `library` placements to start a small game with `Game.at`. Each placement gets an object number in order, with the first player before the second. Use `bots.cast`, `aim`, `attack`, `block` and `resolve` to answer game questions. Check the question before answering a choice that the rule gives a particular player. `bots.look` reads the current characteristics. For hidden information, use `seat.Eye` to check what that player can see.
 
+`Question.seat()` identifies the player whose choice the rules are processing. `Game.asked_by()` identifies who may answer, including when one person controls another player. `bots.answer` submits as that person.
+
 Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule number and outcome in the [example audit](audit/12-rule-examples.md).
 
 `lab storm dist/cards.json FROM TO pairs SEATS` checks three games per pair of mechanics in the given range. Use a single pair number and the same seat count to reproduce an anomaly. The log includes the seed of each game.

@@ -76,6 +76,20 @@ priv fn resolving_static(s: state.State, source: state.Obj, x: state.Object) -> 
 }
 
 priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    if !s.player_controls().is_empty() {
+        let spell = s.thing(top_of_stack(s))
+        let controls = [c.mark for c in s.player_controls() if c.window == state.ControlWindow.Resolving(spell)]
+        if !controls.is_empty() {
+            state.commit(mut s, .StartResolutionControl { spell })
+            resolve_stack_object(t, mut s)?
+            for mark in controls { state.commit(mut s, .EndPlayerControl { mark }) }
+            return
+        }
+    }
+    resolve_stack_object(t, mut s)?
+}
+
+priv fn resolve_stack_object(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
     let object = top_of_stack(s)
     let you = s.object(object).controller
     if s.ability(object) is .Some(a) {
@@ -712,6 +726,12 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             if is_gone(s, .Itself, r) { r.source_was.counter_kinds.to_i32() } else { counter_kinds_among(s, objects(.Itself, r, s)) }
         }
         .Before => { if r.eye.their != NOBODY { for x in r.each { if x.0 == r.eye.their { return x.1 } } }; r.before }
+        .PreviousOf(who) => {
+            let seats = players(who, r, s)
+            let total = 0
+            for (p, n) in r.each { if seats.contains(p) { total += n } }
+            total
+        }
         .PlayersWhoDrew => {
             let n: i32 = 0
             for (_, drawn) in r.each { if drawn > 0 { n += 1 } }
@@ -1372,6 +1392,17 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
         }
         .SourceIsBlocking => if itself(r, s) is .Some(o) { s.blocks().any({ b => b.blocker == o }) } else { false },
         .SourceIsBlocked => if itself(r, s) is .Some(o) { s.attackers().any({ a => a.object == o && a.blocked }) } else { false },
+        .OtherBlockedBy { blockers, least } => {
+            let .Object { object: attacker, .. } = r.other else { return false }
+            if s.thing(attacker) != r.other || s.object(attacker).zone == .Phased { return false }
+            let n = 0u32
+            for pair in s.blocks() {
+                if pair.attacker != attacker { continue }
+                if !fits_filter(t, s, blockers, pair.blocker, r.eye) { return false }
+                n += 1
+            }
+            n >= least
+        }
         .SourceAttackingAlone => if itself(r, s) is .Some(o) { s.attackers().len() == 1 && s.attackers()[0].object == o } else { false },
         .SourceIsEnchanted => if itself(r, s) is .Some(o) { s.battlefield().any({ a => s.object(a).host == o && is(t, s, a, .Enchantment) }) } else { false },
         .SourceIsAttackingOrBlocking => if itself(r, s) is .Some(o) { attacks(s, o) || s.blocks().any({ b => b.blocker == o }) } else { false },
@@ -2085,6 +2116,16 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let after = s.extra_turns().len()
             r.granted_turn = if after == before + 1 { s.extra_turns()[before].mark } else { 0 }
         }
+        .ControlPlayer { who, by, combat, extra_after } => {
+            let makers = players(by, r, s)
+            if makers.len() == 1 {
+                for subject in players(who, r, s) {
+                    state.commit(mut s, .ControlPlayer(state.PlayerControl { subject, controller: makers[0],
+                        window: if combat { .Combat } else { .Turn }, extra_after }))
+                }
+            }
+        }
+        .CompelPlay(who) => compel_play(t, who, r, mut s)?,
         .BecomeMonarch(who) => {
             for seat in players(who, r, s) {
                 become_monarch(t, seat, mut s)
@@ -2403,6 +2444,8 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let seat = if by_controller { r.eye.you } else { library }
             let forbidden = search_forbidden(t, s, seat, r.eye.you)
             if forbidden && !or_graveyard { amount_done(mut r, 0); r.done = false; return }
+            let empty: Vec<SearchGrant> = []
+            let (control, grants) = if forbidden { (0u32, empty) } else { control_library_search(t, seat, library, mut s) }
             let zones: u32 = if forbidden { 2 } else { 1 }
             if or_graveyard && !forbidden {
                 let .Number(areas) = Ask.next() ?? fail Paused { question: .Choose { seat, spell: r.eye.spell, of: .SearchZones } } else { return }
@@ -2414,26 +2457,36 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 for o in s.own(seat, .Graveyard) { if !s.object(o).token && fits_description(t, s, t.filter(what), o, eye, .None, .Some(r)) { fits.push(o) } }
             }
             let grave_match = !fits.is_empty()
+            let search_view: Option<SearchView> = .None
             if zones & 1 != 0 {
                 searching_library(t, seat, library, mut r, mut s)
-                let found = library_matches(t, s, seat, library, what, eye, .Some(r))
+                let limit = search_limit(t, s, seat)
+                if s.decision_maker(seat) != seat { search_view = .Some(SearchView { library, limit }) }
+                let found = library_matches(t, s, library, limit, what, eye, r)
                 if fits.is_empty() { fits = move found }
                 else { for o in found { fits.push(o) } }
-            }
+            } else { end_library_control(control, mut s) }
             let most = std.num.min(count_of(t, s, count, r), fits.len().to_u32())
             amount_done(mut r, 0)
             r.done = true
-            if most == 0 { return }
-            let chosen = if face_down {
+            if most == 0 && search_view.is_none() { end_library_control(control, mut s); return }
+            let exiles = zones & 1 != 0 && !grants.is_empty()
+            let chosen = if face_down && !exiles {
                 // A search for an unrestricted card must succeed if there is one (CR 701.23b).
-                let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat, cards: fits.clone(), able: fits, least: most, most, to, others: .None } } else { return }
+                let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat, cards: fits.clone(), able: fits, least: most, most, to, others: .None, search_view } } else { return }
                 top
             } else {
                 let sharing: Option<Vec<Vec<state.Obj>>> = if common_land_type { .Some(shared_land_types(t, s, fits)) } else { .None }
                 // A hidden search can fail to find a stated quality. An unrestricted search has to find the cards (CR 701.23b, d).
-                let .Cards(found) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most, least: if require_count || grave_match { most } else { 0 }, sharing, zones: zones.to_u8() } } else { return }
+                let .Cards(found) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most, least: if face_down || require_count || what == cards.NO_FILTER || grave_match { most } else { 0 }, sharing, zones: zones.to_u8(), search_view } } else { return }
                 found
             }
+            if exiles {
+                exile_search_finds(t, chosen, grants, mut s)?
+                end_library_control(control, mut s)
+                return
+            }
+            if zones & 1 != 0 { end_library_control(control, mut s) }
             r.before = chosen.len().to_i32()
             if reveal { for object in chosen { state.commit(mut s, .RevealCard { card: s.card_of(object) }) } }
             let kept = before_moves(t, s, step.count_moves, chosen, r.eye)
@@ -2453,12 +2506,21 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .SearchTwice { what, count, many, to } => {
             let seat = r.eye.you
             if search_forbidden(t, s, seat, r.eye.you) { amount_done(mut r, 0); return }
+            let (control, grants) = control_library_search(t, seat, seat, mut s)
             searching_library(t, seat, seat, mut r, mut s)
-            let fits = library_matches(t, s, seat, seat, what, r.eye, .Some(r))
+            let limit = search_limit(t, s, seat)
+            let fits = library_matches(t, s, seat, limit, what, r.eye, r)
+            let search_view: Option<SearchView> = if s.decision_maker(seat) != seat { .Some(SearchView { library: seat, limit }) } else { .None }
             let most = std.num.min(count_of(t, s, count, r), fits.len().to_u32())
             amount_done(mut r, 0)
-            if most == 0 { return }
-            let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most } } else { return }
+            if most == 0 && search_view.is_none() { end_library_control(control, mut s); return }
+            let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most, least: if what == cards.NO_FILTER { most } else { 0 }, search_view } } else { return }
+            if !grants.is_empty() {
+                exile_search_finds(t, chosen, grants, mut s)?
+                end_library_control(control, mut s)
+                return
+            }
+            end_library_control(control, mut s)
             r.before = chosen.len().to_i32()
             let first = chosen.clone()
             let others: Vec<state.Obj> = []
@@ -2478,17 +2540,23 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             if searchers.len() == 0 { return }
             let seat = searchers[0]
             if search_forbidden(t, s, seat, r.eye.you) { return }
+            let (control, grants) = control_library_search(t, seat, seat, mut s)
             searching_library(t, seat, seat, mut r, mut s)
-            let fits = library_matches(t, s, seat, seat, what, r.eye, .Some(r))
+            let limit = search_limit(t, s, seat)
+            let fits = library_matches(t, s, seat, limit, what, r.eye, r)
+            let search_view: Option<SearchView> = if s.decision_maker(seat) != seat { .Some(SearchView { library: seat, limit }) } else { .None }
             let most = std.num.min(count_of(t, s, count, r), fits.len().to_u32())
-            if most == 0 { return }
+            if most == 0 && search_view.is_none() { end_library_control(control, mut s); return }
             // With no stated quality, the searcher must find as many as possible (CR 701.23d).
-            let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most, least: if require_count { most } else { 0 } } } else { return }
-            r.picked = [s.thing(o) for o in chosen]
-            if reveal {
-                for o in chosen { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
-                r.moved = r.picked.clone()
-            }
+            let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Search { seat, cards: fits, most, least: if require_count || what == cards.NO_FILTER { most } else { 0 }, search_view } } else { return }
+            if grants.is_empty() {
+                r.picked = [s.thing(o) for o in chosen]
+                if reveal {
+                    for o in chosen { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+                    r.moved = r.picked.clone()
+                }
+            } else { exile_search_finds(t, chosen, grants, mut s)? }
+            end_library_control(control, mut s)
         }
         .Fight { a, b } => {
             let (x, y) = (objects(a, r, s), objects(b, r, s))
