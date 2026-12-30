@@ -88,7 +88,7 @@ command-zone activation (CR 902.3 to 902.7).
 53. **205.3e** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 54. **205.4b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 55. **208.2a** Tested in [multiplayer_tests.blood](../../engine/rulebook/multiplayer_tests.blood).
-56. **208.3a** Partial in [objects_tests.blood](../../engine/rulebook/objects_tests.blood). A size bonus resolves before crew and applies once the Vehicle is a creature. The trigger that would supply the bonus when a specific creature crews the Vehicle is unavailable.
+56. **208.3a** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood). The crew member's size bonus resolves first and applies once the Vehicle becomes a creature.
 
 ## Chapter 3
 
