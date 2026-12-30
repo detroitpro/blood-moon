@@ -1,0 +1,127 @@
+/// Counter payments are chosen before mana and removed together after it (CR 601.2g to h, 602.2b).
+namespace rules
+
+priv struct CounterHome { object: state.Obj, count: u32 }
+priv struct CounterFunding { seat: state.Seat, mana: cards.Cost, ctx: PayFor, life: i32 }
+
+priv fn counters_for_cost(t: cards.Book, s: state.State, a: cards.Ability, cost: cards.CounterPayment, e: Eye) -> Vec<state.Counters> {
+    let found: Vec<state.Counters> = []
+    if a.any_counter || a.kind == cards.PLUS {
+        for o in s.battlefield() {
+            let n = s.object_view(o).plus.to_u32()
+            if n > 0 && fits_filter(t, s, cost.what, o, e) { found.push(state.Counters { on: o, kind: cards.PLUS, count: n }) }
+        }
+    }
+    if a.any_counter || a.kind != cards.PLUS {
+        for c in s.other_counters() {
+            if c.count > 0 && (a.any_counter || c.kind == a.kind) && s.object_view(c.on).zone is .Battlefield && fits_filter(t, s, cost.what, c.on, e) { found.push(c) }
+        }
+    }
+    found
+}
+
+priv fn counter_homes(rows: [state.Counters], limit: u32) -> Vec<CounterHome> {
+    let count: Map<state.Obj, u32> = Map.new()
+    for c in rows {
+        if c.count > 0 { count.insert(c.on, std.num.min(limit, (count.lookup(c.on) ?? 0) + std.num.min(limit, c.count))) }
+    }
+    [CounterHome { object, count: count.lookup(object) ?? 0 } for object in count.keys_view()]
+}
+
+priv fn reserve_counter_home(sources: [Tap], home: state.Obj) -> Vec<Tap> {
+    [x for x in sources if x.source != home || !x.is_gone()]
+}
+
+priv fn can_fund_counters(t: cards.Book, s: state.State, p: CounterFunding, sources: [Tap]) -> bool {
+    p.mana == cards.FREE || can_afford(t, s, p.seat, p.mana, 0, sources, p.life, p.ctx)
+}
+
+/// Only sources that give themselves up compete with this cost. Deduct everything on the others first.
+priv fn fund_counter_group(t: cards.Book, s: state.State, p: CounterFunding, sources: [Tap], homes: [CounterHome], need: u32, skip: state.Obj = state.NOTHING) -> bool {
+    if !can_fund_counters(t, s, p, sources) { return false }
+    let left = need
+    let contested: Vec<CounterHome> = []
+    let destructive: Set<state.Obj> = Set.new()
+    for x in sources { if x.is_gone() { let _ = destructive.insert(x.source) } }
+    for home in homes {
+        if home.object == skip { continue }
+        if destructive.contains(home.object) { contested.push(CounterHome { ..home }) }
+        else if home.count >= left { return true }
+        else { left -= home.count }
+    }
+    left == 0 || fund_contested_counters(t, s, p, sources, contested, 0, left)
+}
+
+/// Adding one contested permanent at a time means the search depth is bounded by the cost.
+priv fn fund_contested_counters(t: cards.Book, s: state.State, p: CounterFunding, sources: [Tap], homes: [CounterHome], at: u64, need: u32) -> bool {
+    let rest: u64 = 0
+    for i in at..homes.len() { rest += homes[i].count.to_u64() }
+    for i in at..homes.len() {
+        if rest < need.to_u64() { return false }
+        let home = homes[i]
+        rest -= home.count.to_u64()
+        let remaining = reserve_counter_home(sources, home.object)
+        if !can_fund_counters(t, s, p, remaining) { continue }
+        if home.count >= need || fund_contested_counters(t, s, p, remaining, homes, i + 1, need - home.count) { return true }
+    }
+    false
+}
+
+priv fn can_pay_counters_from(t: cards.Book, s: state.State, a: cards.Ability, cost: cards.CounterPayment, e: Eye, mana: cards.Cost, ctx: PayFor, life: i32, sources: [Tap]) -> bool {
+    let rows = counters_for_cost(t, s, a, cost, e)
+    let homes = counter_homes(rows, cost.count)
+    let p = CounterFunding { seat: e.you, mana, ctx, life }
+    if cost.across { return fund_counter_group(t, s, p, sources, homes, cost.count) }
+    for home in homes {
+        if home.count >= cost.count && can_fund_counters(t, s, p, reserve_counter_home(sources, home.object)) { return true }
+    }
+    false
+}
+
+priv fn choose_counters_from(t: cards.Book, s: state.State, a: cards.Ability, cost: cards.CounterPayment, e: Eye, mana: cards.Cost, ctx: PayFor, life: i32, move sources: Vec<Tap>) -> Vec<state.Counters> needs { Ask } fails { Paused } {
+    let p = CounterFunding { seat: e.you, mana, ctx, life }
+    let rows = counters_for_cost(t, s, a, cost, e)
+    let paid: Vec<state.Counters> = []
+    let available = move sources
+    let left = cost.count
+    while left > 0 {
+        let homes = counter_homes(rows, left)
+        let allowed: Set<state.Obj> = Set.new()
+        for home in homes {
+            if !cost.across && !paid.is_empty() && home.object != paid[0].on { continue }
+            let remaining = reserve_counter_home(available, home.object)
+            let fits = if home.count >= left { can_fund_counters(t, s, p, remaining) }
+                else { cost.across && fund_counter_group(t, s, p, remaining, homes, left - home.count, home.object) }
+            if fits { let _ = allowed.insert(home.object) }
+        }
+        let choices = [r for r in rows if r.count > 0 && allowed.contains(r.on)]
+        let ask = choices.len() != 1
+        let n: u64 = if ask {
+            let .Number(index) = Ask.next() ?? fail Paused { question: .RemoveCounter { seat: e.you, spell: e.spell, choices, left } } else { return [] }
+            index.to_u64()
+        } else { 0 }
+        let row = choices[n]
+        let quantity = if ask { 1 } else { std.num.min(row.count, left) }
+        for seen in mut rows {
+            if seen.on == row.on && seen.kind == row.kind { seen.count -= quantity; break }
+        }
+        let joined = false
+        for seen in mut paid {
+            if seen.on == row.on && seen.kind == row.kind { seen.count += quantity; joined = true; break }
+        }
+        if !joined { paid.push(state.Counters { count: quantity, ..row }) }
+        available = reserve_counter_home(available, row.on)
+        left -= quantity
+    }
+    paid
+}
+
+priv fn pay_counters_from(t: cards.Book, payments: [state.Counters], mut s: state.State) -> u32 {
+    let events: Vec<News> = []
+    let count: u32 = 0
+    for row in payments {
+        if take_counter_event(row.on, row.kind, row.count, mut s) is .Some(event) { count += event.amount; events.push(event) }
+    }
+    if !events.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, events, mut s) }
+    count
+}

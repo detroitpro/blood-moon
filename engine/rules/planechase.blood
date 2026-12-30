@@ -1,0 +1,175 @@
+/// Planar decks, the planar die and planeswalking (CR 311, 312, 701.31 and 901).
+namespace rules
+
+/// A phenomenon is passed over during setup, and no reveal triggers (CR 901.5).
+priv fn starting_plane(t: cards.Book, seat: state.Seat, mut s: state.State) {
+    let first = s.top_planar(seat)
+    while s.top_planar(seat) is .Some(card) {
+        if t.card(card).is(.Plane) { state.commit(mut s, .RevealPlanar { seat }); return }
+        state.commit(mut s, .RotatePlanar { seat })
+        if s.top_planar(seat) == first { return }
+    }
+}
+
+priv fn can_roll_planar(t: cards.Book, s: state.State, seat: state.Seat, sources: [Tap]) -> bool {
+    let rolls = s.planar_rolls()
+    if rolls == 0 { return true }
+    if rolls == 255 { return false }
+    let usable = [x for x in sources if tap_allows(t, s, seat, x, .Effect)]
+    can_afford(t, s, seat, cards.Cost { generic: rolls, ..cards.FREE }, 0, usable, s.player(seat).life, .Effect)
+}
+
+/// Pay before rolling. Only this special action contributes to the next price (CR 901.9).
+priv fn roll_planar(t: cards.Book, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
+    let cost = s.planar_rolls()
+    if cost != 0 { let _ = pay(t, seat, cards.Cost { generic: cost, ..cards.FREE }, state.NOTHING, mut s)? }
+    state.commit(mut s, .RolledPlanar)
+    let result = state.roll_die(mut s, 6)
+    let face = if result >= 3 && s.planar_blanks_chaos() { 2u32 } else { std.num.min(result, 3u32) }
+    tell(t, News { on: .RolledDie, object: state.NOTHING, who: seat, planar_die: true }, mut s)
+    tell(t, News { on: .PlanarDieRolled, object: state.NOTHING, who: seat, amount: face }, mut s)
+    if face == 1 {
+        wait_for(t, state.Ability { object: state.NOTHING, controller: seat, source: state.NOTHING, incarnation: 0, triggered: true, text: cards.PLANESWALKING_ABILITY, who: seat, about: .Nothing }, mut s)
+    } else if face == 2 { chaos(t, mut s) }
+}
+
+priv fn reveal_planar_top(seat: state.Seat, may_bottom: bool, source: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Some(card) = s.top_planar(seat) else { return }
+    state.commit(mut s, .RevealCard { card })
+    if may_bottom && (Ask.next() ?? fail Paused { question: .May { seat, spell: source } }) is .Yes {
+        state.commit(mut s, .RotatePlanar { seat })
+    }
+}
+
+priv fn chaos(t: cards.Book, mut s: state.State) {
+    let .Some(who) = s.planar_controller() else { return }
+    for object in [o for o in s.face_up_supplements() if printed(t, s, o).is(.Plane)] {
+        tell(t, News { on: .ChaosEnsues, object, who }, mut s)
+    }
+}
+
+priv fn planeswalk(t: cards.Book, seat: state.Seat, mut s: state.State) {
+    if s.planar_controller() != .Some(seat) || s.player(seat).out { return }
+    planeswalk_away(t, seat, mut s)
+    reveal_next_plane(t, seat, mut s)
+}
+
+priv fn planeswalk_away(t: cards.Book, seat: state.Seat, mut s: state.State) {
+    for object in [o for o in s.face_up_supplements()] {
+        if s.planar_blanks_chaos() && printed(t, s, object).is(.Plane) { state.commit(mut s, .PlanarBlanksAreChaos { on: false }) }
+        tell(t, News { on: .PlaneswalksFrom, object, who: seat }, mut s)
+        state.commit(mut s, .ReturnPlanar { object })
+    }
+}
+
+priv fn reveal_next_plane(t: cards.Book, seat: state.Seat, mut s: state.State) {
+    if s.top_planar(seat).is_none() { return }
+    state.commit(mut s, .Expire { until: .Planeswalk, seat })
+    state.commit(mut s, .RevealPlanar { seat })
+    let up = s.face_up_supplements()
+    let object = up[up.len - 1]
+    tell(t, News { on: .PlaneswalksTo, object, who: seat }, mut s)
+    if printed(t, s, object).is(.Phenomenon) {
+        tell(t, News { on: .EncountersPhenomenon, object, who: seat }, mut s)
+    }
+}
+
+/// Reveal an indicated prefix, then carry out the instruction using that same group.
+priv fn browse_planar(t: cards.Book, seat: state.Seat, source: state.Obj, count: u32, find_planes: bool, choice: cards.PlanarChoice, mut s: state.State) needs { Ask } fails { Paused } {
+    if s.planar_controller() != .Some(seat) || count == 0 { return }
+    let shown: Vec<state.Obj> = []
+    let planes: Vec<state.Obj> = []
+    for card in s.planar_cards(seat) {
+        state.commit(mut s, .RevealCard { card })
+        let object = stage_token(card, seat, mut s)
+        shown.push(object)
+        if t.card(card).is(.Plane) { planes.push(object) }
+        let found = if find_planes { planes.len() } else { shown.len() }
+        if found == count.to_u64() { break }
+    }
+
+    let rest = [o for o in shown]
+    match choice {
+        .KeepOne => {
+            let selected = choose_kept(s, seat, source, planes, 1, 1, [])?
+            rest.retain { o => !selected.contains(o) }
+            state.mix(mut s, mut rest)
+            for o in selected { state.commit(mut s, .PlacePlanar { seat, card: s.card_of(o), top: true }) }
+        }
+        .WalkToPlanes { remain } => {
+            rest.retain { o => !planes.contains(o) }
+            walk_to_shown(t, seat, planes, remain, mut s)
+            rest = order_planar_bottom(seat, rest)?
+        }
+        .Chaos => {
+            let heard = hearing(t, s)
+            for object in planes {
+                let on = cards.When.ChaosEnsues
+                let news = News { on, object, who: seat }
+                listen_to(t, s, news, on.bit(), object, false, Givers {}, mut heard)
+            }
+            for i in 0..heard.abilities.len() { queue_trigger(t, heard, i, heard.abilities[i].ability, mut s) }
+            rest = order_planar_bottom(seat, rest)?
+        }
+    }
+    for o in rest { state.commit(mut s, .PlacePlanar { seat, card: s.card_of(o), top: false }) }
+    for o in shown { state.commit(mut s, .Move { object: o, to: .Nowhere, tapped: false }) }
+}
+
+priv fn order_planar_bottom(seat: state.Seat, move group: Vec<state.Obj>) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    if group.len() < 2 { return group }
+    let .Piles { rest, .. } = Ask.next() ?? fail Paused {
+        question: .Take { seat, cards: group.clone(), able: [], least: 0, most: 0, to: .TopOfLibrary, others: .Some(.Bottom) },
+    } else { return group }
+    rest
+}
+
+priv fn walk_to_shown(t: cards.Book, seat: state.Seat, planes: [state.Obj], remain: bool, mut s: state.State) {
+    if planes.is_empty() { return }
+    if !remain { planeswalk_away(t, seat, mut s) }
+    state.commit(mut s, .Expire { until: .Planeswalk, seat })
+    let arriving: Vec<News> = []
+    for plane in planes {
+        state.commit(mut s, .PlacePlanar { seat, card: s.card_of(plane), top: true })
+        state.commit(mut s, .RevealPlanar { seat })
+        let up = s.face_up_supplements()
+        arriving.push(News { on: .PlaneswalksTo, object: up[up.len - 1], who: seat })
+    }
+    tell_all(t, arriving, mut s)
+}
+
+/// A phenomenon stays while its triggered ability waits or resolves (CR 312.7).
+priv fn check_phenomena(t: cards.Book, mut s: state.State) -> bool {
+    let .Some(seat) = s.planar_controller() else { return false }
+    let finished = s.face_up_supplements().any({ o => printed(t, s, o).is(.Phenomenon) && !s.has_trigger_pending(o) })
+    if finished { planeswalk(t, seat, mut s) }
+    finished
+}
+
+/// Transfer planar control before the leaving player's objects are removed (CR 901.6 and 901.10).
+priv fn planar_player_leaves(t: cards.Book, seat: state.Seat, mut s: state.State) -> bool {
+    let .Some(old) = s.planar_controller() else { return false }
+    let controller = if old == seat { s.after(seat) } else { old }
+    if controller != old { state.commit(mut s, .PlanarControl { seat: controller }) }
+    state.commit(mut s, .LosePlanarDeck { seat })
+    let up = [o for o in s.face_up_supplements()]
+    let leaving = [o for o in up if s.object(o).owner == seat]
+    if leaving.is_empty() { return false }
+    let loses_plane = leaving.any({ o => printed(t, s, o).is(.Plane) })
+    for object in up {
+        if printed(t, s, object).is(.Phenomenon) {
+            if leaving.contains(object) { state.commit(mut s, .PreservePhenomenon { object, seat: controller }) }
+        } else if s.planar_blanks_chaos() { state.commit(mut s, .PlanarBlanksAreChaos { on: false }) }
+        tell(t, News { on: .PlaneswalksFrom, object, who: controller }, mut s)
+        if !leaving.contains(object) { state.commit(mut s, .ReturnPlanar { object }) }
+    }
+    if !loses_plane { return true }
+    let stack = [o for o in s.stack() if s.ability(o) is .Some(a) && a.text == cards.PLANESWALKING_ABILITY]
+    for object in stack { state.commit(mut s, .FinishAbility { object }) }
+    let n = s.waiting().len()
+    while n > 0 {
+        n -= 1
+        if s.waiting()[n].text == cards.PLANESWALKING_ABILITY { state.commit(mut s, .Forget { at: n.to_u32() }) }
+    }
+    true
+}

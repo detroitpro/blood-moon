@@ -97,13 +97,13 @@ priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -
 priv fn supported_move(e: cards.Effect) -> str {
     match e {
         .Destroy { .. } | .DestroyAll { .. } => "Destroyed",
-        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } => "Exiled",
-        .Bounce(_) | .BounceAll(_) | .ToHand(_) | .MoveAll { to: .Hand, .. } => "Bounced",
+        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .MoveTracked { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } => "Exiled",
+        .Bounce(_) | .BounceAll(_) | .ToHand(_) | .MoveAll { to: .Hand, .. } | .MoveTracked { to: .Hand, .. } => "Bounced",
         .Discard { .. } | .FromHand { to: .Graveyard, .. } => "Discarded",
         .Mill { .. } => "Milled",
         .Sacrifice(_) | .TheirSacrifice(_) | .SacrificeSome { .. } => "Sacrificed",
-        .MoveAll { to: .Graveyard, .. } => "PutIntoGraveyard",
-        .PutOntoField { .. } | .MoveAll { to: .Field, .. } | .MoveAll { to: .FieldTapped, .. } => "Returned",
+        .MoveAll { to: .Graveyard, .. } | .MoveTracked { to: .Graveyard, .. } => "PutIntoGraveyard",
+        .PutOntoField { .. } | .MoveAll { to: .Field | .FieldTapped, .. } | .MoveTracked { to: .Field | .FieldTapped, .. } => "Returned",
         .RevealUntil { to: .Field, .. } | .RevealUntil { to: .FieldTapped, .. } => "Entered",
         .Counter(_) | .CounterToExile(_) => "Countered",
         .FromHand { to: .Exile, .. } | .Hold(_) => "Exiled",
@@ -113,10 +113,38 @@ priv fn supported_move(e: cards.Effect) -> str {
 
 priv fn tracked_action(e: cards.Effect) -> str {
     match e {
-        .Reveal { .. } => "Revealed",
+        .Reveal { .. } | .ShowHand { reveal: true, .. } => "Revealed",
         .Tap(_) | .TapAll { tapped: true, .. } => "Tapped",
         .Untap(_) | .TapAll { tapped: false, .. } => "Untapped",
         _ => supported_move(e),
+    }
+}
+
+/// Install a counter on the earlier instruction named in this quantity.
+priv fn prepare_move_counts(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) {
+    if n.kind() == std.json.Kind.Array {
+        for i in 0..n.len() { prepare_move_counts(item(n, i), mut r, mut b) }
+        return
+    }
+    if n.kind() != std.json.Kind.Object { return }
+    let kind = tag(n)
+    if kind == "TrackedSetSize" || kind == "FilteredTrackedSetSize" {
+        let cause = text_in(n, "caused_by")
+        if cause == "" { return }
+        for i in 0..r.effects.len() - r.branch_start {
+            let at = r.effects.len() - 1 - i
+            if tracked_action(r.effects[at].what) != cause { continue }
+            if r.effects[at].count_moves == 0 { r.effects[at].count_moves = b.track_moves() }
+            break
+        }
+        return
+    }
+    let fields = n.fields()
+    while fields.next(n) is .Some(field) {
+        let key = field.key_str()
+        if key != "sub_ability" && key != "else_ability" && key != "branches" {
+            prepare_move_counts(field.value, mut r, mut b)
+        }
     }
 }
 
@@ -135,7 +163,17 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
         }
         if cause == "" { break }
     }
-    let .Some(step) = found else { fail Unsupported { what: "$kind of a different action" } }
+    let .Some(step) = found else {
+        if r.counts_discard_event && r.effects.is_empty() && cause == "Discarded" && !per_seat && !has_field(q, "destination") {
+            if kind == "TrackedSetSize" { return .Event }
+            let f = at(q, "filter")?
+            if tag(f) == "Typed" && size_in(f, "type_filters") == 1 && has_word(f, "type_filters", "Card") {
+                only(f, "all discarded cards", "|type|type_filters|")?
+                return .Event
+            }
+        }
+        fail Unsupported { what: "$kind of a different action" }
+    }
     let what = if kind == "TrackedSetSize" { b.add_filter(nothing_special(mut b)) } else { moved_filter(at(q, "filter")?, r, mut b)? }
     let to = move_destination(text_in(q, "destination"))?
     if to.is_some() && supported_move(step.what) == "" { fail Unsupported { what: "$kind with a destination but no zone change" } }
@@ -143,7 +181,7 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
 }
 
 priv fn moved_quality(from: std.json.DocNode, of: cards.Quality, how: str, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
-    only(from, "tracked property aggregate", "|type|id|")?
+    only(from, "tracked property aggregate", "|type|id|scope|destination|")?
     if has_field(from, "id") && at(from, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "aggregate of a named tracked set" } }
     if r.effects.len() <= r.branch_start || of == cards.Quality.Name { fail Unsupported { what: "aggregate without a preceding move or numerical property" } }
     let moved = r.effects[r.effects.len() - 1]
@@ -151,8 +189,15 @@ priv fn moved_quality(from: std.json.DocNode, of: cards.Quality, how: str, r: Re
     let measure: cards.MoveMeasure = match how {
         "Max" => .Max(of), "Sum" => .Sum(of), other => fail Unsupported { what: "tracked property aggregate $other" },
     }
+    let per_seat = match text_in(from, "scope") {
+        "" => false,
+        "ScopedPlayer" if r.scope == .Some(cards.Ref.Their) => true,
+        other => fail Unsupported { what: "tracked property aggregate scoped to $other" },
+    }
+    let to = move_destination(text_in(from, "destination"))?
+    if to.is_some() && supported_move(moved.what) == "" { fail Unsupported { what: "a property destination without a move" } }
     let what = b.add_filter(nothing_special(mut b))
-    .Moved { step: moved.count_moves, query: b.count_moves(moved.count_moves, cards.MoveCount { what, measure }) }
+    .Moved { step: moved.count_moves, query: b.count_moves(moved.count_moves, cards.MoveCount { what, measure, per_seat, to }) }
 }
 
 priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Condition fails { Unsupported } {
@@ -162,7 +207,10 @@ priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> ca
     let step = for i in 0..r.effects.len() - r.branch_start {
         let e = r.effects[r.effects.len() - 1 - i]
         if e.count_moves != 0 && supported_move(e.what) != "" {
-            per_seat = e.what is .Discard { who, .. } && (who is .EachPlayer || who is .EachOpponent) && r.scope == .Some(who)
+            per_seat = match e.what {
+                .Discard { who, .. } | .SacrificeSome { who, .. } => (who is .EachPlayer || who is .EachOpponent) && r.scope == .Some(who),
+                _ => false,
+            }
             break e.count_moves
         }
         match e.what {
@@ -233,9 +281,34 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
 /// Choose a permanent from a previously named group as the instruction resolves (CR 608.2d).
 priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
     only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|up_to|random|")?
+    if text_in(e, "zone") == "Battlefield" {
+        if e.get("zone_owner") is .Some(owner) && has_field(owner, "Each") {
+            only(owner, "each battlefield controller", "|Each|")?
+            let who: cards.Ref = match text_in(owner, "Each") {
+                "Opponents" => .EachOpponent,
+                "Players" => .EachPlayer,
+                other => fail Unsupported { what: "which battlefields to choose from: $other" },
+            }
+            let chooser: cards.Ref = match text_in(e, "chooser") {
+                "Controller" => .You,
+                "ScopedPlayer" => .Their,
+                other => fail Unsupported { what: "who chooses from each battlefield: $other" },
+            }
+            return choose_from_seats(e, who, chooser, true, r, mut b)?
+        }
+        if text_in(e, "zone_owner") == "AllOwners" && e.get("chooser") is .Some(each) && text_in(each, "Each") == "Players" {
+            only(each, "each player chooses", "|Each|")?
+            return choose_from_seats(e, .EachPlayer, .Their, false, r, mut b)?
+        }
+    }
     let chooser = text_in(e, "chooser")
     let owner = text_in(e, "zone_owner")
-    if (chooser != "" && chooser != "Controller") || (owner != "" && owner != "AllOwners" && owner != "Controller") || r.scope.is_some() || r.later {
+    let direct_chooser: cards.Ref = match chooser {
+        "" | "Controller" => .You,
+        "TriggeringPlayer" if has_that_player(r) && text_in(e, "candidate_source") == "Direct" => .ThatPlayer,
+        _ => fail Unsupported { what: "a choice from a zone with different terms" },
+    }
+    if (owner != "" && owner != "AllOwners" && owner != "Controller") || r.scope.is_some() || r.later {
         fail Unsupported { what: "a choice from a zone with different terms" }
     }
     let count = at(e, "count")?.as_u64() ?? 0
@@ -272,7 +345,7 @@ priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) ->
             "Hand" if owner == "Controller" => .InHand(chosen_zone_filter(wanted, Place.Hand, r, mut b)?),
             other => fail Unsupported { what: "a direct choice from $other" },
         }
-        return b.pick(cards.PickPlan { what, least, most, at_random: yes(e, "random"), explicit_choice: true, own_only: owner == "Controller" })
+        return b.pick(cards.PickPlan { what, least, most, chooser: direct_chooser, at_random: yes(e, "random"), explicit_choice: true, own_only: owner == "Controller" })
     }
     if zone != "Battlefield" { fail Unsupported { what: "a choice from a zone with different terms" } }
     let from: cards.Ref = match text_in(e, "candidate_source") {
@@ -306,6 +379,54 @@ priv fn chosen_zone_filter(n: std.json.DocNode, zone: Place, r: Reading, mut b: 
     b.add_filter(f)
 }
 
+/// Collect a public choice from each player's battlefield before the following instruction acts on the group.
+priv fn choose_from_seats(e: std.json.DocNode, who: cards.Ref, chooser: cards.Ref, restrict_controller: bool, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    if number_in(e, "count") != 1 || has_field(e, "candidate_source") || yes(e, "up_to") || yes(e, "random") ||
+        r.scope.is_some() || r.may || r.later || r.delayed {
+        fail Unsupported { what: "a grouped battlefield choice with other terms" }
+    }
+    let what = on_board(at(e, "filter")?, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?
+    let allowed = if restrict_controller { b.add_filter(.Is { all_of: 0, none_of: 0, side: .Their, tests: b.tests([.Fits(what)]) }) } else { what }
+    let pick = b.pick(cards.PickPlan { what: .Permanent(allowed), least: 1, most: 1, chooser, show_prior: true })
+    .ForEach { who, steps: b.effects([cards.always(pick)]), collect_picks: true }
+}
+
+
+/// A later instruction can move only the qualifying objects of the previous batch (CR 400.7j).
+priv fn move_tracked_group(e: std.json.DocNode, named: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    let i = r.effects.len()
+    if i <= r.branch_start || r.scope.is_some() || r.delayed || yes(e, "face_down") { fail Unsupported { what: "a filtered move without its preceding batch" } }
+    let previous = r.effects[i - 1].what
+    if previous is .Destroy { .. } || previous is .DestroyAll { .. } { return return_destroyed(e, named, mut r, mut b)? }
+    only(named, "a filtered group being moved", "|type|id|filter|caused_by|")?
+    if has_field(named, "id") && at(named, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "moving a named filtered group" } }
+    let cause = text_in(named, "caused_by")
+    if cause != "" && cause != supported_move(previous) { fail Unsupported { what: "moving a group filtered by a different action" } }
+    let (from, origin, zone): (cards.Into, str, Place) = match previous {
+        .Reveal { .. } | .LookAtTop { .. } => (.TopOfLibrary, "Library", .Library),
+        .Exile { .. } | .ExileTop { face_down: false, .. } | .MoveAll { to: .Exile, face_down: false, .. } |
+        .MoveTracked { to: .Exile, .. } | .Take { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } => (.Exile, "Exile", .Exile),
+        .Mill { .. } | .MoveAll { to: .Graveyard, .. } | .MoveTracked { to: .Graveyard, .. } |
+        .Take { to: .Graveyard, .. } => (.Graveyard, "Graveyard", .Graveyard),
+        _ => fail Unsupported { what: "moving a filtered group after an unsupported action" },
+    }
+    let stated = text_in(e, "origin")
+    if stated != "" && stated != origin { fail Unsupported { what: "moving a filtered group from another zone" } }
+    let to: cards.Into = match text_in(e, "destination") {
+        "Battlefield" => if yes(e, "enter_tapped") { .FieldTapped } else { .Field },
+        "Graveyard" if !yes(e, "enter_tapped") => .Graveyard,
+        "Hand" if !yes(e, "enter_tapped") => .Hand,
+        "Exile" if !yes(e, "enter_tapped") => .Exile,
+        other => fail Unsupported { what: "moving a filtered group to $other" },
+    }
+    let yours = match text_in(e, "enters_under") {
+        "" | "Owner" => false,
+        "You" if to is .Field || to is .FieldTapped => true,
+        other => fail Unsupported { what: "moving a filtered group under $other" },
+    }
+    let what = chosen_zone_filter(at(named, "filter")?, zone, r, mut b)?
+    .MoveTracked { what, from, to, yours }
+}
 
 /// A destruction can return just the permanent cards it actually put into graveyards (CR 400.7j).
 priv fn return_destroyed(e: std.json.DocNode, named: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {

@@ -50,7 +50,7 @@ Those four milestones ended with 8,017 cards, and 297 of 300 games with all of t
 
 ## Since then
 
-**On the evening of 2026-12-29 we play 26,113 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
+**On the evening of 2026-12-29 we play 26,843 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
 
 Before that day:
 
@@ -198,6 +198,23 @@ Eight seeds from the unrestricted storm were rerun individually. The table ranks
 | 16627 | 5387 | 131 | 2.931 ms | 2.702 ms |
 | 16627 | 5578 | 133 | 2.821 ms | 2.628 ms |
 | 16627 | 5008 | 126 | 2.757 ms | 2.631 ms |
+
+Ordinary play was compared across the rule merges with Blood 0.0.26 and the same 53,508 answers per run. In 75 shuffled rounds the median paired ratio to `ba3b098` was 1.143 for `43813b6`, 1.171 with J and E, 1.217 after A4, D, F and the second J merge, and 1.223 for `291b748d`.
+
+Legal play discovery skips the permission, preparation and flash checks when their inputs are empty. Over 150 shuffled pairs, median thread CPU time fell from 1,678 to 1,605 ns per answer against `291b748d`, with a median paired ratio of 0.958. Both builds allocated 68,032 times and copied buffers 1,909 times over the 15,749 answers in `play-work`.
+
+Battlefield, graveyard and exile scans decode the filter once for the whole scan. With Blood 0.0.26, three alternating pairs of known storms over seeds 16000 through 16511 gave the following changes in thread CPU time. The answer counts and game summaries agreed in every pair.
+
+| Players | Answers per run | Change in average | Change in median | Change in 99th percentile | Change in longest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 333,461 | −4.7% | −2.7% | −5.8% | −19.4% |
+| 4 | 1,316,350 | −4.3% | +2.1% | −4.0% | −3.8% |
+
+Each change is the median of the paired ratios. The two-player runs stayed below 2 ms of thread CPU time per answer. The four-player runs still had answers over 2 ms. In 24 paired rounds of ordinary play, the median ratio was 0.973.
+
+The fixed-deck game 9619884 still reached 196,016 permanents with Blood 0.0.27 and finished in 1,784 answers. Answer 1738 selected 97,985 creatures to crew. Validation now uses an ID set for large crew choices. The best thread CPU time for the answer across two runs of each build fell from 6.463 s to 4.475 s. In 24 paired ordinary-play rounds the median ratio was 1.002.
+
+Large crew payments now check each helper against one index of the turn's crew history. They record helpers in choice order and advance the version for each helper as before. In two runs of the same fixed deck, the best thread CPU time for answer 1738 fell from 4.475 s to 187 ms. Answer 1778 was then the longest, at 957 ms in the faster run for that answer. The game still finished in 1,784 answers. The median paired ratio in 24 ordinary-play rounds was 0.994.
 
 ## The performance reviews
 
