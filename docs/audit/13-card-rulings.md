@@ -231,11 +231,11 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 223 | 38 | Speed does not increase without an effect or the inherent opponent-life-loss trigger. | Tested. Life loss triggers speed on the player's turn and subsequent instances obey the once-per-turn limit. [test file](../../engine/rules/mechanics_tests.blood) |
 | 224 | 37 | A double-faced card normally enters with its front face up. | Tested. Exiling and returning a transformed creature returns it front-face up. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 225 | 37 | Only battlefield objects are permanents, including tokens and lands. | Tested. An emblem in command and a permanent in play have different zones and available interactions. [test file](../../engine/rules/mechanics_tests.blood) |
-| 226 | 37 | A player can have only one current dungeon. | Engine gap. Dungeons are unavailable. |
+| 226 | 37 | A player can have only one current dungeon. | Tested. Repeated ventures keep one dungeon in the command zone until its last room. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 227 | 37 | Station is an activated ability that taps another creature and uses its power. | Tested. The tapped creature can change power in response. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 228 | 37 | A copy token of a transforming permanent can itself transform. | Tested. The copy and original change faces at night while a single-faced copy stays put. [test file](../../engine/rulebook/interactions_tests.blood) |
 | 229 | 37 | Countering a spell leaves its triggered ability on the stack. | Tested. A cascade ability resolves after its source was countered. [test file](../../engine/rulebook/interactions_tests.blood) |
-| 230 | 37 | Venture choices during resolution give players no new priority. | Engine gap. Dungeons are unavailable. |
+| 230 | 37 | Venture choices during resolution give players no new priority. | Tested. Passing priority is refused while the player chooses a dungeon. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 231 | 37 | Dungeons are available outside the player's deck and sideboard. | Engine gap. Dungeons are unavailable. |
 | 232 | 37 | Completion removes a dungeon as a state-based action. | Tested. The final ability can resolve without changing the board and the dungeon still completes. [test file](../../engine/rules/dungeons_tests.blood) |
 | 233 | 37 | A transforming card uses its front characteristics outside the battlefield, subject to stack exceptions. | Tested. Returning a transformed card uses its front characteristics. [test file](../../engine/rulebook/interactions_tests.blood) |
@@ -246,14 +246,14 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 238 | 37 | A stationed creature's attack eligibility depends on how long its permanent was controlled. | Engine gap. Station is unavailable. |
 | 239 | 37 | A copy can have its original's printed station abilities but receives none of its counters. | Engine gap. Station is unavailable. |
 | 240 | 37 | Station adds no counters if the creature has negative power. | Engine gap. Station is unavailable. |
-| 241 | 37 | Venturing again can advance a dungeon whose previous room ability is still on the stack. | Engine gap. Dungeons are unavailable. |
+| 241 | 37 | Venturing again can advance a dungeon whose previous room ability is still on the stack. | Tested. The next room's ability goes above the previous one. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 242 | 37 | Entering a new dungeon room causes that room's ability to trigger. | Tested. The room trigger waits after the initiative ability resolves. [test file](../../engine/rules/dungeons_tests.blood) |
 | 243 | 37 | A dungeon completes after its last pending room ability leaves the stack. | Tested. The dungeon remains until the ability leaves. A new venture can complete it early. [test file](../../engine/rules/dungeons_tests.blood) |
 | 244 | 37 | A back face can use a color indicator to define its color. | Tested. Back-face color contributes to a commander's identity. [test file](../../engine/rulebook/commander_tests.blood) |
-| 245 | 37 | A player with no current dungeon chooses which dungeon to enter. | Engine gap. Dungeons are unavailable. |
-| 246 | 37 | A player who already has a dungeon chooses an available next room. | Engine gap. Dungeons are unavailable. |
+| 245 | 37 | A player with no current dungeon chooses which dungeon to enter. | Tested. A spell offers a choice between two dungeons. [test file](../../engine/rulebook/dungeons_tests.blood) |
+| 246 | 37 | A player who already has a dungeon chooses an available next room. | Tested. Either valid exit is offered and an earlier room is refused. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 247 | 37 | Station uses the tapped creature's power at resolution or its last known power. | Tested. The creature gains power after being tapped and may then leave. [test file](../../engine/rulebook/keywords_tests.blood) |
-| 248 | 37 | Venture follows the dungeon's forward paths. | Engine gap. Dungeons are unavailable. |
+| 248 | 37 | Venture follows the dungeon's forward paths. | Tested. A room with one outgoing path advances automatically and an earlier room is refused. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 249 | 36 | Roles from different players can remain attached to the same permanent. | Engine gap. Generic Auras work, but the Role-specific state-based action is unavailable. |
 | 250 | 36 | A creature with two party types fills only one slot, and the party is made as large as possible. | Open. A fixture with one flexible creature and one single-type creature needs a test. |
 | 251 | 36 | A player keeps only their newest Role on a given permanent. | Engine gap. The Role-specific state-based action is unavailable. |
@@ -289,11 +289,11 @@ The fifth pass uses the 200 newly supported cards with the most copies in 9,154 
 | 272 | 5 | Exhaust can be used again when a permanent returns as a new object. | Tested. The same card can activate the ability again after returning from hand. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
 | 273 | 5 | A trigger for activating an exhaust ability goes on the stack above that ability. | Open. An exhaust-specific trigger needs a case. |
 | 274 | 5 | Retrace can be used again after the spell resolves or is countered and returns to the graveyard. | Tested for normal resolution and countering. [test file](../../engine/rulebook/casting_rulings_tests.blood), [test file](../../engine/rules/casting_ways_tests.blood) |
-| 275 | 5 | An escaped nonpermanent returns to the graveyard on resolution. An escaped permanent enters the battlefield. | Partial. The nonpermanent case is tested. The permanent's later death needs a case. [test file](../../engine/rules/casting_ways_tests.blood) |
+| 275 | 5 | An escaped nonpermanent returns to the graveyard on resolution. An escaped permanent enters the battlefield. | Tested. A creature that entered later dies and can escape again. [test file](../../engine/rulebook/casting_rulings_tests.blood), [test file](../../engine/rules/casting_ways_tests.blood) |
 | 276 | 5 | When both flashback and escape are available, the player chooses which way to cast the card. | Tested. The two choices have different destinations after resolution. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 277 | 5 | When an escape card reaches the graveyard, the active player can cast it at the next legal opportunity. | Tested. After the sorcery is milled, the next priority belongs to the active player and the spell is offered. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 278 | 5 | Spectacle checks whether an opponent lost life, even if the opponent later gained it back. | Tested. Life loss by the caster alone fails the check. [test file](../../engine/rules/casting_ways_tests.blood) |
-| 279 | 5 | Spectacle does not scale with the amount of life lost or the number of opponents that lost it. | Open. A three-player case should compare the costs offered with different loss totals. |
+| 279 | 5 | Spectacle does not scale with the amount of life lost or the number of opponents that lost it. | Partial. The fixture pays the same cost after one or nine life is lost. A case with two opponents losing life is open. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 280 | 5 | An opponent who lost life before leaving the game can still satisfy spectacle. | Tested in a three-player game that continues after the opponent leaves. [test file](../../engine/rulebook/multiplayer_tests.blood) |
 | 281 | 3 | Mayhem applies to an eligible card that its caster discarded this turn while it remains in the graveyard. | Tested. The fixture checks a turn change and a zone change followed by a return. [test file](../../engine/rules/casting_ways_tests.blood) |
 | 282 | 3 | A copy of a spell with a chosen X keeps that value. | Tested. The game also distinguishes that copy from a new cast. [test file](../../engine/rules/copies_tests.blood) |
@@ -344,3 +344,6 @@ The fifth pass uses the 200 newly supported cards with the most copies in 9,154 
 | 327 | 1 | The target of a flashback spell is chosen before any creature is sacrificed to cast it. | Tested. The creature that will be sacrificed is unavailable as a graveyard target. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 328 | 1 | The player who creates a token owns it. | Tested. The token's creator can keep it when the player who cast the original spell leaves. [test file](../../engine/rulebook/multiplayer_tests.blood) |
 | 329 | 1 | Simultaneous combat damage from several creatures causes one removal of a planeswalker's loyalty counters. | Tested. Two sources remove a combined amount and cause a single trigger. [test file](../../engine/rules/counters_tests.blood) |
+| 330 | 5 | Spectacle leaves a spell's casting timing alone. | Tested. A sorcery cannot be cast through spectacle on an opponent's turn even after that opponent lost life. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 331 | 1 | An instant's addendum effect waits for resolution. | Tested. There is no bonus at cast time or if the instant is countered. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 332 | 1 | A spell copy gets no addendum even in its controller's main phase. | Tested. Only the original spell was cast and gives the bonus. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
