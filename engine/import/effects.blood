@@ -97,6 +97,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             if !(r.targets[slot.to_u64()].what is .Player(_)) { fail Unsupported { what: "mana counted for a nonplayer target" } }
             r.counted_player = .Some(.Target(slot))
+        } else if r.step_player && !r.delayed && r.targets.is_empty() && text_in(subject, "controller") == "ScopedPlayer" &&
+            !mentions(e, "TargetPlayer", "TargetZoneCardCount") && !mentions(e, "TargetOpponent") {
+            // A phase trigger supplies the same player to the subject and its zone count.
+            r.counted_player = .Some(.ThatPlayer)
         } else { r.counted_player = match tag(subject) {
             "ScopedPlayer" if instruction_players(r).is_some() => .Some(.Their),
             "ScopedPlayer" | "TriggeringPlayer" if has_that_player(r) => .Some(.ThatPlayer),
@@ -142,10 +146,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     if kind == "TargetOnly" {
         only(e, kind, "|type|target|")?
         let subject = at(e, "target")?
-        r.explore_subject = .Some(about(subject, group, mut r, mut b, true)?)
-        if tag(subject) == "SelfRef" {
+        let what = about(subject, group, mut r, mut b, true)?
+        r.explore_subject = .Some(what)
+        if tag(subject) == "SelfRef" || tag(subject) == "LastCreated" {
             r.last = .None
-            r.named_source = true
+            r.named_subject = .Some(what)
         }
         if r.may { add_step(mut r, .Decide) }
         return
@@ -375,7 +380,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if what is .Moved && shows(r) { fail Unsupported { what: "destroy with a reference to the card just shown" } }
                 .Destroy { what, no_shield: yes(e, "cant_regenerate") }
             }
-            else { .DestroyAll { what: on_board(t_, r, mut b)?, no_shield: yes(e, "cant_regenerate"), minimum_power } }
+            else { .DestroyAll { what: on_board(t_, Reading { resolution_filter: true, ..r.clone() }, mut b)?, no_shield: yes(e, "cant_regenerate"), minimum_power } }
         }
         "ExileTop" => {
             only(e, kind, "|type|player|count|position|actor|face_down|link_to_source|")?
@@ -502,7 +507,22 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "BounceAll" => {
             only(e, kind, "|type|target|")?
             let t_ = at(e, "target")?
-            if is_ref_target(t_) { .Bounce(about(t_, group, mut r, mut b)?) } else { .BounceAll(on_board(t_, r, mut b)?) }
+            if is_ref_target(t_) { .Bounce(about(t_, group, mut r, mut b)?) }
+            else {
+                let others = on_board(t_, Reading { resolution_filter: true, ..r.clone() }, mut b)?
+                let all = others
+                if r.join && !r.may && r.only is .Always && r.targets.len() == 1 && r.effects.len() > r.branch_start {
+                    let prior = r.effects[r.effects.len() - 1]
+                    if prior.what is .Bounce(.Target(slot)) && !prior.may && prior.only is .Always && prior.count_moves == 0 {
+                        // One verb with two recipient groups moves them all together (CR 608.2c, 603.10a).
+                        let aimed = cards.Filter.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.IsTarget(slot)]) }
+                        let rest = cards.Filter.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Fits(others)]) }
+                        all = b.add_filter(.Either(b.filters([aimed, rest])))
+                        r.effects.truncate(r.effects.len() - 1)
+                    }
+                }
+                .BounceAll(all)
+            }
         }
         "Counter" => {
             only(e, kind, "|type|target|countered_spell_zone|")?
@@ -520,7 +540,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "Draw" => {
             only(e, kind, "|type|count|target|")?
             let who = about(at(e, "target")?, group, mut r, mut b)?
-            let (count, up_to) = count_limit(at(e, "count")?, r, mut b)?
+            let (count, up_to) = count_limit(at(e, "count")?, recipient_numbers(who, r), mut b)?
             if up_to && r.may && r.by.who() == who { r.may = false }
             if up_to { .DrawUpTo { who, count } } else { .Draw { who, count } }
         }
@@ -596,7 +616,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "GainLife" => {
             only(e, kind, "|type|amount|player|")?
             let who: cards.Ref = if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { you(r) }
-            .GainLife { who, amount: amount(at(e, "amount")?, r, mut b)? }
+            .GainLife { who, amount: amount(at(e, "amount")?, recipient_numbers(who, r), mut b)? }
         }
         "LoseLife" => {
             only(e, kind, "|type|amount|target|")?
@@ -607,7 +627,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             } else { you(r) }
             let when = cards.ALWAYS
             if r.scoped_condition && r.only is .When(id) { when = id; r.only = .Always }
-            .LoseLife { who, amount: amount(at(e, "amount")?, r, mut b)?, when }
+            .LoseLife { who, amount: amount(at(e, "amount")?, recipient_numbers(who, r), mut b)?, when }
         }
         "Double" => {
             only(e, kind, "|type|target|target_kind|")?
@@ -774,6 +794,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 else { only(sel, "Attach selection", "|")? }
             }
             let tgt = at(e, "target")?
+            // The attachment's newly announced target must not replace the existing host (CR 701.3a).
+            let host: Option<cards.Ref> = if !r.later && tag(tgt) == "ParentTarget" { .Some(about(tgt, group, mut r, mut b)?) } else { .None }
             let what: cards.Ref = if e.get("attachment") is .Some(x) && !x.is_null() {
                 // A counted group applies to the attachments. An optional recipient is marked separately.
                 let recipient_announces = !r.attachment_group && !r.later && (tag(tgt) == "Typed" || tag(tgt) == "Or")
@@ -782,6 +804,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if recipient_announces { r.several = .None; r.limit = cards.NO_AMOUNT }
                 let attachment: cards.Ref = match tag(x) {
                     "SelfRef" => .Itself,
+                    "TriggeringSource" if r.is_trigger && r.event == "object" => about(x, group, mut r, mut b)?,
                     "ParentTarget" | "Typed" | "Or" => about(x, group, mut r, mut b)?,
                     other => fail Unsupported { what: "attaching $other" },
                 }
@@ -793,7 +816,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if r.several is .Some(_) { fail Unsupported { what: "attaching to several" } }
                 .Attach { what, to: .Itself, choose: on_board(tgt, r, mut b)? }
             } else {
-                .Attach { what, to: about(tgt, group, mut r, mut b)? }
+                .Attach { what, to: host ?? about(tgt, group, mut r, mut b)? }
             }
         }
         "Sacrifice" => {
@@ -835,7 +858,22 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let price = at(e, "cost")?
             if tag(price) == "PayEnergy" && tag(at(e, "payer")?) == "Controller" {
                 if r.may && r.by != cards.Decider.You { fail Unsupported { what: "PayCost paid by controller on another player's choice" } }
-                only(price, kind, "|type|amount|")?; add_step(mut r, .PayEnergy(amount(at(price, "amount")?, r, mut b)?)); return
+                only(price, kind, "|type|amount|")?
+                let requested = at(price, "amount")?
+                let quantity = requested.get("qty") ?? requested
+                if tag(quantity) == "Variable" && bare_x(requested) && std.text.ascii_lower_str(r.instruction).contains("pay any amount of {e}") {
+                    if r.paid_x || r.reflex || r.delayed || r.in_repeat || r.scope.is_some() {
+                        fail Unsupported { what: "a choice of energy with another payment or scope" }
+                    }
+                    r.paid_x = true
+                    add_step(mut r, .PayEnergy(cards.NO_AMOUNT))
+                } else {
+                    if tag(quantity) == "Variable" && bare_x(requested) && !r.paid_x {
+                        fail Unsupported { what: "an energy payment with an unbound X" }
+                    }
+                    add_step(mut r, .PayEnergy(amount(requested, r, mut b)?))
+                }
+                return
             }
             if tag(price) == "PayLife" && tag(at(e, "payer")?) == "Controller" {
                 if r.may && r.by != cards.Decider.You { fail Unsupported { what: "PayCost paid by controller on another player's choice" } }
@@ -967,7 +1005,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             let place = if from == "Graveyard" { Place.Graveyard } else if from == "Exile" { Place.Exile } else if from_hand { Place.Hand } else { Place.Board }
             r.mass_move = from == "Graveyard"
-            let what = filter(t_, mut place, r, mut b, place != Place.Board)?
+            let what = filter(t_, mut place, Reading { resolution_filter: true, ..r.clone() }, mut b, place != Place.Board)?
             r.mass_move = false
             r.actor = prev_actor; r.actor_side = prev_side
             let origin: cards.MoveOrigin = match (place, from) {
@@ -1234,6 +1272,10 @@ priv fn effect_of_a_part(e: std.json.DocNode, how_long: str, group: u64, mut r: 
     players_effect(e, how_long, group, mut r, mut b)?
 }
 /// Whether `n` names an existing set of objects (tracked set, parent target, last created) rather than a board filter.
+/// A number scoped to a defending recipient is measured for that player, not the attacker.
+priv fn recipient_numbers(who: cards.Ref, r: Reading) -> Reading {
+    if who is .Defending && r.scope.is_none() { Reading { scope: .Some(who), ..r.clone() } } else { r.clone() }
+}
 priv fn is_ref_target(n: std.json.DocNode) -> bool {
     let k = tag(n)
     k == "TrackedSet" || k == "TrackedSetFiltered" || k == "ParentTarget" || k == "LastCreated"
