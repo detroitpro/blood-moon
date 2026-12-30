@@ -22,6 +22,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                 }
             }
             let rows: Vec<cards.RollRow> = []
+            let can_keep = b.amount(count) == cards.Amount.Fixed(1)
             if e.get("results") is .Some(all) && !all.is_null() {
                 let targets_before = r.targets.len()
                 for i in 0..all.len() {
@@ -30,7 +31,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                     let low = number_in(row, "min")
                     let high = number_in(row, "max")
                     if low > 255 || high > 255 { fail Unsupported { what: "RollDie row $low..$high" } }
-                    let does = sub_branch(at(row, "effect")?, mut r, mut b, true)?
+                    let does = sub_branch(at(row, "effect")?, mut r, mut b, true, can_keep)?
                     if r.targets.len() > targets_before { fail Unsupported { what: "RollDie row with a target" } }
                     rows.push(cards.RollRow { low: low.to_u32(), high: high.to_u32(), does })
                 }
@@ -68,12 +69,26 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                 }
                 other => fail Unsupported { what: "FlipCoins $other" },
             }
-            let win = if e.get("win_effect") is .Some(w) && !w.is_null() { sub_branch(w, mut r, mut b)? } else { cards.SpellId { at: 0 } }
-            let lose = if e.get("lose_effect") is .Some(l) && !l.is_null() { sub_branch(l, mut r, mut b)? } else { cards.SpellId { at: 0 } }
+            let can_keep = !until_loss && b.amount(count) == cards.Amount.Fixed(1) && !(who is .EachPlayer || who is .EachOpponent || who is .Targets { .. })
+            let win = if e.get("win_effect") is .Some(w) && !w.is_null() { sub_branch(w, mut r, mut b, false, can_keep)? } else { cards.SpellId { at: 0 } }
+            let lose = if e.get("lose_effect") is .Some(l) && !l.is_null() { sub_branch(l, mut r, mut b, false, can_keep)? } else { cards.SpellId { at: 0 } }
             add_step(mut r, .FlipCoins { who, count, until_loss, called, win, lose })
             true
         }
         "CreateEmblem" => {
+            if how_long == "UntilYourTurn" && size_in(e, "statics") == 1 {
+                let rule = item(at(e, "statics")?, 0)
+                if text_in(rule, "mode") == "NoMaximumHandSize" {
+                    only(e, "hand size effect", "|type|statics|")?
+                    only(rule, "hand size effect", "|mode|active_zones|description|")?
+                    if size_in(rule, "active_zones") != 1 || !has_word(rule, "active_zones", "Command") {
+                        fail Unsupported { what: "a temporary hand size effect in another zone" }
+                    }
+                    if r.scope.is_some() { fail Unsupported { what: "a temporary hand size effect for a group of players" } }
+                    add_step(mut r, .NoHandLimitUntilTurn)
+                    return true
+                }
+            }
             if how_long != "" && how_long != "Permanent" { fail Unsupported { what: "CreateEmblem with duration $how_long" } }
             only(e, kind, "|type|statics|triggers|")?
             let more = Text { abilities: [], triggers: [], statics: [], keywords: 0 }
@@ -326,6 +341,17 @@ priv fn granted_flanking(mut b: cards.Book) -> cards.Trigger {
     let other = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([.HasNot(std.EnumTag.tag(cards.Keyword.Flanking).to_u32())]) })
     cards.Trigger { on: .BlockedBy, whose: .Itself, other, place: 99, does }
 }
+/// CR 702.39a. Choosing the blocking requirement also untaps an already untapped target.
+priv fn granted_provoke(mut b: cards.Book) -> cards.Trigger {
+    let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Defender, tests: b.tests([]) })
+    let targets = b.targets([cards.slot(.Permanent(what))])
+    let effects = b.effects([
+        cards.Do { may: true, ..cards.always(.ForceBlock { blocker: .Target(0), all_blockers: cards.NO_FILTER, attacker: .Itself, until: .EndOfCombat }) },
+        cards.Do { only: .Done, ..cards.always(.Untap(.Target(0))) },
+    ])
+    let does = b.add_spell(cards.Spell { targets, effects })
+    cards.Trigger { on: .Attacks, whose: .Itself, place: 99, does }
+}
 priv fn granted_annihilator(n: i32, mut b: cards.Book) -> cards.Trigger {
     let what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Defender, tests: b.tests([.Permanent]) })
     let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.SacrificeSome { who: .Defending, what, count: b.add_amount(.Fixed(n)) })]) })
@@ -337,7 +363,11 @@ priv fn granted_afflict(n: i32, mut b: cards.Book) -> cards.Trigger {
 }
 
 /// Reads a branch inside `RollDie` or `FlipCoins` as its own `SpellId`, sharing targets with the enclosing text.
-priv fn sub_branch(n: std.json.DocNode, mut r: Reading, mut b: cards.Book, die: bool = false) -> cards.SpellId fails { Unsupported } {
+priv fn sub_branch(n: std.json.DocNode, mut r: Reading, mut b: cards.Book, die: bool = false, keep_batch: bool = false) -> cards.SpellId fails { Unsupported } {
+    let known: Option<cards.Ref> = if keep_batch { known_batch(r) } else { .None }
+    let prior_batch = std.mem.replace(mut r.prior_batch, known)
+    let branch_start = std.mem.replace(mut r.branch_start, 0u64)
+    let tracked_pick = std.mem.replace(mut r.tracked_pick, .None)
     let before = std.mem.replace(mut r.effects, [])
     let (only_, may, in_modes, several, scope) = (r.only, r.may, r.in_modes, r.several, r.scope)
     r.only = .Always
@@ -354,5 +384,8 @@ priv fn sub_branch(n: std.json.DocNode, mut r: Reading, mut b: cards.Book, die: 
     r.several = several
     r.scope = scope
     r.die_result = die_before
+    r.prior_batch = prior_batch
+    r.branch_start = branch_start
+    r.tracked_pick = tracked_pick
     b.add_spell(cards.Spell { targets: b.targets([]), effects })
 }

@@ -6,10 +6,9 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
     if has_field(n, "id") && at(n, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "a named tracked set" } }
     if r.delayed { return .Kept }
     if chose { return .Picked }
-    if has_tracked_choice(r) { return .Picked }
+    if known_batch(r) is .Some(what) && (what != cards.Ref.Created || r.local_delayed_results) { return what }
     let end = r.effects.len()
     if r.only != cards.If.NotDone {
-        if moved_just_now(r) || (end > r.branch_start && r.effects[end - 1].what.keeps_moved()) { return .Moved }
         // A shuffle leaves the identities of cards put onto the battlefield by the search intact.
         let search = end
         while search > r.branch_start && (r.effects[search - 1].what is .Shuffle(_) || r.effects[search - 1].what is .Untap(.Moved)) { search -= 1 }
@@ -20,6 +19,7 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
         while before > r.branch_start && (r.effects[before - 1].what is .Shuffle(_) || r.effects[before - 1].what is .Draw { .. }) { before -= 1 }
         if before < end && before > r.branch_start && supported_move(r.effects[before - 1].what) == "Exiled" { return .Moved }
     }
+    if r.local_delayed_results { fail Unsupported { what: "a delayed event about an unbound result" } }
     if r.targets.len() == 1 { return .Target(0) }
     if r.targets.len() > 1 { return .Targets { first: 0, count: r.targets.len().to_u32() } }
     fail Unsupported { what: "TrackedSet without a known batch" }
@@ -97,7 +97,7 @@ priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -
 priv fn supported_move(e: cards.Effect) -> str {
     match e {
         .Destroy { .. } | .DestroyAll { .. } => "Destroyed",
-        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .MoveTracked { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } => "Exiled",
+        .Exile { .. } | .ExileTop { .. } | .MoveAll { to: .Exile, .. } | .MoveTracked { to: .Exile, .. } | .Take { to: .Exile, .. } | .Search { to: .Exile, .. } | .RevealUntil { to: .Exile, .. } | .ExileThrough { .. } => "Exiled",
         .Bounce(_) | .BounceAll(_) | .ToHand(_) | .MoveAll { to: .Hand, .. } | .MoveTracked { to: .Hand, .. } => "Bounced",
         .Discard { .. } | .FromHand { to: .Graveyard, .. } => "Discarded",
         .Mill { .. } => "Milled",
@@ -280,7 +280,11 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
 
 /// Choose a permanent from a previously named group as the instruction resolves (CR 608.2d).
 priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|up_to|random|")?
+    only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|up_to|random|additional_zones|")?
+    let two_zones = size_in(e, "additional_zones") != 0
+    if two_zones && (text_in(e, "zone") != "Graveyard" || text_in(e, "candidate_source") != "Direct" || text_in(e, "zone_owner") != "TargetedPlayer") {
+        fail Unsupported { what: "a choice from several zones without an announced owner" }
+    }
     if text_in(e, "zone") == "Graveyard" && text_in(e, "candidate_source") == "Direct" && has_field(e.get("zone_owner") ?? e, "Each") {
         return choose_from_graveyards(e, r, mut b)?
     }
@@ -396,12 +400,20 @@ priv fn choose_from_target_graveyard(e: std.json.DocNode, mut r: Reading, mut b:
         "TargetedPlayer" => .Target(slot),
         other => fail Unsupported { what: "a targeted graveyard choice by $other" },
     }
+    let revealed_hand: Option<cards.FilterId> = if size_in(e, "additional_zones") == 0 { .None } else {
+        let zones = at(e, "additional_zones")?
+        if zones.len() != 1 || text(item(zones, 0)) != "Hand" ||
+            r.effects.len() <= r.branch_start || !(r.effects[r.effects.len() - 1].what is .ShowHand { whose: .Target(previous), reveal: true, .. } && previous == slot) {
+            fail Unsupported { what: "a graveyard and hand choice without the same player's hand reveal" }
+        }
+        .Some(chosen_zone_filter(e.get("filter") ?? e, .Hand, r, mut b)?)
+    }
     let wanted = chosen_zone_filter(e.get("filter") ?? e, .Graveyard, r, mut b)?
     let tests: Vec<cards.Test> = [.Owned(.Target(slot))]
     if wanted != cards.NO_FILTER { tests.push(.Fits(wanted)) }
     let only = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests(tests) })
     let most = count.to_u32()
-    b.pick(cards.PickPlan { what: .InGraveyard(only), least: if up_to { 0 } else { most }, most, chooser, at_random: random, explicit_choice: true })
+    b.pick(cards.PickPlan { what: .InGraveyard(only), least: if up_to { 0 } else { most }, most, chooser, at_random: random, explicit_choice: true, revealed_hand })
 }
 
 /// The cards stay in their owners' graveyards until all choices have been made (CR 101.4).
@@ -497,9 +509,10 @@ priv fn return_destroyed(e: std.json.DocNode, named: std.json.DocNode, mut r: Re
     only(named, "the destroyed batch", "|type|id|filter|caused_by|")?
     if has_field(named, "id") && at(named, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "returning a named destroyed batch" } }
     let what = at(named, "filter")?
-    only(what, "the cards that were destroyed", "|type|type_filters|")?
+    only(what, "the cards that were destroyed", "|type|type_filters|properties|")?
+    let cause = text_in(named, "caused_by")
     if tag(what) != "Typed" || size_in(what, "type_filters") != 1 || !has_word(what, "type_filters", "Card") ||
-        text_in(named, "caused_by") != "PutIntoGraveyard" || text_in(e, "origin") != "Graveyard" ||
+        (cause != "PutIntoGraveyard" && cause != "Destroyed") || text_in(e, "origin") != "Graveyard" ||
         text_in(e, "destination") != "Battlefield" || yes(e, "face_down") || r.scope.is_some() || r.effects.len() <= r.branch_start {
         fail Unsupported { what: "a filtered group return from something other than the preceding destruction" }
     }
@@ -511,5 +524,9 @@ priv fn return_destroyed(e: std.json.DocNode, named: std.json.DocNode, mut r: Re
         "" | "Owner" => false, "You" => true, other => fail Unsupported { what: "returning a group under $other" },
     }
     if r.effects[i].count_moves == 0 { r.effects[i].count_moves = b.track_moves() }
+    if size_in(what, "properties") != 0 {
+        let filter = chosen_zone_filter(what, .Graveyard, r, mut b)?
+        return .MoveTracked { what: filter, from: .Graveyard, to: if yes(e, "enter_tapped") { .FieldTapped } else { .Field }, yours }
+    }
     .PutOntoField { what: .Moved, tapped: yes(e, "enter_tapped"), yours, from_graveyard: true }
 }
