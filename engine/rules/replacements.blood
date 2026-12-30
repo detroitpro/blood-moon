@@ -53,6 +53,7 @@ priv struct Rewritten {
     winner: state.Seat = NOBODY
     damage_followups: Vec<DamageFollowup> = []
     loans: Vec<cards.LoanId> = []
+    turn_skip: Option<u32> = .None
 }
 
 priv fn same_replacement(a: Instead, b: Instead) -> bool {
@@ -108,6 +109,7 @@ priv fn adjusted(n: u32, by: cards.Quantity) -> u32 {
 
 /// Only skip the order question for transformations whose order cannot affect the outcome.
 priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: Proposal, total: u64) -> bool {
+    if event.on is .ExtraTurn { return options.all({ a => !a.optional && !(a.change is .SpendTurnSkip) && a.how is .Prevent }) }
     if event.on is .Move { return options.all({ a => !a.optional && a.change == options[0].change }) }
     if options.any({ a => a.change is .ShieldCounter || a.change is .Regenerate || a.change is .UmbraArmor }) { return false }
     if options.any({ a => a.change is .Redirect }) {
@@ -216,7 +218,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
             }
         }
     }
-    if event.on is .Damage && event.object == state.NOTHING && event.source != state.NOTHING && traits(t, s).forbids {
+    if event.on is .Damage && !event.unpreventable && event.object == state.NOTHING && event.source != state.NOTHING && traits(t, s).forbids {
         if s.object(event.source).controller != event.seat {
             if player_protected_from_opponent(t, s, event.seat) is .Some(prot_src) {
                 sources.push(Instead { source: prot_src, text: 0, intrinsic: true, how: .Prevent })
@@ -283,7 +285,9 @@ priv fn choose_replacement(t: cards.Book, s: state.State, event: Proposal, optio
     for a in options {
         let after = match a.change { .DrawCards(n) | .DrawForController(n) => n, .Dredge(_) | .WinInsteadOfDrawing => 0, _ => damage_amount_after(t, event, a) }
         let redirect = if a.change is .Redirect { redirect_recipient(t, s, event, a) } else { state.Thing.Nothing }
-        if a.source == state.NOTHING {
+        if event.on is .ExtraTurn {
+            choices.push(ReplacementChoice { source: a.source, after: 0, skips_turn: true })
+        } else if a.source == state.NOTHING {
             let g = s.guards()[a.text.to_u64()]
             let guarded = if g.on is .Object { object, .. } { object } else { state.NOTHING }
             choices.push(ReplacementChoice { source: g.issuer, after, shield: g.left, combat: g.combat, redirect, guarded,
@@ -326,6 +330,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
     let damage_followups: Vec<DamageFollowup> = []
     let loans: Vec<cards.LoanId> = []
     let library: Option<cards.LibraryPlacement> = .None
+    let turn_skip: Option<u32> = .None
     while event.amount > 0 {
         if event.on is .Move && event.destination == state.Zone.Exile { break }
         if event.on is .Discard && event.destination != state.Zone.Graveyard { break }
@@ -391,10 +396,11 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
             .Regenerate => { regenerate = true; event.amount = 0 }
             .DiscardIntoExile => event.destination = .Exile,
             .UmbraArmor => { armor = next.source; event.amount = 0 }
+            .SpendTurnSkip => { turn_skip = .Some(next.text); event.amount = 0 }
             .ReplaceMana { .. } => {}
         }
     }
-    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, library, draw_used, dredge, shield_counter, regenerate, seat: event.seat, object: event.object, armor, winner, damage_followups, loans }
+    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, library, draw_used, dredge, shield_counter, regenerate, seat: event.seat, object: event.object, armor, winner, damage_followups, loans, turn_skip }
 }
 
 priv fn damage_amount_after(t: cards.Book, event: Proposal, a: Instead) -> u32 {
@@ -474,9 +480,20 @@ priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: In
 @derive(Copy) priv struct DamageResult { amount: u32, seat: state.Seat, object: state.Obj, shield: bool = false, original: u64 = 0 }
 
 /// "Can't be prevented" follows the original dealer even when the damage is redirected (CR 615.12).
-priv fn unpreventable_damage(s: state.State, source: state.Obj, incarnation: u32) -> bool {
+priv fn unpreventable_damage(t: cards.Book, s: state.State, source: state.Obj, incarnation: u32, combat: bool) -> bool {
     let from = state.Thing.Object { object: source, incarnation }
-    s.guards().any({ g => g.forbids_prevention && (g.from is .Nothing || g.from == from) })
+    if s.guards().any({ g => g.forbids_prevention && (g.from is .Nothing || g.from == from) }) { return true }
+    if !combat || !t.unpreventable_combat() || !traits(t, s).forbids { return false }
+    let board = traits(t, s)
+    for object in s.battlefield() {
+        if !printed(t, s, object).forbids || (board.silences && look(t, s, object).silent) { continue }
+        let rules = card_abilities(t, s, object, .Static)
+        while next_card_ability(mut rules) is .Some(i) {
+            let rule = t.static_of(i)
+            if rule.change is .UnpreventableCombatDamage && is_affected(t, s, rule, object, s.object(object), source, false) { return true }
+        }
+    }
+    false
 }
 
 @inline priv fn damage_now(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None) -> u32 needs { Ask } fails { Paused } {
@@ -486,10 +503,11 @@ priv fn unpreventable_damage(s: state.State, source: state.Obj, incarnation: u32
 @inline priv fn damage_with_shield(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None, source_controller: state.Seat = NOBODY, source_incarnation: Option<u32> = .None, source_kinds: cards.Kinds = cards.Kinds { bits: 0 }) -> DamageResult needs { Ask } fails { Paused } {
     if whole == 0 { return DamageResult { amount: 0, seat, object } }
     if t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0 && (object == state.NOTHING || s.counters(object, cards.SHIELD) == 0) {
-        let stopped = object != state.NOTHING && is_protected(t, s, object, source)
+        let stopped = object != state.NOTHING && is_protected(t, s, object, source) &&
+            !unpreventable_damage(t, s, source, source_incarnation ?? s.object(source).incarnation, combat)
         return DamageResult { amount: if stopped { 0 } else { whole }, seat, object }
     }
-    let unpreventable = unpreventable_damage(s, source, source_incarnation ?? s.object(source).incarnation)
+    let unpreventable = unpreventable_damage(t, s, source, source_incarnation ?? s.object(source).incarnation, combat)
     let result = rewrite_event(t, s, Proposal { on: .Damage, seat, amount: whole, object, source, combat, unpreventable, source_colours, source_controller, source_incarnation, source_kinds }, [])?
     for g in result.spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
     if result.shield_counter { let _ = remove_counters(t, result.object, cards.SHIELD, 1, mut s) }
