@@ -531,3 +531,56 @@ to survive import. Choosing damage for Pia's Revolution is sufficient even
 if that damage is prevented. Rhystic Syphon skips both effects if the target
 pays. Liliana keeps the two abilities Phase read and repairs the one that
 divides permanents into piles (CR 608.2b, 608.2c, 608.2d).
+
+## Batch 21 independent review
+
+The independent records for all 60 cards are preserved in the first commit of
+`second-21.json`. The table records decisions made when comparing the drafts.
+
+| Card | Decision | Rules basis |
+| --- | --- | --- |
+| Liliana of the Veil | Retained the existing descriptions of the two simpler abilities and used the target-player pile plan for the final ability. | CR 115.1c, 608.2d. The target is announced, and that player chooses one of the two groups during resolution. |
+| Reckless Endeavor | Kept one roll for two dice and a distinct quantity for each outcome. | CR 608.2c, 706.2. Only the chosen result determines damage. The other result supplies the token count. |
+| Reins of Power | Announces an opponent before the reciprocal-control instruction and uses its saved pair of creature groups for haste. | CR 115.1a, 608.2c, 611.2a. The two groups untap before control changes. |
+| Consuming Tide | Uses the grouped choice and return plan in the independent record. | CR 101.4, 608.2c. All keepers are known before the return. The draw uses the hands after the return. |
+| Great Unclean One | Uses one token instruction for the number of qualifying opponents. | CR 101.4, 608.2c. Apply the life loss before counting opponents whose life totals are lower. |
+| Ivy, Gleeful Spellthief | Uses the single-distinct-target predicate and requires the copy's targets to be the ability source. | CR 115.9c, 707.10e. Multiple occurrences of the same creature can qualify. An illegal required target prevents the copy. |
+| Bane's Contingency | Snapshots the target spell's aim at the controller's commander before the counter instruction. | CR 608.2b, 608.2c, 608.2h. Both bonuses consult the same saved fact, including when the counter attempt fails. |
+| Carth the Lion | Applies a signed adjustment to loyalty activations by the source's controller. | CR 602.2b, 606.4. A cost of minus one becomes zero. |
+| Fractured Powerstone | Rolls the planar die as an effect. | CR 901.9. The roll has no planar special-action cost and does not raise its next cost. |
+| Apothecary White | Allows any qualifying untapped Food to be tapped for the announced amount. | CR 107.3a, 508.3, 602.2b. The Food count comes from defending players in the current declaration. |
+| Liesa, Shroud of Dusk | Pays life for the command-zone surcharge and retains the separate trigger for each spell. | CR 118.4, 601.2f, 903.8. The casting cost still includes the spell's mana cost and other adjustments. |
+| Altar of the Pantheon | Grants one additional devotion and checks a single union of qualifying permanents during the mana ability. | CR 605.1a, 608.2c, 700.5. A two-colour devotion measurement gets one increase. |
+| Chaos Defiler | Makes one public choice per opponent, then takes a random member of those choices. | CR 101.4, 608.2d, 701.8a. These are choices during resolution. |
+| Profane Transfusion | Announces two distinct players and uses the absolute difference of their life totals after trying the exchange. | CR 115.3, 608.2c, 701.10a. Both values are measured after the instruction, even when an exchange is prevented. |
+| Marcus, Mutant Mayor | Puts the counter check and its alternative inside the resolution. | CR 603.2c, 608.2d. The ability triggers regardless of the source's counters at trigger time. |
+| Vault 12: The Necropolis | Totals the players' rad counters and uses a union filter for the final chapter. | CR 101.4, 122.1, 714.2. A creature that has both subtypes receives one pair of counters. |
+| Zariel, Archduke of Avernus | Uses a token with its own death trigger and puts the extra combat in the first-combat emblem trigger. | CR 111.3, 114.4, 500.8, 603.2. The special combat instruction runs after the end of the first combat on the emblem controller's turn. |
+| Blightwing Bandit | Binds the library to the active player, conceals the exiled card, and grants lasting permission to play that exile incarnation. | CR 400.7j, 603.2c, 701.11a. Only the ability's controller may look at the exiled card. |
+| Karn, Living Legacy | Reuses the chosen mana payment X as the number of cards to look at and gives the emblem a command-zone activation. | CR 107.3, 113.6, 114.4. Tapping an untapped artifact is the cost of the emblem's ability. |
+| Requiem Monolith | Both instructions in the granted trigger use the original damage amount. | CR 603.2c, 608.2c. The cards actually drawn do not determine the life loss. |
+| Sudden Substitution | The spell's controller chooses targets after the exchange attempt. | CR 115.7d, 608.2b, 701.10a. The retarget instruction follows the current controller even if the exchange fails. |
+| Vastwood Hydra | Uses the departed creature's counter count and distributes it without targets during resolution. | CR 115.1d, 608.2h, 122.1. Choices and quantities are made together before any counter is put on a creature. |
+| Aether Refinery | Doubles additions of energy counters for the controller and retains the amount of a positive payment. | CR 118.4, 122.1, 614.1a. The optional payment sets both token characteristics. |
+| Enhanced Surveillance | Treats the additional cards as an optional additive replacement of the surveil event. | CR 614.1a, 616.1, 701.45a. Each bonus can apply once. |
+| Strong, the Brutish Thespian | Replaces only a radiation-caused loss of life with a gain of the same amount. | CR 614.1a, 729.1. Ordinary losses and life payments are outside the radiation condition. |
+| Font of Agonies | Listens to a payment event, preserving the amount of life paid. The activation removes blood counters from its source. | CR 118.4, 119.4, 602.2b. Damage and ordinary loss of life do not constitute payments. |
+| Fatespinner | The player whose upkeep began chooses a segment, which stays skipped for each remaining instance in the turn. | CR 500.8, 614.10a, 616.1. Neither extra phases nor a competing one-time skip consume the turn-long effect. |
+| Ephara, God of the Polis | Checks who controlled each creature as it entered on the prior turn, excluding only the source's own incarnation. | CR 400.7, 603.4, 700.5. The historical condition applies when the upkeep ability triggers and again when it resolves. |
+| Green Sun's Twilight | Selects up to one distinct card per category from the same reveal, then offers a single alternate destination for the selected group. | CR 608.2c, 608.2d, 701.20a. The remaining revealed cards go to the bottom in random order. |
+| Bloatfly Swarm | The prevention rider removes counters using the incoming amount of damage and gives players rad counters using the count actually removed. | CR 615.5, 615.12. The ruling applies the rider even when the damage cannot be prevented. |
+| Fallaji Wayfarer | Sets the card's characteristics in every zone while preserving its separate colour identity, then grants convoke through a multicolour predicate. | CR 604.3, 702.51a, 903.4. The card's own colour ability does not add colours to its Commander identity. |
+| Summon: Kujata | Makes the third chapter's mandatory discard produce a separate reflexive ability carrying that card's mana value. The chapter continues to the draw. | CR 603.12, 608.2c, 608.2h, 714.2. The reflexive ability goes on the stack only after the chapter finishes. |
+| Mighty Servant of Leuk-o | Records the first crew when the particular crew ability resolves, then checks how many creatures paid that ability's cost. | CR 603.2, 603.4, 611.2a, 702.122a. An earlier crew using one or three creatures still consumes the first occurrence this turn. |
+| Ochre Jelly | Saves the counter total on the departing object and passes half, rounded down, to the delayed copy's entry. | CR 603.7, 608.2h, 614.1c, 707.2. The saved count is an entry effect, separate from the copy's own characteristics. |
+| Crypt Rats | Applies the black mana restriction to the announced X and keeps any separate increases in the generic cost. | CR 106.6, 107.3a, 120.4b, 602.2b. The ability makes one damage event across the creature and player groups. |
+| Trickbind | Captures the ability's source before the counter attempt and applies the activation restriction only after that ability is countered. | CR 400.7, 602.5, 701.6, 702.61. An ability whose source is now a different object does not restrict the new permanent. |
+| Black Cat, Cunning Thief | Announces the opponent, makes a private selection from their library, and grants a lasting permission tied to the concealed cards. | CR 400.7j, 406.3, 608.2d. Only the ability controller can look at and play those cards. |
+| Firkraag, Cunning Instigator | Groups attacking Dragons by the opponent they attack. Its other trigger reads the damage source's own attack requirement from that combat. | CR 508.1d, 508.3, 603.4. A requirement imposed on the attacking player alone is insufficient. |
+| Fiery Gambit | Announces the creature, runs the coin sequence, and uses one saved result for all three thresholds. | CR 115.1a, 608.2b, 608.2c, 705.1. A loss disqualifies every threshold even after one or more wins. |
+| Rakdos, the Showstopper | Associates each face-only flip with its creature and destroys the tails group simultaneously. | CR 608.2c, 701.8a, 705.2. These flips have no winner or loser. |
+| Kynaios and Tiro of Meletis | Draws first, collects the private choices in turn order, then reveals and puts the selected lands onto the battlefield together. | CR 101.4a, 608.2c, 608.2d. After the shared entry, each opponent who put no land onto the battlefield draws. |
+| Whirlwind Denial | Each opponent chooses a group and pays its combined cost before one countering event. | CR 101.4, 608.2d, 701.6. Both spells and abilities are included. |
+| Drana, the Last Bloodchief | Puts the defending player's chosen graveyard card onto the battlefield with its counter and added subtype. | CR 508.5, 608.2d, 611.2e. The subtype is present as it enters and lasts for that incarnation. |
+| Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
+| Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
