@@ -71,3 +71,57 @@ These playable cards had different compiled forms in `lab written` but the same 
 - `Sarevok, Deathbringer`: explicit permanent filter vs unfiltered battlefield departure (CR 110.1); kept second.
 - `Sigil Captain`, `Temur War Shaman`, `Trail of Mystery`: filter duplicated in `valid_card` and `execute.condition` vs intervening `trigger.condition` (CR 603.4); kept second.
 - `Wand of Orcus`: two chained `GenericEffect`s vs one `GenericEffect` with two static rules; kept second.
+
+## Corrections awaiting independent review
+
+Hunting Wilds affects only the Forests found by the search and only if kicked. The 2007-02-01 ruling confirms the animation and haste are permanent. Skilled Animator's effect ends when its source leaves the battlefield, including when the source leaves before the trigger resolves.
+
+Fear, Fire, Foes! needs a turn-wide prohibition on damage prevention and simultaneous damage to the chosen creature and the other creatures its controller controls.
+
+At Least It's a Dry Heat is a playtest card. Its export omits the prohibition on redirection, the prohibition on resulting player damage, and the comparison clause. There is no complete correction ready for review.
+
+## Second batch
+
+The independent pass drafted 133 of the 207 requested names before opening the first writer’s records. The compiler comparison gave 45 matches, 111 differences, and 51 it could not compare. The differences included 74 records present only in the first writer’s files.
+
+We promoted 81 records that compile. The selections include the 45 compiler matches, 24 equivalent encodings, 11 cases resolved from the rules and rulings, and one combined record. Another 126 names still need agreement or engine support.
+
+| Card | Result | Rule or ruling |
+| --- | --- | --- |
+| Arwen, Mortal Queen | Combined | CR 608.2b, CR 608.2c. If the only target is illegal, the whole ability fails. The full draft places both kinds of counters on the target and the source in a single instruction. |
+| Arcades Sabboth | Equivalent | Both filters require a creature you control that is untapped and not attacking. |
+| Baru, Fist of Krosa | Equivalent | The discard finds the full printed name. The source is on the battlefield, so the explicit other-card predicate is redundant. |
+| Blood Lust | Equivalent | Both forms choose one branch before modifying the target. At toughness zero or less the reduction is clamped at zero. |
+| Bloodfire Enforcers | Equivalent | Both count instants and sorceries separately in the controller's graveyard and require both counts to be positive. |
+| Bride's Gown | First | The named attachment must still be Equipment. The other draft omitted the subtype. |
+| Evolved Spinoderm | Equivalent | The two continuous effects divide the oil count into at most two and at least three. |
+| Falling Timber | First | The second source must be a separate announced target and may be announced only after choosing kicker. The first writer binds the condition expressly to kicker. |
+| Forget | Equivalent | The draw count is the number actually discarded. Both use its result. |
+| Groom's Finery | First | The named attachment must still be Equipment. The other draft omitted the subtype. |
+| Gruesome Discovery | Equivalent | An unrestricted hand filter and an explicit Card filter select the same cards in a hand. |
+| Guardian of the Ages | First | The source may have defender after it stops being a creature. Testing all permanents matches the trigger condition. |
+| Homarid | Equivalent | An exact counter comparison and equal minimum and maximum measure the same number. |
+| Inquisitor's Snare | Equivalent | Both forms announce an attacker or blocker and keep the chosen source for prevention after it leaves combat. |
+| Instill Furor | Second | The granted trigger checks whether its source attacked, including after it stops being a creature. |
+| Karsus Depthguard | Equivalent | Both give the attack permission to the source at power five or greater. Only a creature can use it. |
+| Korlash, Heir to Blackblade | Equivalent | The source is on the battlefield, so the explicit other-card predicate on the named discard is redundant. |
+| Oriss, Samite Guardian | First | The cast and attack restrictions must both refer to the targeted player. Their existing and later creatures are covered. |
+| Outmuscle | Second | The creature receives indestructible after the fight. Rulings distinguish a missing first target from a missing second one. |
+| Page, Loose Leaf | Equivalent | The source is on the battlefield, so either cost can discard only a different card with the full printed name. |
+| Sandstalker Moloch | Equivalent | At least one opponent spell matching either color is the same as at least one matching blue or at least one matching black. |
+| Skoa, Embermage | Equivalent | The source is on the battlefield. The discard uses its full name and the cost also sacrifices two Mountains. |
+| Skull Raid | Equivalent | Drawing the difference gives zero cards when two were discarded. The other record spells out the zero case as a condition. |
+| Soul Parry | Combined | Use the first writer's reference to the entire target group and the second writer's numeric minimum of one. |
+| Spectral Cloak | First | The Aura may enchant any legal creature. The untapped predicate determines shroud and follows its current host. |
+| Spiritual Sanctuary | Equivalent | Both count a Plains controlled by the upkeep player. Plains is a land subtype. |
+| Swimmer in Nightmares | Equivalent | Both records use one graveyard with ten or more cards, never a sum across players. |
+| Tahngarth's Rage | Equivalent | Both encodings check the current host's attacking status for the same two stat changes. |
+| Talon of Pain | First | The damage may come from a token. The second writer's Card filter excludes tokens. |
+| Tek | Equivalent | The five bonuses are independently enabled by the five basic land subtypes. |
+| Tidal Influence | Equivalent | The two encodings test exactly one tide counter. |
+| Treva, the Renewer | First | The first writer explicitly makes gain life conditional on paying the cost, as well as the choice of color. |
+| Urborg Stalker | Equivalent | The negatives of black use different predicate shapes and both count the same nonblack permanents. |
+| Venarian Glimmer | Equivalent | The explicit Card predicate is redundant in the revealed player hand. |
+| Vengeful Firebrand | Equivalent | Both check for a Warrior card in the controller's graveyard. |
+| Volition Reins | First | The instruction untaps the enchanted permanent, with no new resolution choice. The intervening if checks whether that host is tapped. |
+| Windwright Mage | Equivalent | Both check for an artifact card in the controller's graveyard. |

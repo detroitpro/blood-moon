@@ -9,6 +9,8 @@ pub struct Eye {
     pub source: state.Obj
     /// Exact incarnation of `source` when an ability went on the stack (65535 = current, CR 400.7, 608.2h).
     pub source_inc: u16 = 65535
+    /// The source's chosen creature type (65535 = unchosen).
+    pub chosen_tribe: u16 = std.u16.MAX
     /// The object on the stack that has the targets.
     pub spell: state.Obj
     /// What a static ability changes. "Enchanted creature gets +1/+1 for each other creature": other than that
@@ -18,14 +20,16 @@ pub struct Eye {
     pub their: state.Seat = NOBODY
     /// Before the targets are chosen: the player who would be the target, and the number for {X}.
     pub aim: state.Seat = NOBODY
+    /// Permanent types of the last object measured before it moved during resolution.
+    pub previous_kinds: u8 = 0
     pub x: u32 = NOT_CHOSEN
     /// The player a trigger is about, and the object/player that triggered it.
     pub who: state.Seat = NOBODY
     pub about: state.Thing = .Nothing
     /// Controllers/owners of `about`, `other`, and target 0 for LKI (CR 608.2h).
     pub about_ctrl: state.Seat = NOBODY
-    pub defender: Option<state.Seat> = .None
-    pub chosen_opponent: Option<state.Seat> = .None
+    pub defender: state.Seat = NOBODY
+    pub chosen_opponent: state.Seat = NOBODY
     pub other_seat: state.Seat = NOBODY
     pub other_owner: state.Seat = NOBODY
     pub target_ctrl: state.Seat = NOBODY
@@ -82,7 +86,7 @@ priv fn targets_up_to(t: cards.Book, s: state.State, slot: cards.Slot, original:
             for n in 0..s.seats() { can_aim(t, s, wanted, e, others, different, cap, s.own(state.Seat { n }, .Graveyard), mut out) }
         }
         .InExile(_) => can_aim(t, s, wanted, e, others, different, cap, s.exile(), mut out),
-        .InHand(_) => {}
+        .InHand(_) | .InCommand(_) => {}
         .InGraveyard(_) => { for n in 0..s.seats() { can_aim(t, s, wanted, e, others, different, cap, s.own(state.Seat { n }, .Graveyard), mut out) } }
         .Player(_) => {}
     }
@@ -93,7 +97,6 @@ priv fn targets_up_to(t: cards.Book, s: state.State, slot: cards.Slot, original:
     }
     out
 }
-
 priv fn target_slot_eye(s: state.State, slot: cards.Slot, e: Eye) -> Option<Eye> {
     if slot.for_opponent == 0 { return .Some(e) }
     let seat = state.Seat { n: (slot.for_opponent - 1).to_u8() }
@@ -103,7 +106,8 @@ priv fn target_slot_eye(s: state.State, slot: cards.Slot, e: Eye) -> Option<Eye>
 priv fn can_aim(t: cards.Book, s: state.State, wanted: cards.Target, e: Eye, earlier: [state.Thing], different: bool, limit: u64, from: [state.Obj], mut out: Vec<state.Thing>) {
     for o in from {
         if out.len() == limit { return }
-        if is_target(t, s, wanted, o, e) && !(different && is_in(earlier, s.thing(o))) { out.push(s.thing(o)) }
+        if !is_target(t, s, wanted, o, e) || (different && is_in(earlier, s.thing(o))) { continue }
+        out.push(s.thing(o))
     }
 }
 priv fn is_in(all: [state.Thing], one: state.Thing) -> bool {
@@ -215,9 +219,11 @@ priv fn is_target(t: cards.Book, s: state.State, wanted: cards.Target, o: state.
     let x = s.object(o)
     if x.zone == state.Zone.Battlefield {
         let l = look(t, s, o)
-        if !e.unaimed && (l.keywords.has(.Shroud) || (x.controller != e.you && (l.keywords.has(.Hexproof) || (l.special_hex && is_hexproof_from(t, s, o, e.source))))) { return false }
+        let ignore_hex = !e.unaimed && x.controller != e.you && traits(t, s).forbids && hexproof_ignored(t, s, o, e.you)
+        if !e.unaimed && (l.keywords.has(.Shroud) || (!ignore_hex && x.controller != e.you && (l.keywords.has(.Hexproof) || (l.special_hex && is_hexproof_from(t, s, o, e.source)))) || (l.special_hex && is_cant_be_targeted(t, s, o, e.you))) { return false }
         if is_protected(t, s, o, e.source) { return false }
     }
+    if !e.unaimed && x.zone == state.Zone.Graveyard && traits(t, s).forbids && graveyard_target_forbidden(t, s, o, e.you) { return false }
     match wanted {
         .Any | .AnyOther => is(t, s, o, .Creature) || is(t, s, o, .Planeswalker) || is(t, s, o, .Battle),
         // An ability on the stack isn't a spell.
@@ -226,7 +232,7 @@ priv fn is_target(t: cards.Book, s: state.State, wanted: cards.Target, o: state.
         .PermanentOrGraveyard { permanent, graveyard } => if x.zone == state.Zone.Graveyard { fits_filter(t, s, graveyard, o, e) } else { fits_filter(t, s, permanent, o, e) },
         .InExile(what) => !s.exile_face_down(o) && fits_filter(t, s, what, o, e),
         .Permanent(what) | .PermanentOrPlayer { what, .. } | .Spell(what) | .InGraveyard(what) | .InHand(what) => fits_filter(t, s, what, o, e),
-        .Player(_) => false,
+        .Player(_) | .InCommand(_) => false,
     }
 }
 
@@ -247,8 +253,10 @@ priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Ob
         let p = printed(t, s, o)
         let pc = (p.keywords.bits >> shift) & 31
         if pc != 0 && (from_col & pc) != 0 { prot = true }
-        if p.rare != 0 {
-            let r = t.rare(p.rare)
+        let more = s.extra_ability_cards(o)
+        for i in 0..more.len() + 1 {
+            let rare = if i == 0 { p.rare } else { t.card(more[i - 1]).rare }
+            let r = t.rare(rare)
             let skip = for_attach && ((r.prot_keeps == 1 && from == o) || (r.prot_keeps == 2 && from_aura))
             if !skip && r.protects != cards.NO_FILTER && fits_filter(t, s, r.protects, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { prot = true }
         }
@@ -263,13 +271,13 @@ priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Ob
             }
             next += 1
         }
-        let all = t.statics_of(s.card_of(source))
-        for i in all.first..all.first + all.count {
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
             match a.change {
                 .Be(id) => {
                     let loan = t.loan(id)
-                    let relevant = loan.silent || loan.protects != cards.NO_FILTER || loan.prot_keeps != 0 || ((loan.gains >> shift) & 31) != 0 || (loan.chosen & cards.PROTECTED) != 0
+                    let relevant = loan.silent || loan.protects != cards.NO_FILTER || loan.prot_keeps != 0 || ((loan.gains >> shift) & 31) != 0 || (loan.chosen & cards.PROTECTED) != 0 || (loan.flags & (cards.LOAN_PROT_OWN_COLORS | cards.LOAN_PROT_OUTSIDE_CMD)) != 0
                     if relevant && is_affected(t, s, a, source, x, o, false) {
                         loan_protects(t, s, o, from, from_col, from_aura, for_attach, source, x.controller, chosen_for(s, loan, source), loan, shift, mut prot)
                     }
@@ -296,10 +304,21 @@ priv fn is_protected(t: cards.Book, s: state.State, o: state.Obj, from: state.Ob
 }
 priv fn loan_protects(t: cards.Book, s: state.State, o: state.Obj, from: state.Obj, from_col: u64, from_aura: bool, for_attach: bool, source: state.Obj, ctrl: state.Seat, chosen: u32, loan: cards.Loan, shift: u64, mut prot: bool) {
     if loan.silent { prot = false }
-    let skip = for_attach && ((loan.prot_keeps == 1 && source != state.NOTHING && from == source) || (loan.prot_keeps == 2 && from_aura))
+    let skip = for_attach && ((loan.prot_keeps == 1 && source != state.NOTHING && from == source) || (loan.prot_keeps == 2 && from_aura) || (loan.prot_keeps == 3 && s.object(from).host == o && s.object(from).controller == ctrl))
     if skip { return }
     let gc = (loan.gains >> shift) & 31
     if (loan.chosen & cards.PROTECTED) != 0 && chosen != cards.NOT_CHOSEN { gc = gc | (1u64 << chosen.to_u64()) }
+    if (loan.flags & cards.LOAN_PROT_OWN_COLORS) != 0 {
+        let own: u64 = 0
+        for p in s.battlefield() { if s.object(p).controller == ctrl { own = own | (look(t, s, p).colours & 31).to_u64() } }
+        gc = gc | own
+    }
+    if (loan.flags & cards.LOAN_PROT_OUTSIDE_CMD) != 0 {
+        let has_cmd = false
+        let id: u8 = 0
+        for c in s.commanders() { if c.owner == ctrl { has_cmd = true; id = id | c.identity } }
+        if has_cmd { gc = gc | (31u64 & ~id.to_u64()) }
+    }
     if gc != 0 && (from_col & gc) != 0 { prot = true }
     if loan.protects != cards.NO_FILTER {
         let src = if source != state.NOTHING { source } else { o }
@@ -315,8 +334,10 @@ priv fn is_hexproof_from(t: cards.Book, s: state.State, o: state.Obj, from: stat
     let hex = false
     {
         let p = printed(t, s, o)
-        if p.rare != 0 {
-            let r = t.rare(p.rare)
+        let more = s.extra_ability_cards(o)
+        for i in 0..more.len() + 1 {
+            let rare = if i == 0 { p.rare } else { t.card(more[i - 1]).rare }
+            let r = t.rare(rare)
             if r.hexproof_from != cards.NO_FILTER && fits_filter(t, s, r.hexproof_from, from, Eye { you: s.object(o).controller, source: o, spell: o, on: o }) { hex = true }
         }
     }
@@ -330,8 +351,8 @@ priv fn is_hexproof_from(t: cards.Book, s: state.State, o: state.Obj, from: stat
             }
             next += 1
         }
-        let all = t.statics_of(s.card_of(source))
-        for i in all.first..all.first + all.count {
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
             match a.change {
                 .Be(id) => {
@@ -362,6 +383,15 @@ priv fn loan_hexproof(t: cards.Book, s: state.State, o: state.Obj, from: state.O
         if fits_filter(t, s, loan.hexproof_from, from, Eye { you: ctrl, source: src, spell: src, on: o }) { hex = true }
     }
 }
+/// Whether a lasting `CantBeTargeted { who: Opponents }` effect stops `actor` from targeting `o` (CR 611.2c).
+priv fn is_cant_be_targeted(t: cards.Book, s: state.State, o: state.Obj, actor: state.Seat) -> bool {
+    for b in s.boosts() {
+        if b.on == o && b.loan != cards.NO_LOAN && (t.loan(b.loan).flags & cards.LOAN_OPPS_CANT_TARGET) != 0 && b.seat != actor {
+            return true
+        }
+    }
+    false
+}
 /// The numbers in a filter are those of whoever asks.
 priv fn asking(s: state.State, e: Eye) -> Resolving {
     let from = e.spell
@@ -371,7 +401,7 @@ priv fn asking(s: state.State, e: Eye) -> Resolving {
     if e.x != NOT_CHOSEN { chosen.x = e.x }
     let r = Resolving { eye: e, incarnation: s.object(e.source).incarnation, about: .Player(e.you), who: e.you, chosen, aimed: [] }
     // Its source may have been given up for it.
-    if e.spell != state.NOTHING { if s.ability(e.spell) is .Some(a) { r.incarnation = a.incarnation; r.source_was = a.source_was } }
+    if e.spell != state.NOTHING { if s.ability(e.spell) is .Some(a) { r.incarnation = a.incarnation; r.source_was = s.ability_snapshot(a).source } }
     r
 }
 
@@ -396,6 +426,38 @@ pub fn still_legal(t: cards.Book, s: state.State, wanted: cards.Target, at: stat
             s.thing(object) == at && right_zone && is_target(t, s, wanted, object, e)
         }
     }
+}
+
+/// Recheck the candidates for a spell or activated ability being announced (CR 601.2c, 602.2b).
+/// The lab calls this on a paused game, after the casting choices and earlier targets have been recorded.
+pub fn announced_target_problem(t: cards.Book, s: state.State, q: Question) -> str {
+    let .Target { seat, spell, slot, able, .. } = q else { return "" }
+    if spell == state.NOTHING || s.object(spell).zone != state.Zone.Stack { return "" }
+    let chosen = s.chosen(spell)
+    let source = spell
+    let texts = if s.ability(spell) is .Some(a) {
+        if a.triggered { return "" }
+        source = a.source
+        let def = t.ability(a.text)
+        said(t, def.does, def.modes, chosen.modes)
+    } else {
+        let face = casting_text(t, printed(t, s, spell), chosen.way)
+        stack_spell_texts(t, s, spell, face, chosen.modes)
+    }
+    let earlier = aims_of(s, spell)
+    let first: u32 = 0
+    for text in texts {
+        if slot < first + text.targets.count {
+            if earlier.len() != slot.to_u64() { return "target question does not follow the recorded targets" }
+            let def = t.target(text.targets, slot - first)
+            let eye = Eye { you: seat, source, spell, aim_offset: first.to_u8() }
+            let legal = targets(t, s, def, eye, earlier[first.to_u64()..], false)
+            for candidate in able { if !legal.contains(candidate) { return "illegal target for slot $slot: $candidate" } }
+            return ""
+        }
+        first += text.targets.count
+    }
+    "no target slot $slot in the announced spell or ability"
 }
 
 priv fn on_side(s: state.State, seat: state.Seat, side: cards.Side, e: Eye) -> bool {
@@ -440,24 +502,24 @@ priv fn on_side(s: state.State, seat: state.Seat, side: cards.Side, e: Eye) -> b
 }
 
 /// Whether `o` is what the text describes.
-pub fn fits_filter(t: cards.Book, s: state.State, what: cards.FilterId, o: state.Obj, e: Eye) -> bool {
+pub fn fits_filter(t: cards.Book, s: state.State, what: cards.FilterId, o: state.Obj, e: Eye, chosen_colour: Option<u32> = .None) -> bool {
     match t.filter(what) {
-        .Is { .. } => is_described(t, s, t.filter(what), o, e),
+        .Is { .. } => is_described(t, s, t.filter(what), o, e, chosen_colour),
         .Either(of) => {
-            for i in 0..of.count { if is_described(t, s, t.either(of, i), o, e) { return true } }
+            for i in 0..of.count { if is_described(t, s, t.either(of, i), o, e, chosen_colour) { return true } }
             false
         }
     }
 }
-priv fn is_described(t: cards.Book, s: state.State, f: cards.Filter, o: state.Obj, e: Eye) -> bool {
+priv fn is_described(t: cards.Book, s: state.State, f: cards.Filter, o: state.Obj, e: Eye, chosen_colour: Option<u32> = .None) -> bool {
     let .Is { all_of, none_of, side, tests } = f else { return false }
     let kinds = without_size(t, s, o).kinds.bits
     if kinds & all_of != all_of || kinds & none_of != 0 || !on_side(s, s.object(o).controller, side, e) { return false }
-    for i in 0..tests.count { if !passes(t, s, t.test(tests, i), o, e) { return false } }
+    for i in 0..tests.count { if !passes(t, s, t.test(tests, i), o, e, chosen_colour) { return false } }
     true
 }
 
-priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e: Eye) -> bool {
+priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e: Eye, chosen_colour: Option<u32> = .None) -> bool {
     let p = printed(t, s, o)
     let l = without_size(t, s, o)
     match test_ {
@@ -508,6 +570,8 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
         .Subtype(name) => has_type(t, s, o, p, name, e, false),
         .NotSubtype(name) => !has_type(t, s, o, p, name, e, false),
         .Tribe(name) => (l.kinds.has(.Creature) || l.kinds.has(.Kindred)) && (l.keywords.has(.Changeling) || has_type(t, s, o, p, name, e, true)),
+        .SharesCommanderTribe => shares_commander_tribe(t, s, o, p, l, e),
+        .PowerExceedsBase => l.power > l.base_power,
         .NotTribe(name) => !(l.kinds.has(.Creature) || l.kinds.has(.Kindred)) || (!l.keywords.has(.Changeling) && !has_type(t, s, o, p, name, e, true)),
         .Colours { than, n } => { let have: i32 = 0; for c in 0..5u8 { if (l.colours >> c) & 1 == 1 { have += 1 } }; compare(have, than, n) }
         .Counters { than, n, kind } => {
@@ -516,11 +580,17 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
             compare(have.to_i32(), than, n)
         }
         .Historic => l.kinds.has(.Artifact) || is_legendary(t, s, o) || has_type(t, s, o, p, t.saga(), e, false),
-        .Not(what) => !fits_filter(t, s, what, o, e),
-        .Fits(what) => fits_filter(t, s, what, o, e),
-        .OfChosenColour => { let c = s.remembered(e.source, .Colour); c != cards.NOT_CHOSEN && (l.colours.to_u32() >> c) & 1 == 1 }
-        .OfChosenTribe => { let n = s.remembered(e.source, .Tribe); n != cards.NOT_CHOSEN && (l.keywords.has(.Changeling) || has_type(t, s, o, p, t.tribe(n), e, true)) }
+        .Not(what) => !fits_filter(t, s, what, o, e, chosen_colour),
+        .Fits(what) => fits_filter(t, s, what, o, e, chosen_colour),
+        .OfChosenColour => { let c = chosen_colour ?? s.remembered(e.source, .Colour); c < 5 && (l.colours.to_u32() >> c) & 1 == 1 }
+        .OfChosenTribe => {
+            let gone = e.source_inc != 65535 && e.source != state.NOTHING && s.object(e.source).incarnation != e.source_inc.to_u32()
+            if gone && e.chosen_tribe == std.u16.MAX { return false }
+            let n = if gone { e.chosen_tribe.to_u32() } else { s.remembered(e.source, .Tribe) }
+            n != cards.NOT_CHOSEN && (l.keywords.has(.Changeling) || has_type(t, s, o, p, t.tribe(n), e, true))
+        }
         .Owned(side) => on_side(s, s.object(o).owner, side, e),
+        .SameOwner => e.source != state.NOTHING && s.object(o).owner == s.object(e.source).owner,
         .Permanent => p.is_permanent(),
         .Flag(flag) => (s.object(o).flags.to_u32() & flag) != 0,
         .FaceDown => s.is_face_down(o),
@@ -583,17 +653,42 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
             n == 1
         }
         .SameName => e.source != state.NOTHING && same_name(t, s, o, e.source),
+        .HasManaAbility => has_mana_ability(t, s, o),
+        .ManaValueParity(odd) => (value_of(t, s, o) & 1) == (if odd { 1 } else { 0 }),
+        .ManaCostIn { first, count } => {
+            let .Some(c) = p.cost else { return false }
+            for i in first..first + count { if t.cost(i) == c { return true } }
+            false
+        }
+        .ExiledBySource => {
+            if s.object(o).zone != state.Zone.Exile || e.source == state.NOTHING { return false }
+            let inc = if e.source_inc != 65535 { e.source_inc.to_u32() } else { s.object(e.source).incarnation }
+            s.was_exiled_by(o, state.Thing.Object { object: e.source, incarnation: inc })
+        }
+        .AimsAtPlayer(side) => {
+            if e.hopeful { return could_aim_player(t, s, o, side, e) }
+            for a in s.aims() { if a.spell == o { if a.at is .Player(seat) && on_side(s, seat, side, e) { return true } } }
+            false
+        }
         .SharesColour => e.source != state.NOTHING && (l.colours & without_size(t, s, e.source).colours) != 0,
+        .NotCreated | .NotPicked => true,
         .Shares { by, with } => match with {
             .Source => e.source != state.NOTHING && shares_quality(t, s, o, e.source, by, e.plain),
             .Host => { let h = host_of(s, e); h != state.NOTHING && shares_quality(t, s, o, h, by, e.plain) }
             .On => e.on != state.NOTHING && shares_quality(t, s, o, e.on, by, e.plain),
+            .Sacrificed => by is .CardType && (permanent_type_bits(l.kinds.bits) & e.previous_kinds) != 0,
+            .Exiled => {
+                if e.source == state.NOTHING { return false }
+                let inc = if e.source_inc != 65535 { e.source_inc.to_u32() } else { s.object(e.source).incarnation }
+                let host = state.Thing.Object { object: e.source, incarnation: inc }
+                s.exile().any({ x => !s.exile_face_down(x) && s.was_exiled_by(x, host) && shares_quality(t, s, o, x, by, e.plain) })
+            }
             .Trigger => {
                 if e.about is .Object { object, incarnation } {
                     if s.object(object).incarnation == incarnation && s.object(object).zone == state.Zone.Battlefield {
                         shares_quality(t, s, o, object, by, e.plain)
-                    } else if s.ability(e.spell) is .Some(a) && a.about_was.seen {
-                        shares_quality_was(t, s, o, a.about_was, by, e.plain)
+                    } else if s.ability(e.spell) is .Some(a) && s.ability_snapshot(a).about.seen {
+                        shares_quality_was(t, s, o, s.ability_snapshot(a).about, by, e.plain)
                     } else if s.object(object).incarnation == incarnation || s.object(object).incarnation == incarnation + 1 {
                         shares_quality(t, s, o, object, by, e.plain)
                     } else { false }
@@ -635,6 +730,8 @@ priv fn passes(t: cards.Book, s: state.State, test_: cards.Test, o: state.Obj, e
                 false
             }
         }
+        .CrewedSource => e.source != state.NOTHING && s.crewed_turn().any({ p => !p.saddle && p.helper == o && p.vehicle == e.source }),
+        .SaddledSource => e.source != state.NOTHING && s.crewed_turn().any({ p => p.saddle && p.helper == o && p.vehicle == e.source }),
     }
 }
 priv fn matches_block_dir(blk: state.Thing, atk: state.Thing, cand: state.Thing, subj: state.Thing, direction: u32) -> bool {
@@ -644,6 +741,96 @@ priv fn matches_block_dir(blk: state.Thing, atk: state.Thing, cand: state.Thing,
         _ => (blk == cand && atk == subj) || (blk == subj && atk == cand),
     }
 }
+/// Whether `o` has an activated mana ability (CR 605.1a).
+priv fn has_mana_ability(t: cards.Book, s: state.State, o: state.Obj) -> bool {
+    let p = printed(t, s, o)
+    let on_board = s.object(o).zone == state.Zone.Battlefield
+    let silenced = on_board && traits(t, s).silences && look(t, s, o).silent
+    if !silenced {
+        if p.taps_for != 0 || p.gone_for != 0 { return true }
+        for k in p.abilities.first..p.abilities.first + p.abilities.count {
+            if t.ability(k).adds.at != 0 { return true }
+        }
+    }
+    if on_board {
+        if !silenced && traits(t, s).changes_types && is(t, s, o, .Land) {
+            let e = Eye { you: s.object(o).controller, source: o, spell: o }
+            for c in 0..5u64 { if has_type(t, s, o, p, t.basic_land(c), e, false) { return true } }
+        }
+        if traits(t, s).gives {
+            for k in given(t, s, o, false) { if t.ability(k).adds.at != 0 { return true } }
+        }
+    }
+    false
+}
+/// Whether an LKI `Paid` snapshot matches `what` (for `CostPaidObjectMatchesFilter`, CR 608.2h).
+priv fn fits_paid(t: cards.Book, s: state.State, what: cards.FilterId, paid: state.Paid, e: Eye) -> bool {
+    if !paid.seen { return false }
+    match t.filter(what) {
+        .Is { all_of, none_of, tests, .. } => paid_matches(t, s, all_of, none_of, tests, paid, e),
+        .Either(of) => {
+            for i in 0..of.count {
+                if t.either(of, i) is .Is { all_of, none_of, tests, .. } && paid_matches(t, s, all_of, none_of, tests, paid, e) { return true }
+            }
+            false
+        }
+    }
+}
+priv fn paid_matches(t: cards.Book, s: state.State, all_of: u32, none_of: u32, tests: cards.Tests, paid: state.Paid, e: Eye) -> bool {
+    let kbits = paid.kinds.to_u32()
+    if kbits & all_of != all_of || kbits & none_of != 0 { return false }
+    let p = t.card(paid.card)
+    let is_token = (paid.flags & 1) != 0
+    let is_leg = (paid.flags & 2) != 0
+    let is_snow = (paid.flags & 4) != 0
+    let is_changeling = (paid.flags & 8) != 0
+    let is_basic = (paid.flags & 16) != 0
+    let kinds = cards.Kinds { bits: kbits }
+    for i in 0..tests.count {
+        let ok = match t.test(tests, i) {
+            .Permanent => (kbits & cards.Kinds.of([.Land, .Creature, .Artifact, .Enchantment, .Planeswalker, .Battle]).bits) != 0,
+            .Token => is_token,
+            .NotToken => !is_token,
+            .Legendary => is_leg,
+            .NotLegendary => !is_leg,
+            .Basic => is_basic,
+            .NotBasic => !is_basic,
+            .Snow => is_snow,
+            .NotSnow => !is_snow,
+            .Historic => is_leg || kinds.has(.Artifact) || is_subtype(t, p, t.saga()),
+            .NotHistoric => !(is_leg || kinds.has(.Artifact) || is_subtype(t, p, t.saga())),
+            .Power { than, n } => compare(paid.power.to_i32(), than, n),
+            .Toughness { than, n } => compare(paid.toughness.to_i32(), than, n),
+            .ManaValue { than, n } => compare(paid.value.to_i32(), than, n),
+            .PowerIs { than, n } => compare(paid.power.to_i32(), than, amount(t, s, n, asking(s, e))),
+            .ToughnessIs { than, n } => compare(paid.toughness.to_i32(), than, amount(t, s, n, asking(s, e))),
+            .ManaValueIs { than, n } => compare(paid.value.to_i32(), than, amount(t, s, n, asking(s, e))),
+            .Colour(bits) => (paid.colours.to_u32() & bits) != 0,
+            .NoColour(bits) => (paid.colours.to_u32() & bits) == 0,
+            .Colours { than, n } => compare(count_colour_bits(paid.colours), than, n),
+            .Subtype(name) => is_subtype(t, p, name),
+            .NotSubtype(name) => !is_subtype(t, p, name),
+            .Tribe(name) => is_changeling || is_subtype(t, p, name),
+            .NotTribe(name) => !(is_changeling || is_subtype(t, p, name)),
+            .Named(name) => p.called == name,
+            .Not(f) => !fits_paid(t, s, f, paid, e),
+            .Fits(f) => fits_paid(t, s, f, paid, e),
+            .OfChosenColour => { let c = s.remembered(e.source, .Colour); c != cards.NOT_CHOSEN && ((paid.colours.to_u32() >> c) & 1) == 1 }
+            .OfChosenTribe => { let c = s.remembered(e.source, .Tribe); c != cards.NOT_CHOSEN && (is_changeling || is_subtype(t, p, t.tribe(c))) }
+            .Has(bit) => ((p.keywords.bits >> bit.to_u64()) & 1) == 1,
+            .HasNot(bit) => ((p.keywords.bits >> bit.to_u64()) & 1) == 0,
+            _ => false,
+        }
+        if !ok { return false }
+    }
+    true
+}
+priv fn count_colour_bits(bits: u8) -> i32 {
+    let n: i32 = 0
+    for c in 0..5u8 { if (bits >> c) & 1 == 1 { n += 1 } }
+    n
+}
+
 /// The permanent the source is attached to, or was attached to before it left (CR 608.2h).
 priv fn host_of(s: state.State, e: Eye) -> state.Obj {
     if e.source != state.NOTHING && s.object(e.source).host != state.NOTHING { return s.object(e.source).host }
@@ -697,6 +884,17 @@ priv fn could_aim(t: cards.Book, s: state.State, spell: state.Obj, what: cards.F
     } }
     false
 }
+priv fn could_aim_player(t: cards.Book, s: state.State, spell: state.Obj, side: cards.Side, e: Eye) -> bool {
+    let p = printed(t, s, spell)
+    let texts = [t.mode(p.modes, i) for i in 0..p.modes.count]
+    if p.spell is .Some(id) { texts.push(t.spell(id)) }
+    for text in texts { for i in 0..text.targets.count {
+        for x in targets(t, s, t.target(text.targets, i), Eye { you: s.object(spell).controller, source: spell, spell }, [], false) {
+            if x is .Player(seat) && on_side(s, seat, side, Eye { hopeful: false, ..e }) { return true }
+        }
+    } }
+    false
+}
 priv fn matches_name(t: cards.Book, s: state.State, o: state.Obj, p: cards.Printed, wanted: node_table.Text) -> bool {
     let name = name_of(t, s, o)
     if name == p.name && p.other != cards.NO_CARD {
@@ -746,6 +944,13 @@ priv fn shares_quality(t: cards.Book, s: state.State, a: state.Obj, b: state.Obj
         .Colour => (without_size(t, s, a).colours & without_size(t, s, b).colours & 31) != 0,
         .CardType => (without_size(t, s, a).kinds.bits & without_size(t, s, b).kinds.bits) != 0,
     }
+}
+/// Nothing sacrificed was an instant or sorcery. Use the instant bit for kindred so the mask fits in `Eye`.
+@inline priv fn permanent_type_bits(kinds: u32) -> u8 {
+    let spells = cards.Kinds.of([.Instant, .Sorcery]).bits
+    let types = cards.Kinds { bits: kinds }
+    let kindred = if types.has(.Kindred) { cards.Kinds.of([.Instant]).bits } else { 0u32 }
+    ((kinds & ~spells) | kindred).to_u8()
 }
 priv fn shares_quality_was(t: cards.Book, s: state.State, o: state.Obj, was: state.Was, by: cards.SharedKind, plain: bool) -> bool {
     match by {
@@ -851,6 +1056,25 @@ priv fn is_subtype(t: cards.Book, p: cards.Printed, name: node_table.Text) -> bo
     false
 }
 
+/// The commander can be in any zone. Its characteristics apply even in hidden zones (CR 903.3e).
+priv fn shares_commander_tribe(t: cards.Book, s: state.State, o: state.Obj, p: cards.Printed, l: state.Look, e: Eye) -> bool {
+    if !l.kinds.has(.Creature) && !l.kinds.has(.Kindred) { return false }
+    for commander in s.commanders() {
+        if commander.owner != e.you || commander.object == state.NOTHING { continue }
+        let meld = s.meld_host(commander.object)
+        let other = if meld == state.NOTHING { commander.object } else { meld }
+        let other_look = without_size(t, s, other)
+        if !other_look.kinds.has(.Creature) && !other_look.kinds.has(.Kindred) { continue }
+        let other_card = printed(t, s, other)
+        for i in 0..cards.TRIBES.len().to_u32() {
+            let tribe = t.tribe(i)
+            if (l.keywords.has(.Changeling) || has_type(t, s, o, p, tribe, e, true)) &&
+                (other_look.keywords.has(.Changeling) || has_type(t, s, other, other_card, tribe, e, true)) { return true }
+        }
+    }
+    false
+}
+
 /// What `you` may choose when nothing is aimed at: hexproof doesn't matter.
 priv fn choices(t: cards.Book, s: state.State, wanted: cards.Target, e: Eye) -> Vec<state.Thing> {
     let out: Vec<state.Thing> = []
@@ -859,6 +1083,7 @@ priv fn choices(t: cards.Book, s: state.State, wanted: cards.Target, e: Eye) -> 
         .InGraveyard(what) => { for n in 0..s.seats() { for o in s.own(state.Seat { n }, .Graveyard) { if fits_filter(t, s, what, o, e) { out.push(s.thing(o)) } } } }
         .InExile(what) => { for o in s.exile() { if !s.exile_face_down(o) && fits_filter(t, s, what, o, e) { out.push(s.thing(o)) } } }
         .InHand(what) => { for o in s.own(e.you, .Hand) { if fits_filter(t, s, what, o, e) { out.push(s.thing(o)) } } }
+        .InCommand(what) => { for o in s.command() { if fits_filter(t, s, what, o, e) { out.push(s.thing(o)) } } }
         _ => {}
     }
     out

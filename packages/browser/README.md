@@ -8,7 +8,7 @@ Tested with Blood 0.0.26 in Chrome 158 and Firefox 162.
 
 ```sh
 blood new visits && cd visits
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/browser
 ```
 
@@ -23,7 +23,7 @@ It counts how often you open it, and still knows that after you close the browse
 ```blood
 Package {
     name: "visits"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     src: "."
     entry: "visits.root"
     deps: [Dep { name: "browser", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/browser" }, caps: [] }]

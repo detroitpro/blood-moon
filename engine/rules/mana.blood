@@ -5,55 +5,126 @@ namespace rules
 /// makes more than one mana makes one colour only.
 pub fn mana_sources(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Tap> {
     let field = s.battlefield()
+    let separate: Vec<Tap> = []
     let tr = traits(t, s)
     let n = if field.len > state.INDEXED_BATTLEFIELD && !tr.gives && !tr.changes_types { s.ability_source_count() } else { field.len }
     let out: Vec<Tap> = Vec.with_capacity(n)
     let more = if tr.gives { givers(t, s) } else { Givers {} }
+    let components = s.has_ability_components()
     for i in 0..n {
         let source = if n < field.len { s.ability_source(i) } else { field[i] }
-        let o = s.object(source)
+        let o = s.object_view(source)
         if o.controller != seat { continue }
         if tr.forbids && activate_forbidden(t, s, seat, source, true, false) { continue }
         let p = t.card_view(s.card_of(source))
-        let typed = tr.changes_types && is(t, s, source, .Land)
-        if p.taps_for == 0 && p.gone_for == 0 && !p.quick && !tr.gives && !typed { continue }
-        let can_tap = !o.tapped && is_ready(t, s, source)
-        if !can_tap && !p.quick && !tr.gives { continue }
+        let typed = tr.changes_types && s.seen(source).kinds.has(.Land)
+        let below = if components { s.extra_ability_cards(source) } else { [] }
+        if p.taps_for == 0 && p.gone_for == 0 && !p.quick && !tr.gives && !typed && (!components || below.is_empty()) { continue }
+        // `traits` above has refreshed every permanent. Mana options do not change the board.
+        let can_tap = !o.tapped
+        if can_tap && s.is_sick(source) {
+            let l = s.seen(source)
+            can_tap = !l.kinds.has(.Creature) || l.keywords.has(.Haste)
+        }
+        if !can_tap && !p.quick && !tr.gives && (!components || !below.any({ card => t.card_view(card).quick })) { continue }
         // Another ability of the same thing is one more way to use its one tap.
-        if tr.gives { for k in given_by(t, s, more, source, false) { quick_taps(t, s, seat, source, k, can_tap, mut out) } }
-        if tr.silences && look(t, s, source).silent {
-            let l = look(t, s, source)
+        if tr.gives { for k in given_by(t, s, more, source, false) { quick_taps(t, s, seat, source, k, can_tap, mut out, mut separate) } }
+        if tr.silences && s.seen(source).silent {
+            let l = s.seen(source)
             if can_tap && l.land_reset && !l.intrinsic_lost && l.kinds.has(.Land) {
                 let flags = if p.snow { TAP_SNOW } else { 0u8 }
                 for c in 0..5u64 { if l.land_types & (1u8 << c.to_u8()) != 0 { out.push(Tap { source, colour: cards.colour_at(c), flags }) } }
             }
             continue
         }
-        if p.quick { for k in p.abilities.first..p.abilities.first + p.abilities.count { quick_taps(t, s, seat, source, k, can_tap, mut out) } }
+        if p.quick { for k in p.abilities.first..p.abilities.first + p.abilities.count { quick_taps(t, s, seat, source, k, can_tap, mut out, mut separate) } }
+        if components {
+            for card in below {
+                let lower = t.card_view(card)
+                if lower.quick { for k in lower.abilities.first..lower.abilities.first + lower.abilities.count { quick_taps(t, s, seat, source, k, can_tap, mut out, mut separate) } }
+            }
+        }
         if !can_tap { continue }
         let sf: u8 = if p.snow || (t.changes_supertypes() && is_snow(t, s, source)) { TAP_SNOW } else { 0 }
         // A land that is a Swamp besides what it is can make {B} (CR 305.6).
         if typed { for c in 0..5u64 { if (p.taps_for >> c.to_u8()) & 1 == 0 && has_type(t, s, source, printed(t, s, source), t.basic_land(c), Eye { you: seat, source, spell: source }, false) { out.push(Tap { source, colour: cards.colour_at(c), flags: sf }) } } }
-        for c in 0..cards.COLOURS { if (p.taps_for >> c.to_u8()) & 1 == 1 { out.push(Tap { source, colour: cards.colour_at(c), makes: p.makes, hurts: if (p.hurts_for >> c.to_u8()) & 1 == 1 { p.hurts } else { 0 }, flags: sf }) } }
-        // It gives itself up only for a colour that tapping doesn't make.
-        for c in 0..cards.COLOURS { if ((p.gone_for & ~p.taps_for) >> c.to_u8()) & 1 == 1 { out.push(Tap { source, colour: cards.colour_at(c), makes: p.makes, flags: TAP_GONE | sf }) } }
+        let sacrifice = !tr.forbids || !forbid_pay_sac(t, s, seat, source)
+        simple_taps(p, source, sf, sacrifice, mut out)
+        if components { for card in below { simple_taps(t.card_view(card), source, sf, sacrifice, mut out) } }
+    }
+    for tap in separate { out.push(tap) }
+    if t.replaces() & cards.Proposed.Mana.bit() != 0 && s.replacement_count() != 0 {
+        let last = state.NOTHING
+        let factor: u32 = 1
+        for tap in mut out {
+            if !taps_for_mana(t, tap) { continue }
+            if tap.source != last { last = tap.source; factor = tap_multiplier(t, s, seat, last) }
+            tap.makes = std.num.min(255u32, tap.makes.to_u32() * factor).to_u8()
+            tap.also = multiply_mana(tap.also, factor)
+        }
     }
     if (tr.hears & cards.When.TapsForMana.bit()) != 0 { apply_taps_for_mana_bonus(t, s, seat, mut out) }
     out
 }
 
+@inline priv fn simple_taps(p: view cards.Printed, source: state.Obj, flags: u8, sacrifice: bool, mut out: Vec<Tap>) {
+    let colour_mask = ((1u64 << cards.COLOURS) - 1).to_u8()
+    let tapping = (p.taps_for & colour_mask).to_u64()
+    while tapping != 0 {
+        let c = tapping.trailing_zeros()
+        out.push(Tap { source, colour: cards.colour_at(c), makes: p.makes, hurts: if (p.hurts_for >> c.to_u8()) & 1 == 1 { p.hurts } else { 0 }, flags })
+        tapping &= tapping - 1
+    }
+    if !sacrifice { return }
+    let giving_up = (p.gone_for & ~p.taps_for & colour_mask).to_u64()
+    while giving_up != 0 {
+        let c = giving_up.trailing_zeros()
+        out.push(Tap { source, colour: cards.colour_at(c), makes: p.makes, flags: TAP_GONE | flags })
+        giving_up &= giving_up - 1
+    }
+}
+
+priv fn taps_for_mana(t: cards.Book, x: Tap) -> bool {
+    if x.ability == NO_ABILITY { !x.is_gone() } else { t.ability(x.ability).tap }
+}
+
+priv fn tap_multiplier(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj) -> u32 {
+    if t.replaces() & cards.Proposed.Mana.bit() == 0 || s.replacement_count() == 0 { return 1 }
+    let event = Proposal { on: .Mana, seat, object: source, amount: 1 }
+    let factor: u32 = 1
+    for a in replacements_for(t, s, event, []) {
+        if applies(t, s, event, a) { factor = std.num.min(255u32, adjusted(factor, a.how)) }
+    }
+    factor
+}
+
+priv fn multiply_mana(mana: cards.Mana, factor: u32) -> cards.Mana {
+    let multiplied = mana
+    for c in 0..cards.COLOURS { multiplied.of[c] = std.num.min(255u32, mana.of[c].to_u32() * factor).to_u8() }
+    multiplied
+}
+
 /// A mana ability from the book that only asks for a tap, and perhaps for some life or for the source itself.
-priv fn quick_taps(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, can_tap: bool, mut out: Vec<Tap>) {
+priv fn quick_taps(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ability: u32, can_tap: bool, mut out: Vec<Tap>, mut separate: Vec<Tap>) {
     let a = t.ability(ability)
-    if !a.quick || (a.tap && !can_tap) || (a.once && s.has_used(source, ability)) || (a.once_ever && s.has_used_ever(source, ability)) || s.player(seat).life < a.extra.life.to_i32() { return }
+    if !a.quick || (a.tap && !can_tap) || (a.once && s.has_used(source, ability)) || (a.once_ever && s.has_used_ever(source, ability)) || (a.extra.life > 0 && s.player(seat).life < a.extra.life.to_i32()) { return }
+    if traits(t, s).forbids && ((a.extra.life > 0 && forbid_pay_life(t, s, seat)) || (a.sacrifice && forbid_pay_sac(t, s, seat, source))) { return }
     if a.only != cards.ALWAYS && !holds(t, s, a.only, resolving_static(s, source, s.object(source))) { return }
     let x = adds_now(t, s, a.adds, source)
     let n: u8 = if x.count == cards.NO_AMOUNT { 1u8 } else { match t.amount(x.count) { .Fixed(k) => std.num.clamp(k, 1, 255).to_u8(), _ => 1u8 } }
     let is_snow = is_snow(t, s, source)
     let flags: u8 = TAP_PAYS | (if a.sacrifice { TAP_GONE } else { 0 }) | (if x.limit != cards.NO_LIMIT { TAP_RESTRICTED } else { 0 }) | (if x.grant != cards.NO_GRANT { TAP_GRANTS } else { 0 }) | (if is_snow { TAP_SNOW } else { 0 })
     let tap_ = Tap { source, colour: .Colourless, makes: n, hurts: a.extra.life, flags, ability }
-    if x.colours != 0 { for c in 0..cards.COLOURS { if (x.colours >> c.to_u8()) & 1 == 1 { out.push(Tap { colour: cards.colour_at(c), ..tap_ }) } }; return }
+    if a.put_counters > 0 {
+        if !can_place_counters(t, s, source, a.put_kind, a.put_counters.to_u32(), false) { return }
+        mana_options(x, Tap { flags: flags | TAP_COUNTER_COST, ..tap_ }, mut separate)
+    } else { mana_options(x, tap_, mut out) }
+}
+
+@inline priv fn mana_options(x: cards.Adds, base: Tap, mut out: Vec<Tap>) {
+    if x.colours != 0 { for c in 0..cards.COLOURS { if (x.colours >> c.to_u8()) & 1 == 1 { out.push(Tap { colour: cards.colour_at(c), ..base }) } }; return }
     // The first colour it makes, and the rest with it.
+    let tap_ = base
     for c in 0..cards.COLOURS {
         if x.fixed.of[c] == 0 { continue }
         tap_.colour = cards.colour_at(c)
@@ -65,15 +136,29 @@ priv fn quick_taps(t: cards.Book, s: state.State, seat: state.Seat, source: stat
 }
 
 /// What a mana ability makes, with the colour that was chosen for its source.
-priv fn adds_now(t: cards.Book, s: state.State, id: cards.AddsId, source: state.Obj) -> cards.Adds {
+priv fn adds_now(t: cards.Book, s: state.State, id: cards.AddsId, source: state.Obj, paid_obj: state.Obj = state.NOTHING) -> cards.Adds {
     let x = t.adds(id)
     if x.chosen { let c = s.remembered(source, .Colour); if c != cards.NOT_CHOSEN { x.colours = x.colours | (1u8 << c.to_u8()) } }
+    if x.exiled_colours { x.colours = x.colours | exiled_colours_of(t, s, source) }
+    if x.like_paid && paid_obj != state.NOTHING {
+        let asked: Vec<state.Obj> = [source]
+        x.colours = x.colours | could_make_of(t, s, x, paid_obj, Eye { you: s.object(source).controller, source, spell: source }, mut asked)
+    }
     if x.commander_colours {
         x.colours |= s.commander_colours(s.object(source).controller)
         x.commander_colours = false
     }
     if x.like != cards.NO_FILTER { let asked: Vec<state.Obj> = [source]; x.colours = x.colours | could_make(t, s, x, source, mut asked) }
-    if x.among != cards.NO_FILTER { x.colours = x.colours | colours_among(t, s, x.among, x.in_graveyard, source) }
+    if x.among != cards.NO_FILTER {
+        let bits = colours_among(t, s, x.among, x.in_graveyard, source)
+        if x.each_among {
+            for c in 0..5u64 { if (bits >> c.to_u8()) & 1 == 1 { x.fixed.of[c] += 1 } }
+            x.among = cards.NO_FILTER
+            x.each_among = false
+        } else {
+            x.colours = x.colours | bits
+        }
+    }
     x
 }
 /// Colours of permanents (or graveyard cards) fitting `what`. Colourless isn't a colour (CR 105.4).
@@ -94,15 +179,40 @@ priv fn could_make(t: cards.Book, s: state.State, x: cards.Adds, source: state.O
     let e = Eye { you: s.object(source).controller, source, spell: source }
     for o in s.battlefield() {
         if !is(t, s, o, .Land) || !fits_filter(t, s, x.like, o, e) { continue }
-        let p = printed(t, s, o)
-        if !(traits(t, s).silences && look(t, s, o).silent) {
-            bits = bits | p.taps_for | p.gone_for
-            for k in p.abilities.first..p.abilities.first + p.abilities.count { bits = bits | makes(t, s, t.ability(k).adds, o, mut asked) }
-        }
-        if traits(t, s).gives { for k in given(t, s, o, false) { bits = bits | makes(t, s, t.ability(k).adds, o, mut asked) } }
-        if traits(t, s).changes_types && !look(t, s, o).intrinsic_lost { for c in 0..5u64 { if has_type(t, s, o, p, t.basic_land(c), Eye { you: e.you, source: o, spell: o }, false) { bits = bits | (1u8 << c.to_u8()) } } }
+        bits = bits | could_make_of(t, s, x, o, e, mut asked)
     }
+    bits
+}
+priv fn could_make_of(t: cards.Book, s: state.State, x: cards.Adds, o: state.Obj, e: Eye, mut asked: Vec<state.Obj>) -> u8 {
+    let bits: u8 = 0
+    let p = printed(t, s, o)
+    if !(traits(t, s).silences && look(t, s, o).silent) {
+        bits = bits | p.taps_for | p.gone_for
+        for c in s.extra_ability_cards(o) { let lower = t.card_view(c); bits = bits | lower.taps_for | lower.gone_for }
+        let all = card_abilities(t, s, o, .Activated)
+        while next_card_ability(mut all) is .Some(k) {
+            let a = t.ability(k)
+            if a.adds.at != 0 && striation_present(t, s, o, a.only) { bits = bits | makes(t, s, a.adds, o, mut asked) }
+        }
+    }
+    if traits(t, s).gives { for k in given(t, s, o, false) { bits = bits | makes(t, s, t.ability(k).adds, o, mut asked) } }
+    if traits(t, s).changes_types && !look(t, s, o).intrinsic_lost { for c in 0..5u64 { if has_type(t, s, o, p, t.basic_land(c), Eye { you: e.you, source: o, spell: o }, false) { bits = bits | (1u8 << c.to_u8()) } } }
     if x.types { bits } else { bits & 31 }
+}
+
+/// A mana ability can contribute a colour even when it cannot be activated (CR 106.7).
+/// An ability from a station striation must first exist (CR 722.2a).
+priv fn striation_present(t: cards.Book, s: state.State, source: state.Obj, id: cards.ConditionId) -> bool {
+    if id == cards.ALWAYS { return true }
+    match t.condition(id) {
+        .CounterThreshold { kind, minimum } => counter_threshold(s, source, kind, minimum),
+        .Both { a, b } => striation_present(t, s, source, a) && striation_present(t, s, source, b),
+        _ => true,
+    }
+}
+
+priv fn counter_threshold(s: state.State, source: state.Obj, kind: cards.Counter, minimum: u32) -> bool {
+    s.object(source).zone == state.Zone.Battlefield && s.counters(source, kind) >= minimum
 }
 priv fn makes(t: cards.Book, s: state.State, id: cards.AddsId, o: state.Obj, mut asked: Vec<state.Obj>) -> u8 {
     if id.at == 0 { return 0 }
@@ -110,9 +220,22 @@ priv fn makes(t: cards.Book, s: state.State, id: cards.AddsId, o: state.Obj, mut
     let bits = x.colours
     for c in 0..cards.COLOURS { if x.fixed.of[c] > 0 { bits = bits | (1u8 << c.to_u8()) } }
     if x.chosen { let c = s.remembered(o, .Colour); if c != cards.NOT_CHOSEN { bits = bits | (1u8 << c.to_u8()) } }
+    if x.exiled_colours { bits = bits | exiled_colours_of(t, s, o) }
     if x.commander_colours { bits |= s.commander_colours(s.object(o).controller) }
     if x.like != cards.NO_FILTER && !asked.contains(o) { asked.push(o); bits = bits | could_make(t, s, x, o, mut asked) }
     if x.among != cards.NO_FILTER { bits = bits | colours_among(t, s, x.among, x.in_graveyard, o) }
+    bits
+}
+/// Colours of cards currently exiled with `source` (CR 607.2a).
+priv fn exiled_colours_of(t: cards.Book, s: state.State, source: state.Obj) -> u8 {
+    let bits: u8 = 0
+    let host = s.thing(source)
+    for h in s.held() {
+        if h.host != host { continue }
+        if h.card is .Object { object: card, .. } && s.thing(card) == h.card && s.object(card).zone == state.Zone.Exile {
+            bits = bits | (without_size(t, s, card).colours & 31)
+        }
+    }
     bits
 }
 
@@ -181,37 +304,39 @@ pub fn use_pool(cost: cards.Cost, pool: cards.Mana) -> (cards.Cost, cards.Mana) 
     (left, given)
 }
 
-@derive(Copy) priv struct ManaChoice { mask: u64, makes: u16, also: cards.Mana }
+@derive(Copy) priv struct ManaChoice { mask: u64, makes: u16, also: cards.Mana, pays_life: u8 = 0 }
 
 /// Whether `sources` can pay `cost` (with no life paid for Phyrexian symbols).
 pub fn can_pay(cost: cards.Cost, sources: [Tap]) -> bool { can_pay_with_life(cost, sources, 0) }
 
-/// Whether `sources` and up to `life` life (for Phyrexian symbols) can pay `cost` (CR 107.4e, 107.4f, 107.4h).
+/// Whether `sources` and up to `life` life (for Phyrexian symbols and life-paying mana sources) can pay `cost` (CR 107.4e, 107.4f, 107.4h, 119.4).
 pub fn can_pay_with_life(cost: cards.Cost, sources: [Tap], life: i32) -> bool {
-    if !cost.has_flexible() { return can_pay_concrete(cost, sources) }
+    if !cost.has_flexible() { return can_pay_concrete(cost, sources, life) }
     let max_p = if life > 0 { (life / 2).to_u32() } else { 0 }
-    for (c, _p_life) in expand_cost(cost, 0, max_p) { if can_pay_concrete(c, sources) { return true } }
+    for (c, p_life) in expand_cost(cost, 0, max_p) { if can_pay_concrete(c, sources, life - p_life.to_i32()) { return true } }
     false
 }
 
-/// Whether `sources` can pay a concrete `cost` (no `two_or` or `phyrexian`).
+/// Whether `sources` can pay a concrete `cost` (no `two_or` or `phyrexian`) spending at most `life` on life-paying mana abilities.
 ///
 /// Every set of the colours (plus snow, bit 6) in the cost must have enough sources that make one of them
 /// (Hall's theorem), and there must be enough sources for everything together.
-priv fn can_pay_concrete(cost: cards.Cost, sources: [Tap]) -> bool {
-    if cost.snow > 0 { return can_pay_general(cost, sources) }
-    // Ultra-fast path: single-colour sources and no hybrid symbols (12 bytes on stack, zero Hall table).
+priv fn can_pay_concrete(cost: cards.Cost, sources: [Tap], life: i32 = 1000000) -> bool {
+    if cost.snow > 0 { return can_pay_general(cost, sources, life) }
+    // Ultra-fast path: single-colour sources, no hybrid symbols, and life budget is not exceeded.
     if cost.either[0] == 0 {
         let have: [u16; 6] = [0u16; 6]
         let count: u32 = 0
+        let life_sum: i32 = 0
         let i: u64 = 0
         let multi = false
         while i < sources.len() {
             let first = sources[i]
-            let source = first.source
+            let group = first.payment_group()
             let col = std.EnumTag.tag(first.colour)
             i += 1
-            if i < sources.len() && sources[i].source == source { multi = true; break }
+            if i < sources.len() && sources[i].payment_group() == group { multi = true; break }
+            if first.is_pays() && first.hurts > 0 { life_sum += first.hurts.to_i32(); if life_sum > life { return can_pay_general(cost, sources, life) } }
             have[col] += first.makes.to_u16()
             count += first.makes.to_u32()
             if first.also != cards.NO_MANA { for c in 0..cards.COLOURS { have[c] += first.also.of[c].to_u16() }; count += first.also.total() }
@@ -225,18 +350,22 @@ priv fn can_pay_concrete(cost: cards.Cost, sources: [Tap]) -> bool {
     // Fast path (no snow required): 64-entry table, zero heap allocations, inline Hall check.
     let by_set: [u16; 64] = [0u16; 64]
     let count: u32 = 0
+    let life_sum: i32 = 0
     let i: u64 = 0
     while i < sources.len() {
         let makes: u64 = 0
         let first = sources[i]
-        let source = first.source
+        let group = first.payment_group()
         let same = true
-        while i < sources.len() && sources[i].source == source {
+        let max_pay: i32 = 0
+        while i < sources.len() && sources[i].payment_group() == group {
             if sources[i].makes != first.makes || sources[i].also != first.also { same = false }
+            if sources[i].is_pays() && sources[i].hurts.to_i32() > max_pay { max_pay = sources[i].hurts.to_i32() }
             makes = makes | (1u64 << std.EnumTag.tag(sources[i].colour))
             i += 1
         }
-        if !same || (first.makes > 1 && (makes & (makes - 1)) != 0) { return can_pay_general(cost, sources) }
+        life_sum += max_pay
+        if !same || life_sum > life || (first.makes > 1 && (makes & (makes - 1)) != 0) { return can_pay_general(cost, sources, life) }
         by_set[makes] += first.makes.to_u16()
         count += first.makes.to_u32()
         if first.also != cards.NO_MANA { for c in 0..cards.COLOURS { by_set[1u64 << c] += first.also.of[c].to_u16() }; count += first.also.total() }
@@ -259,157 +388,192 @@ priv fn can_pay_concrete(cost: cards.Cost, sources: [Tap]) -> bool {
     }
     true
 }
-/// General concrete solver supporting snow mana (bit 6) and multi-option branching sources.
-priv fn can_pay_general(cost: cards.Cost, sources: [Tap]) -> bool {
-    let by_set: [u16; 128] = [0u16; 128]
-    let want_snow = cost.snow > 0
-    let count: u32 = 0
+/// An entire mana payment. Large repeated costs keep counts beyond the printed cost's fields.
+priv struct ManaDemand {
+    of: [u64; 7] = [0u64; 7]
+    total: u64 = 0
+    either: [u8; 5] = [0u8; 5]
+    choices: u64 = 0
+    choice_mask: u64 = 0
+}
+
+priv fn can_pay_general(cost: cards.Cost, sources: [Tap], life: i32 = 1000000) -> bool {
+    let need = ManaDemand { total: cost.value().to_u64(), either: cost.either }
+    for c in 0..cards.COLOURS { need.of[c] = cost.coloured.of[c].to_u64() }
+    need.of[6] = cost.snow.to_u64()
+    can_pay_demand(need, sources, [0u64; 128], 0, life)
+}
+
+/// Solve jointly for colours, snow (bit 6), and mana sources with multiple options or life costs (CR 119.4).
+priv fn can_pay_demand(need: ManaDemand, sources: [Tap], pool: [u64; 128], in_pool: u64, life: i32) -> bool {
+    let by_set = pool
+    let want_snow = need.of[6] > 0
+    let count = in_pool
+    // Only branch on life-paying sources when their combined life cost can exceed `life`.
+    let total_pay_life: i32 = 0
+    let j: u64 = 0
+    while j < sources.len() {
+        let src = sources[j].source
+        let mx: i32 = 0
+        while j < sources.len() && sources[j].source == src {
+            if sources[j].is_pays() && sources[j].hurts.to_i32() > mx { mx = sources[j].hurts.to_i32() }
+            j += 1
+        }
+        total_pay_life += mx
+    }
+    let check_life = total_pay_life > life
     let branches: Vec<Vec<ManaChoice>> = []
     let i: u64 = 0
     while i < sources.len() {
         let start = i
         let makes: u64 = 0
         let first = sources[i]
-        let source = first.source
+        let group = first.payment_group()
         let same = true
-        while i < sources.len() && sources[i].source == source {
+        let has_life_opt = false
+        while i < sources.len() && sources[i].payment_group() == group {
             if sources[i].makes != first.makes || sources[i].also != first.also || (want_snow && sources[i].is_snow() != first.is_snow()) { same = false }
+            if check_life && sources[i].is_pays() && sources[i].hurts > 0 { has_life_opt = true }
             makes = makes | (1u64 << std.EnumTag.tag(sources[i].colour))
             i += 1
         }
         let snow_bit: u64 = if want_snow && first.is_snow() { 64 } else { 0 }
-        if same && (first.makes == 1 || (makes & (makes - 1)) == 0) {
-            by_set[makes | snow_bit] += first.makes.to_u16()
-            count += first.makes.to_u32()
-            if first.also != cards.NO_MANA { for c in 0..cards.COLOURS { by_set[(1u64 << c) | snow_bit] += first.also.of[c].to_u16() }; count += first.also.total() }
+        if !has_life_opt && same && (first.makes == 1 || (makes & (makes - 1)) == 0) {
+            by_set[makes | snow_bit] += first.makes.to_u64()
+            count += first.makes.to_u64()
+            if first.also != cards.NO_MANA { for c in 0..cards.COLOURS { by_set[(1u64 << c) | snow_bit] += first.also.of[c].to_u64() }; count += first.also.total().to_u64() }
         } else {
             let opts: Vec<ManaChoice> = []
             for k in start..i {
                 let x = sources[k]
+                let pl: u8 = if check_life && x.is_pays() { x.hurts } else { 0 }
+                if check_life && pl.to_i32() > life { continue }
                 let sb: u64 = if want_snow && x.is_snow() { 64 } else { 0 }
                 let bit = (1u64 << std.EnumTag.tag(x.colour)) | sb
                 if x.makes == 1 && x.also == cards.NO_MANA {
-                    let merged = for o in mut opts { if o.makes == 1 && o.also == cards.NO_MANA && (o.mask & 64) == sb { o.mask = o.mask | bit; break true } } else { false }
-                    if !merged { opts.push(ManaChoice { mask: bit, makes: 1, also: cards.NO_MANA }) }
+                    let merged = for o in mut opts { if o.makes == 1 && o.also == cards.NO_MANA && (o.mask & 64) == sb && o.pays_life == pl { o.mask = o.mask | bit; break true } } else { false }
+                    if !merged { opts.push(ManaChoice { mask: bit, makes: 1, also: cards.NO_MANA, pays_life: pl }) }
                 } else {
-                    let dup = for o in opts { if o.mask == bit && o.makes == x.makes.to_u16() && o.also == x.also { break true } } else { false }
-                    if !dup { opts.push(ManaChoice { mask: bit, makes: x.makes.to_u16(), also: x.also }) }
+                    let dup = for o in opts { if o.mask == bit && o.makes == x.makes.to_u16() && o.also == x.also && o.pays_life == pl { break true } } else { false }
+                    if !dup { opts.push(ManaChoice { mask: bit, makes: x.makes.to_u16(), also: x.also, pays_life: pl }) }
                 }
             }
-            // Drop strictly dominated options on the same source.
+            if has_life_opt && !opts.any({ o => o.pays_life == 0 }) {
+                opts.push(ManaChoice { mask: 0, makes: 0, also: cards.NO_MANA, pays_life: 0 })
+            }
+            // Drop strictly dominated options on the same source (must also cost no more life).
             let kept: Vec<ManaChoice> = []
             for a in 0..opts.len() {
                 let dominated = for b in 0..opts.len() {
-                    if a != b && opts[a].also == cards.NO_MANA && opts[b].also == cards.NO_MANA && (opts[a].mask & ~opts[b].mask) == 0 && opts[b].makes >= opts[a].makes && (opts[b].makes > opts[a].makes || opts[b].mask != opts[a].mask || b < a) {
+                    if a != b && opts[a].also == cards.NO_MANA && opts[b].also == cards.NO_MANA && opts[b].pays_life <= opts[a].pays_life && (opts[a].mask & ~opts[b].mask) == 0 && opts[b].makes >= opts[a].makes && (opts[b].makes > opts[a].makes || opts[b].mask != opts[a].mask || opts[b].pays_life < opts[a].pays_life || b < a) {
                         break true
                     }
                 } else { false }
                 if !dominated { kept.push(opts[a]) }
             }
-            if kept.len() == 1 {
+            if kept.len() == 1 && kept[0].pays_life == 0 {
                 let o = kept[0]
-                by_set[o.mask] += o.makes
-                count += o.makes.to_u32()
-                if o.also != cards.NO_MANA { let sb = o.mask & 64; for c in 0..cards.COLOURS { by_set[(1u64 << c) | sb] += o.also.of[c].to_u16() }; count += o.also.total() }
-            } else if kept.len() > 1 {
+                if o.makes > 0 { by_set[o.mask] += o.makes.to_u64(); count += o.makes.to_u64() }
+                if o.also != cards.NO_MANA { let sb = o.mask & 64; for c in 0..cards.COLOURS { by_set[(1u64 << c) | sb] += o.also.of[c].to_u64() }; count += o.also.total().to_u64() }
+            } else if kept.len() > 0 {
                 branches.push(kept)
             }
         }
     }
-    if branches.len() == 0 { return hall_check(cost, by_set, count) }
-    let owed = cost_owed(cost)
-    let gaps: Vec<(u64, u32)> = []
+    if branches.len() == 0 { return hall_check(need, by_set, count) }
+    let owed = demand_owed(need)
+    let gaps: Vec<(u64, u64)> = []
     let wanted = owed
     while wanted != 0 {
-        let need = mana_needed(cost, wanted)
-        if matching_mana(by_set, wanted) < need { gaps.push((wanted, need)) }
+        let required = mana_needed(need, wanted)
+        if matching_mana(by_set, wanted) < required { gaps.push((wanted, required)) }
         wanted = (wanted - 1) & owed
     }
-    let rem_max: Vec<u32> = Vec.filled<u32>(branches.len() + 1, 0)
+    let rem_max = Vec.filled<u64>(branches.len() + 1, 0)
     let k = branches.len()
     while k > 0 {
         k -= 1
-        let best: u32 = 0
-        for o in branches[k] { best = std.num.max(best, o.makes.to_u32() + o.also.total()) }
+        let best: u64 = 0
+        for o in branches[k] { best = std.num.max(best, o.makes.to_u64() + o.also.total().to_u64()) }
         rem_max[k] = rem_max[k + 1] + best
     }
-    let remaining: Vec<Vec<u32>> = []
-    for (mask, need) in gaps {
+    let remaining: Vec<Vec<u64>> = []
+    for (mask, required) in gaps {
         // Each source can contribute at most its best option for this set of mana symbols.
-        let bound = Vec.filled<u32>(branches.len() + 1, 0)
+        let bound = Vec.filled<u64>(branches.len() + 1, 0)
         let i = branches.len()
         while i > 0 {
             i -= 1
-            let best: u32 = 0
+            let best: u64 = 0
             for o in branches[i] {
-                let have: u32 = if o.mask & mask == 0 { 0 } else { o.makes.to_u32() }
+                let have: u64 = if o.mask & mask == 0 { 0 } else { o.makes.to_u64() }
                 let snow = o.mask & mask & 64
                 for c in 0..cards.COLOURS {
-                    if mask & ((1u64 << c) | snow) != 0 { have += o.also.of[c].to_u32() }
+                    if mask & ((1u64 << c) | snow) != 0 { have += o.also.of[c].to_u64() }
                 }
                 best = std.num.max(best, have)
             }
             bound[i] = bound[i + 1] + best
         }
-        if matching_mana(by_set, mask) + bound[0] < need { return false }
+        if matching_mana(by_set, mask) + bound[0] < required { return false }
         remaining.push(bound)
     }
-    can_pay_branches(cost, owed, by_set, count, branches, rem_max, gaps, remaining, 0)
+    can_pay_branches(need, owed, by_set, count, branches, rem_max, gaps, remaining, 0, life, check_life)
 }
-priv fn cost_owed(cost: cards.Cost) -> u64 {
-    let owed: u64 = if cost.snow > 0 { 64 } else { 0 }
-    for c in 0..cards.COLOURS { if cost.coloured.of[c] > 0 { owed = owed | (1u64 << c) } }
-    if cost.either[0] != 0 { for x in cost.either { if x == 0 { break }; owed = owed | x.to_u64() } }
+priv fn demand_owed(demand: ManaDemand) -> u64 {
+    let owed = demand.choice_mask
+    for c in 0..7u64 { if demand.of[c] > 0 { owed = owed | (1u64 << c) } }
+    for x in demand.either { if x == 0 { break }; owed = owed | x.to_u64() }
     owed
 }
-priv fn hall_check(cost: cards.Cost, by_set: [u16; 128], count: u32) -> bool {
-    if count < cost.value() { return false }
-    let owed = cost_owed(cost)
+priv fn hall_check(demand: ManaDemand, by_set: [u64; 128], count: u64) -> bool {
+    if count < demand.total { return false }
+    let owed = demand_owed(demand)
     let wanted = owed
     while wanted != 0 {
-        if matching_mana(by_set, wanted) < mana_needed(cost, wanted) { return false }
-        // The next smaller set of those colours.
+        if matching_mana(by_set, wanted) < mana_needed(demand, wanted) { return false }
         wanted = (wanted - 1) & owed
     }
     true
 }
-priv fn mana_needed(cost: cards.Cost, mask: u64) -> u32 {
-    let need: u32 = if mask & 64 != 0 { cost.snow.to_u32() } else { 0 }
-    for c in 0..cards.COLOURS { if mask & (1u64 << c) != 0 { need += cost.coloured.of[c].to_u32() } }
-    // A hybrid symbol needs this set only when both colours are in it.
-    for x in cost.either { if x == 0 { break }; if x.to_u64() & ~mask == 0 { need += 1 } }
+priv fn mana_needed(demand: ManaDemand, wanted: u64) -> u64 {
+    let need = if demand.choice_mask & ~wanted == 0 { demand.choices } else { 0u64 }
+    for c in 0..7u64 { if (wanted >> c) & 1 == 1 { need += demand.of[c] } }
+    for x in demand.either { if x == 0 { break }; if x.to_u64() & ~wanted == 0 { need += 1 } }
     need
 }
-priv fn matching_mana(by_set: [u16; 128], mask: u64) -> u32 {
-    let have: u32 = 0
-    for makes in 1..128u64 { if makes & mask != 0 { have += by_set[makes].to_u32() } }
+priv fn matching_mana(by_set: [u64; 128], mask: u64) -> u64 {
+    let have: u64 = 0
+    for makes in 1..128u64 { if makes & mask != 0 { have += by_set[makes] } }
     have
 }
-priv fn can_pay_branches(cost: cards.Cost, owed: u64, by_set: [u16; 128], count: u32, branches: Vec<Vec<ManaChoice>>, rem_max: Vec<u32>, gaps: [(u64, u32)], remaining: [Vec<u32>], idx: u64) -> bool {
-    if count + rem_max[idx] < cost.value() { return false }
+priv fn can_pay_branches(need: ManaDemand, owed: u64, by_set: [u64; 128], count: u64, branches: Vec<Vec<ManaChoice>>, rem_max: Vec<u64>, gaps: [(u64, u64)], remaining: [Vec<u64>], idx: u64, rem_life: i32, check_life: bool) -> bool {
+    if count + rem_max[idx] < need.total { return false }
     let covered = true
     for i in 0..gaps.len() {
-        let (mask, need) = gaps[i]
+        let (mask, required) = gaps[i]
         let have = matching_mana(by_set, mask)
-        if have + remaining[i][idx] < need { return false }
-        if have < need { covered = false }
+        if have + remaining[i][idx] < required { return false }
+        if have < required { covered = false }
     }
-    // When the coloured and snow symbols are covered, every remaining unit can pay generic mana.
-    if covered { return true }
+    // When the coloured and snow symbols are covered, every remaining free unit can pay generic mana.
+    if covered && (!check_life || count >= need.total) { return true }
+    if idx == branches.len() { return false }
     let generic_tried = false
     let best_generic: u32 = 0
-    for o in branches[idx] { if o.mask & owed == 0 && o.also == cards.NO_MANA { best_generic = std.num.max(best_generic, o.makes.to_u32()) } }
+    for o in branches[idx] { if o.pays_life == 0 && o.mask & owed == 0 && o.also == cards.NO_MANA { best_generic = std.num.max(best_generic, o.makes.to_u32()) } }
     for o in branches[idx] {
-        // Options that produce no colour needed by `cost` only help generic mana; try only the largest one.
-        if o.mask & owed == 0 && o.also == cards.NO_MANA {
+        if o.pays_life.to_i32() > rem_life { continue }
+        // Free options that produce no colour needed by `cost` only help generic mana; try only the largest one.
+        if o.pays_life == 0 && o.mask & owed == 0 && o.also == cards.NO_MANA {
             if generic_tried || o.makes.to_u32() < best_generic { continue }
             generic_tried = true
         }
         let next = by_set
-        let next_count = count + o.makes.to_u32()
-        next[o.mask] += o.makes
-        if o.also != cards.NO_MANA { let sb = o.mask & 64; for c in 0..cards.COLOURS { next[(1u64 << c) | sb] += o.also.of[c].to_u16() }; next_count += o.also.total() }
-        if can_pay_branches(cost, owed, next, next_count, branches, rem_max, gaps, remaining, idx + 1) { return true }
+        let next_count = count + o.makes.to_u64()
+        if o.makes > 0 { next[o.mask] += o.makes.to_u64() }
+        if o.also != cards.NO_MANA { let sb = o.mask & 64; for c in 0..cards.COLOURS { next[(1u64 << c) | sb] += o.also.of[c].to_u64() }; next_count += o.also.total().to_u64() }
+        if can_pay_branches(need, owed, next, next_count, branches, rem_max, gaps, remaining, idx + 1, rem_life - o.pays_life.to_i32(), check_life) { return true }
     }
     false
 }
@@ -423,7 +587,7 @@ pub fn pays_with_life(cost: cards.Cost, taps: Vec<Tap>, sources: Vec<Tap>, life:
     let made = cards.NO_MANA
     for i in 0..taps.len() {
         if !sources.contains(taps[i]) { return (false, 0) }
-        for j in 0..i { if taps[i].source == taps[j].source { return (false, 0) } }
+        for j in 0..i { if taps[i].payment_group() == taps[j].payment_group() { return (false, 0) } }
         let c0 = std.EnumTag.tag(taps[i].colour)
         let rc = if any_colour && c0 < 5 { 0u64 } else { c0 }
         made.of[rc] += taps[i].makes
@@ -477,6 +641,11 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
         return
     }
     let taps_source = from.ability == NO_ABILITY || t.ability(from.ability).tap
+    if from.is_counter_cost() {
+        let a = t.ability(from.ability)
+        add_counters(t, from.source, a.put_kind, a.put_counters.to_u32(), mut s, false)?
+        after_event(t, mut s)
+    }
     if taps_source { tap_down(t, from.source, mut s) }
     // Separate the source's own extra colours from any `TapsForMana` trigger bonus carried in `from.also`.
     let own_also = cards.NO_MANA
@@ -484,9 +653,9 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
     if !has_taps_triggers {
         own_also = from.also
     } else if from.ability != NO_ABILITY {
-        let adds = t.adds(t.ability(from.ability).adds)
-        if adds.colours == 0 && !adds.chosen && !adds.commander_colours && adds.like == cards.NO_FILTER && adds.among == cards.NO_FILTER {
-            own_also = adds.fixed
+        let adds = adds_now(t, s, t.ability(from.ability).adds, from.source)
+        if adds.colours == 0 && !adds.chosen && !adds.commander_colours && !adds.exiled_colours && adds.like == cards.NO_FILTER && adds.among == cards.NO_FILTER {
+            own_also = multiply_mana(adds.fixed, tap_multiplier(t, s, seat, from.source))
             let c0 = std.EnumTag.tag(from.colour)
             own_also.of[c0] -= std.num.min(own_also.of[c0], from.makes)
         }
@@ -522,6 +691,13 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
         for c in 0..cards.COLOURS { if own_also.of[c] > 0 { prod_bits = prod_bits | (1u8 << c.to_u8()) } }
         fire_taps_for_mana(t, from.source, seat, from.colour, prod_bits, bonus_also, mut s)?
     }
+    if from.ability != NO_ABILITY {
+        let does = t.ability(from.ability).does
+        if does.at != 0 {
+            let r = resolving_static(s, from.source, s.object(from.source))
+            let _ = follow(t, [t.spell(does)], r, mut s)?
+        }
+    }
 }
 
 /// What makes mana, and what else can pay for a spell with convoke, improvise or delve. Entries of one source stay next
@@ -530,19 +706,19 @@ priv fn tap_for_mana(t: cards.Book, from: Tap, mut s: state.State) needs { Ask }
 /// shortcut: a creature that helps for generic mana counts as colourless, so it could also pay {C}.
 priv fn with_helpers(t: cards.Book, s: state.State, seat: state.Seat, spell: state.Obj, words: Option<cards.Keywords>, move sources: Vec<Tap>) -> Vec<Tap> {
     let .Some(k) = words else { return sources }
-    let (convoke, improvise, delve) = (k.has(.Convoke), k.has(.Improvise), k.has(.Delve))
-    if !convoke && !improvise && !delve { return sources }
-    if convoke || improvise {
+    let (convoke, improvise, delve, waterbend) = (k.has(.Convoke), k.has(.Improvise), k.has(.Delve), k.has(.Waterbend))
+    if !convoke && !improvise && !delve && !waterbend { return sources }
+    if convoke || improvise || waterbend {
         for o in s.battlefield() {
             if s.object(o).controller != seat || s.object(o).tapped { continue }
             let l = look(t, s, o)
             let more: Vec<Tap> = []
             if convoke && l.kinds.has(.Creature) { for c in 0..5u64 { if (l.colours >> c.to_u8()) & 1 == 1 { more.push(Tap { source: o, colour: cards.colour_at(c), ability: HELPS }) } } }
-            if (convoke && l.kinds.has(.Creature)) || (improvise && l.kinds.has(.Artifact)) { more.push(Tap { source: o, colour: .Colourless, ability: HELPS }) }
+            if ((convoke || waterbend) && l.kinds.has(.Creature)) || ((improvise || waterbend) && l.kinds.has(.Artifact)) { more.push(Tap { source: o, colour: .Colourless, ability: HELPS }) }
             if more.len() == 0 { continue }
             let at = sources.len()
             let better = false
-            for i in 0..sources.len() { if sources[i].source == o { at = i + 1; better = sources[i].makes > 1 || sources[i].also != cards.NO_MANA } }
+            for i in 0..sources.len() { if sources[i].source == o && !sources[i].is_counter_cost() { at = i + 1; better = sources[i].makes > 1 || sources[i].also != cards.NO_MANA } }
             // It makes more than it could help.
             if better { continue }
             let after = sources[at..].to_vec()
@@ -560,7 +736,7 @@ priv fn with_helpers(t: cards.Book, s: state.State, seat: state.Seat, spell: sta
 /// `helping` is what else can pay for this spell, see `with_helpers`. Returns the mana that was spent.
 priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, mut s: state.State, helping: Option<cards.Keywords> = .None, ctx: PayFor = .Effect, by: i32 = 0, reserve_life: i32 = 0, any_mana: u8 = 0, promised: Vec<(state.Obj, cards.How)> = [], during: bool = false) -> cards.Mana needs { Ask } fails { Paused } {
     let helped = cards.NO_MANA
-    let avail_life = s.player(seat).life - reserve_life
+    let avail_life = life_to_pay(s, seat, reserve_life)
     let need_ask = false
     let ask_cost = cards.FREE
     let eff = if any_mana == 0 { cost } else { relax_cost(cost, any_mana) }
@@ -585,7 +761,7 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
                     let srcs = if any_col { relax_taps(raw_srcs) } else { raw_srcs }
                     let max_p = if avail_life > 0 { (avail_life / 2).to_u32() } else { 0 }
                     let picked = changed(eff, by)
-                    for (c, _pl) in expand_cost(eff, by, max_p) { if can_pay_concrete(c, srcs) { picked = c; break } }
+                    for (c, pl) in expand_cost(eff, by, max_p) { if can_pay_concrete(c, srcs, avail_life - pl.to_i32()) { picked = c; break } }
                     picked
                 } else { changed(eff, by) }
             } else {
@@ -595,15 +771,15 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
                 let (l0, _) = use_pool_for(t, s, seat, changed(cost, by), ctx, any_mana)
                 // Prefer `l0` when it keeps Phyrexian flexibility without losing a zero-life payment.
                 let zero_via_expand: Option<cards.Cost> = for (c, pl) in expand_cost(eff, by, 0) {
-                    if pl == 0 { let (lc, _) = use_pool_for(t, s, seat, c, ctx, any_mana); if can_pay_concrete(lc, srcs) { break .Some(lc) } }
+                    if pl == 0 { let (lc, _) = use_pool_for(t, s, seat, c, ctx, any_mana); if can_pay_concrete(lc, srcs, avail_life) { break .Some(lc) } }
                 } else { .None }
                 if zero_via_expand is .Some(lc) && !can_pay_with_life(l0, srcs, 0) { lc }
                 else if can_pay_with_life(l0, srcs, avail_life) { l0 }
                 else {
                     let picked = l0
-                    for (c, _pl) in expand_cost(eff, by, max_p) {
+                    for (c, pl) in expand_cost(eff, by, max_p) {
                         let (lc, _) = use_pool_for(t, s, seat, c, ctx, any_mana)
-                        if can_pay_concrete(lc, srcs) { picked = lc; break }
+                        if can_pay_concrete(lc, srcs, avail_life - pl.to_i32()) { picked = lc; break }
                     }
                     picked
                 }
@@ -622,7 +798,13 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
             fail Paused { question: .Pay { seat, cost: ask_cost, sources, life: avail_life, any_colour: any_col } }
         }
         if a is .Taps(taps) {
-            for x in taps { if x.ability == HELPS || x.ability == DELVED { helped.of[std.EnumTag.tag(x.colour)] += 1 }; tap_for_mana(t, x, mut s)? }
+            // Use a counter cost before a payment that sacrifices its source.
+            for x in taps { if x.is_counter_cost() { tap_for_mana(t, x, mut s)? } }
+            for x in taps {
+                if x.is_counter_cost() { continue }
+                if x.ability == HELPS || x.ability == DELVED { helped.of[std.EnumTag.tag(x.colour)] += 1 }
+                tap_for_mana(t, x, mut s)?
+            }
         }
     }
     let mana = spend_pool_with_life(t, seat, cost, by, ctx, mut s, reserve_life, any_mana)
@@ -633,7 +815,7 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
 
 priv fn payment_sources(t: cards.Book, s: state.State, seat: state.Seat, but: state.Obj, helping: Option<cards.Keywords>, promised: Vec<(state.Obj, cards.How)>) -> Vec<Tap> {
     let all = with_helpers(t, s, seat, but, helping, mana_sources(t, s, seat))
-    [x for x in all if x.source != but && !promised.any({ o => o.0 == x.source && (o.1 is .Tap || x.is_gone()) })]
+    [x for x in all if x.is_counter_cost() || (x.source != but && !promised.any({ o => o.0 == x.source && (o.1 is .Tap || x.is_gone()) }))]
 }
 
 /// A mana ability that asks for more than a tap: its cost, then the mana, and then what else it says. It doesn't use
@@ -654,29 +836,32 @@ priv fn use_mana_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let base_cost = price_now(t, s, seat, source, a)
     let ctx = PayFor.Ability { source, ability: text, x_cost: base_cost.xs > 0 || cap.is_some() }
     let life = s.player(seat).life - a.extra.life.to_i32()
-    let mana = choose_x(t, s, base_cost, 0, but, a.does, e, ctx, mut r.chosen, life, cap, promised)?
+    let helping: Option<cards.Keywords> = if a.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
+    let mana = choose_x(t, s, base_cost, 0, but, a.does, e, ctx, mut r.chosen, life, cap, promised, helping, a.extra)?
     let counter_count = choose_counter_count(a, s, e)?
     let given = choose_costs(t, s, a.extra, Eye { spell: state.NOTHING, ..e }, a.tap)?
-    let _ = pay(t, seat, mana, but, mut s, .None, ctx, 0, a.extra.life.to_i32(), 0, promised)?
+    let _ = pay(t, seat, mana, but, mut s, helping, ctx, 0, a.extra.life.to_i32(), 0, promised)?
     if a.once { state.commit(mut s, .Use { used: state.Used { source, text } }) }
     if a.once_ever { state.commit(mut s, .UseEver { used: state.Used { source, text } }) }
     // How much it makes is known only after the cost is paid, but what it counts or remembers may be gone by then.
-    let adds = adds_now(t, s, a.adds, source)
+    let paid_obj = if given.len() > 0 && given[given.len() - 1].len() > 0 { given[given.len() - 1][0] } else { state.NOTHING }
+    let adds = adds_now(t, s, a.adds, source, paid_obj)
     let chosen = chosen_for_mana(t, s, source, adds.limit)
     r.source_was = as_it_was(t, s, source)
     r.before = pay_counters(t, a, source, r.chosen.x, counter_count, mut s).to_i32()
     after_event(t, mut s)
     give_up(t, a.extra, given, seat, state.NOTHING, mut s)?
-    if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false)? }
+    if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false, .Some(seat))? }
     after_event(t, mut s)
+    let factor = if a.tap { tap_multiplier(t, s, seat, source) } else { 1 }
     if a.tap { tap_down(t, source, mut s) }
-    if a.exerts { exert_permanent(t, source, seat, false, mut s) }
+    if a.exerts { exert_permanent(t, source, seat, mut s) }
     if a.untap { stand_up(t, source, mut s) }
     if a.sacrifice { move_all(t, [source], .Graveyard, mut s, true)? }
     if a.exiles { move_all(t, [source], .Exile, mut s)? }
     if a.returns { move_all(t, [source], .Hand, mut s)? }
     if a.to_bottom { move_all(t, [source], .Library, mut s, false, 0)? }
-    let made = add_mana(t, seat, adds, r, mut s, chosen)?
+    let made = add_mana(t, seat, adds, r, mut s, chosen, factor)?
     if a.tap && made != cards.NO_MANA {
         let prod_bits: u8 = 0
         let first_c = cards.Colour.Colourless
@@ -686,10 +871,43 @@ priv fn use_mana_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     }
     if a.does.at != 0 { let _ = follow(t, [t.spell(a.does)], r, mut s)? }
 }
-priv fn add_mana(t: cards.Book, seat: state.Seat, x: cards.Adds, r: Resolving, mut s: state.State, chosen: u32 = cards.NOT_CHOSEN) -> cards.Mana needs { Ask } fails { Paused } {
+priv fn add_mana(t: cards.Book, seat: state.Seat, x: cards.Adds, r: Resolving, mut s: state.State, chosen: u32 = cards.NOT_CHOSEN, factor: u32 = 1) -> cards.Mana needs { Ask } fails { Paused } {
+    if x.double_pool {
+        // CR 106.10a: add unrestricted mana equal to each type currently in the pool.
+        let total = s.player(seat).mana
+        for u in s.special_mana() {
+            if u.seat == seat {
+                let c = std.EnumTag.tag(u.colour)
+                total.of[c] = std.num.min(total.of[c].to_u32() + u.count.to_u32(), 255u32).to_u8()
+            }
+        }
+        let is_snow = r.eye.source != state.NOTHING && printed(t, s, r.eye.source).snow
+        for c in 0..cards.COLOURS {
+            if total.of[c] == 0 { continue }
+            if is_snow {
+                state.commit(mut s, .AddSpecialMana { mana: state.SpecialMana { seat, colour: cards.colour_at(c), count: total.of[c], source: r.eye.source, incarnation: r.incarnation, snow: true } })
+            } else {
+                for _i in 0..total.of[c] { state.commit(mut s, .AddMana { seat, colour: cards.colour_at(c) }) }
+            }
+        }
+        return total
+    }
     let mana = x.fixed
     let able = x.colours | (if x.commander_colours { s.commander_colours(seat) } else { 0 })
-    if able != 0 {
+    if x.devotion_to_choice && able != 0 {
+        let selected = if able & (able - 1) == 0 { able } else {
+            let ask = Ask.next() ?? fail Paused { question: .Colour { seat, spell: r.eye.source, able, count: 1, mixed: false } }
+            let .Mana(colours) = ask else { return cards.NO_MANA }
+            let bits: u8 = 0
+            for c in 0..5u64 { if colours.of[c] > 0 { bits |= 1u8 << c.to_u8() } }
+            bits
+        }
+        for c in 0..5u64 {
+            if selected & (1u8 << c.to_u8()) != 0 {
+                mana.of[c] = std.num.min(devotion(t, s, seat, selected), 200).to_u8()
+            }
+        }
+    } else if able != 0 {
         let count = std.num.min(count_of(t, s, x.count, r), 200u32)
         if count == 0 { return cards.NO_MANA }
         if able & (able - 1) == 0 { for c in 0..cards.COLOURS { if (able >> c.to_u8()) & 1 == 1 { mana.of[c] = count.to_u8() } } } else {
@@ -702,12 +920,13 @@ priv fn add_mana(t: cards.Book, seat: state.Seat, x: cards.Adds, r: Resolving, m
         2 => r.who,
         _ => seat,
     }
+    if factor != 1 { mana = multiply_mana(mana, factor) }
     let is_snow = r.eye.source != state.NOTHING && is_snow(t, s, r.eye.source)
-    if x.until_eot || x.limit != cards.NO_LIMIT || x.grant != cards.NO_GRANT || is_snow {
+    if x.until_eot || x.until_eoc || x.limit != cards.NO_LIMIT || x.grant != cards.NO_GRANT || is_snow {
         let memo = if chosen != cards.NOT_CHOSEN { chosen } else { chosen_for_mana(t, s, r.eye.source, x.limit) }
         for c in 0..cards.COLOURS {
             if mana.of[c] > 0 {
-                state.commit(mut s, .AddSpecialMana { mana: state.SpecialMana { seat: to_seat, colour: cards.colour_at(c), count: mana.of[c], limit: x.limit, grant: x.grant, chosen: memo, source: r.eye.source, incarnation: r.incarnation, until_eot: x.until_eot, snow: is_snow } })
+                state.commit(mut s, .AddSpecialMana { mana: state.SpecialMana { seat: to_seat, colour: cards.colour_at(c), count: mana.of[c], limit: x.limit, grant: x.grant, chosen: memo, source: r.eye.source, incarnation: r.incarnation, until_eot: x.until_eot, until_eoc: x.until_eoc, snow: is_snow } })
             }
         }
     } else {
@@ -721,6 +940,9 @@ pub fn suggest(cost: cards.Cost, sources: [Tap]) -> Vec<Tap> { suggest_with_life
 
 /// Which sources to tap for `cost`, keeping those that make many colours for later, preferring mana over
 /// Phyrexian life and fewer mana for `{2/C}`. Empty when it can't be paid (or when life alone pays it).
+/// The life a player can still pay after `reserved`. Somebody who plays on below 0 can pay what costs no life (CR 119.4b).
+priv fn life_to_pay(s: state.State, seat: state.Seat, reserved: i32) -> i32 { std.num.max(s.player(seat).life - reserved, 0) }
+
 pub fn suggest_with_life(cost: cards.Cost, sources: [Tap], life: i32, any_colour: bool = false) -> Vec<Tap> {
     if any_colour {
         let eff = relax_cost(cost, 1)
@@ -739,19 +961,20 @@ pub fn suggest_with_life(cost: cards.Cost, sources: [Tap], life: i32, any_colour
         }
         return out
     }
-    if !cost.has_flexible() { return suggest_concrete(cost, sources) }
+    if !cost.has_flexible() { return suggest_concrete(cost, sources, life) }
     let max_p = if life > 0 { (life / 2).to_u32() } else { 0 }
-    for (c, _p_life) in expand_cost(cost, 0, max_p) {
-        if can_pay_concrete(c, sources) { return suggest_concrete(c, sources) }
+    for (c, p_life) in expand_cost(cost, 0, max_p) {
+        if can_pay_concrete(c, sources, life - p_life.to_i32()) { return suggest_concrete(c, sources, life - p_life.to_i32()) }
     }
     []
 }
 
-priv fn suggest_concrete(cost: cards.Cost, sources: [Tap]) -> Vec<Tap> {
+priv fn suggest_concrete(cost: cards.Cost, sources: [Tap], life: i32 = 1000000) -> Vec<Tap> {
     let out: Vec<Tap> = []
     let left = cost
     let rest: Vec<Tap> = [x for x in sources]
-    if !can_pay_concrete(cost, rest) { return out }
+    let rem_life = life
+    if !can_pay_concrete(cost, rest, rem_life) { return out }
     while left != cards.FREE {
         // Coloured mana first, then hybrid, then snow {S}, then generic.
         let colour: Option<u64> = .None
@@ -761,6 +984,8 @@ priv fn suggest_concrete(cost: cards.Cost, sources: [Tap]) -> Vec<Tap> {
         let best: Option<(Tap, cards.Cost)> = .None
         let fewest: u64 = 999
         for x in rest {
+            let x_pay = if x.is_pays() { x.hurts.to_i32() } else { 0 }
+            if x_pay > rem_life { continue }
             if colour is .Some(c) { if std.EnumTag.tag(x.colour) != c && x.also.of[c] == 0 { continue } }
             if pair != 0 && (pair >> std.EnumTag.tag(x.colour).to_u8()) & 1 == 0 {
                 let makes_pair = for c in 0..cards.COLOURS {
@@ -771,20 +996,22 @@ priv fn suggest_concrete(cost: cards.Cost, sources: [Tap]) -> Vec<Tap> {
             if need_snow && !x.is_snow() { continue }
             // One that has to be sacrificed comes last; granting and restricted mana come first.
             let snow_pen: u64 = if !need_snow && left.snow > 0 && x.is_snow() { 3 } else { 0 }
-            let makes = 10u64 + [y for y in rest if y.source == x.source].len() + snow_pen + (if x.is_gone() { 40 } else { 0 }) + (if x.ability == HELPS { 12 } else if x.ability == DELVED { 18 } else { 0 }) + x.hurts.to_u64() * 20 - (if x.is_grants() { 4 } else { 0 }) - (if x.is_restricted() { 2 } else { 0 })
+            let group = x.payment_group()
+            let makes = 10u64 + [y for y in rest if y.payment_group() == group].len() + snow_pen + (if x.is_gone() { 40 } else { 0 }) + (if x.ability == HELPS { 12 } else if x.ability == DELVED { 18 } else { 0 }) + x.hurts.to_u64() * 20 - (if x.is_grants() { 4 } else { 0 }) - (if x.is_restricted() { 2 } else { 0 })
             if makes >= fewest { continue }
-            let rem = [y for y in rest if y.source != x.source]
+            let rem = [y for y in rest if y.payment_group() != group]
             let next1 = less_concrete(left, x, false)
-            if can_pay_concrete(next1, rem) { best = .Some((x, next1)); fewest = makes }
+            if can_pay_concrete(next1, rem, rem_life - x_pay) { best = .Some((x, next1)); fewest = makes }
             else if x.is_snow() && left.snow > 0 {
                 let next2 = less_concrete(left, x, true)
-                if can_pay_concrete(next2, rem) { best = .Some((x, next2)); fewest = makes }
+                if can_pay_concrete(next2, rem, rem_life - x_pay) { best = .Some((x, next2)); fewest = makes }
             }
         }
         let .Some((tap, next_left)) = best else { return [] }
         left = next_left
+        if tap.is_pays() { rem_life -= tap.hurts.to_i32() }
         out.push(tap)
-        rest.retain { y => y.source != tap.source }
+        rest.retain { y => y.payment_group() != tap.payment_group() }
     }
     out
 }
@@ -810,21 +1037,21 @@ pub fn remaining_after(cost: cards.Cost, taps: [Tap], rest: [Tap], life: i32, an
     for x in taps { if x.is_pays() { tap_life += x.hurts.to_i32() } }
     let rem_life = life - tap_life
     if rem_life < 0 && tap_life > 0 { return .None }
-    if !cost.has_flexible() { return remaining_concrete(cost, taps, rest) }
+    if !cost.has_flexible() { return remaining_concrete(cost, taps, rest, rem_life) }
     let max_p = if rem_life > 0 { (rem_life / 2).to_u32() } else { 0 }
-    for (c, _pl) in expand_cost(cost, 0, max_p) {
-        if remaining_concrete(c, taps, rest) is .Some(left) { return .Some(left) }
+    for (c, pl) in expand_cost(cost, 0, max_p) {
+        if remaining_concrete(c, taps, rest, rem_life - pl.to_i32()) is .Some(left) { return .Some(left) }
     }
     .None
 }
-priv fn remaining_concrete(cost: cards.Cost, taps: [Tap], rest: [Tap]) -> Option<cards.Cost> {
+priv fn remaining_concrete(cost: cards.Cost, taps: [Tap], rest: [Tap], life: i32 = 1000000) -> Option<cards.Cost> {
     let left = cost
     for x in taps { left = less_concrete(left, x, false) }
-    if can_pay_concrete(left, rest) { return .Some(left) }
+    if can_pay_concrete(left, rest, life) { return .Some(left) }
     if cost.snow > 0 {
         let left2 = cost
         for x in taps { left2 = less_concrete(left2, x, true) }
-        if can_pay_concrete(left2, rest) { return .Some(left2) }
+        if can_pay_concrete(left2, rest, life) { return .Some(left2) }
     }
     .None
 }

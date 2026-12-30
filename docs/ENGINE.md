@@ -51,6 +51,8 @@ Use `bots.position` with `hand`, `field`, `grave` and `library` placements to st
 
 Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule number and outcome in the [example audit](audit/12-rule-examples.md).
 
+`lab storm dist/cards.json FROM TO pairs SEATS` checks three games per pair of mechanics in the given range. Use a single pair number and the same seat count to reproduce an anomaly. The log includes the seed of each game.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
@@ -72,12 +74,20 @@ $B speed                   # one answer before and now, and what takes more time
 $B done                    # everything, before you report
 ```
 
+After `bench build`, `bench speed point NAME` gives a tab-separated row for the speed chart. The fields are the name, fastest nanoseconds per answer, ratio to the fixed `ba3b098` build, allocations per answer, and three times in milliseconds. The last three fields are the time to double to 8,192 Squirrels, the whole combat for 1,000 attackers and 1,000 blockers, and the time to resolve 1,000 abilities already on the stack.
+
+The command alternates the order of 150 pairs of 200-game runs on the same CPU and takes the median of their ratios. It uses `lab play-work` for allocations and the fastest of three stress runs for each large case. The fixed executable lives in the workbench at `work/p/lab.ba3b098`.
+
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
 
 The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
 ### Invariant checks in storm
 
 Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number. Checked games are also cut off once the battlefield and stack together reach 300 objects.
+
+Add `offers` to try the answers to sampled play, target, number and payment questions. Each answer gets a twin made from the same save. The lab follows an announcement through payment or checks that it can be taken back. The summary counts tested plays, alternate answers and reversals.
+
+Run `lab stress dist/cards.json offers` to use the offer checker on four-player boards. It tries all offers from each seat with a thousand creatures in play and again with a thousand abilities on the stack. The checks report which seat and position supplied an invalid offer.
 
 ## One group of cards, from start to end
 

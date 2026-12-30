@@ -50,7 +50,7 @@ Those four milestones ended with 8,017 cards, and 297 of 300 games with all of t
 
 ## Since then
 
-**On the evening of 2026-12-29 we play 24,390 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
+**On the evening of 2026-12-29 we play 26,113 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
 
 Before that day:
 
@@ -164,6 +164,40 @@ The historical build at `c07be65` reproduced game 9619884. The storm's card pool
 After the multiplayer merge, the best of three `lab stress` runs took 662 ms to resolve 5,747 abilities, with a longest setup answer of 13 ms and a longest resolution answer of 1.371 ms in that run. The best longest answer in the 10,000-attacker combat was 4.595 ms. Growing to 16,384 Squirrels had a best longest answer of 9.246 ms, and growing to 262,144 took 169 ms at best.
 
 In twelve alternating `play 60` runs pinned to the same CPU, the best time per answer was 1,840 ns on main at `2c144ac` and 1,416 ns with the speed changes. The afternoon reference `ba3b098` took 1,274 ns in the same series. Every run played 15,749 answers. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
+
+### 2026-12-30
+
+The 30,000-attacker regression started with the multiplayer merge `1760f6f`. Its attack-target triggers built an event list by searching the full choice of attackers for each attacker in play. The best of the workbench's three to six runs rose from 10 ms at `ba3b098` to 34 ms at `1760f6f` and 55 ms at `9a895de`. The pinned samples below isolate declaring attackers from damage across the later builds. Every build dealt 60,000 damage in nine answers.
+
+| Build | Whole combat | Declaring attackers | Damage |
+| --- | ---: | ---: | ---: |
+| `ba3b098` | 6.711 ms | 3.056 ms | 3.655 ms |
+| `3ad869d` | 39 ms | 36 ms | 3.504 ms |
+| `b15b8aa` | 45 ms | 38 ms | 6.919 ms |
+| `9ad89a7` | 50 ms | 43 ms | 7.602 ms |
+
+The declaration now prepares attack events only when a permanent, command-zone, graveyard, or delayed ability can hear them. Against `c5bd223`, the best of three alternating runs took 13 ms for the 30,000-attacker combat, down from 45 ms. The best longest answer fell from 38 ms to 6.554 ms and the best declaration phase from 39 ms to 6.930 ms. With 10,000 attackers the best longest answer fell from 4.193 ms to 1.256 ms. Over the same 15,749 ordinary answers, allocations fell from 68,898 to 68,285. Buffer copies stayed at 1,909. Across 150 alternating pairs of those games, the median ratio was 1.001 for wall time and 0.993 for thread CPU time.
+
+Last known characteristics now live in the state, so a stack entry occupies 88 bytes instead of 520. Consecutive abilities can share an identical snapshot. In three alternating runs against `8c7c4f1`, the best time to resolve 5,747 abilities fell from 801 ms to 256 ms. Both builds took 11,494 answers and dealt 5,747 damage. The fixture resolves before combat, where the attack-event guard could take effect. In a state-only benchmark that copied a stack of 5,747 abilities sharing snapshots, the first measured medians were 229 µs and 24.8 µs per copy. The checked storm reported zero anomalies in 67,500 board checks.
+
+An attack declaration now records the attackers' incarnations only when paying a tax can remove one of them from combat. The best of three alternating 30,000-attacker runs fell from 7.489 ms to 6.883 ms for the whole combat and from 3.278 ms to 3.163 ms for the longest answer. Ordinary play used 67,802 allocations, down from 68,324 over the same 15,749 answers. The median wall-time ratio was 1.005 over 150 pairs.
+
+Three speed-point runs of the attack-event build gave median paired ratios of 1.1701, 1.1572 and 1.1731 against `ba3b098`. The highest was 1.38% above the lowest.
+
+Eight seeds from the unrestricted storm were rerun individually. The table ranks the ten slowest baseline answers by thread CPU time. Each build played the same decks and the same number of answers. In game 16627, the profiler most often sampled the engine's object filters and characteristic layers. Game 11299 peaked at 1.216 ms before and 1.145 ms after and often re-evaluated continuous effects. The other six seeds stayed below 1 ms during the isolated wall-time reruns.
+
+| Game | Answer | Permanents | Before | With ability snapshots |
+| --- | ---: | ---: | ---: | ---: |
+| 16627 | 5128 | 127 | 4.248 ms | 2.587 ms |
+| 16627 | 5903 | 137 | 3.232 ms | 3.058 ms |
+| 16627 | 5657 | 135 | 3.185 ms | 3.136 ms |
+| 16627 | 5988 | 138 | 3.102 ms | 2.966 ms |
+| 16627 | 5734 | 135 | 3.024 ms | 2.949 ms |
+| 16627 | 5814 | 136 | 2.986 ms | 2.874 ms |
+| 16627 | 5205 | 127 | 2.935 ms | 2.594 ms |
+| 16627 | 5387 | 131 | 2.931 ms | 2.702 ms |
+| 16627 | 5578 | 133 | 2.821 ms | 2.628 ms |
+| 16627 | 5008 | 126 | 2.757 ms | 2.631 ms |
 
 ## The performance reviews
 

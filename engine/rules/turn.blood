@@ -72,15 +72,24 @@ priv fn draw_cards(t: cards.Book, seat: state.Seat, count: u32, mut s: state.Sta
 }
 
 @inline priv fn draw_card(t: cards.Book, seat: state.Seat, mut s: state.State, record: bool = false) -> bool {
-    let library = s.own(seat, .Library)
-    if library.len() == 0 { state.commit(mut s, .DrewFromEmpty { seat }); return false }
-    let object = library[library.len() - 1]
+    if draw_forbidden(t, s, seat) { return false }
+    let object = s.top_card(seat)
+    if object == state.NOTHING { state.commit(mut s, .DrewFromEmpty { seat }); return false }
+    let first_draw = first_draw_in_step(s, seat)
     state.commit(mut s, .Move { object, to: .Hand, tapped: false })
     if record { state.commit(mut s, .Note { did: .RoomDraw, object, seat, kinds: cards.Kinds.of([]) }) }
+    if t.history() & cards.Did.Drew.bit() != 0 && s.turn().stage is .Playing {
+        state.commit(mut s, .Note { did: .Drew, object, seat, kinds: cards.Kinds.of([]) })
+    }
     state.commit(mut s, .Drew { seat })
-    tell(t, News { on: .Draws, object: state.NOTHING, who: seat }, mut s)
+    tell(t, News { on: .Draws, object: state.NOTHING, who: seat, first_draw }, mut s)
     after_event(t, mut s)
     true
+}
+
+priv fn first_draw_in_step(s: state.State, seat: state.Seat) -> bool {
+    let turn = s.turn()
+    seat == turn.active && turn.step is .Draw && !turn.drew_in_step
 }
 
 pub fn draw(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) needs { Ask } fails { Paused } {
@@ -94,18 +103,11 @@ pub fn draw(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) nee
 }
 
 priv fn draw_or_return(t: cards.Book, seat: state.Seat, mut s: state.State, record: bool = false) -> bool needs { Ask } fails { Paused } {
-    if !s.commanders().is_empty() {
-        let library = s.own(seat, .Library)
-        if library.len() > 0 {
-            let object = library[library.len() - 1]
-            if commander_destination(s, object, .Hand)? == state.Zone.Command {
-                state.commit(mut s, .Move { object, to: .Command, tapped: false })
-                return true
-            }
-        }
+    let top = s.top_card(seat)
+    if !s.commanders().is_empty() && top != state.NOTHING && commander_destination(s, top, .Hand)? == state.Zone.Command {
+        state.commit(mut s, .Move { object: top, to: .Command, tapped: false })
+        return true
     }
-    let library = s.own(seat, .Library)
-    let top = if library.is_empty() { state.NOTHING } else { library[library.len() - 1] }
     if !draw_card(t, seat, mut s, record) { return false }
     if t.has_miracle() { notice_miracle(t, seat, top, mut s)? }
     true
@@ -113,18 +115,23 @@ priv fn draw_or_return(t: cards.Book, seat: state.Seat, mut s: state.State, reco
 
 /// Each new draw gets its own candidates and inherits the effects used on the draw it replaces (CR 614.5).
 priv fn replace_draw(t: cards.Book, seat: state.Seat, used: [Instead], mut s: state.State, record: bool = false) -> bool needs { Ask } fails { Paused } {
+    if draw_forbidden(t, s, seat) { return false }
     let event = Proposal { on: .Draw, seat, amount: 1 }
     let candidates = replacements_for(t, s, event, [])
     let result = rewrite(t, s, event, [a for a in candidates if !used.any({ x => x == a })])?
+    if result.winner != NOBODY && !forbids_result(t, s, result.winner, true) {
+        win_game(result.winner, mut s)
+        return false
+    }
     if result.dredge is .Some((object, count)) {
         let mill = replaced(t, s, Proposal { on: .Mill, seat, amount: count })?
-        move_group(t, top_of(s, seat, mill), .Graveyard, mut s)
+        move_all(t, top_of(s, seat, mill), .Graveyard, mut s)?
         move_all(t, [object], .Hand, mut s)?
     } else if result.amount > 0 {
         if result.draw_used.is_empty() { return draw_or_return(t, seat, mut s, record)? }
         let inherited = [a for a in used]
         for a in result.draw_used { inherited.push(a) }
-        for _i in 0..result.amount { if !replace_draw(t, seat, inherited, mut s, record)? { return false } }
+        for _i in 0..result.amount { if !replace_draw(t, result.seat, inherited, mut s, record && result.seat == seat)? { return false } }
     }
     true
 }
@@ -157,7 +164,7 @@ priv fn act(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pau
             if way == FORETELL || way == PLOT {
                 prepare_spell(t, object, seat, way, mut s)?
             } else {
-                if way == OTHER_FACE || way == OTHER_FACE_WITHOUT_MANA { state.commit(mut s, .Face { object, card: printed(t, s, object).other }) }
+                if way == OTHER_FACE || way == OTHER_FACE_WITHOUT_MANA || way == OTHER_FACE_WITH_LIFE { state.commit(mut s, .Face { object, card: printed(t, s, object).other }) }
                 if printed(t, s, object).is(.Land) {
                     play_land(t, object, seat, mut s)?
                 } else { cast(t, object, seat, way, mut s)? }
@@ -193,7 +200,7 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
     let again = s.turn().step == state.Step.Cleanup || s.turn().ending
     if s.turn().ending { state.commit(mut s, .Now { turn: state.Turn { ending: false, ..s.turn() } }) }
     while true {
-        state.commit(mut s, .EmptyPools)
+        empty_pools(t, mut s)
         let turn = s.turn()
         let active = turn.active
         let to = if again { state.Step.Cleanup } else { next_segment(following(t, s, turn.step), turn.step, mut s) }
@@ -252,6 +259,23 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         }
         give_priority(t, active, mut s)?
         return
+    }
+}
+
+/// Empties mana pools as a step ends, applying any `KeepMana` retention or transformation rules (CR 500.4).
+priv fn empty_pools(t: cards.Book, mut s: state.State) {
+    if !traits(t, s).forbids { state.commit(mut s, .EmptyPools); return }
+    let any_rule = false
+    let rules: Vec<(u8, u8)> = []
+    for n in 0..s.seats() {
+        let pair = keep_mana_for(t, s, state.Seat { n })
+        if pair.0 != 0 || pair.1 != 0 { any_rule = true }
+        rules.push(pair)
+    }
+    if !any_rule { state.commit(mut s, .EmptyPools); return }
+    for n in 0..s.seats() {
+        let (retain, into) = rules[n.to_u64()]
+        state.commit(mut s, .EmptyPoolFor { seat: state.Seat { n }, retain, into })
     }
 }
 
