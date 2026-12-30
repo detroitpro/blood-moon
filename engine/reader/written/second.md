@@ -414,3 +414,35 @@ Three records still need rules:
   current turn, including when it changes controllers (CR 400.7d).
 - Mind Funeral needs the target to order the cards that enter their graveyard
   together (CR 404.3).
+
+# Batch 21 independent review
+
+The independent records for all 60 cards are preserved in the first commit of
+`second-21.json`. The table records decisions made when comparing the drafts.
+
+| Card | Decision | Rules basis |
+| --- | --- | --- |
+| Liliana of the Veil | Retained the existing descriptions of the two simpler abilities and used the target-player pile plan for the final ability. | CR 115.1c, 608.2d. The target is announced, and that player chooses one of the two groups during resolution. |
+| Reckless Endeavor | Kept one roll for two dice and a distinct quantity for each outcome. | CR 608.2c, 706.2. Only the chosen result determines damage. The other result supplies the token count. |
+| Reins of Power | Announces an opponent before the reciprocal-control instruction and uses its saved pair of creature groups for haste. | CR 115.1a, 608.2c, 611.2a. The two groups untap before control changes. |
+| Consuming Tide | Uses the grouped choice and return plan in the independent record. | CR 101.4, 608.2c. All keepers are known before the return. The draw uses the hands after the return. |
+| Great Unclean One | Uses one token instruction for the number of qualifying opponents. | CR 101.4, 608.2c. Apply the life loss before counting opponents whose life totals are lower. |
+| Ivy, Gleeful Spellthief | Uses the single-distinct-target predicate and requires the copy's targets to be the ability source. | CR 115.9c, 707.10e. Multiple occurrences of the same creature can qualify. An illegal required target prevents the copy. |
+| Bane's Contingency | Snapshots the target spell's aim at the controller's commander before the counter instruction. | CR 608.2b, 608.2c, 608.2h. Both bonuses consult the same saved fact, including when the counter attempt fails. |
+| Carth the Lion | Applies a signed adjustment to loyalty activations by the source's controller. | CR 602.2b, 606.4. A cost of minus one becomes zero. |
+| Fractured Powerstone | Rolls the planar die as an effect. | CR 901.9. The roll has no planar special-action cost and does not raise its next cost. |
+| Apothecary White | Allows any qualifying untapped Food to be tapped for the announced amount. | CR 107.3a, 508.3, 602.2b. The Food count comes from defending players in the current declaration. |
+| Altar of the Pantheon | Grants one additional devotion and checks a single union of qualifying permanents during the mana ability. | CR 605.1a, 608.2c, 700.5. A two-colour devotion measurement gets one increase. |
+| Chaos Defiler | Makes one public choice per opponent, then takes a random member of those choices. | CR 101.4, 608.2d, 701.8a. These are choices during resolution. |
+| Profane Transfusion | Announces two distinct players and uses the absolute difference of their life totals after trying the exchange. | CR 115.3, 608.2c, 701.10a. Both values are measured after the instruction, even when an exchange is prevented. |
+| Marcus, Mutant Mayor | Puts the counter check and its alternative inside the resolution. | CR 603.2c, 608.2d. The ability triggers regardless of the source's counters at trigger time. |
+| Vault 12: The Necropolis | Totals the players' rad counters and uses a union filter for the final chapter. | CR 101.4, 122.1, 714.2. A creature that has both subtypes receives one pair of counters. |
+| Zariel, Archduke of Avernus | Uses a token with its own death trigger and puts the extra combat in the first-combat emblem trigger. | CR 111.3, 114.4, 500.8, 603.2. The special combat instruction runs after the end of the first combat on the emblem controller's turn. |
+| Blightwing Bandit | Binds the library to the active player, conceals the exiled card, and grants lasting permission to play that exile incarnation. | CR 400.7j, 603.2c, 701.11a. Only the ability's controller may look at the exiled card. |
+| Karn, Living Legacy | Reuses the chosen mana payment X as the number of cards to look at and gives the emblem a command-zone activation. | CR 107.3, 113.6, 114.4. Tapping an untapped artifact is the cost of the emblem's ability. |
+| Requiem Monolith | Both instructions in the granted trigger use the original damage amount. | CR 603.2c, 608.2c. The cards actually drawn do not determine the life loss. |
+| Sudden Substitution | The spell's controller chooses targets after the exchange attempt. | CR 115.7d, 608.2b, 701.10a. The retarget instruction follows the current controller even if the exchange fails. |
+| Vastwood Hydra | Uses the departed creature's counter count and distributes it without targets during resolution. | CR 115.1d, 608.2h, 122.1. Choices and quantities are made together before any counter is put on a creature. |
+| Aether Refinery | Doubles additions of energy counters for the controller and retains the amount of a positive payment. | CR 118.4, 122.1, 614.1a. The optional payment sets both token characteristics. |
+| Enhanced Surveillance | Treats the additional cards as an optional additive replacement of the surveil event. | CR 614.1a, 616.1, 701.45a. Each bonus can apply once. |
+| Strong, the Brutish Thespian | Replaces only a radiation-caused loss of life with a gain of the same amount. | CR 614.1a, 729.1. Ordinary losses and life payments are outside the radiation condition. |
