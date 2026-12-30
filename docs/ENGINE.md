@@ -28,6 +28,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - **Don't build or clone a `Resolving` in code that runs for the whole board.** It is a large record. One clone in the layers made every answer 15% slower. `bench speed` shows such a thing.
 - **A keyword costs one of 64 bits.** A word that is only ever printed on a card belongs into `Mark`.
 - **Keep what every card has small:** `Do`, `Object`, `Printed`, `Ability`. Rare facts go into `Rare`.
+- **Keep the cost of unused mechanics out of common paths.** When adding rare state, check what an ordinary game pays to allocate, clear and copy it at every checkpoint.
 - **Keep rules data within its native size budget.** An inline payload may use up to 36 bytes in `Effect`, 24 in `Amount`, and 16 in `Test` or `Condition`. The full values, with tags and padding, are capped at 40, 28, 20 and 20 bytes respectively. A `Do` may use up to 56 bytes. Store larger payloads in the book's node table and give the variant a typed ID, as with cast offers and token copies.
 - New code for a part goes into a file of its own in `engine/rules` too, and gets one line in the big `match`. That keeps merges easy.
 - Everything new that a player must not see is hidden in [`engine/seat`](../engine/seat), and has a test.
@@ -59,6 +60,7 @@ B=~/projects/reference/blood-moon-bench/bench
 $B setup NAME              # once
 $B map mana                # what the cards of a part still need, and the most played ones
 $B reasons -p mana 40      # why the importer refuses them: the most common reasons, with cards
+$B top 40                  # how many of the most played cards work, and the most played ones that don't
 $B card "Cavern of Souls"  # text, rulings, and phase's record
 $B why "Cavern of Souls"   # why we refuse it
 $B build                   # after each change
@@ -79,7 +81,7 @@ Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of
 
 ## One group of cards, from start to end
 
-1. **Pick words** from `map` and `reasons`: what unlocks many cards first, and the most played ones. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
+1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
 2. **Write** the data, the importer and the rule, and a test for the rule with made-up cards. Name it as a sentence.
 3. **`record`** at least 100 games with the new cards. **Look at every difference.** Somebody is wrong: the rulings and the official rules decide who, not phase.
    - We are wrong: fix it, and test it.

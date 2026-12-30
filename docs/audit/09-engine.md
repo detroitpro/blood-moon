@@ -50,7 +50,7 @@ Those four milestones ended with 8,017 cards, and 297 of 300 games with all of t
 
 ## Since then
 
-**On the evening of 2026-12-29 we play 24,287 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
+**On the evening of 2026-12-29 we play 24,390 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
 
 Before that day:
 
@@ -129,6 +129,41 @@ Worth knowing, because each was a rule we had read and still got wrong:
 | Phase, playing and recording the same games | about 650 steps a second in each process |
 
 Phase's time includes listing legal actions and writing the board, so it is not a fair race. It shows that comparing is limited by phase, not by us.
+
+### 2026-12-29
+
+In twelve interleaved `lab play 60` runs, the best thread CPU time at `ba3b098` was 1,136 ns per answer on this machine. That reference and the following measurements use the same 15,749 answers.
+
+| Change | Before | After |
+| --- | ---: | ---: |
+| Skip bestowed characteristics when the book has no Bestow | 1,838 ns | 1,646 ns |
+| Bytes passed to libc copy and fill calls over the 60 games | 221.9 MB | 138.3 MB |
+
+B4's common printed-card lookup copied a 312-byte record into a local value before testing for Bestow, then copied it again into the result. Calls reached from mana discovery, legal plays, and board characteristics accounted for most of the added copy volume. The uncommon lookup now runs out of line.
+
+Borrowing the printed record in those loops brought the best of twelve alternating `play 60` runs from 1,699 to 1,502 ns per answer with both builds pinned to the same CPU. All runs produced 15,749 answers. Battlefield looks still apply the characteristic change from Bestow.
+
+State-based actions now read the looks already computed for that board and skip looking for control Auras and final Saga chapters when those cannot be present. With 5,747 abilities on the stack, the best of three alternating runs took 1.434 s to resolve them, down from 3.076 s. The pinned `play 60` comparison went from 1,502 to 1,431 ns per answer.
+
+Recording damage to a player can keep a settled board when looks are stable. Life, poison and commander damage still have separate loss checks. Measured independently of the state-based action change, this brought the 5,747-ability resolution from 2.478 s to 1.301 s across three alternating runs. Pinned ordinary play went from 1,502 to 1,481 ns per answer.
+
+When a whole token batch is ready to enter, its staging zone is reversed once and the tokens enter in their original order by removing the last entry each time. This replaces repeated searches and shifts. In three alternating `lab stress` runs, the best total for the four answers that doubled the Squirrel board to 16,384 fell from 20 ms to 7.443 ms. At 32,768 it fell from 72 ms to 14 ms. Pinned ordinary play took 1,699 and 1,695 ns per answer.
+
+A single guard now skips copying 16 rarely populated state lists when both copies of the game have none. A load recovers the guard from the lists. On the borrowed-print build, best pinned `play 60` CPU time dropped from 1,502 to 1,360 ns per answer in twelve alternating runs. A second series went from 1,605 to 1,538 ns with heavier machine load.
+
+Above 1,024 permanents, priority questions reuse a list of printed mana and activated ability sources in battlefield order. Granted abilities and changes to land types still use the full battlefield where those effects can add candidates. The best stack resolution time on the borrowed-print build went from 2.652 s to 1.925 s over three alternating runs. Pinned `play 60` measured 1,605 and 1,602 ns per answer.
+
+A batch of triggers that can all go on the stack without intervening choices or state triggers uses swap removal from its waiting list. Their original positions map to the player's chosen order. The best of three alternating runs put 5,747 abilities on the stack in 19 ms, down from 134 ms. The longest setup answer in those runs fell from 127 ms to 13 ms. Best pinned ordinary play measured 1,396 and 1,405 ns per answer.
+
+`work.main -- count` now checks `lab play-work` for the same 60 games. Three release runs each counted 15,749 answers, 70,167 heap allocations and 1,909 buffer copies. Lowering either budget by one reported the increase and failed the check.
+
+Three small-board storm outliers from the earlier campaign (9799329, 9794252 and 9795715) stayed below 1 ms in two isolated reruns each. Game 9797253 reached 92 permanents and repeatedly crossed 1 ms, with isolated maxima of 4.663 and 4.373 ms. In the sampler, the most frequent engine function was `activate_forbidden`. It searches the battlefield for static restrictions each time an available mana or activated ability is checked.
+
+The historical build at `c07be65` reproduced game 9619884. The storm's card pool has since changed, so the comparison kept the original decks and seed. Both builds reached 196,016 permanents. Answer 1734 doubled the board to 196,015 and took 8.416 s before and 537 ms with the speed changes and the third damage-rules merge. Answer 1778 took 2.494 s before and 983 ms after. It was the longest answer in the newer run, which completed all 1,784 answers.
+
+After the multiplayer merge, the best of three `lab stress` runs took 662 ms to resolve 5,747 abilities, with a longest setup answer of 13 ms and a longest resolution answer of 1.371 ms in that run. The best longest answer in the 10,000-attacker combat was 4.595 ms. Growing to 16,384 Squirrels had a best longest answer of 9.246 ms, and growing to 262,144 took 169 ms at best.
+
+In twelve alternating `play 60` runs pinned to the same CPU, the best time per answer was 1,840 ns on main at `2c144ac` and 1,416 ns with the speed changes. The afternoon reference `ba3b098` took 1,274 ns in the same series. Every run played 15,749 answers. Three post-merge release runs of `play-work` counted 68,898 allocations and 1,909 buffer copies. The checked storm found zero anomalies in 67,527 board checks across 1,000 games.
 
 ## The performance reviews
 
