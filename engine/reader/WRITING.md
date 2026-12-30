@@ -55,6 +55,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
 - `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
+- For a permanent with a second ability tied to the cards its first ability exiles, set `ExileTop.link_to_source` on the first ability. Use `CardsExiledBySource` to count the linked cards and `ExiledBySource` to move them.
 - Use `ExileTop.face_down` to conceal a card immediately and `HideawayConceal` to let a specified player look at the linked exile group. Add a separate `GrantCastingPermission` when that player may play the cards.
 - Use `LandsPlayedThisTurn` for a land play count and `DamageDealtThisTurn` with an unrestricted source for total damage to a specific player. Damage is distinct from life lost, including when infect changes the damage result.
 - For additional land plays this turn, use `GenericEffect` with `UntilEndOfTurn` and an `AddStaticMode` modification for `MayPlayAdditionalLand` or `AdditionalLandDrop`. The permission applies after resolution and uses the usual land-play timing and limits.
