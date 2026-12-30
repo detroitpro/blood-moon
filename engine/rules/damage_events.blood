@@ -8,12 +8,14 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
     let wounds: Vec<Wound> = []
     let events: Vec<Proposal> = []
     let dealers: Vec<Dealer> = []
+    let shared = !s.guards().is_empty() || all.any({ hit => hit.on is .Object { object, .. } && s.counters(object, cards.SHIELD) > 0 })
+    let changes = t.replaces() & cards.Proposed.Damage.bit() != 0
     for hit in all {
         if hit.amount == 0 { continue }
         let object = state.NOTHING
         let seat = match hit.on {
             .Object { object: o, .. } => {
-                if is_protected(t, s, o, hit.source.object) { continue }
+                if !shared && !changes && is_protected(t, s, o, hit.source.object) { continue }
                 object = o
                 s.object(o).controller
             }
@@ -21,70 +23,92 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
             .Nothing => { continue }
         }
         dealers.push(hit.source)
-        events.push(Proposal { on: .Damage, object, seat, source: hit.source.object, source_colours: .Some(hit.source.colours), amount: hit.amount, combat })
+        events.push(Proposal { on: .Damage, object, seat, source: hit.source.object, source_colours: .Some(hit.source.colours),
+            source_controller: hit.source.controller, source_incarnation: .Some(hit.source.incarnation), amount: hit.amount, combat })
     }
     if events.is_empty() { return wounds }
-    let shielded = events.any({ hit => hit.object != state.NOTHING && s.counters(hit.object, cards.SHIELD) > 0 })
-    let amounts = if shielded || s.guards().len() > 0 { damage_with_shared_shields(t, events, mut s)? }
-        else if t.replaces() & cards.Proposed.Damage.bit() != 0 { [result.amount for result in rewrite_together(t, s, events)?] }
-        else { [event.amount for event in events] }
-    for i in 0..events.len() {
-        let event = events[i]
-        if amounts[i] == 0 { continue }
-        if event.object == state.NOTHING { record_player_damage(t, dealers[i], amounts[i], event.seat, combat, mut wounds, mut s)? }
-        else { record_damage(t, dealers[i], amounts[i], event.object, combat, mut wounds, mut s)? }
+    let results = if shared { damage_with_shared_shields(t, events, mut s)? }
+        else if changes { [DamageResult { amount: r.amount, seat: r.seat, object: r.object } for r in rewrite_together(t, s, events)?] }
+        else { [DamageResult { amount: event.amount, seat: event.seat, object: event.object } for event in events] }
+    for i in 0..results.len() {
+        let result = results[i]
+        if result.amount == 0 { continue }
+        if result.object == state.NOTHING { record_player_damage(t, dealers[i], result.amount, result.seat, combat, mut wounds, mut s)? }
+        else { record_damage(t, dealers[i], result.amount, result.object, combat, mut wounds, mut s)? }
     }
     wounds
 }
 
-/// Keep the remaining capacity of a prevention effect while choosing which simultaneous damage uses it (CR 615.7).
-priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: state.State) -> Vec<u32> needs { Ask } fails { Paused } {
+/// Plan prevention and redirection together while retaining each hit's used effects (CR 615.7, 616.1f).
+priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
     let projection = s.twin()
     let hits = [event for event in events]
     let used = [Vec.new<Instead>() for _event in events]
     let spent: Vec<SpentShield> = []
+    let shielded = Set.new<state.Obj>()
     let removed: Vec<state.Obj> = []
-    let order = apnap_indexes(s, [event.seat for event in events])
-    for seat in apnap(s) {
-        let pending = [i for i in order if events[i].seat == seat]
-        while !pending.is_empty() {
-            let choices: Map<u64, Vec<Instead>> = Map.new()
-            for i in pending {
-                let hit = hits[i]
-                if hit.amount > 0 {
-                    let options = [a for a in replacements_for(t, projection, hit, []) if !used[i].any({ previous => same_replacement(a, previous) }) && applies(t, projection, hit, a)]
-                    if !options.is_empty() { choices.insert(i, options) }
-                }
-            }
-            pending.retain { j => choices.get_view(j).is_some() }
-            if pending.is_empty() { break }
-            let affected = [j for j in pending if damage_order_matters(t, projection, hits[j], choices.get_view(j))]
-            let i = if affected.is_empty() { pending[0] } else { next_replacement(s, seat, affected, hits)? }
-            let .Some(options) = choices.get_view(i) else { break }
+    let pending = apnap_indexes(s, [event.seat for event in events])
+    while !pending.is_empty() {
+        let choices: Map<u64, Vec<Instead>> = Map.new()
+        let guard_uses: Map<u32, u32> = Map.new()
+        for i in pending {
             let hit = hits[i]
-            let next = choose_replacement(t, projection, hit, options.clone(), options.len())?
-            if !accepts_replacement(projection, hit, next)? { used[i].push(next); continue }
-            if next.source == state.NOTHING && next.how is .Minus(capacity) {
-                let shared = [j for j in pending if choices.get_view(j) is .Some(xs) && xs.contains(next)]
-                let limits = [hits[j].amount for j in shared]
-                let guard = projection.guards()[next.text.to_u64()]
-                let parts = prevention_parts(s, seat, guard.issuer, shared, hits, limits, capacity)?
-                let consumed: u32 = 0
-                for k in 0..shared.len() {
-                    let j = shared[k]
-                    hits[j].amount -= parts[k]
-                    consumed += parts[k]
-                    used[j].push(next)
-                }
+            if shielded.contains(hit.object) { hits[i].amount = 0; continue }
+            if hit.amount == 0 { continue }
+            let options = [a for a in replacements_for(t, projection, hit, []) if
+                !used[i].any({ previous => same_damage_replacement(a, previous) }) && applies(t, projection, hit, a)]
+            if options.is_empty() { continue }
+            for a in options {
+                if a.source == state.NOTHING { guard_uses.insert(a.text, (guard_uses.lookup(a.text) ?? 0) + 1) }
+            }
+            choices.insert(i, options)
+        }
+        pending.retain { i => choices.contains(i) }
+        if pending.is_empty() { break }
+        // Redirection can bring another hit within a shield's reach (CR 614.9, 615.7).
+        let redirecting = [i for i in pending if choices.get_view(i) is .Some(xs) && xs.any({ a => a.change is .Redirect })]
+        let ready = if redirecting.is_empty() { pending.clone() } else { redirecting }
+        let seat = first_decider(s, [hits[i].seat for i in ready])
+        let mine = [i for i in pending if hits[i].seat == seat]
+        let affected: Vec<u64> = []
+        let deciding = [i for i in ready if hits[i].seat == seat]
+        for j in deciding {
+            let .Some(options) = choices.get_view(j) else { continue }
+            if options.any({ a => a.optional || (a.source == state.NOTHING && (guard_uses.lookup(a.text) ?? 0) > 1 &&
+                (projection.guards()[a.text.to_u64()].once || options.len() > 1)) }) { affected.push(j) }
+        }
+        let i = if affected.is_empty() { deciding[0] } else { next_replacement(s, seat, affected, hits)? }
+        let .Some(options) = choices.get_view(i) else { break }
+        let hit = hits[i]
+        let next = choose_replacement(t, projection, hit, options.clone(), options.len())?
+        used[i].push(next)
+        if !accepts_replacement(projection, hit, next)? { continue }
+        let guard: Option<state.Guard> = if next.source == state.NOTHING { .Some(projection.guards()[next.text.to_u64()]) } else { .None }
+        if guard is .Some(g) && !g.once && next.how is .Minus(capacity) {
+            let shared = [j for j in mine if choices.get_view(j) is .Some(xs) && xs.contains(next)]
+            let limits = [hits[j].amount for j in shared]
+            let parts = prevention_parts(s, seat, g.issuer, shared, hits, limits, capacity)?
+            let consumed: u32 = 0
+            for k in 0..shared.len() {
+                let j = shared[k]
+                hits[j].amount -= parts[k]
+                consumed += parts[k]
+                if j != i { used[j].push(next) }
+            }
+            spent.push(SpentShield { place: next.text, amount: consumed })
+            state.commit(mut projection, .Guarded { place: next.text, by: consumed })
+        } else if next.change is .ShieldCounter {
+            let _ = shielded.insert(hit.object)
+            hits[i].amount = 0
+            removed.push(hit.object)
+            let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
+        } else {
+            hits[i] = if next.change is .Redirect { redirected(t, projection, hit, next) }
+                else { Proposal { amount: adjusted(hit.amount, next.how), ..hit } }
+            if guard is .Some(g) && g.once {
+                let consumed = if next.change is .Redirect { hit.amount } else { hit.amount - hits[i].amount }
                 spent.push(SpentShield { place: next.text, amount: consumed })
                 state.commit(mut projection, .Guarded { place: next.text, by: consumed })
-            } else if next.change is .ShieldCounter {
-                for j in pending { if hits[j].object == hit.object { hits[j].amount = 0 } }
-                removed.push(hit.object)
-                let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
-            } else {
-                hits[i].amount = adjusted(hit.amount, next.how)
-                used[i].push(next)
             }
         }
     }
@@ -92,16 +116,11 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut s: sta
     let news: Vec<News> = []
     for object in removed { if take_counter_event(object, cards.SHIELD, 1, mut s) is .Some(n) { news.push(n) } }
     if !news.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, news, mut s) }
-    [hit.amount for hit in hits]
+    [DamageResult { amount: hit.amount, seat: hit.seat, object: hit.object } for hit in hits]
 }
 
-priv fn same_replacement(a: Instead, b: Instead) -> bool {
-    a.source == b.source && a.text == b.text && a.intrinsic == b.intrinsic
-}
-
-priv fn damage_order_matters(t: cards.Book, s: state.State, hit: Proposal, options: Option<view Vec<Instead>>) -> bool {
-    let .Some(xs) = options else { return false }
-    xs.any({ a => a.optional }) || (xs.len() > 1 && !same_order(t, s, xs, hit, xs.len()))
+priv fn same_damage_replacement(a: Instead, b: Instead) -> bool {
+    a.source == b.source && a.text == b.text && a.intrinsic == b.intrinsic && a.change == b.change
 }
 
 priv fn prevention_parts(s: state.State, seat: state.Seat, issuer: state.Obj, shared: [u64], hits: [Proposal], limits: Vec<u32>, capacity: u32) -> Vec<u32> needs { Ask } fails { Paused } {
