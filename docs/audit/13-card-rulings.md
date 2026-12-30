@@ -747,6 +747,22 @@ The most played cards first, only where no test said it yet. Every card in these
 | Finale of Devastation, Craterhoof Behemoth | The creature that just entered gets the bonus, a later one doesn't. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
 | Helm of the Host | The copy is made after the Equipment left, and not after the creature did. | [staple two](../../engine/rulebook/staple_rulings_two_tests.blood) |
 | Ezuri, Stalker of Spheres, Scheming Aspirant | Proliferating counts with nothing chosen. Both cards play now. | [open](../../engine/rulebook/open_rulings_tests.blood) |
+| Living Death | Only the cards exiled by the first instruction come back, also when a sacrificed creature was exiled instead. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Welcoming Vampire | Counters and bonuses count for the power of the creature that enters. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Ghalta, Primal Hunger | A power below zero lowers the total. A total below zero leaves the cost as it is. The importer raised the cost, which is fixed. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Thassa's Oracle | Without devotion nobody looks at the library, and an empty library wins. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Chandra's Ignition | The creature is the source, with its power on resolution. Without a legal target nothing happens. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Pyroblast | Every spell is a legal target, and the colour is checked on resolution. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Field of the Dead | Lands that enter together all count, and each name once. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Necropotence | The exiled card is hidden from both players and comes to the hand although the enchantment is gone. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| The Meathook Massacre | X is zero when it wasn't cast. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Green Sun's Zenith | A countered one goes to the graveyard. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Valakut Awakening | No card on the bottom still draws one. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Wishclaw Talisman | It comes back when the opponent who got it leaves the game. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Birgi, God of Storytelling | The exiled cards can be played after the artifact is gone, with one land for the turn. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Enduring Vitality | It returns as an enchantment and no creature. A token doesn't return. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Oracle of Mul Daya | The next land on top can be played too, up to the number of land plays. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
+| Relic of Legends | A legendary creature that just came can be tapped for the cost. | [staple three](../../engine/rulebook/staple_rulings_three_tests.blood) |
 
 ### Checked casting games
 
