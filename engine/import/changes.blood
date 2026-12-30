@@ -51,6 +51,7 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
         only(e, kind, "|type|target|")?
         let until = match duration { "UntilEndOfTurn" => true, "" | "Permanent" => false, other => fail Unsupported { what: "$kind $other" } }
         let target = at(e, "target")?
+        if kind == "GainControl" && r.voter_scoped && tag(target) == "Typed" && text_in(target, "controller") == "ScopedPlayer" { r.later = true }
         if kind == "GainControl" || is_ref_target(target) { add_step(mut r, .GainControl { what: about(target, group, mut r, mut b)?, until_end_of_turn: until }) }
         else {
             if mentions(target, "AttachedTo") && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Destroy { .. } {
@@ -76,7 +77,11 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
     let all = text(n) == "All"
     let how_much = if all { cards.NO_AMOUNT } else if e.get("amount_dynamic") is .Some(x) && !x.is_null() { amount(x, r, mut b)? } else if n.get("Next") is .Some(k) { b.add_amount(.Fixed((k.as_i64() ?? fail Unsupported { what: "PreventDamage of an unclear amount" }).to_i32())) } else { fail Unsupported { what: "PreventDamage of an unclear amount" } }
     let (from, by_it, source) = if has_field(e, "damage_source_filter") {
-        damage_filter(at(e, "damage_source_filter")?, group, mut r, mut b)?
+        let source = at(e, "damage_source_filter")?
+        if tag(source) == "And" && source.get("filters") is .Some(fs) && fs.len() == 2 &&
+            tag(item(fs, 0)) == "ParentTargetSlot" && item(fs, 0).get("index").and_then({ move n => n.as_u64() }) == .Some(r.targets.len()) {
+            (prevention_target_source(source, group, mut r, mut b)?, true, cards.NO_FILTER)
+        } else { damage_filter(source, group, mut r, mut b)? }
     } else { (cards.Ref.Itself, false, cards.NO_FILTER) }
     let lifetime = if has_field(e, "lifetime") { tag(at(e, "lifetime")?) } else { "Continuous" }
     let once = match lifetime {
@@ -95,8 +100,40 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
     b.prevent_damage(cards.Prevention { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, once })
 }
 
+/// Accept the duration written by phase and the one used by reader records.
+priv fn prevention_duration(e: std.json.DocNode, duration: str) -> str fails { Unsupported } {
+    let .Some(n) = e.get("prevention_duration") else { return duration.clone() }
+    if n.is_null() { return duration.clone() }
+    let word = if n.get("UntilNextTurnOf") is .Some(next) {
+        only(n, "prevention until a turn", "|UntilNextTurnOf|")?
+        only(next, "prevention until a turn", "|player|")?
+        if tag(at(next, "player")?) != "Controller" { fail Unsupported { what: "prevention until another player's turn" } }
+        "UntilYourTurn"
+    } else { duration_of(e, "prevention_duration") }
+    if word == "" || word == "?" || (duration != "" && duration != word) { fail Unsupported { what: "conflicting prevention durations" } }
+    word
+}
+
+/// The first predicate fixes the announced target slot and the other qualifies the source.
+priv fn prevention_target_source(x: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    only(x, "targeted damage source", "|type|filters|")?
+    let fs = at(x, "filters")?
+    if fs.len() != 2 { fail Unsupported { what: "a compound prevention source" } }
+    let slot = item(fs, 0)
+    let source = item(fs, 1)
+    only(slot, "a damage source slot", "|type|index|")?
+    if tag(slot) != "ParentTargetSlot" || at(slot, "index")?.as_u64() != .Some(r.targets.len()) {
+        fail Unsupported { what: "a damage source outside its target slot" }
+    }
+    let ref = about(source, group, mut r, mut b)?
+    match ref {
+        .Target(n) | .Targets { first: n, .. } if r.targets[n.to_u64()].what is .Permanent(_) || r.targets[n.to_u64()].what is .Spell(_) => ref,
+        _ => fail Unsupported { what: "a damage source that is not an announced creature or spell" },
+    }
+}
+
 /// Reads an effect of this part. False when it isn't one.
-priv fn changing_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+priv fn changing_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
         "ExtraTurn" => {
             only(e, "ExtraTurn", "|type|target|count|")?
@@ -112,11 +149,54 @@ priv fn changing_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: 
             add_step(mut r, .ExtraTurns { who, count })
             true
         }
+        "SkipNextTurn" => {
+            only(e, "SkipNextTurn", "|type|target|count|")?
+            if how_long != "" { fail Unsupported { what: "turn skipping with a duration" } }
+            let who = skipping_player(at(e, "target")?, group, mut r, mut b)?
+            let count = amount(at(e, "count")?, r, mut b)?
+            add_step(mut r, .SkipTurns { who, count })
+            true
+        }
+        "SkipNextStep" => {
+            only(e, "SkipNextStep", "|type|target|step|count|scope|")?
+            if how_long != "" || text_in(e, "scope") != "next_occurrence" { fail Unsupported { what: "skipping a step outside its next occurrence" } }
+            if r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .ExtraTurns { .. } {
+                fail Unsupported { what: "skipping a step of a particular extra turn" }
+            }
+            let step = at(e, "step")?
+            only(step, "step to skip", "|type|data|")?
+            let which: cards.Occurrence = match (tag(step), text_in(step, "data")) {
+                ("Step", "Untap") => .Untap,
+                ("Step", "Draw") => .Draw,
+                ("CombatPhase", "") => .Combat,
+                (kind, name) => fail Unsupported { what: "skipping $kind $name" },
+            }
+            let who = skipping_player(at(e, "target")?, group, mut r, mut b)?
+            let count = amount(at(e, "count")?, r, mut b)?
+            add_step(mut r, .SkipOccurrences { who, which, count })
+            true
+        }
         "AdditionalPhase" => {
             add_step(mut r, additional_phase(e, r, mut b)?)
             true
         }
         _ => false,
+    }
+}
+
+priv fn skipping_player(to: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    match tag(to) {
+        "Controller" => { only(to, "the skipping player", "|type|")?; you(r) }
+        "TriggeringPlayer" if has_that_player(r) => { only(to, "the skipping player", "|type|")?; .ThatPlayer }
+        "ParentTarget" => {
+            only(to, "the skipping player", "|type|")?
+            let .Some(k) = r.last else { fail Unsupported { what: "skipping without an earlier target" } }
+            if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "skipping without an earlier player target" } }
+            .Target(k.0)
+        }
+        "Player" | "TargetPlayer" => about(to, group, mut r, mut b)?,
+        "Typed" if is_player(to) => about(to, group, mut r, mut b)?,
+        other => fail Unsupported { what: "skip an occurrence for $other" },
     }
 }
 
