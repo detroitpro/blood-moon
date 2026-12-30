@@ -422,3 +422,33 @@ selected before either creature enters. Vault 112: Sadistic Simulation offers
 a choice of how much energy to pay and skips the rest of the chapter at zero.
 Bounding Felidar still needs to count the group selected by the counter
 instruction even if counters are prevented or the group changes during it.
+
+## Twenty-seven more paper records
+
+The independent readings are in [second-29.json](second-29.json). Both drafts
+were checked against the card rulings before settling 22 records.
+
+- Not Forgotten creates the Spirit after moving the card (CR 608.2c).
+- General Tazri measures colors and fixes both the bonus and the affected
+  creatures at resolution (CR 608.2h, 611.2c).
+- Goblin Festival chooses the ability controller's opponent after a loss
+  (CR 113.7a, 608.2d).
+- Glissa Sunseeker announces an artifact target and checks the mana pool at
+  resolution (CR 115.1d, 608.2h).
+- Relic Axe gives every equipped creature the base bonus, with one more power
+  for a Warrior (CR 613.1g).
+- Savage Punch announces both targets and pumps the first before the fight.
+  An illegal second target prevents the fight alone (CR 608.2b, 701.12b).
+- Reclaim the Wastes chooses one search size before searching (CR 608.2c).
+- Nullstone Gargoyle uses the history of all players' noncreature spells
+  before the triggering cast (CR 603.2).
+- Smoldering Stagecoach grants cascade separately to the next instant and
+  the next sorcery. Its characteristic-defining ability is preserved
+  (CR 604.3, 702.85a).
+
+Keeper of the Mind, Rix Maadi Guildmage, and Wicked Akuba need player target
+predicates. Keeper checks the hand sizes only during announcement. Wicked
+Akuba needs damage history for its current incarnation (CR 115.1d, 400.7).
+Vengeful Pharaoh needs verification of simultaneous damage grouping by
+recipient (CR 510.2, 603.2c, 603.4). Escape Detection awaits freerunning
+support from part A (CR 702.173).
