@@ -334,15 +334,47 @@ pub fn use_pool(cost: cards.Cost, pool: cards.Mana) -> (cards.Cost, cards.Mana) 
             for c in 0..cards.COLOURS { given.of[c] += used[c] }
         }
     }
-    if left.generic > 0 {
-        for c in 0..cards.COLOURS {
-            let n = std.num.min(left.generic, pool.of[c] - given.of[c])
-            left.generic -= n
-            given.of[c] += n
-            if left.generic == 0 { break }
-        }
-    }
+    spend_generic_from(mut left.generic, pool, mut given, cost.coloured)
     (left, given)
+}
+
+/// Spends up to `left` generic mana from `avail - given`, preferring colourless first,
+/// then colours not in `cost_coloured`, then colours with the most remaining mana (CR 601.2h).
+priv fn spend_generic_from(mut left: u8, avail: cards.Mana, mut given: cards.Mana, cost_coloured: cards.Mana) {
+    if left == 0 { return }
+    let c5 = std.num.min(left, avail.of[5] - given.of[5])
+    left -= c5
+    given.of[5] += c5
+    if left == 0 { return }
+    let rem_sum: u32 = 0
+    for c in 0..5u64 { rem_sum += (avail.of[c] - given.of[c]).to_u32() }
+    if rem_sum <= left.to_u32() {
+        for c in 0..5u64 {
+            let n = avail.of[c] - given.of[c]
+            left -= n
+            given.of[c] += n
+        }
+        return
+    }
+    while left > 0 {
+        let best_c: u64 = 0
+        let best_rem: u8 = 0
+        let best_unused = false
+        for c in 0..5u64 {
+            let rem = avail.of[c] - given.of[c]
+            if rem == 0 { continue }
+            let unused = cost_coloured.of[c] == 0
+            if best_rem == 0 || (unused && !best_unused) || (unused == best_unused && rem > best_rem) {
+                best_c = c
+                best_rem = rem
+                best_unused = unused
+            }
+        }
+        if best_rem == 0 { break }
+        let take = std.num.min(left, best_rem)
+        left -= take
+        given.of[best_c] += take
+    }
 }
 
 @derive(Copy) priv struct ManaChoice { mask: u64, makes: u16, also: cards.Mana, pays_life: u8 = 0 }
@@ -773,23 +805,82 @@ priv fn with_helpers(t: cards.Book, s: state.State, seat: state.Seat, spell: sta
     sources
 }
 
+priv fn ctx_spell(ctx: PayFor) -> state.Obj {
+    match ctx { .Spell { object, .. } => object, .Ability { source, .. } => source, .Effect => state.NOTHING }
+}
+
+/// Replaces `pay_life_n` Phyrexian symbols with life (removed from mana) and the rest with concrete mana symbols (CR 107.4f).
+priv fn cost_with_phyrexian_life(c: cards.Cost, pay_life_n: u32) -> cards.Cost {
+    let out = cards.Cost { generic: c.generic, coloured: c.coloured, xs: c.xs, snow: c.snow }
+    let life_left = pay_life_n
+    let at: u64 = 0
+    for sym in c.either {
+        if sym == 0 { break }
+        if (sym & cards.PHYREXIAN_BIT) != 0 {
+            if life_left > 0 { life_left -= 1 }
+            else {
+                let mask = sym & 63u8
+                if mask != 0 && (mask & (mask - 1)) == 0 {
+                    out.coloured.of[mask.trailing_zeros().to_u64()] += 1
+                } else if mask != 0 && at < 5 {
+                    out.either[at] = mask
+                    at += 1
+                }
+            }
+        } else if at < 5 {
+            out.either[at] = sym
+            at += 1
+        }
+    }
+    out
+}
+
 /// Pays `cost` (with generic change `by`): the pool first, then the sources the player picks. `but` can't be one of them.
 ///
 /// `helping` is what else can pay for this spell, see `with_helpers`. Returns the mana that was spent.
 priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, mut s: state.State, helping: Option<cards.Keywords> = .None, ctx: PayFor = .Effect, by: i32 = 0, reserve_life: i32 = 0, any_mana: u8 = 0, promised: Vec<(state.Obj, cards.How)> = [], during: bool = false) -> cards.Mana needs { Ask } fails { Paused } {
     let helped = cards.NO_MANA
-    let avail_life = life_to_pay(s, seat, reserve_life)
+    let pay_cost = cost
+    let pay_reserve = reserve_life
+    let avail_life = life_to_pay(s, seat, pay_reserve)
     let need_ask = false
     let ask_cost = cards.FREE
-    let eff = if any_mana == 0 { cost } else { relax_cost(cost, any_mana) }
+    let eff = if any_mana == 0 { pay_cost } else { relax_cost(pay_cost, any_mana) }
     let any_col = any_mana == 1
+    let chosen_p_life: u32 = 0
+    // CR 601.2b, 107.4f: choose whether to pay 2 life or mana for Phyrexian symbols whenever both options are affordable.
+    if eff.has_phyrexian() && avail_life >= 2 {
+        let p_count: u32 = 0
+        for sym in eff.either { if sym == 0 { break }; if (sym & cards.PHYREXIAN_BIT) != 0 { p_count += 1 } }
+        let max_k = std.num.min(p_count, (avail_life / 2).to_u32())
+        let raw_srcs = [x for x in payment_sources(t, s, seat, but, helping, promised) if tap_allows(t, s, seat, x, ctx)]
+        let srcs = if any_col { relax_taps(raw_srcs) } else { raw_srcs }
+        let choices: Vec<u32> = []
+        for k in 0..max_k + 1 {
+            let k_cost = cost_with_phyrexian_life(eff, k)
+            let rem_life = avail_life - (2 * k).to_i32()
+            let ok = for (c, _) in expand_cost(k_cost, by, 0) {
+                let (lc, _) = use_pool_for(t, s, seat, c, ctx, any_mana)
+                if can_pay_concrete(lc, srcs, rem_life) { break true }
+            } else { false }
+            if ok { choices.push(k) }
+        }
+        if choices.len() > 1 {
+            let a = Ask.next() ?? fail Paused { question: .Number { seat, spell: ctx_spell(ctx), most: choices[choices.len() - 1], only: choices, purpose: .Phyrexian } }
+            let picked = if a is .Number(n) { n } else { choices[0] }
+            pay_cost = cost_with_phyrexian_life(pay_cost, picked)
+            eff = if any_mana == 0 { pay_cost } else { relax_cost(pay_cost, any_mana) }
+            chosen_p_life = 2 * picked
+            avail_life -= chosen_p_life.to_i32()
+            pay_reserve += chosen_p_life.to_i32()
+        }
+    }
     if !eff.has_flexible() {
         let want = if by == 0 { eff } else { changed(eff, by) }
-        let (left, _) = if s.special_mana().len() == 0 && any_mana == 0 { use_pool(want, s.player(seat).mana) } else { use_pool_for(t, s, seat, changed(cost, by), ctx, any_mana) }
+        let (left, _) = if s.special_mana().len() == 0 && any_mana == 0 { use_pool(want, s.player(seat).mana) } else { use_pool_for(t, s, seat, changed(pay_cost, by), ctx, any_mana) }
         if left != cards.FREE { need_ask = true; ask_cost = left }
     } else {
         // If the pool alone already pays a zero-life option, no taps or life are needed.
-        // shortcut: floating mana of a Phyrexian symbol's colour pays it before 2 life is offered.
         let paid_free = for (c, p_life) in expand_cost(eff, by, 0) {
             if p_life == 0 && use_pool_for(t, s, seat, c, ctx, any_mana).0 == cards.FREE { break true }
         } else { false }
@@ -810,7 +901,7 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
                 let raw_srcs = [x for x in payment_sources(t, s, seat, but, helping, promised) if tap_allows(t, s, seat, x, ctx)]
                 let srcs = if any_col { relax_taps(raw_srcs) } else { raw_srcs }
                 let max_p = if avail_life > 0 { (avail_life / 2).to_u32() } else { 0 }
-                let (l0, _) = use_pool_for(t, s, seat, changed(cost, by), ctx, any_mana)
+                let (l0, _) = use_pool_for(t, s, seat, changed(pay_cost, by), ctx, any_mana)
                 // Prefer `l0` when it keeps Phyrexian flexibility without losing a zero-life payment.
                 let zero_via_expand: Option<cards.Cost> = for (c, pl) in expand_cost(eff, by, 0) {
                     if pl == 0 { let (lc, _) = use_pool_for(t, s, seat, c, ctx, any_mana); if can_pay_concrete(lc, srcs, avail_life) { break .Some(lc) } }
@@ -849,7 +940,8 @@ priv fn pay(t: cards.Book, seat: state.Seat, cost: cards.Cost, but: state.Obj, m
             }
         }
     }
-    let mana = spend_pool_with_life(t, seat, cost, by, ctx, mut s, reserve_life, any_mana)
+    let mana = spend_pool_with_life(t, seat, pay_cost, by, ctx, mut s, pay_reserve, any_mana)
+    if chosen_p_life > 0 { state.commit(mut s, .Life { seat, by: 0 - chosen_p_life.to_i32() }); life_lost(t, seat, chosen_p_life, mut s); after_event(t, mut s) }
     // What helped isn't mana (CR 702.51b).
     for c in 0..cards.COLOURS { mana.of[c] -= std.num.min(mana.of[c], helped.of[c]) }
     mana
