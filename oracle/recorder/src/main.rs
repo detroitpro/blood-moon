@@ -7,6 +7,7 @@
 //! A fifth argument is a file with card names, one per line (`lab cards` makes it).
 //! Add `--commander` for four-player games with legal singleton decks.
 //! Add `--turn-limit N` for a shorter recorded prefix of each game.
+//! Add `--focus NAMES` to prefer cards from a second list in Commander decks.
 mod commander;
 
 use std::collections::hash_map::DefaultHasher;
@@ -407,6 +408,14 @@ fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> 
 
 fn run() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let focus = args.iter().position(|word| word == "--focus").map(|i| {
+        args.remove(i);
+        if i == args.len() || args[i].starts_with("--") {
+            eprintln!("--focus requires a names file");
+            std::process::exit(2);
+        }
+        std::fs::read_to_string(args.remove(i)).expect("focused names file")
+    });
     let turn_limit = if let Some(i) = args.iter().position(|word| word == "--turn-limit") {
         args.remove(i);
         let limit = args.get(i).and_then(|word| word.parse::<u32>().ok()).filter(|n| *n > 0);
@@ -421,11 +430,15 @@ fn run() {
     };
     let is_commander = args.last().is_some_and(|arg| arg == "--commander");
     if is_commander { args.pop(); }
+    if !is_commander && focus.is_some() {
+        eprintln!("--focus requires --commander");
+        std::process::exit(2);
+    }
     let (cards, out, first, count, names) = match &args[..] {
         [a, b, c, d] => (a, b, c, d, None),
         [a, b, c, d, e] => (a, b, c, d, Some(e)),
         _ => {
-            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander] [--turn-limit N]");
+            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander] [--turn-limit N] [--focus NAMES]");
             std::process::exit(2);
         }
     };
@@ -433,7 +446,7 @@ fn run() {
     let raw: BTreeMap<String, Value> = serde_json::from_slice(&bytes).expect("card JSON");
     let names = names.map(|file| std::fs::read_to_string(file).expect("names file"));
     let pool = if is_commander {
-        DeckPool::Commander(commander::CommanderPool::new(&raw, names.as_deref()).unwrap_or_else(|message| {
+        DeckPool::Commander(commander::CommanderPool::new(&raw, names.as_deref(), focus.as_deref()).unwrap_or_else(|message| {
             eprintln!("{message}");
             std::process::exit(2);
         }))
