@@ -192,6 +192,9 @@ priv fn can_cast(t: cards.Book, s: state.State, seat: state.Seat, object: state.
 fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, front: cards.Printed, price: CastPrice, all: [Tap], pool: cards.Mana, has_restricted: bool = false, original_zone: Option<state.Zone> = .None, sorcery_time: Option<bool> = .None) -> bool {
     if split_second(t, s, object) { return false }
     let from = original_zone ?? s.object(object).zone
+    if uses_harmonize(t, price) && price.harmonize.is_none() {
+        return !harmonize_choices(t, s, seat, object, front, price, all, pool, has_restricted, from, sorcery_time).is_empty()
+    }
     let face = casting_face(t, price.way)
     if face != cards.NO_CARD && s.card_of(object) != face {
         let proposed = s.twin()
@@ -264,6 +267,8 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     if !can_give_up(t, s, extra, e) { return false }
     let helps = p.keywords.has(.Convoke) || p.keywords.has(.Improvise) || p.keywords.has(.Delve)
     let by = if tr.changes_costs || p.statics.count > 0 || !s.commanders().is_empty() { cost_change(t, s, seat, object, true, .Some(from)) } else { 0 }
+    let reserved = price.harmonize ?? state.NOTHING
+    by -= harmonize_discount(t, s, reserved)
     if p.keywords.has(.Assist) {
         let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false }
         let generic = changed(cost, by).generic.to_u32()
@@ -281,6 +286,7 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let ctx = PayFor.Spell { object, from, x_cost: cost.xs > 0, kicked: false }
     let base = sources_for(t, s, seat, all, has_restricted, ctx)
     let sources = if helps { with_helpers(t, s, seat, object, .Some(p.keywords), base) } else { base }
+    if reserved != state.NOTHING { sources.retain { x => x.source != reserved } }
     let eff_pool = if s.special_mana().len() == 0 { pool } else { pool_for(t, s, seat, ctx) }
     let payable = can_afford_beside(t, s, seat, extra, cost, by, sources, avail_life, ctx, e, any_mana)
     // Mana that can only be spent on kicked spells may pay for the kicked cost even when unkicked isn't payable.
@@ -495,6 +501,7 @@ struct CastPrice {
     way: u32 = 0
     flashback: bool = false
     any_mana: u8 = 0
+    harmonize: Option<state.Obj> = .None
 }
 
 /// The priority play chooses a cost before entering the shared announcement steps.
@@ -517,7 +524,7 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
 fn way_price(t: cards.Book, p: cards.Printed, way: u32) -> CastPrice {
     let i = p.ways.first + way_index(way)
     let w = t.way(i)
-    CastPrice { mana: if way >= FREE_FACE_WAY { cards.FREE } else { w.cost }, extra: both(p.extra, w.extra), way: i + 1, flashback: w.kind is .Flashback || w.kind is .JumpStart }
+    CastPrice { mana: if way >= FREE_FACE_WAY { cards.FREE } else { w.cost }, extra: both(p.extra, w.extra), way: i + 1, flashback: w.kind is .Flashback || w.kind is .JumpStart || w.kind is .Harmonize }
 }
 /// Puts the card on the stack under the caster's control (CR 601.2a).
 fn move_to_stack(object: state.Obj, seat: state.Seat, mut s: state.State) {
@@ -532,6 +539,8 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
     let extra = price.extra
     let any_mana = price.any_mana
     let from = s.object(object).zone
+    let turn = s.turn()
+    let slow = !during && turn.active == seat && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
     let leaving: Vec<state.Ability> = []
     if from is .Graveyard { hear_grave_departure(t, s, object, mut leaving) }
     move_to_stack(object, seat, mut s)
@@ -556,6 +565,10 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
     if c.bestowed { state.commit(mut s, .Choose { chosen: c }) }
     let by = cost_change(t, s, seat, object, true, .Some(from))
     let e = Eye { you: seat, source: object, spell: object }
+    let harmony = if uses_harmonize(t, price) { choose_harmonize(t, s, seat, object, p, price, from, slow)? } else { state.NOTHING }
+    let discount = harmonize_discount(t, s, harmony)
+    by -= discount
+    let tap_for_harmonize: Vec<(state.Obj, cards.How)> = if harmony == state.NOTHING { [] } else { [(harmony, .Tap)] }
     if price.way > 0 && (p.mode_costs.any() || p.cast_costs.choice != cards.CostChoice.None) { state.commit(mut s, .Choose { chosen: c }) }
     if p.mode_costs.any() {
         let picked = choose_priced_modes(t, s, p, cards.Price { mana: cost, extra }, e, from, any_mana, mut c)?
@@ -602,14 +615,15 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
         }
     }
     let ctx = PayFor.Spell { object, from, x_cost: has_x, kicked: c.kicked }
-    cost = choose_x(t, s, cost, by, state.NOTHING, if p.spell is .Some(id) { id } else { cards.SpellId { at: 0 } }, e, ctx, mut c, s.player(seat).life - extra.life.to_i32())?
+    cost = choose_x(t, s, cost, by, state.NOTHING, if p.spell is .Some(id) { id } else { cards.SpellId { at: 0 } }, e, ctx, mut c, s.player(seat).life - extra.life.to_i32(), .None, tap_for_harmonize.clone())?
     if c != (state.Chosen { on: object }) { state.commit(mut s, .Choose { chosen: c }) }
     choose_targets(t, texts(t, p, c.modes), e, mut s)?
     // What it costs can depend on what it aims at, so only now it is certain.
-    let by_final = cost_change(t, s, seat, object, false, .Some(from))
+    let by_final = cost_change(t, s, seat, object, false, .Some(from)) - discount
     let given = choose_costs(t, s, extra, e)?
     reveal_costs(t, extra, given, object, mut s)
     let promised = promised_costs(extra, given)
+    if harmony != state.NOTHING { promised.push((harmony, .Tap)) }
     let assisted = cards.NO_MANA
     if p.keywords.has(.Assist) {
         assisted = assist(t, seat, object, ctx, changed(cost, by_final), promised, mut s)?
@@ -620,6 +634,7 @@ fn announce(t: cards.Book, object: state.Obj, seat: state.Seat, front: cards.Pri
         for i in 0..cards.COLOURS { mana.of[i] = std.num.min(mana.of[i].to_u32() + assisted.of[i].to_u32(), 255u32).to_u8() }
     }
     state.commit(mut s, .CastWith { object, from, mana })
+    if harmony != state.NOTHING { tap_down(t, harmony, mut s) }
     give_up(t, extra, given, seat, object, mut s)?
     state.commit(mut s, .Note { did: .Cast, object, seat, kinds: p.kinds })
     tell(t, News { on: .Casts, object, who: seat, origin: from }, mut s)
