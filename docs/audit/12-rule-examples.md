@@ -6,17 +6,14 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 ## Engine work by mechanic
 
-The numbers in this section are example numbers. Within each group, the first example is the next useful test when the supporting rule lands.
+The numbers in this section point to examples that still need engine work.
 
-- Graveyard move destinations and other replacements (59, 134, 141, 189). Battlefield moves and competing destinations share the rule tested in examples 138, 155 and 222. The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) also check moves from hand, library, stack and exile.
-- Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
-- Mana pools, payments, and mana counts (4, 25, 90, 144, 161, 187, 215). Part E has work on mana doubling and waterbend.
-- Entry changes and casting restrictions (27, 70, 74, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
-- Abilities and characteristics across layers or zones (22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
-- Combat and declarations (170, 171). Example 56 also has a related partial test for effects of crewing a Vehicle.
-- Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
-- Splitting a set of cards into piles (143).
-- Commander deck rules (278). Part G has this and the remaining part of example 274.
+- Replacements that change an event or its recipient (27, 59, 134, 141, 159, 189). The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) cover moves from the battlefield, hand, library, stack and exile.
+- Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Example 151 covers restrictions on the portion of a library searched.
+- Mana payments, casting choices and permissions (70, 74, 107, 161, 215). Several need to evaluate a proposed spell with the characteristics it would have after a choice.
+- Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
+- Combat and declarations (171).
+- Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
 - Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
 ## Supplementary formats
@@ -220,7 +217,7 @@ command-zone activation (CR 902.3 to 902.7).
 167. **702.15e** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-170. **702.19c** Engine gap. The engine does not support trample over planeswalkers.
+170. **702.19c** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). Both attackers' assignments count toward the planeswalker's loyalty. Deathtouch reduces the damage required for a blocker.
 171. **702.22h** Engine gap. Banding is unavailable.
 172. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). All four distributions of white and blue mana pay the three repeated symbols.
 173. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
