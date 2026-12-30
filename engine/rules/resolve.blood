@@ -41,6 +41,7 @@ priv struct Resolving {
     picked: Vec<state.Thing> = []
     picked_opponent: state.Seat = NOBODY
     chosen_label: Option<u32> = .None
+    resolving_colour: u8 = 0
     created: Vec<state.Thing> = []
     moved: Vec<state.Thing> = []
     /// Players who performed the previous `ForEach` step.
@@ -340,7 +341,7 @@ priv fn remember_steps(t: cards.Book, s: state.State, effects: cards.Effects, mu
                 remember_steps(t, s, yes, mut r)
                 remember_steps(t, s, no, mut r)
             }
-            .Repeat { steps, .. } | .ForEachTarget { steps } => remember_steps(t, s, steps, mut r),
+            .Repeat { steps, .. } | .RepeatUntilDone(steps) | .ForEachTarget { steps } => remember_steps(t, s, steps, mut r),
             _ => {}
         }
     }
@@ -659,6 +660,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             n
         }
         .Devotion(bits) => devotion(t, s, r.eye.you, (bits & 31).to_u8()),
+        .DevotionToChosenColour => devotion(t, s, r.eye.you, r.resolving_colour),
         .StationContribution => station_contribution(t, s, r),
         .PowerOf(what) => measured(t, s, what, r).power,
         .ToughnessOf(what) => measured(t, s, what, r).toughness,
@@ -1156,6 +1158,9 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
         .SourceEnteredControlThisTurn => s.happened().any({ h =>
             (h.did is .Entered || h.did is .GainedControl) &&
                 h.object == r.eye.source && h.incarnation == r.incarnation && h.seat == r.eye.you
+        }),
+        .PlaneswalkedToSourceThisTurn => s.happened().any({ h =>
+            h.did is .PlaneswalkedTo && h.object == r.eye.source && h.incarnation == r.incarnation && h.seat == r.eye.you
         }),
         .OpponentDamagedThisTurn => {
             for i in 0..s.seats() {
@@ -1671,14 +1676,24 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 state.commit(mut s, .Remember { remembered: state.Remembered { on: r.eye.source, memo, what } })
             }
         }
+        .ChooseResolvingColour => {
+            let a = Ask.next() ?? fail Paused { question: .Choose { seat: r.eye.you, spell: r.eye.spell, of: .Colour(31) } }
+            if a is .Number(n) { r.resolving_colour = cards.remembered_colours(n) }
+        }
         .Repeat { count, steps } => {
             let n = count_of(t, s, count, r)
             for _i in 0..n {
                 for i in 0..steps.count { do_step(t, t.effect(steps, i), mut r, mut s)? }
             }
         }
-        .ForEach { who, steps, collect_picks } => {
-            let seats = players(who, r, s)
+        .RepeatUntilDone(steps) => {
+            while s.turn().stage != state.Stage.Over && !s.turn().interrupted() {
+                for i in 0..steps.count { do_step(t, t.effect(steps, i), mut r, mut s)? }
+                if r.done { break }
+            }
+        }
+        .ForEach { who, steps, collect_picks, start_with_you } => {
+            let seats = if start_with_you { voters(s, r.eye.you, false) } else { players(who, r, s) }
             let done_by: Vec<state.Seat> = []
             let gathered: Vec<state.Thing> = []
             let was = r.eye.their
@@ -1809,6 +1824,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.done = all.len() > 0
             phase_out_group(t, phase_group(s, all), mut s)
         }
+        .PhaseOutUntilWalk(what) => {
+            let all = every(t, s, what, r.eye)
+            r.done = !all.is_empty()
+            phase_out_group(t, phase_group(s, all, true), mut s)
+        }
         .Bounce(what) => { let all = objects(what, r, s); r.gone = numbers_of(t, s, all); move_and_count(t, step.count_moves, all, .Hand, mut r, mut s)?; r.done = all.len() > 0 }
         .BounceAll(what) => move_and_count(t, step.count_moves, exclude_result_groups(t, s, what, r, every(t, s, what, r.eye)), .Hand, mut r, mut s)?,
         // It leaves the stack without resolving (CR 701.6a).
@@ -1929,7 +1949,16 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.gone = if all.len() == 1 { numbers_of(t, s, all) } else { state.NOT_THERE }
             // Everyone makes the choice before any of the cards are discarded (CR 101.4a).
             let kept = before_moves(t, s, step.count_moves, all, r.eye)
-            discard(t, all, false, mut s, true)?
+            let revealed = discard_revealed(t, all, false, mut s, true)?
+            if !kept.is_empty() && t.replaces() & (cards.Proposed.Discard.bit() | cards.Proposed.Move.bit()) != 0 {
+                // A discard redirected to a hidden zone without a reveal has no defined characteristics (CR 701.9c).
+                let queries = t.move_counts(step.count_moves)
+                kept.retain { x =>
+                    let p = s.object(x.object)
+                    let hidden = p.zone is .Library || p.zone is .Hand || (p.zone is .Exile && s.exile_face_down(x.object))
+                    !hidden || revealed.contains(x.object) || (x.counting && counts_unknown_discard(t, queries[x.query.to_u64()].what))
+                }
+            }
             after_moves(t, s, step.count_moves, kept, mut r)
             if my_first is .Some(p) {
                 let q = p
@@ -2403,6 +2432,10 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 let members = match member.what {
                     .Exile { what, .. } => objects_or_card(what, r, s),
                     .MoveAll { what, from, .. } => move_group_objects(t, s, what, from, r),
+                    .ExileGraveyard { who } => {
+                        let seats = players(who, r, s)
+                        if seats.len() == 1 { s.own(seats[0], .Graveyard).to_vec() } else { [] }
+                    }
                     _ => [],
                 }
                 for object in members { if !all.contains(object) { all.push(object) } }
@@ -2414,6 +2447,10 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.moved = moved_cards(s, all, .Some(.Exile))
             r.done = !r.moved.is_empty()
             amount_done(mut r, r.moved.len().to_i32())
+        }
+        .ExileGraveyard { who } => {
+            let seats = players(who, r, s)
+            if seats.len() == 1 { move_all(t, s.own(seats[0], .Graveyard).to_vec(), .Exile, mut s)? }
         }
         .MoveAll { what, from, to, face_down, under_caster } => {
             let all = move_group_objects(t, s, what, from, r)
@@ -2823,24 +2860,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             for (seat, original, shown, live) in jobs {
                 for _i in 0..more_tokens(t, s, seat, count_of(t, s, count, r))? {
-                    let card = copy_flip_faces(t, state.Copied { on: state.NOTHING, card: shown }).card
-                    // The source's physical faces determine whether the token can transform (CR 707.8a).
-                    let body = card
-                    if live && card != cards.FACE_DOWN_CARD {
-                        let physical = s.face_for_transforming(original)
-                        if t.card(physical).shape.double_faced() || t.card(card).shape.double_faced() { body = physical }
-                    }
-                    let o = stage_token(body, seat, mut s)
-                    staged.push(o)
-                    let entries: Vec<state.Copied> = if live {
-                        snapshot_copy(t, s, original, o, loan, .Always, seat, r.eye.source, r.eye.spell)
-                    } else if loan != cards.NO_LOAN || r.about_was.token_size.is_some() {
-                        let (token_power, token_toughness) = r.about_was.token_size ?? (Option<i32>.None, Option<i32>.None)
-                        [keep_copy_text(t, s, copy_flip_faces(t, state.Copied { on: o, card, loan, until: .Always, seat, source: r.eye.source, token_power, token_toughness }), r.eye.spell)]
-                    } else { [] }
-                    if body != card || entries.len() > 1 || (entries.len() == 1 && (entries[0].loan != cards.NO_LOAN || entries[0].token_power.is_some() || entries[0].token_toughness.is_some())) {
-                        for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
-                    }
+                    staged.push(stage_token_copy(t, seat, original, shown, live, loan, r, mut s))
                 }
             }
             let new = enter_tokens(t, staged, tapped, mut s)?
@@ -2853,6 +2873,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             arrived(t, new, mut s, true)
         }
+        .CopyPlayerChoices { what, left, loan, second } => copy_player_choices(t, what, left, loan, second, mut r, mut s)?,
         .FromHand { who, what, least, most, to, revealed, hold, reveal_count } => {
             r.done = false
             r.picked = []
@@ -3115,7 +3136,10 @@ priv fn pickable(t: cards.Book, s: state.State, plan: cards.PickPlan, chooser: s
             let .Object { object, .. } = at else { return false }
             let p = printed(t, s, object)
             if !p.is_permanent() { return false }
-            if p.spell is .Some(id) { entry_hosts(t, s, object, id, r.eye.you).len() > 0 } else { true }
+            if p.spell is .Some(id) {
+                let controller = if plan.what is .InHand(_) && plan.chooser is .Their { chooser } else { r.eye.you }
+                entry_hosts(t, s, object, id, controller).len() > 0
+            } else { true }
         }
     }
     able
