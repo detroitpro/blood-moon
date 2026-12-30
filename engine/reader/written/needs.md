@@ -988,3 +988,117 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Phyrexian Splicer. choose from a set of keywords or counter kinds: choose one of four keywords in cost and move it between two target creatures
 - Dimensional Breach. delayed trigger or lasting effect on exiled or tracked card: track all exiled permanents for an upkeep return trigger while any remain exiled
 - Damping Engine. limit or prevent game actions: compare permanent counts against all other players and allow sacrificing a permanent to ignore the lock
+
+## Batch 09 (names 1,171 to 1,320)
+
+- Eye of Doom. per-player or per-target repeated choice: each player chooses a nonland permanent to put a doom counter on
+- Psychic Intrusion. remember choices or objects across steps: choose a nonland card from either an opponent's revealed hand or their graveyard
+- Psychic Pickpocket. rare trigger event or condition: reflexive trigger when this creature connives this way
+- Equipoise. per-player or per-target repeated choice: phase out excess lands, artifacts, and creatures a target player controls compared to yours
+- Mindstorm Crown. track turn or game history: check whether you had no cards in hand at the beginning of this turn
+- Advice from the Fae. limit or prevent game actions: compare your creature count against every other player to branch the number of cards kept
+- Alexander, Ship's Fool. remember choices or objects across steps: compute the greatest mana value among cards revealed by all players and deal damage to a random opponent
+- Magus of the Unseen. delayed trigger or lasting effect on exiled or tracked card: tap the stolen artifact when you lose control of it
+- Breaking Wave. conditional or compound replacement effect: simultaneously untap tapped creatures and tap untapped creatures, plus flash surcharge
+- Bone Dancer. unmodeled zone or card property: return the top creature card of defending player's graveyard and assign no combat damage
+- Standard Bearer. change or redirect targets: force opponents choosing targets to include a Flagbearer if able
+- Clay Champion. track turn or game history: count pairs of green or white mana spent to cast this spell
+- Chaos Moon. track turn or game history: branch on permanent count parity and replace Mountain mana production with colorless mana
+- Tuvok, Chief Tactical Officer. change or redirect targets: reselect which player or permanent up to two attacking creatures are attacking
+- Morgue Burst. remember choices or objects across steps: deal damage to a second target equal to the power of the creature card returned from graveyard
+- Grimoire Thief. turn permanent face down or track face-down state: turn face-down exiled cards face up and counter all spells sharing those names
+- Harsh Justice. redirect damage replacement: delayed trigger causing each attacking creature that deals combat damage to you to damage its controller
+- Musician. copy or grant abilities referencing the granting permanent: conditionally grant an upkeep destroy-unless-pay ability if not already present
+- Goblin Flectomancer. change or redirect targets: change targets of target instant or sorcery spell
+- Backslide. turn permanent face down or track face-down state: turn target creature with morph face down
+- Malicious Malfunction. conditional or compound replacement effect: global replacement exiling any creature that would die this turn including later entries
+- Swindler's Scheme. remember choices or objects across steps: compare card types between a revealed top card and triggering spell to counter and cast
+- Spiritualize. delayed trigger or lasting effect on exiled or tracked card: delayed trigger whenever target creature deals damage this turn
+- Volrath's Shapeshifter. unmodeled zone or card property: continuously copy the full text of the top card of your graveyard when it is a creature card
+- Ambassador Blorpityblorpboop. excluded format or silver-border mechanic: stickers and sticker power and toughness are outside supported paper rules
+- Equal Treatment. conditional or compound replacement effect: replace any source dealing one or more damage with dealing 2 damage instead for the turn
+- Kor Dirge. redirect damage replacement: redirect all damage from a chosen source to target creature you control onto another target creature
+- Bill Potts. rare trigger event or condition: trigger on an activated ability targeting only this creature and copy it
+- Prairie Dog. conditional or compound replacement effect: temporary replacement increasing +1/+1 counters placed on your creatures for the turn
+- Well-Laid Plans. conditional or compound replacement effect: prevent damage between two creatures whenever they share a color
+- Cry of the Carnarium. track turn or game history: exile creature cards put into graveyards from battlefield this turn plus global die-to-exile replacement
+- Veiling Oddity. rare trigger event or condition: trigger when the last time counter is removed while this card is exiled
+- Krovikan Sorcerer. remember choices or objects across steps: draw two cards then discard one specifically from the two cards just drawn
+- Display of Dominance. limit or prevent game actions: rule-level targeting shield against blue or black opponent spells covering future permanents this turn
+- Cerebral Eruption. remember choices or objects across steps: deal damage equal to the revealed top card's mana value to an opponent and each creature they control
+- Worldpurge. per-player or per-target repeated choice: each player keeps up to seven cards from hand, shuffles the rest, and empties unspent mana
+- Arrow Storm. conditional or compound replacement effect: prevent damage prevention for a single spell's damage event only
+- Dream Leash. limit or prevent game actions: restrict targeting while casting an Aura to tapped permanents without changing its Enchant ability
+- Coralhelm Chronicler. keyword-kind check for parameterized keyword: filter looked-at cards for any card with a kicker or multikicker ability
+- Leonin Bola. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that unattaches this Equipment as cost
+- Temporal Aperture. delayed trigger or lasting effect on exiled or tracked card: keep top card revealed and playable free only while it remains on top of library
+- Imaginary Threats. delayed trigger or lasting effect on exiled or tracked card: stop a target opponent's creatures from untapping during their next untap step
+- Bargaining Table. cost modification from target or activation condition: constrain X in an activation cost to match an opponent's hand size
+- Cabal Interrogator. per-player or per-target repeated choice: target player chooses X cards in hand to reveal and controller chooses one to discard
+- Trophy Hunter. track turn or game history: trigger whenever a creature with flying dealt damage by this creature this turn dies
+- Primitive Etchings. conditional or compound replacement effect: reveal the first card drawn each turn and trigger when revealing a creature card
+- Qarsi Deceiver. mana spending restriction: spend mana only on face-down creature spells, manifest turn-up costs, or morph costs
+- Sorrow's Path. combat declaration or attack and block requirements: swap all attackers blocked by two blocking creatures if legal
+- Shah of Naar Isle. rare trigger event or condition: trigger when this creature's echo cost is paid
+- Quicksilver Dragon. change or redirect targets: retarget a spell with one target pointing to this creature onto another creature
+- Guardian Archon. remember choices or objects across steps: secretly choose an opponent on entry and reveal the secret choice as an activation cost
+- Brothers Yamazaki. limit or prevent game actions: waive the legend rule only when exactly two permanents with this name are on the battlefield
+- Goblin Lyre. remember choices or objects across steps: flip a coin and count creatures controlled by either you or the target opponent or planeswalker's controller
+- Kor Chant. redirect damage replacement: redirect all damage from a chosen source to target creature you control onto another target creature
+- Minion of Leshrac. remember choices or objects across steps: tap this creature only if its upkeep damage was actually dealt rather than prevented
+- Flooded Woodlands. combat declaration or attack and block requirements: require attacking controller to sacrifice a land for each attacking green creature
+- Nature's Wrath. track turn or game history: identify which player put a permanent onto the battlefield even when another player controls it
+- Booby Trap. remember choices or objects across steps: restrict chosen name to nonbasic cards, reveal chosen player's draws, and trigger on matching draw
+- Living Lore. remember choices or objects across steps: set power and toughness to an exiled card's mana value and cast that card on combat damage
+- Oracle en-Vec. combat declaration or attack and block requirements: opponent chooses attackers for next turn and unattacking chosen creatures are destroyed at end step
+- Shuriken. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that unattaches this Equipment and checks whether host was a Ninja
+- Codespell Cleric. track turn or game history: check whether this permanent was cast specifically as your second spell of the turn
+- Widespread Panic. rare trigger event or condition: trigger when a spell or ability causes its controller to shuffle
+- Clockwork Steed. limit or prevent game actions: cap total counters on this creature at four during an X-cost activated ability
+- Check for Traps. remember choices or objects across steps: branch life loss on whether the card exiled from an opponent's hand is an instant or has flash
+- Invasive Surgery. remember choices or objects across steps: search a player's graveyard, hand, and library for cards sharing the countered spell's name
+- Anurid Scavenger. conditional or compound replacement effect: upkeep sacrifice unless you put a card from your graveyard on the bottom of your library
+- Time to Reflect. track turn or game history: target a creature that blocked or was blocked by a Zombie earlier this turn
+- Tariff. per-player or per-target repeated choice: each player pays the mana cost of their highest-mana-value creature or sacrifices it
+- Tresserhorn's Lord, Returned. conditional or compound replacement effect: ETB sacrifice unless you pay a compound cost including having an opponent draw three cards
+- Case File Auditor. mana spending restriction: spend mana of any color to cast Case spells and trigger on solving a Case
+- False Orders. combat declaration or attack and block requirements: remove a blocker, mark sole-blocked attackers unblocked, and reassign the blocker
+- Planeswalker's Mischief. delayed trigger or lasting effect on exiled or tracked card: return an uncast exiled instant or sorcery card to its owner's hand at next end step
+- Juxtapose. exchange control or temporary mass control swap: exchange each player's highest-mana-value creature and then artifact with controller tie-breakers
+- Lost Legacy. remember choices or objects across steps: choose a nonartifact nonland name, search three zones, and draw per card exiled from hand
+- Academic Probation. limit or prevent game actions: choose a nonland card name to block opponent casts until your next turn or lock a permanent
+- Tawnos's Coffin. remember choices or objects across steps: exile a creature and its Auras while noting counter counts and kinds to restore on leave or untap
+- Takklemaggot. remember choices or objects across steps: opponent chooses a new creature to attach this Aura to or return it as a non-Aura damaging that player
+- Infectious Rage. remember choices or objects across steps: choose a legal creature at random on death and return this Aura attached to it
+- Alpine Moon. remember choices or objects across steps: restrict card name choice on entry to nonbasic land card names
+- Timeline Inquiry. custom or unparsed keyword mechanic: teamwork taps creatures with total power N as an optional additional cost
+- Council of the Absolute. remember choices or objects across steps: restrict card name choice on entry to noncreature nonland card names
+- Concussive Bolt. remember choices or objects across steps: prevent blocking by creatures controlled by either the target player or target planeswalker's controller
+- Sanity Grinding. remember choices or objects across steps: sum blue mana symbols across ten revealed top library cards to mill
+- Atalya, Samite Master. mana spending restriction: spend only white mana on X in an activated ability
+- Coalition Flag. change or redirect targets: force opponents choosing targets to include a Flagbearer if able
+- Glava, Five-Advents Mage. rare trigger event or condition: trigger on casting an X spell or activating an X ability and change X to 5
+- Stronghold Gambit. per-player or per-target repeated choice: simultaneous secret hand choices revealed together putting lowest-mana-value creature cards onto battlefield
+- Captain's Maneuver. redirect damage replacement: redirect the next X damage from one target to another target
+- Aura Barbs. per-player or per-target repeated choice: each enchantment deals damage to its controller and each Aura deals damage to its host
+- Canal Courier. combat declaration or attack and block requirements: trigger whenever this creature and another creature attack different players
+- Turtle Tracks. per-player or per-target repeated choice: any number of target players each optionally search for a basic land and put it onto battlefield
+- Shield Dancer. redirect damage replacement: redirect the next combat damage from target attacking creature to itself
+- Turn the Tables. redirect damage replacement: redirect all combat damage that would be dealt to you this turn to target attacking creature
+- Greensleeves. named card token with printed characteristics: create a named creature card token with mana cost and triggered ability
+- Animal Magnetism. per-player or per-target repeated choice: opponent chooses a creature card from your five revealed library cards to put onto battlefield
+- Flaying Tendrils. conditional or compound replacement effect: global replacement exiling any creature that would die this turn including later entries
+- Ballroom Brawlers. choose from a set of keywords or counter kinds: choose first strike or lifelink on resolution for two creatures
+- Noxious Vapors. per-player or per-target repeated choice: each player chooses one card of each color from their revealed hand and discards other nonland cards
+- Crown-Hunter Hireling. combat declaration or attack and block requirements: check whether the defending player is the monarch
+- Fatal Lore. per-player or per-target repeated choice: opponent chooses between two modes with target restrictions bound to that opponent
+- Grisly Sigil. track turn or game history: check whether target creature or planeswalker was dealt noncombat damage specifically this turn
+- Urza's Engine. custom or unparsed keyword mechanic: banding and granting abilities to attacking creatures banded with this creature
+- Ice Cauldron. remember choices or objects across steps: note the exact type and amount of mana spent on X and restrict later mana to casting the exiled card
+- Soul Burn. mana spending restriction: spend only black or red mana on X and cap life gain by black mana spent and target's stat before damage
+- Clarion Ultimatum. per-player or per-target repeated choice: choose five permanents and search library for a same-named card for each
+- Hollow Specter. per-player or per-target repeated choice: optional X payment on combat damage forcing damaged player to reveal X cards from hand to pick one to discard
+- Naya Soulbeast. remember choices or objects across steps: sum mana values of cards revealed on cast and carry that X onto battlefield entry counters
+- Balduvian Warlord. combat declaration or attack and block requirements: remove a blocker, mark sole-blocked attackers unblocked, and reassign the blocker
+- Illusionary Mask. turn permanent face down or track face-down state: cast a card from hand face down based on mana spent on X with custom turn-face-up replacements
+- Skeleton Scavengers. cost modification from target or activation condition: variable activation cost per counter on this permanent plus delayed trigger on regeneration
