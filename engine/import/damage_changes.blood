@@ -1,5 +1,25 @@
 namespace import
 
+/// A resolved restriction can affect all damage or damage from this source (CR 615.12).
+priv fn forbid_prevention(n: std.json.DocNode, duration: str, r: Reading) -> cards.Effect fails { Unsupported } {
+    only(n, "prevention restriction", "|type|source|expiry|scope|")?
+    let expiry = at(n, "expiry")?
+    only(expiry, "prevention restriction expiry", "|type|")?
+    if tag(expiry) != "EndOfTurn" || (duration != "" && duration != "UntilEndOfTurn") {
+        fail Unsupported { what: "prevention restriction with another duration" }
+    }
+    if has_field(n, "scope") {
+        let scope = at(n, "scope")?
+        only(scope, "unpreventable damage source", "|type|data|")?
+        if tag(scope) != "SpecificSource" || (at(scope, "data")?.as_u64() ?? 1) != 0 {
+            fail Unsupported { what: "prevention restriction with another source" }
+        }
+        return .ForbidPrevention { from_source: true }
+    }
+    if r.on_permanent && !r.targets.is_empty() { fail Unsupported { what: "prevention restriction missing its affected target" } }
+    .ForbidPrevention { from_source: false }
+}
+
 /// Some records omit a source restriction, which changes what the shield can prevent.
 priv fn missing_prevention_source(n: std.json.DocNode) -> bool {
     if !mentions(n, "PreventDamage") { return false }
@@ -194,4 +214,108 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
 
 priv fn prevented_amount(n: std.json.DocNode) -> bool {
     tag(n) == "Ref" && tag(n.get("qty") ?? n) == "EventContextAmount"
+}
+
+/// Reads the additional instructions of a damage replacement (CR 614.6, 615.5).
+priv fn damage_replacement_effects(step: std.json.DocNode, prevention: bool, r: Reading, mut b: cards.Book) -> cards.Effects fails { Unsupported } {
+    let effects: Vec<cards.Do> = []
+    let next: Option<std.json.DocNode> = .Some(step)
+    while next is .Some(a) {
+        only(a, "what replaces the damage", "|kind|effect|description|sub_ability|sub_link|player_scope|")?
+        if text_in(a, "kind") != "Spell" { fail Unsupported { what: "a damage replacement that pays a cost" } }
+        let link = text_in(a, "sub_link")
+        if link != "" && link != "SequentialSibling" { fail Unsupported { what: "a damage replacement with a dependent instruction" } }
+        let x = at(a, "effect")?
+        let kind = tag(x)
+        let amount = damage_replacement_amount(at(x, if kind == "GainLife" { "amount" } else { "count" })?, prevention, mut b)?
+        let who: cards.Ref = if kind == "GainLife" || kind == "PutCounter" || kind == "RemoveCounter" || kind == "Sacrifice" {
+            cards.Ref.You
+        } else {
+            let p = at(x, if kind == "ExileTop" { "player" } else { "target" })?
+            only(p, "the player in a damage replacement", "|type|")?
+            match tag(p) {
+                "PostReplacementDamageTarget" => .ThatPlayer,
+                "PostReplacementSourceController" => .OtherController,
+                "Controller" if tag(a.get("player_scope") ?? a) == "Opponent" => .EachOpponent,
+                "Controller" if !has_field(a, "player_scope") => .You,
+                other => fail Unsupported { what: "damage replacement for $other" },
+            }
+        }
+        let effect: cards.Effect = match kind {
+            "PutCounter" | "RemoveCounter" => {
+                only(x, "counters in a damage replacement", "|type|counter_type|count|target|")?
+                let p = at(x, "target")?
+                only(p, "the permanent in a damage replacement", "|type|")?
+                let what: cards.Ref = match tag(p) {
+                    "SelfRef" => .Itself,
+                    "PostReplacementDamageTarget" => .It,
+                    other => fail Unsupported { what: "damage replacement on $other" },
+                }
+                let counter = counter_kind(text_in(x, "counter_type"), mut b)?
+                if kind == "PutCounter" { .PutCounters { what, count: amount, kind: counter } }
+                else { .TakeCounters { what, count: amount, kind: counter } }
+            }
+            "GainLife" => { only(x, "life gain in a damage replacement", "|type|amount|")?; .GainLife { who, amount } }
+            "Draw" => { only(x, "draw in a damage replacement", "|type|count|target|")?; .Draw { who, count: amount } }
+            "Mill" => {
+                only(x, "mill in a damage replacement", "|type|count|target|destination|")?
+                if text_in(x, "destination") != "Graveyard" { fail Unsupported { what: "damage replaced by milling outside the graveyard" } }
+                .Mill { who, count: amount }
+            }
+            "ExileTop" => {
+                only(x, "exile in a damage replacement", "|type|count|player|position|actor|")?
+                let position = at(x, "position")?
+                only(position, "exile in a damage replacement", "|type|")?
+                let actor = text_in(x, "actor")
+                if tag(position) != "Top" || (actor != "" && actor != "LibraryPlayer") {
+                    fail Unsupported { what: "damage replaced by exiling from elsewhere" }
+                }
+                .ExileTop { who, count: amount, by_library_player: actor == "LibraryPlayer" }
+            }
+            "Sacrifice" if !prevention => {
+                only(x, "sacrifice in a damage replacement", "|type|count|target|")?
+                .SacrificeSome { who, what: on_board(at(x, "target")?, r, mut b)?, count: amount, up_to: false }
+            }
+            other => fail Unsupported { what: "damage replacement with $other" },
+        }
+        if has_field(a, "player_scope") && who != cards.Ref.EachOpponent {
+            fail Unsupported { what: "damage replacement with an unused player scope" }
+        }
+        effects.push(cards.always(effect))
+        next = a.get("sub_ability")
+        if next is .Some(a) && a.is_null() { next = .None }
+    }
+    b.effects(effects)
+}
+
+priv fn damage_replacement_amount(n: std.json.DocNode, prevention: bool, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
+    let value: cards.Amount = match tag(n) {
+        "Fixed" => {
+            only(n, "damage replacement amount", "|type|value|")?
+            let value = at(n, "value")?.as_i64() ?? -1
+            if value < 0 || value > std.i32.MAX.to_i64() { fail Unsupported { what: "an invalid damage replacement amount" } }
+            .Fixed(value.to_i32())
+        }
+        "Multiply" => {
+            only(n, "damage replacement amount", "|type|inner|factor|")?
+            let factor = at(n, "factor")?.as_i64() ?? -1
+            if factor < 1 || factor > 100 { fail Unsupported { what: "a damage replacement with another factor" } }
+            .Times { a: damage_replacement_amount(at(n, "inner")?, prevention, mut b)?, by: factor.to_i32() }
+        }
+        "Ref" => {
+            only(n, "damage replacement amount", "|type|qty|")?
+            let q = at(n, "qty")?
+            if tag(q) == "PreventionDamageAmount" {
+                only(q, "damage replacement amount basis", "|type|basis|")?
+                if !prevention || text_in(q, "basis") != "Offered" { fail Unsupported { what: "a damage replacement with another amount basis" } }
+                .Event
+            } else {
+                only(q, "damage replacement event amount", "|type|")?
+                if tag(q) != "EventContextAmount" { fail Unsupported { what: "a damage replacement with an unrelated amount" } }
+                if prevention { .Before } else { .Event }
+            }
+        }
+        other => fail Unsupported { what: "damage replacement amount $other" },
+    }
+    b.add_amount(value)
 }
