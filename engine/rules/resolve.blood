@@ -851,6 +851,11 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .ChosenCommanderValue => r.commander_value,
         .RingTemptations => s.ring(r.eye.you).temptations.to_i32(),
         .VotesFor(choice) => (r.votes.get_cloned(choice.to_u64()) ?? 0).to_i32(),
+        .VotesForPlayer(who) => {
+            let seat = if who is .RecipientController && r.eye.on == state.NOTHING { r.eye.their }
+                else { players(who, r, s).get_cloned(0) ?? NOBODY }
+            (r.votes.get_cloned(seat.n.to_u64()) ?? 0).to_i32()
+        }
         .ChosenNumber => { let n = s.remembered(r.eye.source, .Number); if n == cards.NOT_CHOSEN { 0 } else { n.to_i32() } }
         .Spent { what, of } => {
             let mana = if what is .Target(n) && r.countered_mana is .Some((at, paid)) && n.to_u64() < r.aimed.len() && r.aimed[n.to_u64()].at == at {
@@ -1398,6 +1403,12 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
                 !s.attackers().any({ b => b.object != target_obj && b.at == state.NOTHING && !b.target_gone && b.defender == def })
             } else { false }
         }
+        .NoOtherAttackerAtDefender => {
+            let def = r.eye.defender
+            def != NOBODY && !s.attackers().any({ attacker =>
+                attacker.at == state.NOTHING && !attacker.target_gone && attacker.defender == def && s.thing(attacker.object) != r.about
+            })
+        }
         .AttacksDifferentPlayers => {
             let src = r.eye.source
             let found = for a in s.attackers() {
@@ -1514,6 +1525,17 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             for a in r.aimed { if a.legal && a.at is .Object { object, .. } { all.push((object, a.share)) } }
             add_counters_together(t, all, kind, r.eye.you, mut s)?
         }
+        .DistributeCounters { what, count, kind } => {
+            let total = count_of(t, s, count, r)
+            let able = every(t, s, what, r.eye)
+            if total == 0 || able.is_empty() { return }
+            let parts: Vec<u32> = if able.len() == 1 { [total] } else {
+                let .Amounts(chosen) = Ask.next() ?? fail Paused { question: .Divide { seat: r.eye.you, spell: r.eye.spell,
+                    among: [s.thing(o) for o in able], total, limits: [total for _ in able] } } else { return }
+                chosen
+            }
+            add_counters_together(t, [(able[i], parts[i]) for i in 0..able.len() if parts[i] > 0], kind, r.eye.you, mut s)?
+        }
         .ForbidPrevention { from_source } => {
             let from: state.Thing = if from_source { .Object { object: r.eye.source, incarnation: r.incarnation } } else { .Nothing }
             state.commit(mut s, .Guard { guard: state.Guard { on: .Nothing, from, left: state.ALL_OF_IT, combat: false,
@@ -1623,6 +1645,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             reveal_through(t, who, count, what, to, rest, under_caster, step.count_moves, mut r, mut s)?
         }
         .ExileThrough { who, stop, count } => exile_through(t, who, stop, count, step.count_moves, mut r, mut s)?,
+        .ExileMatchingToHand { who, what, continue_at } => exile_matching_to_hand(t, who, what, continue_at, mut r, mut s)?,
         .RevealToCast { what, bottom } => reveal_then_cast(t, what, bottom, mut r, mut s)?,
         .LookAtTop { who, count } => {
             r.moved = []
@@ -2034,12 +2057,14 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .Scry { who, count } => { for (seat, n) in player_counts_for(t, s, who, count, mut r) { scry(t, seat, n, mut s)? } }
         .Surveil { who, count } => {
+            let retained: i32 = 0
             for (seat, n) in player_counts_for(t, s, who, count, mut r) {
                 if n == 0 { continue }
                 let seen = std.num.min(n.to_u64(), s.own(seat, .Library).len()).to_u32()
-                arrange(t, seat, n, true, mut s)?
+                retained += arrange(t, seat, n, true, mut s)?.to_i32()
                 tell(t, News { on: .Surveils, object: state.NOTHING, who: seat, amount: seen }, mut s)
             }
+            amount_done(mut r, retained)
         }
         .GainLife { who, amount } => {
             let all = player_counts_for(t, s, who, amount, mut r)
@@ -2093,6 +2118,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .Myriad => myriad(t, r, mut s)?,
         .Vote { of, run_once, tie, opponents_only, controller_labels, secret } => named_vote(t, of, run_once, tie, opponents_only, controller_labels, mut r, mut s, secret)?,
         .VoteForExile { candidates, opponents_only, secret } => vote_for_exile(t, candidates, opponents_only, r.eye, mut s, secret)?,
+        .VoteForPlayers { other_only, secret, outcome } => vote_for_players(t, other_only, secret, outcome, mut r, mut s)?,
         .SeparatePiles(plan) => separate_piles(t, plan, mut r, mut s)?,
         .SacrificeDistinct { who, first, second } => sacrifice_distinct(t, who, first, second, mut r, mut s)?,
         .GameResult { who, wins, when } => {
@@ -2179,7 +2205,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .TimeTravel => time_travel(t, r.eye, mut s)?,
         .GrantSuspend { what, only_new } => grant_suspend(t, objects(what, r, s), mut s, only_new),
-        .ExileWithTime { what, count, from_zones } => exile_with_time(t, what, count, from_zones, step.count_moves, mut r, mut s)?,
+        .ExileWithCounters { what, count, kind, from_zones } => exile_with_counters(t, what, count, kind, from_zones, step.count_moves, mut r, mut s)?,
         .TakeCounters { what, count, kind } => {
             let n = count_of(t, s, count, r)
             let removed: i32 = 0
@@ -2481,6 +2507,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
         }
         .PayLife(amount) => { lose_life(t, r.eye.you, count_of(t, s, amount, r), mut s)?; r.done = true }
+        .RepeatLifePayments => repeat_life_payments(t, mut r, mut s)?,
         // It can speak of everything this one knows (CR 603.12).
         .Trigger(text) => state.commit(mut s, .Wait { ability: state.Ability {
             object: state.NOTHING, controller: r.eye.you, source: r.eye.source, incarnation: r.incarnation, triggered: true, text, about: r.about, who: r.who,
@@ -2863,10 +2890,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             for seat in players(who, r, s) { let _ = pay(t, seat, mana, state.NOTHING, mut s)? }
             r.done = true
         }
-        .ForbidCast { who, what, next_turn, until_planeswalk, until_turn_begins } => {
+        .ForbidCast { who, what, next_turn, until_planeswalk, until_turn_begins, remaining } => {
             let until: Option<state.Seat> = if next_turn || until_turn_begins { .Some(r.eye.you) } else { .None }
             for seat in players(who, r, s) {
-                state.commit(mut s, .ForbidCast { ban: state.Ban { seat, what, until, since: s.turn().number, until_planeswalk, until_turn_begins } })
+                let after_casts = if remaining == 0 { 0u32 } else { s.player(seat).cast.to_u32() + remaining }
+                state.commit(mut s, .ForbidCast { ban: state.Ban { seat, what, until, since: s.turn().number, until_planeswalk, until_turn_begins, after_casts } })
             }
             r.done = true
         }
@@ -2983,7 +3011,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             arrived(t, new, mut s, true)
         }
-        .FromHand { who, what, least, most, to, revealed, hold, reveal_count } => {
+        .FromHand { who, what, least, most, to, revealed, hold, reveal_count, reveal_selected } => {
             r.done = false
             r.picked = []
             r.moved = []
@@ -3010,6 +3038,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat: r.eye.you, cards: hand, able, least: std.num.min(least, n), most: n, to, others: .None } } else { return }
                 if together { chosen.append_copy(top); continue }
                 r.done = top.len() > 0
+                if reveal_selected && !revealed { for card in top { state.commit(mut s, .RevealCard { card: s.card_of(card) }) } }
                 if hold {
                     hold_in_exile(t, top, step.count_moves, mut r, mut s, true)?
                     for card in r.moved { r.picked.push(card) }
@@ -3030,18 +3059,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.moved = r.picked.clone()
         }
         .Connive { what, count } => {
-            let all = objects(what, r, s)
-            // Who controlled it connives also when it's gone (CR 701.50c).
-            if all.len() == 0 && what is .Itself { all.push(r.eye.source) }
-            for o in all {
-                let seat = if s.object(o).zone == state.Zone.Battlefield { s.object(o).controller } else { r.eye.you }
-                let n = count_of(t, s, count, r)
-                draw(t, seat, n, mut s)?
-                let going = choose_discard([o for o in s.own(seat, .Hand)], seat, n, false)?
-                discard(t, going, false, mut s, true)?
-                let more = [x for x in going if s.object(x).zone != state.Zone.Library && !printed(t, s, x).is(.Land)].len().to_u32()
-                if objects(what, r, s).contains(o) && s.object(o).zone == state.Zone.Battlefield { add_counters(t, o, cards.PLUS, more, mut s, true, .Some(r.eye.you))? }
-            }
+            connive_together(t, what, count, r, mut s)?
         }
         .Explore(what) => explore_together(t, what, r, mut s)?,
         .ExploreAll(what) => explore_present(t, every(t, s, what, r.eye), r.eye.spell, mut s)?,
@@ -3080,7 +3098,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             if able.len() > 1 { if (Ask.next() ?? fail Paused { question: .Pick { seat: r.eye.you, spell: r.eye.spell, able: [s.thing(o) for o in able], least: 1, most: 1 } }) is .Things(things) { if things[0] is .Object { object, .. } { one = object } } }
             add_counters(t, one, cards.PLUS, count_of(t, s, count, r), mut s, true, .Some(r.eye.you))?
         }
-        .RollDie { count, sides, rows, add, sub, choose_one } => do_roll_die(t, count, sides, rows, add, sub, mut r, mut s, choose_one)?,
+        .RollDie { count, sides, rows, add, sub, choose_one, highest_only } => do_roll_die(t, count, sides, rows, add, sub, mut r, mut s, choose_one, highest_only)?,
         .FlipCoins { who, count, until_loss, called, win, lose } => do_flip_coins(t, who, count, until_loss, called, win, lose, mut r, mut s)?,
         .Emblem { who, card } => do_emblem(who, card, r, mut s),
         .Monstrosity(count) => do_monstrosity(t, count, r, mut s)?,
@@ -3128,7 +3146,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .TokenAgainstOpponents { card, haste, until, sacrifice } => tokens_against_opponents(t, card.to_u16(), haste, until, sacrifice, mut r, mut s)?,
         .Suspect { what, all, on } => do_suspect(t, what, all, on, r, mut s),
         .Endure { what, count, card, sized_loan } => do_endure(t, what, count, card, sized_loan, mut r, mut s)?,
-        .Clash => do_clash(t, mut r, mut s)?,
+        .Clash { opponent } => do_clash(t, mut r, mut s, opponent)?,
         .TurnFaceDown { what, all, card } => do_turn_face_down(t, what, all, card, r, mut s),
         .ExileHaunting { what } => do_exile_haunting(t, what, r, mut s)?,
     }
@@ -3586,6 +3604,7 @@ priv fn differs(t: cards.Book, id: cards.AmountId, on_spell: bool) -> bool {
         .CountInGraveyard { who, what } | .CountInHand { who, what } => who is .RecipientController || filter_has(t, what, .AttachedToOn) || filter_shares_on(t, what) || (on_spell && filter_has(t, what, .Another)),
         .HandOf(.RecipientController) | .LibraryOf(.RecipientController) | .LifeOf(.RecipientController) | .StartingLife(.RecipientController) | .LifeAboveStarting(.RecipientController) | .PoisonOf(.RecipientController) | .KindsIn(.RecipientController) | .CastLastTurn(.RecipientController) | .GainedBy(.RecipientController) | .LostBy(.RecipientController) | .DrawnBy(.RecipientController) | .DiscardedBy(.RecipientController) | .SpeedOf(.RecipientController) | .EnergyOf(.RecipientController) | .ExperienceOf(.RecipientController) => true,
         .RecipientValue | .PowerOf(.Affected) | .ToughnessOf(.Affected) | .ValueOf(.Affected) | .ColoursOf(.Affected) | .CountersOn { what: .Affected, .. } => true,
+        .VotesForPlayer(.RecipientController) => true,
         .Sum { a, b } | .Difference { a, b } | .Greatest { a, b } => differs(t, a, on_spell) || differs(t, b, on_spell),
         .Times { a, .. } | .Half { a, .. } | .AtLeast { a, .. } => differs(t, a, on_spell),
         _ => false,
@@ -3724,18 +3743,15 @@ priv fn record_damage(t: cards.Book, from: Dealer, amount: u32, on: state.Obj, i
     let creature = kinds.has(.Creature)
     let walker = kinds.has(.Planeswalker)
     let battle = kinds.has(.Battle)
-    let excess: u32 = 0
+    let lethal: u32 = std.u32.MAX
     if !in_combat && creature {
-        let lethal = if from.keywords.has(.Deathtouch) { 1u32 } else { std.num.max(0, looks.toughness - s.object(on).damage.to_i32()).to_u32() }
-        if amount > lethal { excess = amount - lethal }
+        lethal = if from.keywords.has(.Deathtouch) { 1u32 } else { std.num.max(0, looks.toughness - s.object(on).damage.to_i32()).to_u32() }
     }
     if !in_combat && walker {
-        let loyalty = s.counters(on, cards.LOYALTY)
-        if amount > loyalty { excess = std.num.max(excess, amount - loyalty) }
+        lethal = std.num.min(lethal, s.counters(on, cards.LOYALTY))
     }
     if !in_combat && battle {
-        let defense = s.counters(on, cards.DEFENSE)
-        if amount > defense { excess = std.num.max(excess, amount - defense) }
+        lethal = std.num.min(lethal, s.counters(on, cards.DEFENSE))
     }
     let lost_defense: Option<News> = if battle { take_counter_event(on, cards.DEFENSE, amount, mut s) } else { .None }
     let lost: Option<News> = if walker { take_counter_event(on, cards.LOYALTY, amount, mut s) } else { .None }
@@ -3745,7 +3761,8 @@ priv fn record_damage(t: cards.Book, from: Dealer, amount: u32, on: state.Obj, i
     if withers { add_counters(t, on, cards.MINUS, amount, mut s, false, .Some(from.controller))? }
     let (loyalty_before, loyalty_removed) = if lost is .Some(n) { (n.had.to_u16(), n.amount.to_u16()) } else { (0u16, 0u16) }
     let (defense_before, defense_removed) = if lost_defense is .Some(n) { (n.had, n.amount) } else { (0u32, 0u32) }
-    wounds.push(Wound { from, on: s.thing(on), amount, in_combat, loyalty_before, loyalty_removed, defense_before, defense_removed, excess })
+    wounds.push(Wound { from, on: s.thing(on), amount, in_combat, loyalty_before, loyalty_removed, defense_before, defense_removed,
+        excess: amount.saturating_sub(lethal), lethal, creature })
 }
 priv fn deal_player(t: cards.Book, from: Dealer, whole: u32, seat: state.Seat, in_combat: bool, mut wounds: Vec<Wound>, mut s: state.State) needs { Ask } fails { Paused } {
     if !s.guards().is_empty() {
@@ -3828,15 +3845,15 @@ priv fn top_of(s: state.State, seat: state.Seat, count: u32) -> Vec<state.Obj> {
 priv fn scry(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) needs { Ask } fails { Paused } {
     if count == 0 { return }
     let seen = std.num.min(count.to_u64(), s.library_count(seat)).to_u32()
-    arrange(t, seat, count, false, mut s)?
+    let _ = arrange(t, seat, count, false, mut s)?
     tell(t, News { on: .Scries, object: state.NOTHING, who: seat, amount: seen }, mut s)
 }
 
 /// Scry (CR 701.22) and surveil (CR 701.25).
-priv fn arrange(t: cards.Book, seat: state.Seat, count: u32, to_graveyard: bool, mut s: state.State) needs { Ask } fails { Paused } {
+priv fn arrange(t: cards.Book, seat: state.Seat, count: u32, to_graveyard: bool, mut s: state.State) -> u32 needs { Ask } fails { Paused } {
     let cards = top_of(s, seat, count)
-    if cards.len() == 0 { return }
-    let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Arrange { seat, cards, to_graveyard } } else { return }
+    if cards.is_empty() { return 0 }
+    let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Arrange { seat, cards, to_graveyard } } else { return 0 }
     if to_graveyard { move_all(t, rest, .Graveyard, mut s)? }
     else { for object in rest { to_bottom(object, mut s)? } }
     let i = top.len()
@@ -3845,6 +3862,7 @@ priv fn arrange(t: cards.Book, seat: state.Seat, count: u32, to_graveyard: bool,
         let to = commander_destination(s, top[i], .Library)?
         state.commit(mut s, .Move { object: top[i], to, tapped: false })
     }
+    top.len().to_u32()
 }
 
 priv fn follow_for_targets(t: cards.Book, steps: cards.Effects, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
