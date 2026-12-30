@@ -53,6 +53,8 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 
 `lab storm dist/cards.json FROM TO pairs SEATS` checks three games per pair of mechanics in the given range. Use a single pair number and the same seat count to reproduce an anomaly. The log includes the seed of each game.
 
+`lab storm dist/cards.json FROM TO known check casts` writes the names of the faces actually cast to standard output. The game log goes to standard error. `lab cover dist/cards.json FACES FROM TO` takes a priority list with one printed face name per line and tries the selected range in checked games with mana, targets and cast permissions already available. Each output row gives the list index, face and result. Try the same index and list to reproduce a finding.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
@@ -99,7 +101,7 @@ private state. The command-zone view includes face-up cards, and a rule can
 explicitly reveal a card to everyone.
 
 Add `archenemy`, `planechase`, `personal-planar`, or `vanguard` to a storm
-with two to five seats. With `check`, the storm also checks deck privacy and
+with two to six seats. With `check`, the storm also checks deck privacy and
 save and restore in those formats. Phase has built-in default Archenemy and
 communal Planechase formats for the recorder. The Phase export leaves paper
 card legalities empty for these variants, so the importer checks printing sets

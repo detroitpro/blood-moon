@@ -3,8 +3,11 @@ namespace rules
 
 /// Copies a spell or ability on the stack `count` times (CR 707.10).
 /// A copy isn't cast. It keeps modes, X, kicker, paid info and divided shares.
-priv fn copy_spell(t: cards.Book, what: cards.Ref, copier: cards.Ref, count: cards.AmountId, loan: cards.LoanId, may_retarget: bool, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let n = count_of(t, s, count, r)
+priv fn copy_spell(t: cards.Book, what: cards.Ref, copier: cards.Ref, count: cards.AmountId, loan: cards.LoanId, may_retarget: bool, r: Resolving, mut s: state.State, casualty_loyalty: bool = false) needs { Ask } fails { Paused } {
+    copy_spell_count(t, what, copier, count_of(t, s, count, r), loan, may_retarget, r, mut s, casualty_loyalty)?
+}
+
+priv fn copy_spell_count(t: cards.Book, what: cards.Ref, copier: cards.Ref, n: u32, loan: cards.LoanId, may_retarget: bool, r: Resolving, mut s: state.State, casualty_loyalty: bool = false) needs { Ask } fails { Paused } {
     if n == 0 { return }
     let seats = players(copier, r, s)
     if seats.len() == 0 { return }
@@ -13,13 +16,19 @@ priv fn copy_spell(t: cards.Book, what: cards.Ref, copier: cards.Ref, count: car
         let .Some(seat) = choose_player(r.eye.you, r.eye.spell, move [.Player(seat) for seat in seats])? else { return }
         for orig in on_stack {
             if s.ability(orig) is .Some(a) {
+                if !a.triggered && t.ability(a.text).cant_be_copied { continue }
                 copy_ability_n(t, orig, a, seat, n, may_retarget, mut s)?
             } else {
                 let card = s.card_of(orig)
+                if t.card(card).marks.has(.CantBeCopied) { continue }
                 let front = s.spell_front(orig)
                 let base_loan = existing_copy_loan(s, orig)
                 let aims = [(a.at, a.share, a.controller) for a in s.aims() if a.spell == orig]
                 let chosen = state.Chosen { flashback: false, ..s.chosen(orig) }
+                if casualty_loyalty {
+                    let paid = if chosen.paid.seen { chosen.paid } else { r.chosen.paid }
+                    if paid.seen { chosen.starting_loyalty = std.num.clamp(paid.power.to_i32(), 0, 65534).to_u16() }
+                }
                 let spliced = s.spliced_text(s.thing(orig))
                 copy_spell_n(t, card, front, chosen, aims, spliced, base_loan, loan, seat, n, may_retarget, mut s)?
             }
@@ -33,9 +42,14 @@ priv fn copy_spell(t: cards.Book, what: cards.Ref, copier: cards.Ref, count: car
         _ => .None,
     }
     let .Some(d) = departed else { return }
+    if t.card(d.card).marks.has(.CantBeCopied) { return }
     let .Some(seat) = choose_player(r.eye.you, r.eye.spell, move [.Player(seat) for seat in seats])? else { return }
     let aims = [(a.at, a.share, a.controller) for a in s.gone_aims_of(d.object, d.incarnation)]
     let chosen = state.Chosen { flashback: false, ..d.chosen }
+    if casualty_loyalty {
+        let paid = if chosen.paid.seen { chosen.paid } else { r.chosen.paid }
+        if paid.seen { chosen.starting_loyalty = std.num.clamp(paid.power.to_i32(), 0, 65534).to_u16() }
+    }
     let spliced = s.spliced_text(.Object { object: d.object, incarnation: d.incarnation })
     copy_spell_n(t, d.card, d.front, chosen, aims, spliced, d.loan, loan, seat, n, may_retarget, mut s)?
 }
@@ -479,30 +493,31 @@ priv const ENCORE_SACRIFICE: u32 = 4294967280
 /// Encore (CR 702.141a): for each opponent, create a hasty token copy that attacks that opponent if able.
 /// Sacrifice the tokens at the beginning of the next end step.
 priv fn encore(t: cards.Book, haste: cards.LoanId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    tokens_against_opponents(t, s.card_of(r.eye.source), haste, .EndOfTurn, true, mut r, mut s)?
+}
+
+/// Create all tokens together and keep the intended defender for each one.
+priv fn tokens_against_opponents(t: cards.Book, card: u16, haste: cards.LoanId, until: cards.Until, sacrifice: bool, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let seat = r.eye.you
-    let opponents: Vec<state.Seat> = []
-    let other = s.after(seat)
-    while other != seat {
-        opponents.push(other)
-        other = s.after(other)
-    }
-    if opponents.is_empty() { return }
-    let card = s.card_of(r.eye.source)
     let staged: Vec<(state.Obj, state.Seat)> = []
     r.created = []
-    for opponent in opponents {
-        for _ in 0..more_tokens(t, s, seat, 1)? { staged.push((stage_token(card, seat, mut s), opponent)) }
+    let opponents = players(.EachOpponent, r, s)
+    let amounts = if t.replaces() & cards.Proposed.Tokens.bit() == 0 { [1u32 for _ in opponents] }
+        else { [result.amount for result in rewrite_together(t, s, [Proposal { on: .Tokens, seat, amount: 1 } for _ in opponents])?] }
+    for i in 0..opponents.len() {
+        for _ in 0..amounts[i] { staged.push((stage_token(card, seat, mut s), opponents[i])) }
     }
     let new = enter_tokens(t, [x.0 for x in staged], false, mut s)?
     if new.is_empty() { return }
     for (o, opponent) in staged {
         if !new.contains(o) { continue }
-        state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: haste, until: .Always, seat, source: r.eye.source } })
-        state.commit(mut s, .OrderAttack { order: state.AttackOrder { object: o, seat: opponent } })
+        if haste != cards.NO_LOAN { state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: haste, until: .Always, seat, source: r.eye.source } }) }
+        state.commit(mut s, .OrderAttack { order: state.AttackOrder { object: o, seat: opponent, until } })
         r.created.push(s.thing(o))
-        state.commit(mut s, .Tie { thing: s.thing(o) })
+        if sacrifice { state.commit(mut s, .Tie { thing: s.thing(o) }) }
     }
     arrived(t, new, mut s, true)
+    if !sacrifice { return }
     let at = cards.Moment.Step { step: std.EnumTag.tag(state.Step.End).to_u32(), yours: false }
     state.commit(mut s, .Delay { delayed: state.Delayed { at, ability: state.Ability {
         object: state.NOTHING, source: r.eye.source, incarnation: r.incarnation, controller: seat, triggered: true,
@@ -528,6 +543,10 @@ priv fn notify_targeted(t: cards.Book, target_spell: state.Obj, previously: [sta
         if at is .Object { object, .. } {
             if s.object(object).zone == state.Zone.Battlefield && !is_in(previously, at) && !news.any({ n => n.object == object }) {
                 news.push(News { on: .Targeted, object, who: controller, others_seat: controller, other: s.thing(target_spell), is_spell })
+            }
+        } else if at is .Player(seat) {
+            if !is_in(previously, at) && !news.any({ n => n.object == state.NOTHING && n.who == seat }) {
+                news.push(News { on: .Targeted, object: state.NOTHING, who: seat, others_seat: controller, other: s.thing(target_spell), is_spell })
             }
         }
     }
