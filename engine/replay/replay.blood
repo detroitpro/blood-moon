@@ -88,6 +88,7 @@ pub struct Walk {
     priv activation_costs_offered: u64 = 0
     /// Ordinary mana left in the recording after the previous action.
     priv recorded_mana: Vec<(state.Seat, cards.Mana)> = []
+    priv returned_by_trigger: Vec<(u64, state.Obj)> = []
 }
 
 @derive(Copy) priv struct RecordedReplacement { source: u64, redirect_to: u64 = 0, damage_from: Option<u64> = .None }
@@ -176,7 +177,8 @@ priv fn supplemental_order(deck: std.json.DocNode, names: Vec<str>, name_of: Map
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
-pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] = []) -> u64 fails { Differs } {
+    w.returned_by_trigger.clear()
     let action = field(line, "do")
     let kind = text(field(action, "type"))
     if std.mem.replace(mut w.unavailable, .None) is .Some(start) {
@@ -203,6 +205,9 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let who = state.Seat { n: number(field(line, "who")).to_u8() }
     let after = field(line, "view")
     let asks = field(line, "asks")
+    if kind != "PassPriority" || w.g.asking() is .Some(.Order { .. }) {
+        w.returned_by_trigger = returned_by_repeated_triggers(w, after, following)
+    }
     let commander = std.mem.replace(mut w.asked_commander, object(w.ours, field(field(asks, "data"), "commander_id")))
     let categories = std.mem.replace(mut w.categories, if text(field(asks, "type")) == "CategoryChoice" {
         let all = field(field(asks, "data"), "categories")
@@ -502,7 +507,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.unavailable = .Some(at)
         return 0
     }
-    // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 730.1).
+    // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 734.1).
     if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" && w.g.asking() is .Some(.Target { spell, able, checks_payment, .. }) {
         let s = w.g.state()
         let canceled = if s.ability(spell) is .Some(a) {
@@ -1234,7 +1239,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             if merged_order(mut w, abilities, field(after, "stack")) is .Some(places) {
                 .Order(places)
             } else {
-                let places: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) { .None } else { their_order(mut w, abilities, order) }
+                let places: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) || !w.returned_by_trigger.is_empty() { .None } else { their_order(mut w, abilities, order) }
                 .Order(places ?? as_on_stack(mut w, abilities, field(after, "stack"), field(after, "next")))
             }
         }
@@ -1523,9 +1528,13 @@ priv fn recorded_spend(q: rules.Question, seat: state.Seat, after: std.json.DocN
 
 /// Undo the ambiguity in automatic payments when several observed sources have choices.
 /// An exact solution must produce both the recorded remainder and a legal payment.
-priv fn taps_for_recorded_pool(observed: [rules.Tap], cost: cards.Cost, life: i32, chosen_life: Option<i32>, left: cards.Mana) -> Option<Vec<rules.Tap>> {
+priv fn taps_for_recorded_pool(observed: [rules.Tap], cost: cards.Cost, life: i32, chosen_life: Option<i32>, left: cards.Mana, suggested: [rules.Tap] = []) -> Option<Vec<rules.Tap>> {
+    // Keep the previous order when it already explains the payment. Even taps
+    // producing identical mana can create different triggers (CR 603.3b).
+    let preferred = [tap for tap in suggested if observed.any({ other => tap == other })]
+    for tap in observed { if !preferred.contains(tap) { preferred.push(tap) } }
     let groups: Vec<Vec<rules.Tap>> = []
-    for tap in observed {
+    for tap in preferred {
         if tap.is_restricted() || tap.is_snow() || tap.is_grants() || tap.ability == rules.HELPS || tap.ability == rules.DELVED { return .None }
         let group = for i in 0..groups.len() { if groups[i][0].payment_group() == tap.payment_group() { break i } } else { groups.len() }
         if group == groups.len() { groups.push([tap]) } else { groups[group].push(tap) }
@@ -1788,6 +1797,63 @@ priv fn keeps(w: Walk, a: state.Ability, targets: std.json.DocNode) -> bool {
     if a.group != 0 && a.about is .Object { object, .. } && recorded is .Object { object: target, .. } { return object == target }
     false
 }
+
+/// Older recordings identify repeated triggers only by their source and ordinal. A
+/// later pass can show which public permanent a particular trigger returned.
+priv fn returned_by_repeated_triggers(w: Walk, after: std.json.DocNode, following: [str]) -> Vec<(u64, state.Obj)> {
+    if following.is_empty() { return [] }
+    let stack = field(after, "stack")
+    let prior: Vec<(u64, u64)> = []
+    let repeats: Vec<(u64, u64)> = []
+    for i in 0..size(stack) {
+        let row = item(stack, i)
+        if size(row) < 4 || size(item(row, 2)) != 0 { continue }
+        let key = (number_at(row, 0), number_at(row, 3))
+        if prior.contains(key) && !repeats.contains(key) { repeats.push(key) }
+        prior.push(key)
+    }
+    if repeats.is_empty() { return [] }
+    let board = field(after, "board")
+    let public = [number_in(item(board, i), "id") for i in 0..size(board)]
+    let returned: Vec<u64> = []
+    let out: Vec<(u64, state.Obj)> = []
+    let depth = size(stack)
+    for next in following {
+        let parsed = std.json.Doc.parse(next) catch { _ => break }
+        let row = parsed.root()
+        if text(field(field(row, "do"), "type")) != "PassPriority" || depth == 0 { break }
+        let after = field(row, "view")
+        let remains = field(after, "stack")
+        if size(remains) == depth { continue }
+        if size(remains) + 1 != depth { break }
+        depth -= 1
+        let original = item(stack, depth)
+        let key = (number_at(original, 0), number_at(original, 3))
+        let players = field(after, "players")
+        let moved: Vec<u64> = []
+        for seat in 0..size(players) {
+            let hand = field(item(players, seat), "hand")
+            for i in 0..size(hand) {
+                let n = number(item(hand, i))
+                if public.contains(n) && !returned.contains(n) { moved.push(n); returned.push(n) }
+            }
+        }
+        if size(original) >= 4 && repeats.contains(key) && moved.len() == 1 && w.ours.lookup(moved[0]) is .Some(o) {
+            out.push((depth, o))
+        }
+    }
+    out
+}
+
+priv fn returns_about(w: Walk, a: state.Ability, position: u64) -> bool {
+    let .Object { object, .. } = a.about else { return false }
+    if rules.is_builtin_trigger(a.text) || !w.returned_by_trigger.contains((position, object)) { return false }
+    let t = w.g.cards()
+    let text = t.spell(t.trigger(a.text).does)
+    text.targets.count == 0 && text.effects.count == 1 &&
+        (t.effect(text.effects, 0).what is .Bounce(.It) || t.effect(text.effects, 0).what is .ToHand(.It))
+}
+
 /// Our triggers in the order in which theirs went on the stack, and those that `next` says will.
 priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode, next: std.json.DocNode) -> Vec<u32> {
     let first = w.g.state().stack().len()
@@ -1799,7 +1865,7 @@ priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNo
         let x = item(stack, i)
         let id = (number_at(x, 0), if size(x) > 3 { number_at(x, 3) } else { 99 })
         for k in 0..ours.len() {
-            if !used.contains(k.to_u32()) && is_trigger(w, ours[k], id) && keeps(w, ours[k], item(x, 2)) {
+            if !used.contains(k.to_u32()) && is_trigger(w, ours[k], id) && (keeps(w, ours[k], item(x, 2)) || returns_about(w, ours[k], i)) {
                 matched[i - first] = .Some(k.to_u32())
                 used.push(k.to_u32())
                 break
@@ -2092,7 +2158,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 let places: Option<Vec<u32>> = if w.ordered is .Some(order) && order.seat == seat {
                     let matched = their_order(mut w, abilities, order)
                     w.ordered = .None
-                    matched
+                    if w.returned_by_trigger.is_empty() { matched } else { .None }
                 } else { .None }
                 .Order(places ?? as_on_stack(mut w, abilities, stack, field(after, "next")))
             }
@@ -2227,7 +2293,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 {
                     let left = if left_after == 0 { Option.Some(cards.NO_MANA) } else { ordinary_mana(pool_after) }
                     let paid_life: Option<i32> = if cost.has_phyrexian() { w.phyrexian_life } else { .None }
-                    if left is .Some(left) && taps_for_recorded_pool(observed, cost, life, paid_life, left) is .Some(exact) { taps = exact }
+                    if left is .Some(left) && taps_for_recorded_pool(observed, cost, life, paid_life, left, taps) is .Some(exact) { taps = exact }
                 }
                 .Taps(taps)
             }
