@@ -61,6 +61,8 @@ pub struct Object {
     /// Where it was cast from, and with what mana. A permanent keeps it from its spell. `Nowhere` when it wasn't cast.
     pub came: Zone = .Nowhere
     pub spent: cards.Mana = cards.NO_MANA
+    /// The high bit marks face-down exile. The other bits are the players allowed to look.
+    priv exile_viewers: u8 = 0
     /// Designations on this permanent.
     pub flags: u8 = 0
 }
@@ -72,6 +74,10 @@ pub struct Player {
     pub mana: cards.Mana = cards.NO_MANA
     pub lands_played: u32 = 0
     pub additional_land_plays: u32 = 0
+    pub turns_to_skip: u32 = 0
+    pub untaps_to_skip: u32 = 0
+    pub draws_to_skip: u32 = 0
+    pub combats_to_skip: u32 = 0
     pub mulligans: u8 = 0
     /// The number of this player's last turn. What arrived in it or later is still summoning sick.
     pub began: u16 = 0
@@ -87,6 +93,7 @@ pub struct Player {
     pub gained: u32 = 0
     pub lost: u32 = 0
     pub drawn: u16 = 0
+    pub damage_received: u32 = 0
     pub discarded: u32 = 0
     /// Spells cast this turn, and in the turn before.
     pub cast: u16 = 0
@@ -101,6 +108,14 @@ pub struct Player {
     /// Whether this player was dealt combat or noncombat damage this turn (CR 120.2).
     pub hurt_combat: bool = false
     pub hurt_noncombat: bool = false
+}
+
+pub fn Player.skips(p: Player, which: cards.Occurrence) -> u32 {
+    match which { .Untap => p.untaps_to_skip, .Draw => p.draws_to_skip, .Combat => p.combats_to_skip }
+}
+
+priv fn set_skips(mut p: Player, which: cards.Occurrence, n: u32) {
+    match which { .Untap => { p.untaps_to_skip = n }, .Draw => { p.draws_to_skip = n }, .Combat => { p.combats_to_skip = n } }
 }
 
 /// When control began, for objects whose timestamp no longer tracks their arrival (CR 702.30a).
@@ -482,6 +497,7 @@ pub enum Change {
     ToBottom { object: Obj }
     Tap { object: Obj, tapped: bool }
     Life { seat: Seat, by: i32 }
+    PlayerDamage { seat: Seat, amount: u32, combat: bool = false }
     Poison { seat: Seat, by: u32 }
     Energy { seat: Seat, by: i32 }
     /// An Aura has it for its player, until the Aura is gone.
@@ -514,6 +530,10 @@ pub enum Change {
     Drew { seat: Seat }
     ExtraTurn { seat: Seat }
     TakeExtraTurn
+    SkipTurns { seat: Seat, count: u32 }
+    SkippedTurn { seat: Seat }
+    SkipOccurrences { seat: Seat, which: cards.Occurrence, count: u32 }
+    SkippedOccurrence { seat: Seat, which: cards.Occurrence }
     InsertPhase { step: Step }
     TakePhase
     BeginUpkeep { seat: Seat }
@@ -535,6 +555,8 @@ pub enum Change {
     TurnDown { object: Obj, ward: bool, manifested: bool = false }
     TurnUp { object: Obj }
     RevealFaceDown { object: Obj }
+    ConcealExile { object: Obj }
+    AllowExileLook { object: Obj, seat: Seat }
     RevealCard { card: u16 }
     /// Grants the city's blessing to a player (CR 702.131).
     Bless { seat: Seat }
@@ -606,7 +628,6 @@ pub enum Change {
     EndBorrowing { seat: Seat }
     Attack { object: Obj, defender: Seat, at: Obj, declared: bool = true }
     RemoveFromCombat { object: Obj }
-    DealtDamage { seat: Seat, combat: bool }
     RemoveAttackTarget { object: Obj }
     Block { blocker: Obj, attacker: Obj }
     Struck { object: Obj }
@@ -855,12 +876,32 @@ pub fn commit(mut s: State, change: Change) {
             s.players[i].life += by
             if by > 0 { s.players[i].gained += by.to_u32() } else { s.players[i].lost += (0 - by).to_u32() }
         }
+        .PlayerDamage { seat, amount, combat } => {
+            let p = seat.n.to_u64()
+            if combat { s.players[p].hurt_combat = true } else { s.players[p].hurt_noncombat = true }
+            s.players[p].damage_received = std.num.min(s.players[p].damage_received.to_u64() + amount.to_u64(), std.i32.MAX.to_u64()).to_u32()
+        }
         .Drew { seat } => {
             s.players[seat.n.to_u64()].drawn += 1
             if seat == s.turn.active && s.turn.step is .Draw { s.turn.drew_in_step = true }
         }
         .ExtraTurn { seat } => { s.extra_turns.push(seat) }
         .TakeExtraTurn => { let _ = s.extra_turns.pop() ?? s.turn.active }
+        .SkipTurns { seat, count } => {
+            let p = seat.n.to_u64()
+            s.players[p].turns_to_skip = std.num.min(s.players[p].turns_to_skip.to_u64() + count.to_u64(), std.u32.MAX.to_u64()).to_u32()
+        }
+        .SkippedTurn { seat } => { s.players[seat.n.to_u64()].turns_to_skip -= 1 }
+        .SkipOccurrences { seat, which, count } => {
+            let p = seat.n.to_u64()
+            let n = std.num.min(s.players[p].skips(which).to_u64() + count.to_u64(), std.u32.MAX.to_u64()).to_u32()
+            set_skips(mut s.players[p], which, n)
+        }
+        .SkippedOccurrence { seat, which } => {
+            let p = seat.n.to_u64()
+            let n = s.players[p].skips(which) - 1
+            set_skips(mut s.players[p], which, n)
+        }
         .InsertPhase { step } => { s.phases.push(step) }
         .TakePhase => { let _ = s.phases.pop() ?? Step.Untap }
         .BeginUpkeep { seat } => {
@@ -952,7 +993,7 @@ pub fn commit(mut s: State, change: Change) {
             // "Until the end of your next turn" doesn't end in the turn in which it began.
             let (now, active) = (s.turn.number, s.turn.active)
             s.permits.retain { p => p.until != cards.Until.EndOfTurn && !(p.until == cards.Until.NextTurnEnd && p.seat == active && p.since < now) }
-            s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat }
+            if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
             s.special_mana.clear()
             s.bans.clear()
@@ -1033,6 +1074,8 @@ pub fn commit(mut s: State, change: Change) {
         .TurnDown { object, ward, manifested } => turn_down(mut s, object, ward, manifested),
         .TurnUp { object } => turn_up(mut s, object),
         .RevealFaceDown { object } => reveal_face_down(mut s, object),
+        .ConcealExile { object } => conceal_exile(mut s, object),
+        .AllowExileLook { object, seat } => allow_exile_look(mut s, object, seat),
         .RevealCard { card } => s.revealed.push(card),
         .Bless { seat } => { s.players[seat.n.to_u64()].blessing = true }
         .Speed { seat, to, mark_sped } => { let i = seat.n.to_u64(); s.players[i].speed = to; if mark_sped { s.players[i].sped = true } }
@@ -1164,10 +1207,6 @@ pub fn commit(mut s: State, change: Change) {
             }
         }
         .RemoveFromCombat { object } => { leave_combat(mut s, object) }
-        .DealtDamage { seat, combat } => {
-            let i = seat.n.to_u64()
-            if combat { s.players[i].hurt_combat = true } else { s.players[i].hurt_noncombat = true }
-        }
         .RemoveAttackTarget { object } => remove_attack_target(mut s, object),
         .Block { blocker, attacker } => {
             s.blocks.push(Block { blocker, attacker })
@@ -1183,7 +1222,7 @@ pub fn commit(mut s: State, change: Change) {
             if turn.stage == Stage.Over && s.turn.stage != Stage.Over { reveal_owned(mut s, .None) }
             if turn.active != s.turn.active || turn.number != s.turn.number || (turn.step != s.turn.step && !s.looks.keeps_looks.get()) { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
-                for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt_combat = false; p.hurt_noncombat = false }
+                for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt_combat = false; p.hurt_noncombat = false }
                 s.used.clear()
                 s.happened.clear()
                 s.attacked_this_turn = 0
@@ -1231,14 +1270,16 @@ priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .D
 /// The rules have already checked that nothing contributing to the current looks reads these facts.
 @inline priv fn keeps_looks(change: Change) -> bool {
     match change {
-        .Tap { .. } | .Life { .. } | .Note { .. } | .Discarded { .. } | .UsedAbility { .. } | .Attack { .. } | .Block { .. } | .RemoveFromCombat { .. } | .CombatOver | .FinishAbility { .. } => true,
+        .Tap { .. } | .Life { .. } | .PlayerDamage { .. } | .Note { .. } | .Discarded { .. } | .UsedAbility { .. } | .Attack { .. } | .Block { .. } | .RemoveFromCombat { .. } | .CombatOver | .FinishAbility { .. } => true,
         _ => false,
     }
 }
 /// Whether a change can make a permanent look different. The rest is mana, damage, and who may act.
 priv fn matters(change: Change) -> bool {
     match change {
-        .Damage { .. } | .DealtDamage { .. } | .Poison { .. } | .AddMana { .. } | .AddSpecialMana { .. } | .SpendMana { .. } | .SpendSpecialMana { .. } | .AddRider { .. } | .ClearRiders { .. } | .CastWith { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. } | .CommanderDamage { .. } | .CheckedCommander { .. }
+        .ConcealExile { .. } | .AllowExileLook { .. } | .AdditionalLandPlays { .. }
+        | .SkipTurns { .. } | .SkippedTurn { .. } | .SkipOccurrences { .. } | .SkippedOccurrence { .. } => false,
+        .Damage { .. } | .Poison { .. } | .AddMana { .. } | .AddSpecialMana { .. } | .SpendMana { .. } | .SpendSpecialMana { .. } | .AddRider { .. } | .ClearRiders { .. } | .CastWith { .. } | .EmptyPools | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .DrewFromEmpty { .. } | .CommanderDamage { .. } | .CheckedCommander { .. }
         | .Energy { .. } | .Tie { .. } | .Delay { .. } | .Undelay { .. } | .Aim { .. } | .Retarget { .. } | .MakeSpell { .. } | .MakeCardCopy { .. } | .Encode { .. } | .RevealFaceDown { .. } | .RevealCard { .. } | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .UseEver { .. } | .ForbidCast { .. } | .Permit { .. } | .Guard { .. } | .Guarded { .. } | .ForceBlock { .. } | .Share { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. } | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } | .ExtraTurn { .. } | .TakeExtraTurn | .BeginUpkeep { .. } | .InsertPhase { .. } | .TakePhase => false,
         _ => true,
     }
