@@ -414,3 +414,11 @@ Three records still need rules:
   current turn, including when it changes controllers (CR 400.7d).
 - Mind Funeral needs the target to order the cards that enter their graveyard
   together (CR 404.3).
+
+## The next seven paper records
+
+Four readings compile to the same rules. See the Unwritten uses one branch
+selected before either creature enters. Vault 112: Sadistic Simulation offers
+a choice of how much energy to pay and skips the rest of the chapter at zero.
+Bounding Felidar still needs to count the group selected by the counter
+instruction even if counters are prevented or the group changes during it.
