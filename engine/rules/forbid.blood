@@ -97,7 +97,7 @@ priv fn activate_forbidden(t: cards.Book, s: state.State, seat: state.Seat, sour
 }
 
 /// Applies static ability cost increases and reductions to `cost` (CR 601.2f, 118.7a).
-priv fn ability_cost_change(t: cards.Book, s: state.State, source: state.Obj, ab: cards.Ability, mut cost: cards.Cost) {
+priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ab: cards.Ability, mut cost: cards.Cost) {
     if !traits(t, s).changes_costs { return }
     let silences = traits(t, s).silences
     let is_mana = ab.adds.at != 0
@@ -110,9 +110,10 @@ priv fn ability_cost_change(t: cards.Book, s: state.State, source: state.Obj, ab
         let e = Eye { you: x.controller, source: o, spell: o }
         for i in p.statics.first..p.statics.first + p.statics.count {
             let a = t.static_of(i)
-            if a.change is .AbilityCost { what, by, min_mana, kind, exempt_mana } {
+            if a.change is .AbilityCost { what, by, min_mana, kind, exempt_mana, activator } {
                 if exempt_mana && is_mana { continue }
                 if (kind == 1 && !ab.equip) || (kind == 2 && !ab.cycles) || (kind == 3 && !ab.boast) { continue }
+                if !on_side(s, seat, activator, e) { continue }
                 // CR 109.2: permanent-type filters ("creatures", "artifacts") apply only to permanents on the battlefield.
                 if kind != 2 && what != cards.NO_FILTER && s.object(source).zone != state.Zone.Battlefield { continue }
                 if what != cards.NO_FILTER && !fits_filter(t, s, what, source, e) { continue }
@@ -188,6 +189,122 @@ priv fn tax_at(t: cards.Book, s: state.State, attacker: state.Obj, aim: state.Th
     }
 }
 
+/// Whether `attacker` is forbidden from attacking `aim` by a static `CantAttackDefended` rule (CR 508.1c).
+priv fn cant_attack_target(t: cards.Book, s: state.State, attacker: state.Obj, aim: state.Thing) -> bool {
+    if !traits(t, s).forbids { return false }
+    let (defender, at_walker) = match aim {
+        .Player(seat) => (seat, false),
+        .Object { object, .. } => if is(t, s, object, .Battle) { return false } else { (s.object(object).controller, true) },
+        .Nothing => return false,
+    }
+    let silences = traits(t, s).silences
+    for o in s.by_age_with_command() {
+        let x = s.object(o)
+        let p = printed(t, s, o)
+        if !p.forbids || (x.zone == state.Zone.Battlefield && silences && look(t, s, o).silent) { continue }
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .CantAttackDefended { defended } {
+                let def_ok = match defended {
+                    1 => !at_walker && x.controller == defender,
+                    2 => x.controller == defender,
+                    3 => at_walker && x.controller == defender,
+                    4 => !at_walker && x.controller != defender,
+                    5 => x.controller != defender,
+                    _ => false,
+                }
+                if !def_ok { continue }
+                let fits = match a.whose {
+                    .Itself => attacker == o,
+                    .Host => x.host == attacker,
+                    .Fits(f) => fits_filter(t, s, f, attacker, e),
+                    .Anything => true,
+                }
+                if fits && (a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, o, x))) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Global and per-defender maximum attackers allowed each combat (CR 508.1c). Zero means unlimited.
+priv fn max_attackers_combat(t: cards.Book, s: state.State) -> (u8, Vec<(state.Seat, u8)>) {
+    let global: u8 = 0
+    let per_def: Vec<(state.Seat, u8)> = []
+    if !traits(t, s).forbids { return (global, per_def) }
+    let silences = traits(t, s).silences
+    for o in s.by_age_with_command() {
+        let x = s.object(o)
+        let p = printed(t, s, o)
+        if !p.forbids || (x.zone == state.Zone.Battlefield && silences && look(t, s, o).silent) { continue }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .CombatLimit { attackers: true, max, defender } && (a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, o, x))) {
+                if defender == 0 {
+                    if global == 0 || max < global { global = max }
+                } else {
+                    let found = for j in 0..per_def.len() {
+                        if per_def[j].0 == x.controller {
+                            if max < per_def[j].1 { per_def[j] = (x.controller, max) }
+                            break true
+                        }
+                    } else { false }
+                    if !found { per_def.push((x.controller, max)) }
+                }
+            }
+        }
+    }
+    (global, per_def)
+}
+
+/// Maximum total creatures that can block each combat (CR 509.1b). Zero means unlimited.
+priv fn max_blockers_combat(t: cards.Book, s: state.State) -> u8 {
+    let global: u8 = 0
+    if !traits(t, s).forbids { return global }
+    let silences = traits(t, s).silences
+    for o in s.by_age_with_command() {
+        let x = s.object(o)
+        let p = printed(t, s, o)
+        if !p.forbids || (x.zone == state.Zone.Battlefield && silences && look(t, s, o).silent) { continue }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .CombatLimit { attackers: false, max, .. } && (a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, o, x))) {
+                if global == 0 || max < global { global = max }
+            }
+        }
+    }
+    global
+}
+
+/// Static requirements that every creature matching a filter must block a given attacker (CR 509.1c).
+priv fn filter_lure_pairs(t: cards.Book, s: state.State, able: [state.Block]) -> Vec<state.Block> {
+    let out: Vec<state.Block> = []
+    if !traits(t, s).forbids { return out }
+    let silences = traits(t, s).silences
+    for o in s.by_age_with_command() {
+        let x = s.object(o)
+        let p = printed(t, s, o)
+        if !p.forbids || (x.zone == state.Zone.Battlefield && silences && look(t, s, o).silent) { continue }
+        let e = Eye { you: x.controller, source: o, spell: o }
+        for i in p.statics.first..p.statics.first + p.statics.count {
+            let a = t.static_of(i)
+            if a.change is .MustBeBlockedByAllFilter { what } && (a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, o, x))) {
+                for pair in able {
+                    let atk_fits = match a.whose {
+                        .Itself => pair.attacker == o,
+                        .Host => x.host == pair.attacker,
+                        .Fits(f) => fits_filter(t, s, f, pair.attacker, e),
+                        .Anything => true,
+                    }
+                    if atk_fits && fits_filter(t, s, what, pair.blocker, e) && !out.contains(pair) { out.push(pair) }
+                }
+            }
+        }
+    }
+    out
+}
+
 priv fn attack_restrictions(t: cards.Book, s: state.State) -> Vec<(state.Obj, cards.Static)> {
     let out: Vec<(state.Obj, cards.Static)> = []
     let silences = traits(t, s).silences
@@ -226,7 +343,7 @@ priv fn cheapest_attack(t: cards.Book, s: state.State, attacker: state.Obj, targ
     let least = std.u32.MAX
     let seat = s.object(attacker).controller
     for aim in targets {
-        if !can_attack_at(t, s, attacker, aim, restrictions) { continue }
+        if !can_attack_at(t, s, attacker, aim, restrictions) || cant_attack_target(t, s, attacker, aim) { continue }
         let cost = tax_at(t, s, attacker, aim)
         if cost == cards.FREE { return .Some(aim) }
         if cost.value() < least && can_afford(t, s, seat, cost, 0, srcs, life, .Effect) {
