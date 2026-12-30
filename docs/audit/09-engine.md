@@ -153,7 +153,11 @@ A single guard now skips copying 16 rarely populated state lists when both copie
 
 Above 1,024 permanents, priority questions reuse a list of printed mana and activated ability sources in battlefield order. Granted abilities and changes to land types still use the full battlefield where those effects can add candidates. The best stack resolution time on the borrowed-print build went from 2.652 s to 1.925 s over three alternating runs. Pinned `play 60` measured 1,605 and 1,602 ns per answer.
 
+A batch of triggers that can all go on the stack without intervening choices or state triggers uses swap removal from its waiting list. Their original positions map to the player's chosen order. In an isolated run, putting 5,747 abilities on the stack took 22 ms across the setup answers, down from 132 ms. The longest setup answer was 15 ms, down from 124 ms. Best pinned ordinary play measured 1,396 and 1,405 ns per answer.
+
 `work.main -- count` now checks `lab play-work` for the same 60 games. Three release runs each counted 15,749 answers, 70,167 heap allocations and 1,909 buffer copies. Lowering either budget by one reported the increase and failed the check.
+
+Three small-board storm outliers from the earlier campaign (9799329, 9794252 and 9795715) stayed below 1 ms in two isolated reruns each. Game 9797253 reached 92 permanents and repeatedly crossed 1 ms, with isolated maxima of 4.663 and 4.373 ms. In the sampler, the most frequent engine function was `activate_forbidden`. It searches the battlefield for static restrictions each time an available mana or activated ability is checked.
 
 ## The performance reviews
 
