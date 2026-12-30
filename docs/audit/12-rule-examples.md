@@ -54,7 +54,7 @@ command-zone activation (CR 902.3 to 902.7).
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
 20. **113.6k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The shared ability destroys an enchantment on entry and when the haunted creature dies while the source is exiled.
 21. **113.6m** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-22. **113.12** Engine gap. The filter model cannot select creatures with no abilities.
+22. **113.12** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 23. **115.1a** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 24. **115.7e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 25. **118.11** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
