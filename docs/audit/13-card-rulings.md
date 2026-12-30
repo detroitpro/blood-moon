@@ -239,13 +239,13 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 231 | 37 | Dungeons are available outside the player's deck and sideboard. | Engine gap. Dungeons are unavailable. |
 | 232 | 37 | Completion removes a dungeon as a state-based action. | Tested. The final ability can resolve without changing the board and the dungeon still completes. [test file](../../engine/rules/dungeons_tests.blood) |
 | 233 | 37 | A transforming card uses its front characteristics outside the battlefield, subject to stack exceptions. | Tested. Returning a transformed card uses its front characteristics. [test file](../../engine/rulebook/interactions_tests.blood) |
-| 234 | 37 | Station symbols divide text into groups at different thresholds. | Engine gap. Station is unavailable. |
-| 235 | 37 | A station threshold gives its associated abilities while the permanent has enough counters. | Engine gap. Station is unavailable. |
+| 234 | 37 | Station symbols divide text into groups at different thresholds. | Partial. One threshold is exercised with its associated text. Several striations on the same card still need a fixture. [test file](../../engine/rulebook/keywords_tests.blood) |
+| 235 | 37 | A station threshold gives its associated abilities while the permanent has enough counters. | Tested. Effects that add or remove charge counters turn the ability on and off. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 236 | 37 | Escape does not change a spell's ordinary timing. | Tested. A sorcery can escape during the main phase and cannot during combat. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
-| 237 | 37 | Reaching a station's final threshold does not disable its station activation. | Engine gap. Station is unavailable. |
-| 238 | 37 | A stationed creature's attack eligibility depends on how long its permanent was controlled. | Engine gap. Station is unavailable. |
-| 239 | 37 | A copy can have its original's printed station abilities but receives none of its counters. | Engine gap. Station is unavailable. |
-| 240 | 37 | Station adds no counters if the creature has negative power. | Engine gap. Station is unavailable. |
+| 237 | 37 | Reaching a station's final threshold does not disable its station activation. | Tested. A spacecraft can still station after another effect supplied its final threshold. [test file](../../engine/rulebook/keywords_tests.blood) |
+| 238 | 37 | A stationed creature's attack eligibility depends on how long its permanent was controlled. | Partial. A test for general animation covers the control duration. A station-specific attack case is open. [test file](../../engine/rulebook/rulings_tests.blood) |
+| 239 | 37 | A copy can have its original's printed station abilities but receives none of its counters. | Tested. A copy starts below the threshold and can activate its station ability. [test file](../../engine/rulebook/keywords_tests.blood) |
+| 240 | 37 | Station adds no counters if the creature has negative power. | Tested. The pilot taps and the spacecraft keeps zero counters. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 241 | 37 | Venturing again can advance a dungeon whose previous room ability is still on the stack. | Tested. The next room's ability goes above the previous one. [test file](../../engine/rulebook/dungeons_tests.blood) |
 | 242 | 37 | Entering a new dungeon room causes that room's ability to trigger. | Tested. The room trigger waits after the initiative ability resolves. [test file](../../engine/rules/dungeons_tests.blood) |
 | 243 | 37 | A dungeon completes after its last pending room ability leaves the stack. | Tested. The dungeon remains until the ability leaves. A new venture can complete it early. [test file](../../engine/rules/dungeons_tests.blood) |
@@ -258,8 +258,8 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 250 | 36 | A creature with two party types fills only one slot, and the party is made as large as possible. | Open. A fixture with one flexible creature and one single-type creature needs a test. |
 | 251 | 36 | A player keeps only their newest Role on a given permanent. | Engine gap. The Role-specific state-based action is unavailable. |
 | 252 | 36 | A printed power and toughness box on a station card does not make it a creature. | Engine gap. Station is unavailable. |
-| 253 | 36 | Another effect can animate a station without enabling its station abilities. | Engine gap. Station is unavailable. |
-| 254 | 36 | The threshold beside a station card's printed size makes it a creature as well as granting the associated abilities. | Engine gap. Station is unavailable. |
+| 253 | 36 | Another effect can animate a station without enabling its station abilities. | Tested. An animated spacecraft has the size supplied by the effect and no flying from its threshold. [test file](../../engine/rulebook/keywords_tests.blood) |
+| 254 | 36 | The threshold beside a station card's printed size makes it a creature as well as granting the associated abilities. | Tested. The threshold grants the 5/5 size and flying while the permanent is a creature. [test file](../../engine/rulebook/keywords_tests.blood) |
 | 255 | 36 | Simultaneously attached Roles need a timestamp order to determine which survives. | Engine gap. The Role-specific state-based action is unavailable. |
 | 256 | 36 | Escape excludes other alternative costs but allows applicable additional costs. | Tested. The player chooses escape or flashback, and a printed sacrifice cost still applies to escape. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 257 | 36 | A Role cannot be created attached to a permanent it cannot legally enchant. | Engine gap. Generic Aura entry is available. The creation of a Role already attached needs an engine case. |
