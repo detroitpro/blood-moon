@@ -240,13 +240,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 other => fail Unsupported { what: "exiling from library position $other" },
             }
             let p = at(e, "player")?
+            let after_owner_shuffle = tag(p) == "ScopedPlayer" && r.scope.is_none() && !r.effects.is_empty() &&
+                r.effects[r.effects.len() - 1].what is .ShuffleIn { what: .Target(_), .. }
             let who = if tag(p) == "Player" || (is_player(p) && text_in(p, "controller") == "Opponent") {
                 about(p, group, mut r, mut b)?
             } else { player_named(p, r)? }
             if r.scope_filter != cards.ALWAYS && r.scope != .Some(who) { fail Unsupported { what: "exiling with two player scopes" } }
             if e.get("actor") is .Some(actor) && !actor.is_null() && actor.as_str().is_none() { fail Unsupported { what: "ExileTop by a separately specified player" } }
             let by_library_player = match text_in(e, "actor") {
-                "" | "AbilityController" => false,
+                "" => after_owner_shuffle,
+                "AbilityController" => false,
                 "LibraryPlayer" => true,
                 other => fail Unsupported { what: "exiling for $other" },
             }
@@ -257,35 +260,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "HideawayConceal" => conceal_exiled(e, group, mut r, mut b)?,
         "RevealTop" => {
             only(e, kind, "|type|player|count|")?
-            if number_in(e, "count") != 1 { fail Unsupported { what: "RevealTop of several" } }
-            .Reveal { who: player_named(at(e, "player")?, r)?, count: b.add_amount(.Fixed(1)) }
+            let player = at(e, "player")?
+            let who = if tag(player) == "ScopedPlayer" && !r.effects.is_empty() &&
+                r.effects[r.effects.len() - 1].what is .ShuffleIn { what: .Target(n), .. } {
+                only(player, "the owner who shuffled", "|type|")?
+                // The owner's target is already bound. Later instructions refer to the revealed card.
+                r.last = .None
+                cards.Ref.TargetOwner(n)
+            } else { library_player(player, group, mut r, mut b)? }
+            .Reveal { who, count: amount(at(e, "count")?, r, mut b)? }
         }
-        "RevealUntil" => {
-            only(e, kind, "|type|player|count|filter|kept_destination|rest_destination|rest_order|enter_tapped|")?
-            if player_named(at(e, "player")?, r)? != cards.Ref.You || r.scope.is_some()
-                || text_in(e, "rest_destination") != "Library" || text_in(e, "rest_order") != "random" {
-                fail Unsupported { what: "RevealUntil outside the controller's library or without a random bottom pile" }
-            }
-            let wanted = at(e, "filter")?
-            let tapped = yes(e, "enter_tapped")
-            let to: cards.Into = match text_in(e, "kept_destination") {
-                "Exile" if !tapped => .Exile,
-                "Hand" if !tapped => .Hand,
-                "Battlefield" => {
-                    only(wanted, "RevealUntil battlefield filter", "|type|type_filters|")?
-                    let kinds = at(wanted, "type_filters")?
-                    if tag(wanted) != "Typed" || kinds.len() != 1 || item(kinds, 0).as_str() != .Some("Land") {
-                        fail Unsupported { what: "RevealUntil onto the battlefield for a group other than lands" }
-                    }
-                    if tapped { .FieldTapped } else { .Field }
-                }
-                _ => fail Unsupported { what: "RevealUntil with an unsupported destination" },
-            }
-            let place = Place.Library
-            let what = b.add_filter(filter(wanted, mut place, r, mut b)?)
-            if place != Place.Library { fail Unsupported { what: "RevealUntil with a filter in another zone" } }
-            .RevealUntil { what, count: amount(at(e, "count")?, r, mut b)?, to }
-        }
+        "RevealUntil" => reveal_until(e, group, mut r, mut b)?,
         "ChooseFromZone" => choose_from_group(e, r, mut b)?,
         "Choose" => {
             let of = choice(e, mut b)?
@@ -530,7 +515,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "SetTapState" => {
             only(e, kind, "|type|target|scope|state|")?
-            let tapped = match tag(at(e, "state")?) { "Tap" => true, "Untap" => false, other => fail Unsupported { what: "SetTapState $other" } }
+            let state_ = at(e, "state")?
+            let tapped = match state_.as_str() ?? tag(state_) { "Tap" => true, "Untap" => false, other => fail Unsupported { what: "SetTapState $other" } }
             match tag(at(e, "scope")?) {
                 "Single" => { let what = about(at(e, "target")?, group, mut r, mut b)?; if tapped { .Tap(what) } else { .Untap(what) } }
                 "All" => {
@@ -681,10 +667,19 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let from_hand = from == "Hand"
             let face_down = yes(e, "face_down")
             if face_down && (!from_hand || dest != "Exile" || yes(e, "enter_tapped")) { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "a face-down group move outside hand-to-exile" } }
-            if tag(t_) == "ExiledBySource" && from == "Exile" && dest == "Graveyard" && !yes(e, "enter_tapped") && r.on_permanent && r.scope.is_none() {
+            if tag(t_) == "ExiledBySource" {
                 only(t_, "linked exile", "|type|")?
+                if !r.on_permanent || r.scope.is_some() || act.is_some() || from != "Exile" {
+                    fail Unsupported { what: "moving linked exile for another source or player" }
+                }
+                let to: cards.Into = match dest {
+                    "Battlefield" => if yes(e, "enter_tapped") { .FieldTapped } else { .Field },
+                    "Hand" if !yes(e, "enter_tapped") => .Hand,
+                    "Graveyard" if !yes(e, "enter_tapped") => .Graveyard,
+                    other => fail Unsupported { what: "moving linked exile to $other" },
+                }
                 r.actor = prev_actor; r.actor_side = prev_side
-                add_step(mut r, .ToGraveyard(.LinkedExile))
+                add_step(mut r, .MoveLinkedExile(to))
                 return
             }
             if tag(t_) == "TrackedSet" || tag(t_) == "LastCreated" {
@@ -832,6 +827,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "PutAtLibraryPosition" => {
             only(e, kind, "|type|target|count|position|")?
+            let target = at(e, "target")?
+            if tag(at(e, "position")?) == "Top" && tag(target) == "Typed" && text_in(target, "controller") == "You" && mentions(target, "Hand") {
+                let place = Place.Board
+                let filter = filter(target, mut place, r, mut b)?
+                if place != Place.Hand || r.scope.is_some() { fail Unsupported { what: "putting chosen cards on top from another zone or player" } }
+                return add_step(mut r, .OrderOnTop { count: amount(at(e, "count")?, r, mut b)?, from_hand: .Some(b.add_filter(filter)) })
+            }
+            if tag(target) == "TrackedSet" && !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .LookAtTop { count, .. } &&
+                b.amount(count) != cards.Amount.Fixed(1) {
+                fail Unsupported { what: "one card to the library from a looked-at pile without an identified choice and remainder" }
+            }
             if tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1 { fail Unsupported { what: "several cards at a place in a library" } }
             let position = at(e, "position")?
             let beneath = cards.NO_AMOUNT
@@ -846,7 +852,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 "BeneathTop" => { only(position, "BeneathTop", "|type|depth|")?; beneath = amount(at(position, "depth")?, r, mut b)?; 1u32 }
                 other => fail Unsupported { what: "a place in a library: $other" },
             }
-            .Tuck { what: about(at(e, "target")?, group, mut r, mut b)?, from_top, beneath }
+            .Tuck { what: about(target, group, mut r, mut b)?, from_top, beneath }
         }
         "Dig" => dig(e, group, mut r, mut b)?,
         "ChangeZone" => change_zone(e, group, mut r, mut b)?,
