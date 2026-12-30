@@ -252,9 +252,9 @@ Its first day, 34,776 cards and about 60,000 games:
 
 The last 20,000 games had no crash and no stuck question. An answer takes 2 to 6 µs on average.
 
-**Always the same boards:** `lab stress CARDS.json` measures absurd ones with real cards. On the workstation, busy with other work, the slowest of three runs: 400 attackers that each set off a trigger in 21 ms; the same with 400 blockers that also set one off in 43 ms (34 of them for the 800 triggers, 1.4 for the 160,000 possible blocks, 8 for the damage); 30,000 attackers in 10 ms; from 1 squirrel to 8,192 in 4.8 ms; and a stack of 5,747 abilities, resolved one by one, in 2.1 s. That was the highest stack in 20,000 random games, which took 34 s, four at a time. Long stacks are the weak spot.
+**Always the same boards:** `lab stress CARDS.json` measures absurd ones with real cards. On the workstation, busy with other work, the slowest of three runs at `43813b6`: 400 attackers that each set off a trigger in 15 ms; the same with 400 blockers that also set one off in 41 ms; 30,000 attackers in 56 ms; from 1 squirrel to 8,192 in 7.8 ms, and to 32,768 in 30 ms; and a stack of 5,747 abilities, resolved one by one, in 0.9 s. 20,000 random games took 85 s, four at a time, while ten agents used the computer. How these numbers changed over time is in [performance.html](performance.html).
 
-**Limits we know:** objects have 16-bit numbers, so a game holds about 65,000. And every change throws away what was worked out about the whole board.
+**Limits we know:** objects have 32-bit numbers, and one random game made 196,016 permanents. There the slowest single answer took about one second. The two weak spots are attacks with tens of thousands of creatures (10 ms before 17:32 on 29 December) and long stacks.
 
 ### Next to it, all the time
 
