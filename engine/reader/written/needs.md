@@ -1657,3 +1657,8 @@ first draft can be checked.
 | A granted cast keyword, or a choice for each card type an opponent controls | Only I Know What Awaits, Strixhaven |
 | Replacing the mana types produced by a land | Mirri |
 | The first damage event from each creature each turn | Stensia |
+
+## Combat, second set
+
+- No Quarter: a filter on the other creature of a block has to compare its power with the power of the creature that the trigger is about.
+- Dimir Strandcatcher: a count of the cards put into a graveyard this turn from anywhere except one zone.
