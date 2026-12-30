@@ -12,11 +12,12 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
     let pool = s.player(seat).mana
     // "Any time you could cast a sorcery" (CR 307.5).
     let slow = turn.active == seat && s.stack().len() == 0 && (turn.step == state.Step.Main1 || turn.step == state.Step.Main2)
+    let grants = available_grants(t, s, seat, slow)
     for object in s.own(seat, .Hand) {
         let p = printed(t, s, object)
         if p.is(.Land) {
             if slow && may_play_land(t, s, seat) { out.push(.Land(object)) }
-        } else if slow || p.is(.Instant) || p.keywords.has(.Flash) {
+        } else if slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object) {
             if p.cost is .Some(cost) { if can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) { out.push(.Cast(object)) } }
         }
         if p.ways.count > 0 { other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out) }
@@ -33,8 +34,8 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
             if (from is .Graveyard || from is .FieldOrGraveyard) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
         }
         if p.flashback is .Some(cost) {
-            if (slow || p.is(.Instant) || p.keywords.has(.Flash)) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
-                out.push(if has_paid_permit(s, seat, object) { .As { object, way: FLASHBACK_WAY } } else { .Cast(object) })
+            if (slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
+                out.push(if has_paid_permit(grants, object) { .As { object, way: FLASHBACK_WAY } } else { .Cast(object) })
             }
         }
         if p.is(.Land) {
@@ -45,14 +46,14 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
         for object in s.command() {
             if s.object(object).owner != seat || !s.is_commander(object) { continue }
             let p = printed(t, s, object)
-            if slow || p.is(.Instant) || p.keywords.has(.Flash) {
+            if slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object) {
                 if p.cost is .Some(cost) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) { out.push(.Cast(object)) }
             }
             if p.ways.count > 0 { other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out) }
             if p.other != cards.NO_CARD && !(p.shape is .Turns) && !t.card(p.other).is(.Land) { other_face(t, s, seat, object, p.other, slow, sources, has_restricted, pool, mut out) }
         }
     }
-    permitted_plays(t, s, seat, slow, sources, has_restricted, pool, mut out)
+    permitted_plays(t, s, seat, slow, sources, has_restricted, pool, grants, mut out)
     let sources_of_more = if tr.gives { givers(t, s) } else { Givers {} }
     if tr.has_abilities { for source in s.battlefield() {
         let x = s.object(source)
@@ -126,7 +127,7 @@ priv fn other_ways(t: cards.Book, s: state.State, seat: state.Seat, object: stat
             if !out.contains(play) && can_announce(t, s, seat, object, p, CastPrice { any_mana, ..price }, sources, pool, has_restricted) { out.push(play) }
             continue
         }
-        if !(slow || p.is(.Instant) || p.keywords.has(.Flash) || w.quick) { continue }
+        if !(slow || p.is(.Instant) || p.keywords.has(.Flash) || w.quick || cast_with_flash(t, s, seat, object)) { continue }
         // "As though it had flash" says nothing new when it can be cast anyway.
         if w.kind is .Sooner && (slow || p.is(.Instant) || p.keywords.has(.Flash)) && p.cost == .Some(w.cost) { continue }
         if w.only != cards.ALWAYS && !holds(t, s, w.only, resolving_static(s, object, s.object(object))) { continue }
@@ -168,12 +169,14 @@ priv fn other_face(t: cards.Book, s: state.State, seat: state.Seat, object: stat
     if p.is(.Land) { if slow && lands && may_play_land(t, s, seat) { out.push(play) }; return }
     let price = if free { Option<cards.Cost>.Some(cards.FREE) } else { p.cost }
     let .Some(cost) = price else { return }
-    if !(slow || p.is(.Instant) || p.keywords.has(.Flash)) { return }
+    let ordinary_time = slow || p.is(.Instant) || p.keywords.has(.Flash)
+    if !ordinary_time && !t.has_flash_rules() { return }
     // Most of the time it costs too much, and then no copy is needed.
     let (left, _) = use_pool(cost, pool)
     if !traits(t, s).changes_costs && p.statics.count == 0 && !has_restricted && s.special_mana().len() == 0 && !cost.has_flexible() && !can_pay_concrete(left, sources) { return }
     let x = s.twin()
     state.commit(mut x, .Face { object, card: other })
+    if !ordinary_time && !cast_with_flash(t, x, seat, object) { return }
     if can_cast(t, x, seat, object, p, cost, p.extra, sources, has_restricted, pool, any_mana) { out.push(play) }
 }
 priv fn can_cast(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, p: cards.Printed, cost: cards.Cost, extra: cards.Extra, all: [Tap], has_restricted: bool, pool: cards.Mana, any_mana: u8 = 0) -> bool {
@@ -474,13 +477,15 @@ struct CastPrice {
 priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s: state.State) needs { Ask } fails { Paused } {
     let p = if s.object(object).zone is .Exile { t.card(s.card_for_view(seat, object)) } else { printed(t, s, object) }
     let any_mana: u8 = 0
-    for x in s.permits() { if x.seat == seat && x.card == s.thing(object) { any_mana = std.num.max(any_mana, x.any_mana) } }
+    for x in s.permits() { if x.seat == seat && x.card == s.thing(object) && permit_available(t, s, x, object) { any_mana = std.num.max(any_mana, x.any_mana) } }
     let price = if way < PLOT {
         let wp = way_price(t, p, way)
         CastPrice { any_mana, ..wp }
     } else {
         let free = way == WITHOUT_MANA || way == OTHER_FACE_WITHOUT_MANA
-        let flashback = way == FLASHBACK_WAY || (way == NO_WAY && s.object(object).zone == state.Zone.Graveyard && p.flashback.is_some() && !has_paid_permit(s, seat, object))
+        let turn = s.turn()
+        let slow = turn.active == seat && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
+        let flashback = way == FLASHBACK_WAY || (way == NO_WAY && s.object(object).zone == state.Zone.Graveyard && p.flashback.is_some() && !has_paid_permit(available_grants(t, s, seat, slow), object))
         CastPrice { mana: if free { cards.FREE } else { (if flashback { p.flashback } else { p.cost }) ?? cards.FREE }, extra: p.extra, flashback, any_mana }
     }
     announce(t, object, seat, p, price, mut s)?
