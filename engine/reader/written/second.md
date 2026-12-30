@@ -190,6 +190,21 @@ An independent pass drafted all 34 names before comparing records. Initially, 21
 | Tropical Storm | Calculate both contributions before dealing damage. Blue creatures without flying take one damage, and blue creatures with flying take one more than the chosen X in the same event (CR 608.2c, 120.4b). |
 | Sphere of Annihilation | Use the source's counters and select the whole exile batch before moving any of its members. The source and all qualifying permanents and creature cards move together. Phase's original record split this into two events. The approved correction replaces that trigger (CR 608.2f, 608.2h, 113.7a). |
 
+## Entry replacements and characteristic size
+
+| Card | Decision |
+| --- | --- |
+| Ajani Goldmane | The token has a characteristic-defining ability. Its size changes with its controller's life, including after the token changes controllers (CR 109.5, 604.3, 613.4a). |
+| Mariposa Military Base | Choosing tapped entry is sufficient to apply the counter instruction. A counter replacement can prevent the rad counters while the land still enters tapped (CR 614.1, 614.12, 609.3). |
+| Master Biomancer | Measure the existing source as the creature enters. The counters and the added subtype belong to one replacement, and the subtype persists even after the source leaves or if there are zero counters to place (CR 614.6, 614.12, 611.2a). |
+
+## First two batch 20 comparisons
+
+| Card | Decision |
+| --- | --- |
+| Shadow of Mortality | The guarded difference and the shortfall quantity agree. Compute the reduction from starting life minus current life during casting, and apply it only while current life is lower (CR 601.2f). |
+| Hateful Eidolon | Both records measure the attachment group immediately before the death event. Count Auras controlled by the ability's controller whose attachment is the dying creature, even when the Aura or the Eidolon leaves in the same event (CR 603.10a, 608.2h). |
+
 ## Second writer 7
 
 The independent draft is `second-7.json`. All 91 records cover their printed lines. The first comparison found 12 matching pairs, 15 compiled differences, and 64 pairs for which at least one record needed a different encoding or engine support. After reviewing the rules, 28 more records compiled with the agreed behavior. One of these was already accepted upstream. The other 51 are still open.
@@ -381,3 +396,21 @@ These are rule judgments for the open records. Both means the drafts agree on th
 ## The third reader's decision
 
 Read on 2026-12-30 against the printed texts and the rules named above. The preferred draft counts for 63 of the 65 cards, and may go to `accepted.json` as soon as the importer reads it and the comparison is clean. Two need a third draft, because neither draft says the whole: I Call on the Ancient Magics (all other players finish their searches before the controller's, and everybody shuffles at the end) and Otherworldly Escort (what it was when it died is the condition, and it already is a Spirit Detective as it returns).
+
+## A second reading of the high-play paper records
+
+Eighteen of the 21 drafts can be accepted. The independent readings are in
+[second-10.json](second-10.json). For Hate Mirage, the haste is granted after
+copying, so it is not a copiable characteristic (CR 707.2). For Magister of
+Worth, all graveyards contribute to one battlefield entry batch (CR 101.4d).
+Goblin Traprunner counts the called wins before making one token batch, and
+Fateful Handoff chooses the recipient during resolution (CR 608.2d).
+
+Three records still need rules:
+
+- Gale's Redirection needs the target spell's mana value with its chosen X
+  before it leaves the stack (CR 202.3e).
+- Karai, Future of the Foot needs the casting history of this permanent in the
+  current turn, including when it changes controllers (CR 400.7d).
+- Mind Funeral needs the target to order the cards that enter their graveyard
+  together (CR 404.3).
