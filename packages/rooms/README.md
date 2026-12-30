@@ -21,7 +21,7 @@ Tested with Blood 0.0.26, Chrome 158 and Firefox 162.
 
 ```sh
 blood new rps && cd rps
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 ```
 
 Then name the packages in `package.blood`, as the example below does. Blood asks you to allow each package what it uses, and the lines there are complete. In your own project `blood pkg add github:detroitpro/blood-moon@v0.1.1 --name rooms.server --path packages/rooms_server` prints what is still to add.
@@ -37,7 +37,7 @@ Rock, paper, scissors for two, first to three. Nobody sees the other's choice be
 ```blood
 Package {
     name: "rps"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     src: "."
     entry: "rps.main"
     deps: [
@@ -48,9 +48,9 @@ Package {
         Dep { name: "browser.native", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/browser_native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         // Only the packages above use these. Named here, they need no grants.
-        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
         Dep { name: "schedule", source: .Blood, caps: [.Clock] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }

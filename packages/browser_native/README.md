@@ -5,7 +5,7 @@ Runs the WebSockets of a [`browser`](../browser) program without a browser, on r
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/browser
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --name browser.native --path packages/browser_native
 ```

@@ -8,7 +8,7 @@ Blood already remembers what it has checked, tested and built. Use this for the 
 
 ```sh
 blood new errands && cd errands
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/chores --caps Clock,Fs,Process,Scheduler,Stdio
 ```
 
@@ -19,7 +19,7 @@ blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/chores --caps 
 ```blood
 Package {
     name: "errands"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     src: "."
     entry: "errands.main"
     deps: [Dep { name: "chores", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/chores" }, caps: [.Clock, .Fs, .Process, .Scheduler, .Stdio] }]
