@@ -236,6 +236,22 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
     w.previous_turn = turn.number.to_u64()
     w.previous_skips = pending_turn_skips(w.g.state())
     let passed_cleanup = std.mem.replace(mut w.excess_cleanup_priority, false)
+    if kind == "DecideOptionalEffect" && turn.stage is .Dealing && (field(data, "accept").as_bool() ?? false) &&
+        w.g.asking() is .Some(.Pick { seat, able, most: 1, .. }) && seat == who {
+        // Phase accepts one opening-hand permanent at a time. Its new battlefield card identifies the choice.
+        let board = field(after, "board")
+        let chosen: Vec<state.Thing> = []
+        for i in 0..size(board) {
+            let o = object(w.ours, field(item(board, i), "id"))
+            if o == state.NOTHING { continue }
+            let thing = w.g.state().thing(o)
+            if able.contains(thing) { chosen.push(thing) }
+        }
+        if chosen.len() == 1 {
+            give(mut w.g, who, .Things(chosen), at)?
+            return 1 + w.catch_up(line, at)?
+        }
+    }
     if kind == "SelectCards" && w.g.state().turn().stage == state.Stage.Dealing && !(w.g.asking() is .Some(.Bottom { .. })) {
         w.put_back.push((who, objects(w.ours, field(data, "cards"), false)))
         return 0
@@ -275,7 +291,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
     let words = field(field(field(line, "asks"), "data"), "options")
     let offered = std.mem.replace(mut w.offered, if w.asked == "NamedChoice" || w.asked == "VoteChoice" { [text(item(words, i)).clone() for i in 0..size(words)] } else { [] })
     let variants = std.mem.replace(mut w.variants, if w.asked == "CastingVariantChoice" {
-        [(text(field(item(words, i), "face")).clone(), text(field(item(words, i), "variant")).clone()) for i in 0..size(words)]
+        [(text(field(item(words, i), "face")).clone(), variant_of(item(words, i))) for i in 0..size(words)]
     } else { [] })
     let opponent_choice = std.mem.replace(mut w.opponent_choice, opponent_prompt(field(line, "asks")))
     let candidates = field(field(field(line, "asks"), "data"), "candidate_objects")
@@ -462,6 +478,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
     if kind == "ChooseBranch" && asked_before == "ChooseOneOfBranch" && next == "Priority" &&
         w.g.asking() is .Some(.Act { during: false, .. }) {
         return w.catch_up(line, at)?
+    }
+    // A forced exit moves the marker before Phase records the room choice (CR 701.49b).
+    if kind == "ChooseDungeonRoom" && !(w.g.asking() is .Some(.Choose { of: .Dungeon { .. }, .. })) {
+        let run = w.g.state().dungeon_run(who)
+        if run.object != state.NOTHING && run.room.to_u64() == number_in(data, "room_index") { return w.catch_up(line, at)? }
     }
     // Phase also asks for an empty object selection when there are no eligible objects (CR 608.2d).
     if kind == "SelectTargets" && asked_before == "ChooseObjectsSelection" && size(field(data, "targets")) == 0 &&
@@ -1076,11 +1097,12 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
             match p {
                 .Cast(_) => casts.push(p),
                 .Land(_) => lands.push(p),
-                .As { object: o, way } => {
+                .As { object: o, way, permission } => {
                     if special_action(way) { continue }
-                    if playing_way(t, s, o, way) is .Some(.Sneak) { can_sneak = true; continue }
+                    if rules.is_permitted_sneak(t, s, who, permission) || playing_way(t, s, o, way) is .Some(.Sneak) { can_sneak = true; continue }
                     if playing_way(t, s, o, way) is .Some(.WebSlinging) { can_web_sling = true; continue }
-                    let is_land = way == rules.OTHER_FACE && w.g.cards().card(rules.printed(w.g.cards(), w.g.state(), o).other).is(.Land)
+                    let face = rules.printed(t, s, o)
+                    let is_land = (way == rules.OTHER_FACE && t.card(face.other).is(.Land)) || (permission > 0 && way == rules.NO_WAY && face.is(.Land))
                     if is_land { if !lands.contains(.Land(o)) { lands.push(p) } } else if !casts.any({ c => c == rules.Play.Cast(o) || (c is .As { object: x, .. } && x == o) }) { casts.push(p) }
                 }
                 _ => {}
@@ -1150,7 +1172,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
             let way_kind: cards.WayKind = if kind == "CastSpellAsSneak" { .Sneak } else { .WebSlinging }
             let .Act { plays, .. } = q else { fail Differs { step: at, what: "they use $way_kind, we ask $asked" } }
             let p = for p in plays {
-                if p is .As { object: x, way } && x == o && playing_way(w.g.cards(), w.g.state(), o, way) == .Some(way_kind) { break p }
+                if p is .As { object: x, way, permission } && x == o && (playing_way(w.g.cards(), w.g.state(), o, way) == .Some(way_kind) || way_kind is .Sneak && rules.is_permitted_sneak(w.g.cards(), w.g.state(), who, permission)) { break p }
             } else { fail Differs { step: at, what: "the recorded card cannot be cast with $way_kind" } }
             let returned = object(w.ours, field(data, "creature_to_return"))
             if returned != state.NOTHING { w.given = [returned] }
@@ -1210,7 +1232,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
             if q is .Act { plays, .. } {
                 for play in plays {
                     if play is .As { object: x, way } && x == o && !special_action(way) {
-                        let other_face = known != .Some(.Disturb) && (way == rules.OTHER_FACE || way == rules.OTHER_FACE_WITHOUT_MANA || way == rules.OTHER_FACE_WITH_LIFE ||
+                        let other_face = known != .Some(.Disturb) && (rules.is_other_face(way) ||
                             (rules.is_granted_flashback(way) && way & 1 != 0) || (rules.is_granted_bottom_cast(way) && rules.granted_bottom_form(way) == 1))
                         if back != other_face { continue }
                         if known is .Some(k) && playing_way(w.g.cards(), w.g.state(), o, way) != .Some(k) { continue }
@@ -1219,7 +1241,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
                 }
             }
             if !usual && ways.len() == 0 { w.futile = true; return 0 }
-            if usual { .Play(usual_or_only(q, o, if rules.printed(w.g.cards(), w.g.state(), o).is(.Land) { .Land(o) } else { .Cast(o) })) } else { .Play(ways[0]) }
+            // Flashback that something gives, next to the printed one.
+            if variant == OWN_FLASHBACK && q is .Act { plays, .. } && plays.contains(.Cast(o)) { .Play(.Cast(o)) } else if usual { .Play(usual_or_only(q, o, if rules.printed(w.g.cards(), w.g.state(), o).is(.Land) { .Land(o) } else { .Cast(o) })) } else { .Play(ways[0]) }
         }
         "MulliganDecision" => { if text(field(field(data, "choice"), "type")) == "Keep" { .Keep } else { .Mulligan } }
         "ActivateAbility" => {
@@ -1259,10 +1282,14 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
                     }
                 }
                 if found is .None && mine.len() > 0 { found = .Some(mine[0]) }
-                // Phase can number an Equip ability after its static bonus.
-                if found.is_none() && printed.count == 1 && w.g.cards().ability(printed.first).equip {
-                    let equip = rules.Play.Activate { source, ability: printed.first }
-                    if plays.contains(equip) { found = .Some(equip) }
+                // Phase can count a static permission in the activated list before its one action.
+                if found.is_none() && printed.count == 1 && !silent {
+                    let card = rules.printed(w.g.cards(), w.g.state(), source)
+                    let static_slot = place == 1 && printed_end == 1 && w.g.cards().rare(card.rare).play_rules.count == 1
+                    if w.g.cards().ability(printed.first).equip || static_slot {
+                        let play = rules.Play.Activate { source, ability: printed.first }
+                        if plays.contains(play) { found = .Some(play) }
+                    }
                 }
             }
             // They give a copy of a token what the token can do once more.
@@ -1461,6 +1488,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
             other => fail Differs { step: at, what: "dungeon choice $other" },
         }),
         "ChooseDungeonRoom" => .Number(number_in(data, "room_index").to_u32()),
+        "ChooseEnlist" => { let who = object(w.ours, field(data, "target")); .Things(if who == state.NOTHING { [] } else { [w.g.state().thing(who)] }) }
         "ChooseExert" => if field(data, "exert").as_bool() ?? false { .Yes } else { .No },
         "ChooseEntryAttackTarget" => {
             let .Whom { attackers, able, .. } = q else { fail Differs { step: at, what: "they choose entry attack target, we ask $asked" } }
@@ -2335,9 +2363,15 @@ priv fn Walk.remember_order(mut w: Walk, line: std.json.DocNode) {
 }
 
 /// The questions with which phase asks in which way a card is played.
+priv const OWN_FLASHBACK: str = "FlashbackForItsManaCost"
+/// The name of a way to cast something. Flashback for the card's own mana cost gets another name than the printed one.
+priv fn variant_of(option: std.json.DocNode) -> str {
+    let paid = field(field(field(field(option, "alternative_cost_keyword"), "Flashback"), "data"), "type")
+    if text(paid) == "SelfManaCost" { OWN_FLASHBACK.clone() } else { text(field(option, "variant")).clone() }
+}
 priv const WAYS: str = "|CastOffer|ModalFaceChoice|AlternativeCastChoice|CastingVariantChoice|"
 priv fn special_action(way: u32) -> bool {
-    way == rules.FORETELL || way == rules.PLOT || way == rules.UNLOCK_LEFT || way == rules.UNLOCK_RIGHT || way == rules.SUSPEND
+    way == rules.FORETELL || way == rules.PLOT || way == rules.UNLOCK_LEFT || way == rules.UNLOCK_RIGHT || way == rules.SUSPEND || way == rules.END_EFFECT
 }
 priv fn playing_way(t: cards.Book, s: state.State, o: state.Obj, way: u32) -> Option<cards.WayKind> {
     if way == rules.FLASHBACK_WAY || rules.is_granted_flashback(way) { return .Some(.Flashback) }
@@ -2402,7 +2436,7 @@ priv fn automatic_cost(w: Walk, spell: state.Obj, seat: state.Seat, able: u32, a
                 let matches = match p.extra.gives[0].how {
                     .Sacrifice => kind == "Sacrifice", .Discard | .DiscardRandom => kind == "Discard",
                     .Exile | .ExileFromGraveyard | .ExileFromHand => kind == "Exile", .Tap | .Untap => kind == "TapCreatures", .Return => kind == "ReturnToHand",
-                    .ExileMaterials => kind == "ExileMaterials",
+                    .ExileMaterials | .ExileAtLeastMaterials => kind == "ExileMaterials",
                     .Blight | .Process => asks == "BlightChoice",
                     .Behold => asks == "BeholdChoice" || kind == "Behold",
                     .Reveal | .RevealSharedColour => kind == "Reveal",
@@ -2501,6 +2535,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Choose { of: .SearchZones, .. } if theirs == "Priority" => .Number(1),
             .Number { purpose: .SpendSpecial { pool, preferred, .. }, only, .. } => .Number(recorded_special_spend(w, seat, after, pool, preferred, only)),
             .Colour { spending: .Some(p), .. } => .Mana(recorded_spend(q, seat, after, p)),
+            // Phase skips a search selection with no matching cards. A player can still look through the named zones.
+            .Search { most: 0, zones, .. } if zones & 4 != 0 && theirs == "Priority" => .Cards([]),
             // They can skip a defending seat when its only pair is an illegal block.
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
@@ -3137,7 +3173,7 @@ priv fn place_of(names: Vec<str>, name: str) -> u64 {
 /// `theirs` is their list.
 priv fn choice_of(t: cards.Book, of: cards.Choice, word: str, theirs: Vec<str>) -> Option<u32> {
     match of {
-        .CardName => { for i in 0..t.card_names().len() { if t.card_names()[i] == word { return .Some(i.to_u32()) } }; .None }
+        .CardName | .CardNameLike(_) => { for i in 0..t.card_names().len() { if t.card_names()[i].name == word { return .Some(i.to_u32()) } }; .None }
         .Colour(_) => { for i in 0..5u32 { if cards.COLOUR_WORDS[i.to_u64()] == word { return .Some(i) } }; .None }
         .Colours => { for i in 0..5u32 { if cards.COLOUR_WORDS[i.to_u64()] == word { return .Some(1u32 << i) } }; .None }
         .CardType(_) => {
@@ -3151,6 +3187,15 @@ priv fn choice_of(t: cards.Book, of: cards.Choice, word: str, theirs: Vec<str>) 
             .None
         }
         .Label(_) | .LabelForPlayer { .. } => { for i in 0..theirs.len() { if theirs[i] == word { return .Some(i.to_u32()) } }; .None }
+        .TurnSegment(_) => {
+            let name = std.text.ascii_lower_str(word)
+            for part in cards.TurnSegment.values() {
+                if name == std.text.ascii_lower_str(part.label()) || name == std.text.ascii_lower_str(std.Name.name(part)) {
+                    return .Some(std.EnumTag.tag(part).to_u32())
+                }
+            }
+            .None
+        }
         .Number { .. } | .CastingCosts(_) | .Dungeon { .. } | .SearchZones | .RoomDoor { .. } => { let n: Option<u64> = try std.num.parse_u64(word); if n is .Some(x) { .Some(x.to_u32()) } else { .None } }
     }
 }
