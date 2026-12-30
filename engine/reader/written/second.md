@@ -139,3 +139,7 @@ The next pass compared 63 outstanding cards, including 12 new independent drafts
 | Mark of Eviction | Both records return the creature and its attached Auras in one batch. Keep the direct bounce encoding. |
 | Quakebringer | On the battlefield the upkeep trigger is unconditional. In the graveyard it checks for a Giant permanent when it triggers. |
 | Velukan Dragon | Subtract one from the completed roll, then apply that power bonus until end of turn. |
+
+The subsequent pass accepted Descendant of Soramaro, Encircling Fissure, Flowering Lumberknot, Lurebound Scarecrow, Might Makes Right, Realm Razer, and Sorin of House Markov. Lurebound Scarecrow's two predicates are equivalent. Sorin's records differ in the order of independent filters.
+
+The remaining Conduit of Storms comparison differs on when the mana trigger expires. A later turn cannot satisfy the printed deadline. Perilous Predicament and Structural Collapse need players to choose different required objects before sacrificing them together. Tropical Storm needs one damage event whose amount includes both applicable clauses for a blue creature with flying. Sphere of Annihilation must use the source's counters before it leaves and exile all qualifying objects together.
