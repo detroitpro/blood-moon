@@ -693,3 +693,7 @@ Ranks follow the same popularity list. Related wordings share a row. Partial row
 | 524, 525, 526, 527, 528, 529, 530, 531 | Discover reveals its cards and offers a qualifying face for free or a hand destination. A free cast sets X to zero and keeps additional costs. | Partial. [Discover tests](../../engine/rules/exile_and_cast_tests.blood), [free cast tests](../../engine/rulebook/ranked_cast_tests.blood). Discover with a split face or missing target needs more coverage. |
 | 532, 533, 534, 535, 536, 538, 539, 540, 541 | Umbra armor replaces destruction, removing damage and destroying one Aura. It is distinct from regeneration and does not replace other graveyard moves. | [Umbra armor tests](../../engine/rules/umbra_armor_tests.blood). Partial for two armor Auras or an indestructible host. |
 | 537 | The old and current keyword names have the same meaning. | Illustration. Text classification. |
+
+### Checked casting games
+
+- Seed 2225232 offered a harmonize choice after the spell left the graveyard and the discount was gone. The offer now evaluates the payment choices with the spell on the stack (CR 601.2a, 601.2f, 702.180a). [Graveyard-dependent power test](../../engine/rulebook/cast_restriction_tests.blood)
