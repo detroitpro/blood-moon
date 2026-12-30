@@ -262,7 +262,7 @@ command-zone activation (CR 902.3 to 902.7).
 209. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 210. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 211. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-212. **707.10e** Engine gap. Spell copying cannot force a separate choice from the set of tokens just created.
+212. **707.10e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood). A creation replacement gives the copy a choice of two tokens. An illegal required target prevents the copy.
 213. **707.11** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 214. **709.4b** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 215. **709.4b** Engine gap. The engine's cost representation counts generic mana but does not keep separate generic mana symbols.
