@@ -76,11 +76,16 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
             return true
         }
     }
+    let grants = mode.get("CastWithKeyword")
     let access: cards.PlayAccess = if mode.get("GraveyardCastPermission").is_some() { .Graveyard }
         else if mode.get("TopOfLibraryCastPermission").is_some() { .Top }
+        else if mode.get("ExileCastPermission").is_some() { .Exile }
+        else if mode.get("CastWithAlternativeCost").is_some() { .FreeCast }
         else if mode.get("MayLookAtTopOfLibrary").is_some() { .LookAtTop }
         else if mode.get("RevealTopOfLibrary").is_some() { .RevealTop }
-        else if text(mode) == "CastWithFlash" { .Flash }
+        else if mode.get("RevealHand").is_some() { .RevealOpponentsHands }
+        else if text(mode) == "CastWithFlash" || (grants is .Some(k) && text_in(k, "keyword") == "Flash") { .Flash }
+        else if grants.is_some() { .CastingKeyword }
         else { return false }
     if size_in(n, "modifications") != 0 || has_field(n, "protection_does_not_remove") { fail Unsupported { what: "a play permission with modifications" } }
     let active = if in_command { state.Zone.Command } else { state.Zone.Battlefield }
@@ -100,7 +105,35 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     let affected = at(n, "affected")?
     let rule = cards.PlayRule { access, source_zones }
     if n.get("condition") is .Some(c) && !c.is_null() { rule.only = condition(c, r, mut b)? }
+    if grants is .Some(k) && k.get("keyword") is .Some(word) && word.get("Affinity") is .Some(affinity) {
+        only(k, "affinity granted while casting", "|keyword|")?
+        only(word, "affinity granted while casting", "|Affinity|")?
+        if source_zones != (1u8 << std.EnumTag.tag(state.Zone.Battlefield).to_u8()) || !mentions(affected, "You") {
+            fail Unsupported { what: "granted affinity outside its controller's spells" }
+        }
+        let counted = Place.Board
+        let what = filter(affinity, mut counted, r, mut b)?
+        let .Is { all_of, none_of, tests, .. } = what else { fail Unsupported { what: "granted affinity for alternative groups" } }
+        if counted != Place.Board { fail Unsupported { what: "granted affinity for cards in another zone" } }
+        let each = b.add_filter(.Is { all_of, none_of, tests, side: .You })
+        let per = b.add_amount(.Count { what: each, times: 1 })
+        let place = Place.Stack
+        let spells = b.add_filter(filter(affected, mut place, r, mut b, true)?)
+        if place != Place.Stack { fail Unsupported { what: "granted affinity for spells from a particular zone" } }
+        out.statics.push(cards.Static { whose: .Anything, change: .SpellCost { what: spells, by: -1, side: .You, per }, only: rule.only })
+        out.changes_costs = true
+        return true
+    }
     match access {
+        .RevealOpponentsHands => {
+            let how = at(mode, "RevealHand")?
+            only(mode, "revealing hands", "|RevealHand|")?
+            only(how, "revealing hands", "|who|")?
+            only(affected, "revealing hands", "|type|")?
+            if text_in(how, "who") != "Opponents" || tag(affected) != "SelfRef" {
+                fail Unsupported { what: "revealing hands other than the controller's opponents" }
+            }
+        }
         .RevealTop => {
             let how = at(mode, "RevealTopOfLibrary")?
             only(how, "revealing the library top", "|all_players|")?
@@ -114,17 +147,84 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
                 fail Unsupported { what: "looking at someone else's library top" }
             }
         }
-        .Flash => {
+        .Flash | .CastingKeyword | .FreeCast => {
             let place = Place.Stack
             rule.what = b.add_filter(filter(affected, mut place, r, mut b, true)?)
             rule.everyone = !mentions(affected, "You")
-            rule.from = match place {
-                .Stack => 0,
-                .Hand => 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8(),
-                .Graveyard => 1u8 << std.EnumTag.tag(state.Zone.Graveyard).to_u8(),
-                .Exile => 1u8 << std.EnumTag.tag(state.Zone.Exile).to_u8(),
-                .Library => 1u8 << std.EnumTag.tag(state.Zone.Library).to_u8(),
-                _ => fail Unsupported { what: "flash from the battlefield" },
+            rule.from = casting_zone_mask(place)?
+            if grants is .Some(k) {
+                only(k, "a keyword granted while casting", "|keyword|")?
+                match text_in(k, "keyword") {
+                    "Flash" => {},
+                    "Convoke" => rule.casting_keyword = .Some(.Convoke),
+                    "Improvise" => rule.casting_keyword = .Some(.Improvise),
+                    "Delve" => rule.casting_keyword = .Some(.Delve),
+                    "Cascade" => {
+                        rule.casting_trigger = b.triggers([cascade_trigger(mut b)]).first + 1
+                    }
+                    other => fail Unsupported { what: "casting with $other" },
+                }
+            }
+            if access is .FreeCast {
+                let how = at(mode, "CastWithAlternativeCost")?
+                only(how, "a static alternative casting cost", "|cost|frequency|")?
+                let price = at(how, "cost")?
+                only(price, "a static alternative casting cost", "|type|cost|")?
+                if tag(price) != "Mana" || (cost(at(price, "cost")?)? ?? fail Unsupported { what: "a static alternative cost without mana" }) != cards.FREE {
+                    fail Unsupported { what: "a static alternative casting cost other than zero mana" }
+                }
+                rule.once = match text_in(how, "frequency") {
+                    "OncePerTurn" => true, "" | "Unlimited" => false,
+                    _ => fail Unsupported { what: "a static alternative casting cost with a different use limit" },
+                }
+            }
+        }
+        .Exile => {
+            let how = at(mode, "ExileCastPermission")?
+            only(how, "an exile play permission", "|cost|frequency|play_mode|pool|timing|mana_spend_permission|extra_cost|look|")?
+            if text_in(how, "frequency") != "Unlimited" || text_in(how, "cost") != "PayNormalCost" {
+                fail Unsupported { what: "an exile play permission with a limit or an alternative mana cost" }
+            }
+            let pool = at(how, "pool")?
+            rule.linked = text(pool) == "Persistent"
+            rule.linked_look = yes(how, "look")
+            if rule.linked_look && (!rule.linked || source_zones != (1u8 << std.EnumTag.tag(state.Zone.Battlefield).to_u8()) ||
+                rule.only != cards.ALWAYS || text_in(how, "timing") != "AnyTime") {
+                fail Unsupported { what: "a conditional look at linked exile" }
+            }
+            if !rule.linked {
+                only(pool, "exile permission pool", "|CounterLinked|")?
+                let counter = at(pool, "CounterLinked")?
+                only(counter, "a counter-linked exile pool", "|matcher|")?
+                let matcher = at(counter, "matcher")?
+                let properties = at(affected, "properties")?
+                let tested = for i in 0..properties.len() {
+                    let property = item(properties, i)
+                    if tag(property) == "Counters" && is_same(property.get("counters") ?? property, matcher) { break true }
+                } else { false }
+                if !tested { fail Unsupported { what: "an exile counter pool without its counter filter" } }
+            }
+            rule.lands = match text_in(how, "play_mode") { "Play" => true, "Cast" => false, _ => fail Unsupported { what: "an exile play mode" } }
+            match text_in(how, "timing") {
+                "AnyTime" => {},
+                "YourTurnOnly" => { rule.only = b.add_condition(.Both { a: rule.only, b: b.add_condition(.YourTurn) }) }
+                _ => fail Unsupported { what: "an exile play permission with different timing" },
+            }
+            rule.any_mana = match text_in(how, "mana_spend_permission") {
+                "" => 0, "AnyColor" => 1, "AnyTypeOrColor" => 2,
+                _ => fail Unsupported { what: "an exile play permission with restricted mana" },
+            }
+            if has_field(how, "extra_cost") {
+                let extra = at(how, "extra_cost")?
+                only(extra, "an exile play cost", "|cost|mode|")?
+                if text_in(extra, "mode") != "Alternative" { fail Unsupported { what: "an additional exile play cost" } }
+                rule.life_cost = read_life_cast_cost(at(extra, "cost")?)?
+            }
+            if tag(affected) != "Any" {
+                let place = Place.Exile
+                let what = filter(affected, mut place, r, mut b, true)?
+                if place != Place.Exile { fail Unsupported { what: "an exile play permission for cards in another zone" } }
+                rule.what = b.add_filter(what)
             }
         }
         .Graveyard | .Top => {
@@ -135,14 +235,7 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
             if access is .Top && text_in(how, "library") != "You" { fail Unsupported { what: "play from another player's library" } }
             rule.lands = match text_in(how, "play_mode") { "Play" => true, "Cast" => false, other => fail Unsupported { what: "$name with mode $other" } }
             if has_field(how, "alt_cost") {
-                let price = at(how, "alt_cost")?
-                let value = at(price, "amount")?
-                let qty = at(value, "qty")?
-                only(price, "a top-of-library alternative cost", "|type|amount|")?
-                only(value, "the spell's mana value", "|type|qty|")?
-                only(qty, "the spell's mana value", "|type|")?
-                if tag(price) != "PayLife" || tag(value) != "Ref" || tag(qty) != "SelfManaValue" { fail Unsupported { what: "a top-of-library alternative cost other than life equal to mana value" } }
-                rule.life_cost = true
+                rule.life_cost = read_life_cast_cost(at(how, "alt_cost")?)?
             }
             rule.itself = tag(affected) == "SelfRef"
             if !rule.itself && tag(affected) != "Any" {
@@ -155,4 +248,28 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     }
     out.play_rules.push(rule)
     true
+}
+
+priv fn read_life_cast_cost(price: std.json.DocNode) -> bool fails { Unsupported } {
+    let value = at(price, "amount")?
+    let qty = at(value, "qty")?
+    only(price, "a life payment to cast a spell", "|type|amount|")?
+    only(value, "the spell's mana value", "|type|qty|")?
+    only(qty, "the spell's mana value", "|type|")?
+    if tag(price) != "PayLife" || tag(value) != "Ref" || tag(qty) != "SelfManaValue" {
+        fail Unsupported { what: "an alternative casting cost other than life equal to mana value" }
+    }
+    true
+}
+
+priv fn casting_zone_mask(place: Place) -> u8 fails { Unsupported } {
+    match place {
+        .Stack => 0,
+        .Hand => 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8(),
+        .Graveyard => 1u8 << std.EnumTag.tag(state.Zone.Graveyard).to_u8(),
+        .Exile => 1u8 << std.EnumTag.tag(state.Zone.Exile).to_u8(),
+        .Library => 1u8 << std.EnumTag.tag(state.Zone.Library).to_u8(),
+        .Command => 1u8 << std.EnumTag.tag(state.Zone.Command).to_u8(),
+        .Board => fail Unsupported { what: "a casting rule from the battlefield" },
+    }
 }
