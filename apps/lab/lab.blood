@@ -43,15 +43,24 @@ pub fn main() -> u8 {
         }
         if args.len() == 2 && args[0] == "play" { play_many(std.num.parse_u64(args[1]) ?? 1000); return 0 }
         if args.len() == 3 && args[0] == "card" { return show_card(args[1], args[2]) }
-        if args.len() >= 4 && args.len() <= 6 && args[0] == "storm" {
-            let known = args.len() >= 5 && args[4] == "known"
-            let at = if known { 5u64 } else { 4u64 }
-            let seats = if args.len() > at { std.num.parse_u64(args[at]) ?? 0 } else { 2u64 }
-            if seats < 2 || seats > 6 || args.len() > at + 1 {
-                std.sys.Stdio.eprintln("lab storm CARDS.json FROM TO [known] [SEATS from 2 to 6]")
+        if args.len() >= 4 && args[0] == "storm" {
+            let known = false
+            let checked = false
+            let seats: u64 = 0
+            for i in 4..args.len() {
+                let arg = args[i]
+                if arg == "known" && !known { known = true; continue }
+                if arg == "check" && !checked { checked = true; continue }
+                if seats == 0 {
+                    let value = std.num.parse_u64(arg) ?? 0
+                    if value >= 2 && value <= 6 { seats = value; continue }
+                }
+                std.sys.Stdio.eprintln("lab storm CARDS.json FROM TO [known] [check] [SEATS from 2 to 6]")
                 return 2
             }
-            return try { storm(args[1], std.num.parse_u64(args[2]) ?? 0, std.num.parse_u64(args[3]) ?? 0, known, seats)?; 0u8 } catch { _ => { std.sys.Stdio.eprintln("${args[1]} can't be read"); 1u8 } }
+            return try {
+                if storm(args[1], std.num.parse_u64(args[2]) ?? 0, std.num.parse_u64(args[3]) ?? 0, known, if seats == 0 { 2 } else { seats }, checked)? { 0u8 } else { 1u8 }
+            } catch { _ => { std.sys.Stdio.eprintln("${args[1]} can't be read"); 1u8 } }
         }
         let at = args.len() == 5 && args[0] == "at"
         if args.len() == 4 && args[0] == "replay" && args[3] == "all" {
@@ -260,7 +269,9 @@ priv fn on_top(g: game.Game) -> str {
 /// What a storm saw: the slowest answers, and the largest boards.
 @derive(Copy) priv struct Slow { ns: u64, game: u64, answer: u64, board: u64, stack: u64 }
 priv const LONGEST: u64 = 6000
-priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+/// Keep a storm batch bounded when a random game repeatedly doubles its board or stack.
+priv const CHECKED_WIDTH: u64 = 300
+priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64, checked: bool) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let written = accepted_written()?
     let bytes = std.sys.Fs.read(cards_path)?
     let backs = import.Backs.read(bytes)?
@@ -289,6 +300,7 @@ priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64) need
     std.sys.Stdio.eprintln("${whole + rough} cards: $whole whole, and $rough without $parts parts. ${pool.len()} can be in decks. Read in ${read / 1_000_000} ms")
     let watch = to == from + 1
     let refused: u64 = 0
+    let (inspected, problems): (u64, u64) = (0, 0)
     let slow: Vec<Slow> = []
     let (answers, time, ended, cut, most_board, most_stack, saves): (u64, u64, u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0, 0, 0)
     for g in from..to {
@@ -319,7 +331,17 @@ priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64) need
         }
         // If it stops here, this line says which game it was.
         std.sys.Stdio.eprintln("game $g: ${std.text.join(used, ", ")}")
+        let starting: Vec<Vec<u16>> = if checked { [deck.clone() for deck in decks_] } else { [] }
+        for deck in mut starting { deck.sort() }
+        let mirrors: Vec<StormMirror> = []
+        if checked && g % 64 == 0 {
+            let replay = game.Game.new(game.Setup { book: book.clone(), decks: decks_.clone(), first: state.Seat { n: 0 }, seed: g })
+            mirrors.push(StormMirror { label: "same seed", game_: replay })
+        }
         let game_ = game.Game.new(game.Setup { book, decks: decks_, first: state.Seat { n: 0 }, seed: g })
+        let private_checked = false
+        let failed = false
+        let too_wide = false
         let n: u64 = 0
         let turn = game_.state().turn().number
         let plays: u64 = 0
@@ -337,7 +359,8 @@ priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64) need
             let asked = if watch { "$q" } else { "" }
             // A spell that is only cheaper with another target can turn out too expensive. Then it is taken back (CR 730).
             let back = q is .Pay { .. } && !rules.fits(q, answer)
-            let taken = try { if back { game_.take_back(seat)? } else { game_.answer(seat, answer)? }; true } catch { game.Refused.NotYourTurn | game.Refused.NotAllowed | game.Refused.GameOver => false }
+            let before = game_.state().turn()
+            let taken = storm_answer(mut game_, seat, answer, back)
             let ns = std.sys.Clock.now() - start
             time += ns
             n += 1
@@ -348,26 +371,59 @@ priv fn storm(cards_path: str, from: u64, to: u64, known: bool, seats: u64) need
             most_stack = std.num.max(most_stack, stack)
             if watch && ns > 1_000_000 { std.sys.Stdio.eprintln("  ${ns / 1000} µs at answer $n, ${game_.state().battlefield().len()} permanents, ${game_.state().stack().len()} on the stack, ${on_top(game_)}: $said, and then ${if game_.asking() is .Some(next) { "$next" } else { "" }}") }
             if ns > 1_000_000 { slow.push(Slow { ns, game: g, answer: n, board, stack }) }
-            if n == check_at {
-                // What is saved and loaded has to be the same game.
-                let save = game_.save()
-                let again = game.Game.load(save, game_.cards().to_owned()) catch { _ => { std.sys.Stdio.eprintln("  WRONG: its save can't be loaded at answer $n"); continue } }
-                saves += 1
-                if again.save() != save { std.sys.Stdio.eprintln("  WRONG: its save is another game at answer $n") }
+            if checked {
+                too_wide = board + stack >= CHECKED_WIDTH
+                for mirror in mut mirrors {
+                    let same_answer = storm_answer(mut mirror.game_, seat, answer, back) == taken
+                    if !same_answer || ((n % 10 == 0 || game_.asking().is_none()) && !same_game(game_, mirror.game_)) {
+                        std.sys.Stdio.eprintln("  WRONG: ${mirror.label} continuation diverged at answer $n")
+                        failed = true
+                    }
+                }
+                let boundary = boundary_problem(game_, before)
+                if boundary != "" { std.sys.Stdio.eprintln("  WRONG: $boundary at answer $n"); failed = true }
+                if n == 1 || n % 10 == 0 || too_wide || game_.asking().is_none() {
+                    inspected += 1
+                    let why = board_problem(game_, starting)
+                    if why != "" { std.sys.Stdio.eprintln("  WRONG: $why at answer $n"); failed = true }
+                }
+                if !private_checked && n >= check_at && game_.asking() is .Some(.Act { during: false, .. }) {
+                    private_checked = true
+                    let why = privacy_problem(game_)
+                    if why != "" { std.sys.Stdio.eprintln("  WRONG: $why at answer $n"); failed = true }
+                }
             }
+            if n == check_at || (checked && n < check_at && game_.asking().is_none()) {
+                let save = game_.save()
+                let again = game.Game.load(save, game_.cards().to_owned()) catch { _ => {
+                    std.sys.Stdio.eprintln("  WRONG: its save can't be loaded at answer $n")
+                    failed = true
+                    break
+                } }
+                saves += 1
+                if again.save() != save || (checked && !same_game(game_, again)) {
+                    std.sys.Stdio.eprintln("  WRONG: its save is another game at answer $n")
+                    failed = true
+                }
+                if checked { mirrors.push(StormMirror { label: "restored save", game_: again }) }
+            }
+            if failed || too_wide { break }
         }
+        if failed || stuck == 200 { problems += 1 }
         answers += n
-        if n == LONGEST {
+        if n == LONGEST || too_wide {
             cut += 1
             let s = game_.state()
             let busy: Vec<str> = []
             for a in s.abilities() { if a.source == state.NOTHING { continue }; let who = game_.cards().name(s.card_of(a.source)); if busy.len() < 5 && !busy.any({ x => x == who }) { busy.push(who.clone()) } }
             std.sys.Stdio.eprintln("  not over after $n answers: turn ${s.turn().number}, ${s.battlefield().len()} permanents, ${s.stack().len()} on the stack: ${std.text.join(busy, ", ")}")
-        } else { ended += 1 }
+        } else if game_.asking().is_none() { ended += 1 }
     }
     slow.sort_by { a, b => std.Ord.cmp(b.ns, a.ns) }
     std.sys.Stdio.eprintln("${to - from} games, $ended ended, $cut cut off. $answers answers, ${time / std.num.max(answers, 1u64)} ns each. $refused refused. $saves saves loaded. Largest board $most_board, highest stack $most_stack. ${slow.len()} answers took over 1 ms:")
     for i in 0..std.num.min(slow.len(), 12) { let x = slow[i]; std.sys.Stdio.eprintln("  ${x.ns / 1000} µs: game ${x.game}, answer ${x.answer}, board ${x.board}, stack ${x.stack}") }
+    if checked { std.sys.Stdio.eprintln("$inspected board checks, $problems games with anomalies") }
+    !checked || problems == 0
 }
 /// Every card in Magic, spread over small files.
 priv fn shelve(cards_path: str, folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {

@@ -2,7 +2,6 @@
 namespace rules
 
 /// Something that happened. `object` can be `NOTHING`.
-@derive(Copy)
 priv struct News {
     on: cards.When, object: state.Obj, who: state.Seat, step: u8 = 0, in_combat: bool = false, amount: u32 = 0
     origin: state.Zone = .Nowhere
@@ -14,6 +13,8 @@ priv struct News {
     /// Counters: which kind, and how many there were before.
     counter: cards.Counter = cards.PLUS
     had: u32 = 0
+    former: state.Thing = .Nothing
+    snapshot: state.Was = state.NOT_SEEN
 }
 
 /// Adds every trigger on the battlefield that waits for this.
@@ -56,7 +57,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     }
     if g.discarded_to_exile && x.zone != state.Zone.Exile { return }
     let group = if kept is .Some(a) { a.group } else { 0 }
-    let about: state.Thing = if n.object == state.NOTHING { .Player(n.who) } else { s.thing(n.object) }
+    let about: state.Thing = if n.former != state.Thing.Nothing { n.former } else if n.object == state.NOTHING { .Player(n.who) } else { s.thing(n.object) }
     let other_seat = if n.others_seat != NOBODY { n.others_seat } else if n.other is .Object { object, .. } { s.object(object).controller } else { NOBODY }
     let other_owner = if n.other is .Object { object, .. } { s.object(object).owner } else { NOBODY }
     let about_ctrl = if n.object != state.NOTHING { s.object(n.object).controller } else { n.who }
@@ -113,7 +114,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     } else { n.amount }
     let source_was = if kept is .Some(a) && s.object(o).incarnation != a.incarnation { a.source_was } else { as_it_was(t, s, o) }
     let one_event = kept is .Some(a) && a.one_event
-    heard.push(state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: k, about, who: n.who, other: n.other, other_seat, amount: std.num.min(if g.batched { std.num.max(ev_amount, 1u32) } else { ev_amount }, 1000000u32).to_i32(), source_was, about_was: if n.object == state.NOTHING { state.NOT_SEEN } else { as_it_was(t, s, n.object) }, group, one_event })
+    heard.push(state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: k, about, who: n.who, other: n.other, other_seat, amount: std.num.min(if g.batched { std.num.max(ev_amount, 1u32) } else { ev_amount }, 1000000u32).to_i32(), source_was, about_was: if n.object == state.NOTHING { n.snapshot } else { as_it_was(t, s, n.object) }, group, one_event })
 }
 /// How often this has happened to that player this turn, this time too.
 priv fn nth(t: cards.Book, s: state.State, n: News, what: cards.FilterId, e: Eye) -> u32 {
@@ -336,24 +337,16 @@ priv fn move_all(t: cards.Book, all: [state.Obj], to: state.Zone, mut s: state.S
     if all.is_empty() { return }
     let destinations: Vec<state.Zone> = []
     let finality = to == state.Zone.Graveyard && s.other_counters().any({ c => c.kind == cards.FINALITY })
-    if to != state.Zone.Exile && to != state.Zone.Nowhere && (t.replaces() & cards.Proposed.Move.bit() != 0 || s.boosts().len() > 0 || finality || all.any({ o => s.object(o).zone == state.Zone.Stack && s.chosen(o).flashback })) {
+    let commander_move = !s.commanders().is_empty() && (to == state.Zone.Hand || to == state.Zone.Library)
+    if to != state.Zone.Exile && to != state.Zone.Nowhere && (commander_move || t.replaces() & cards.Proposed.Move.bit() != 0 || s.boosts().len() > 0 || finality || all.any({ o => s.object(o).zone == state.Zone.Stack && s.chosen(o).flashback })) {
+        let events: Vec<Proposal> = []
         for o in all {
             let x = s.object(o)
             // Flashback applies whenever the spell would leave the stack (CR 702.34a).
-            if x.zone == state.Zone.Stack && s.chosen(o).flashback { destinations.push(.Exile); continue }
-            let event = Proposal { on: .Move, seat: x.controller, amount: 1, object: o, destination: to }
-            destinations.push(rewrite_event(t, s, event, [])?.destination)
+            let dest = if x.zone == state.Zone.Stack && s.chosen(o).flashback { state.Zone.Exile } else { to }
+            events.push(Proposal { on: .Move, seat: x.controller, amount: 1, object: o, destination: dest })
         }
-    }
-    if !s.commanders().is_empty() && (to == state.Zone.Hand || to == state.Zone.Library || !destinations.is_empty()) {
-        if destinations.is_empty() { destinations = Vec.filled<state.Zone>(all.len(), to) }
-        let seat = still(s, s.turn().active)
-        for _ in 0..s.still_in() {
-            for i in 0..all.len() {
-                if s.object(all[i]).owner == seat { destinations[i] = commander_destination(s, all[i], destinations[i])? }
-            }
-            seat = s.after(seat)
-        }
+        destinations = [change.destination for change in rewrite_together(t, s, events, !s.commanders().is_empty())?]
     }
     move_group(t, all, to, mut s, sacrificed, destinations, bottom)
 }
@@ -478,36 +471,32 @@ priv fn leaves_to_exile(t: cards.Book, s: state.State, o: state.Obj, to: state.Z
 priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.State, by_effect: bool = false, revealed: bool = false) needs { Ask } fails { Paused } {
     let to_top: Vec<state.Obj> = []
     let to_exile: Vec<state.Obj> = []
+    let to_command: Vec<state.Obj> = []
     if t.replaces() & cards.Proposed.Discard.bit() != 0 {
-        for object in all {
-            let seat = s.object(object).owner
-            let event = Proposal { on: .Discard, seat, amount: 1, object, by_effect, destination: .Graveyard }
-            match rewrite_event(t, s, event, [])?.destination {
-                .Library => to_top.push(object), .Exile => to_exile.push(object), _ => {},
+        let events = [Proposal { on: .Discard, seat: s.object(o).owner, amount: 1, object: o, by_effect, destination: .Graveyard } for o in all]
+        let results = rewrite_together(t, s, events, !s.commanders().is_empty())?
+        for i in 0..all.len() {
+            match results[i].destination {
+                .Library => to_top.push(all[i]), .Exile => to_exile.push(all[i]), .Command => to_command.push(all[i]), _ => {},
             }
         }
         if to_top.len() > 1 {
             let ordered: Vec<state.Obj> = []
-            let seat = still(s, s.turn().active)
-            for _i in 0..s.still_in() {
+            for seat in apnap(s) {
                 let cards = [o for o in to_top if s.object(o).owner == seat]
-                let count = cards.len().to_u32()
-                if count > 1 {
-                    let able = [s.thing(o) for o in cards]
-                    if (Ask.next() ?? fail Paused { question: .Pick { seat, spell: state.NOTHING, able, least: count, most: count } }) is .Things(order) {
-                        for thing in order { if thing is .Object { object, .. } { ordered.push(object) } }
-                    }
-                } else { for o in cards { ordered.push(o) } }
-                seat = s.after(seat)
+                for o in same_player_order(s, seat, cards)? { ordered.push(o) }
             }
             to_top = ordered
         }
     }
-    for object in all { if !to_top.contains(object) { state.commit(mut s, .Move { object, to: if to_exile.contains(object) { .Exile } else { .Graveyard }, tapped: false }) } }
+    for object in all {
+        if to_top.contains(object) { continue }
+        let to: state.Zone = if to_exile.contains(object) { state.Zone.Exile } else if to_command.contains(object) { .Command } else { .Graveyard }
+        state.commit(mut s, .Move { object, to, tapped: false })
+    }
     for o in 0..to_top.len() {
         let object = to_top[to_top.len() - 1 - o]
-        let to = commander_destination(s, object, .Library)?
-        state.commit(mut s, .Move { object, to, tapped: false })
+        state.commit(mut s, .Move { object, to: .Library, tapped: false })
     }
     for o in all {
         if s.object(o).zone == state.Zone.Graveyard && has_way(t, printed(t, s, o), .Mayhem) {
@@ -526,202 +515,22 @@ priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.Stat
     // A card discarded without being revealed to a hidden zone has undefined characteristics (CR 701.9c).
     tell_all(t, [News { on: .Discards, object: if !revealed && s.object(o).zone == state.Zone.Library { state.NOTHING } else { o }, who: s.object(o).owner } for o in all], mut s)
 }
-@derive(Copy, Eq) priv enum EntryFace { Up, Manifested, Cloaked }
-
-/// Puts objects onto the battlefield at the same moment, each the way its card says (CR 614.12). An Aura goes
-/// on `host`. They are their owners', or `under` someone's control. With `transformed` they enter back-face up (CR 712.11a).
-/// Manifest and cloak give them a face-down entry (CR 708).
-priv fn enter(t: cards.Book, all: [state.Obj], host: state.Obj, tapped: bool, mut s: state.State, under: Option<state.Seat> = .None, with_effect: [EnteringCount] = [], with_loan: cards.LoanId = cards.NO_LOAN, transformed: bool = false, face: EntryFace = .Up, tapped_if: Option<cards.Kind> = .None) needs { Ask } fails { Paused } {
-    if under is .Some(seat) && s.player(seat).out { return }
-    let sideways: Vec<bool> = []
-    let hosts: Vec<state.Obj> = []
-    let coming: Vec<state.Obj> = []
-    let chosen: Vec<state.Remembered> = []
-    let source_rules = entry_sources(t, s)
-    let flip_on_entry: Vec<(state.Obj, u16)> = []
-    let start_day = false
-    let copy_plans: Vec<(state.Obj, Vec<state.Copied>)> = []
-    let copy_extras: Vec<(state.Obj, Vec<EnteringCount>)> = []
-    let entry_counters: Vec<cards.AmountId> = []
-    // shortcut: simultaneous entrants' choices follow the order of this batch. CR 101.4 and 614.12
-    // require APNAP order and let a player order their own simultaneous choices.
-    for object in all {
-        let is_fd = face != EntryFace.Up || s.is_face_down(object)
-        let p = if face != EntryFace.Up { t.face_down(face == EntryFace.Cloaked) } else { printed(t, s, object) }
-        let enters_as = s.card_of(object)
-        if transformed && !is_fd {
-            // CR 712.11a and b: a single-faced card or one with a spell back face stays where it is.
-            if !p.shape.double_faced() || p.other == cards.NO_CARD || !t.card(p.other).is_permanent() { continue }
-            enters_as = p.other
-            p = t.card(enters_as)
-        } else if p.marks.has(.Daybound) {
-            if s.day_night() == 0 { start_day = true }
-            else if s.day_night() == 2 && !p.is_back && p.shape.double_faced() && p.other != cards.NO_CARD { enters_as = p.other; p = t.card(enters_as) }
-        } else if p.marks.has(.Nightbound) && p.is_back && s.day_night() == 1 && p.shape.double_faced() && p.other != cards.NO_CARD {
-            enters_as = p.other
-            p = t.card(enters_as)
-        }
-        if !is_fd && p.enters.becomes_day && s.day_night() == 0 { start_day = true }
-        if enters_as != s.card_of(object) { flip_on_entry.push((object, enters_as)) }
-        let seat = under ?? s.object(object).owner
-        let chooser = if s.object(object).zone == state.Zone.Stack { s.object(object).controller } else { seat }
-        let copying = choose_entry_copy(t, s, object, chooser, p)?
-        let copy_tapped = copying.tapped
-        if !copying.copies.is_empty() {
-            p = t.card(copying.copies[0].card)
-            copy_plans.push((object, copying.copies))
-            if !copying.counters.is_empty() { copy_extras.push((object, copying.counters)) }
-        }
-        let on = host
-        if on == state.NOTHING && p.is_permanent() && p.spell is .Some(id) {
-            // An Aura that isn't cast: its player chooses, and it isn't aimed at anything (CR 303.4f).
-            let you = under ?? s.object(object).owner
-            let able = entry_hosts(t, s, object, id, you)
-            // With nothing to enchant it stays where it is (CR 303.4g).
-            if able.len() == 0 && s.object(object).zone != state.Zone.Stack { continue }
-            if able.len() > 0 {
-                let a = Ask.next() ?? fail Paused { question: .Target { seat: you, spell: object, slot: 0, able, optional: false } }
-                if a is .Thing(.Object { object: x, .. }) { on = x }
-            }
-        }
-        coming.push(object)
-        hosts.push(on)
-        let how = p.enters
-        entry_counters.push(how.counters)
-        let down = copy_tapped || (how.tapped && (how.unless == cards.ALWAYS || !holds(t, s, how.unless, resolving_static(s, object, s.object(object)))))
-        if how.unless_life > 0 {
-            down = true
-            if s.player(seat).life >= how.unless_life.to_i32() {
-                if (Ask.next() ?? fail Paused { question: .May { seat, spell: object } }) is .Yes { down = false; lose_life(t, seat, how.unless_life.to_u32(), mut s)? }
-            }
-        }
-        if how.shows != cards.NO_FILTER {
-            down = true
-            let eye = Eye { you: seat, source: object, spell: object }
-            if s.own(seat, .Hand).any({ o => o != object && fits_filter(t, s, how.shows, o, eye) }) {
-                if (Ask.next() ?? fail Paused { question: .May { seat, spell: object } }) is .Yes { down = false }
-            }
-        }
-        sideways.push(down)
-        if how.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of } }) is .Number(n) { chosen.push(state.Remembered { on: object, memo: of.memo(), what: n }) } }
-        if how.choose_opponent && choose_opponent(s, chooser, object)? is .Some(picked) { chosen.push(picked) }
-    }
-    // Evaluate "enters with N counters" before moving onto the battlefield (CR 614.12): a creature entering
-    // from a graveyard still counts itself in the graveyard, and doesn't count itself on the battlefield.
-    if start_day && s.day_night() == 0 { state.commit(mut s, .DayNight { to: 1 }) }
-    for pair in flip_on_entry { state.commit(mut s, .Face { object: pair.0, card: pair.1 }) }
-    let pre_counts: Vec<u32> = []
-    let origins = [s.object(object).zone for object in coming]
-    for i in 0..coming.len() {
-        let object = coming[i]
-        let counters = entry_counters[i]
-        if counters != cards.NO_AMOUNT && t.amount(counters) != cards.Amount.ChosenNumber {
-            let r = resolving_static(s, object, s.object(object))
-            if under is .Some(seat) { r.eye.you = seat }
-            pre_counts.push(count_of(t, s, counters, r))
-        } else { pre_counts.push(0) }
-    }
-    let with: Vec<(state.Obj, cards.Counter, u32)> = []
-    let from_grave = [o for o in coming if s.object(o).zone == state.Zone.Graveyard]
-    let heard: Vec<state.Ability> = []
-    for object in from_grave { hear_grave_departure(t, s, object, mut heard) }
-    let conditional = tapped_if.is_some() || with_effect.any({ c => c.if_kind.is_some() })
-    let before: Vec<state.State> = if conditional && coming.len() > 1 { [s.twin()] } else { [] }
-    for i in 0..coming.len() {
-        let object = coming[i]
-        let r = resolving_static(s, object, s.object(object))
-        move_entrant(object, tapped || sideways[i], face, under, with_loan, copy_plans, chosen, mut s)
-        // It counts what it is now: the mana that was spent for it, too.
-        r.incarnation = s.object(object).incarnation
-        let p = printed(t, s, object)
-        let kinds = if !before.is_empty() {
-            // A permanent entering at the same time has no effect on this entrant's characteristics.
-            let projected = before[0].twin()
-            move_entrant(object, tapped || sideways[i], face, under, with_loan, copy_plans, chosen, mut projected)
-            look(t, projected, object).kinds
-        } else if conditional { look(t, s, object).kinds } else { cards.Kinds { bits: 0 } }
-        let effect_tapped = tapped || (tapped_if is .Some(kind) && kinds.has(kind))
-        let counts: Vec<EnteringCount> = []
-        if !source_rules.is_empty() {
-            let result = entry_change(t, s, object, effect_tapped, sideways[i], source_rules)?
-            if result.tapped != s.object(object).tapped { state.commit(mut s, .Tap { object, tapped: result.tapped }) }
-            counts = result.counters
-        } else if effect_tapped && !s.object(object).tapped {
-            state.commit(mut s, .Tap { object, tapped: true })
-        }
-        let enters_counters = if holds(t, s, p.enters.counters_if, r) { p.enters.counters } else { cards.NO_AMOUNT }
-        let saga_lore = p.chapters > 0 && !(enters_counters != cards.NO_AMOUNT && p.enters.kind == cards.LORE)
-        if enters_counters != cards.NO_AMOUNT || !with_effect.is_empty() || saga_lore || !counts.is_empty() || copy_extras.any({ x => x.0 == object }) {
-            for c in with_effect {
-                if c.if_kind.is_none() || (c.if_kind is .Some(kind) && kinds.has(kind)) { include_entry_count(mut counts, c.kind, c.amount, true) }
-            }
-            for (o, extras) in copy_extras { if o == object { for c in extras { include_entry_count(mut counts, c.kind, c.amount, c.by_effect) } } }
-            if enters_counters != cards.NO_AMOUNT {
-                let raw = if t.amount(enters_counters) == cards.Amount.ChosenNumber { count_of(t, s, enters_counters, r) } else { pre_counts[i] }
-                include_entry_count(mut counts, p.enters.kind, raw, true)
-            }
-            if saga_lore { include_entry_count(mut counts, cards.LORE, 1, false) }
-            // What comes at the same moment changes nothing about it (CR 614.12).
-            for c in counts {
-                let n = more_counters(t, s, object, c.kind, c.amount, coming, c.by_effect)?
-                if n > 0 {
-                    state.commit(mut s, .Count { object, kind: c.kind, by: std.num.min(n, 1000000u32).to_i32() })
-                    // Counters it enters with are put on it (CR 122.6). It hears that itself.
-                    with.push((object, c.kind, n))
-                }
-            }
-        }
-        if s.riders().len() > 0 { apply_entry_riders(t, object, coming, r, mut with, mut s)? }
-        if hosts[i] != state.NOTHING { state.commit(mut s, .Attach { object, to: hosts[i] }) }
-    }
-    if with.len() > 0 && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell_all(t, [News { on: .GetsCounters, object: x.0, who: s.object(x.0).controller, amount: x.2, counter: x.1 } for x in with if x.2 > 0], mut s) }
-    let _ = check_ascend(t, mut s)
-    after_departing(t, heard, from_grave, mut s)
-    arrived(t, coming, mut s, false, origins)
+priv fn stage_token(card: u16, seat: state.Seat, mut s: state.State) -> state.Obj {
+    state.commit(mut s, .StageToken { card, seat })
+    let staged = s.entering()
+    staged[staged.len() - 1]
 }
 
-priv fn move_entrant(object: state.Obj, tapped: bool, face: EntryFace, under: Option<state.Seat>, loan: cards.LoanId, copies: [(state.Obj, Vec<state.Copied>)], chosen: [state.Remembered], mut s: state.State) {
-    state.commit(mut s, .Move { object, to: .Battlefield, tapped })
-    if face != EntryFace.Up { state.commit(mut s, .TurnDown { object, ward: face == EntryFace.Cloaked, manifested: true }) }
-    for plan in copies { if plan.0 == object { for c in plan.1 { state.commit(mut s, .CopyEffect { copied: c }) } } }
-    for x in chosen { if x.on == object { state.commit(mut s, .Remember { remembered: x }) } }
-    if under is .Some(seat) && s.object(object).controller != seat { state.commit(mut s, .EnterUnder { object, seat }) }
-    if loan != cards.NO_LOAN { state.commit(mut s, .Boost { boost: state.Boost { on: object, loan, until: .Always } }) }
+priv fn enter_tokens(t: cards.Book, staged: [state.Obj], tapped: bool, mut s: state.State) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    enter(t, staged, state.NOTHING, tapped, mut s, .None, [], cards.NO_LOAN, false, .Up, false)?
+    let entered: Vec<state.Obj> = []
+    for object in staged {
+        if s.object(object).zone == state.Zone.Battlefield { entered.push(object) }
+        else { state.commit(mut s, .Move { object, to: .Nowhere, tapped: false }) }
+    }
+    entered
 }
 
-priv fn entry_hosts(t: cards.Book, s: state.State, o: state.Obj, spell: cards.SpellId, you: state.Seat) -> Vec<state.Thing> {
-    targets(t, s, t.target(t.spell(spell).targets, 0), Eye { you, source: o, spell: o, unaimed: true }, [], false)
-}
-
-/// Printed tokens are made together. Their entry replacements see only sources already on the battlefield.
-priv fn token_entry(t: cards.Book, new: Vec<state.Obj>, tapped: bool, sources: Vec<Instead>, mut s: state.State, copied: bool = false, copy_extras: [(state.Obj, Vec<EnteringCount>)] = []) needs { Ask } fails { Paused } {
-    if sources.is_empty() && !copied { return }
-    let news: Vec<News> = []
-    let changes: Vec<Rewritten> = []
-    for o in new {
-        let p = printed(t, s, o)
-        let r = resolving_static(s, o, s.object(o))
-        let intrinsic = copied && (s.object(o).tapped || (p.enters.tapped && (p.enters.unless == cards.ALWAYS || !holds(t, s, p.enters.unless, r))))
-        let result = if sources.is_empty() { Rewritten { amount: 1, spent: [], tapped: tapped || intrinsic, counters: [] } } else { entry_change(t, s, o, tapped, intrinsic, sources)? }
-        for (object, extras) in copy_extras { if object == o { for c in extras { include_entry_count(mut result.counters, c.kind, c.amount, c.by_effect) } } }
-        let count = if copied && holds(t, s, p.enters.counters_if, r) { p.enters.counters } else { cards.NO_AMOUNT }
-        if count != cards.NO_AMOUNT { include_entry_count(mut result.counters, p.enters.kind, count_of(t, s, count, r), true) }
-        if copied && p.chapters > 0 && !(count != cards.NO_AMOUNT && p.enters.kind == cards.LORE) { include_entry_count(mut result.counters, cards.LORE, 1, false) }
-        changes.push(result)
-    }
-    for i in 0..new.len() {
-        let o = new[i]
-        let result = changes[i]
-        if result.tapped != s.object(o).tapped { state.commit(mut s, .Tap { object: o, tapped: result.tapped }) }
-        for c in result.counters {
-            let n = more_counters(t, s, o, c.kind, c.amount, new, c.by_effect)?
-            if n == 0 { continue }
-            state.commit(mut s, .Count { object: o, kind: c.kind, by: std.num.min(n, 1000000u32).to_i32() })
-            news.push(News { on: .GetsCounters, object: o, who: s.object(o).controller, amount: n, counter: c.kind })
-        }
-    }
-    if !news.is_empty() && anyone_hears(t, s, cards.When.GetsCounters.bit()) { tell_all(t, news, mut s) }
-}
 @derive(Copy)
 priv struct EnteringCount { kind: cards.Counter, amount: u32, by_effect: bool = true, if_kind: Option<cards.Kind> = .None }
 
@@ -823,8 +632,7 @@ priv fn settle(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { 
 
 /// The active player's go on first, so they resolve last (CR 603.3b).
 priv fn put_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
-    let seat = still(s, s.turn().active)
-    for _i in 0..s.still_in() {
+    for seat in apnap(s) {
         choose_events(seat, mut s)?
         let mine = [a for a in s.waiting() if a.controller == seat]
         if mine.len() > 1 && !all_alike(mine) {
@@ -832,7 +640,6 @@ priv fn put_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } f
             if a is .Order(places) { mine = [mine[p.to_u64()] for p in places] }
         }
         for a in mine { put_trigger_on_stack(t, a, mut s)? }
-        seat = s.after(seat)
     }
     // What belongs to a player who is out never gets there. Others may have triggered just now, by being aimed at.
     let i: u64 = 0
