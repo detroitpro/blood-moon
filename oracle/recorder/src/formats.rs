@@ -83,13 +83,17 @@ impl VariantPool {
         names: Option<&str>,
     ) -> Result<Self, &'static str> {
         let allowed = names.map(|names| names.lines().collect::<HashSet<_>>());
+        let excluded: HashSet<_> = include_str!("../phase-is-wrong.txt")
+            .lines()
+            .filter_map(|line| line.split_once(" | ").map(|(name, _)| name))
+            .collect();
         let mut cards = Vec::new();
         let mut phenomena = Vec::new();
         for card in raw.values() {
             let Some(name) = card["name"].as_str() else {
                 continue;
             };
-            if allowed.as_ref().is_some_and(|names| !names.contains(name)) {
+            if excluded.contains(name) || allowed.as_ref().is_some_and(|names| !names.contains(name)) {
                 continue;
             }
             let Some(types) = card["card_type"]["core_types"].as_array() else {
