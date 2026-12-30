@@ -30,7 +30,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 22. **113.12** Engine gap. The filter model cannot select creatures with no abilities.
 23. **115.1a** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 24. **115.7e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-25. **118.11** Engine gap. Cumulative upkeep and skipping a draw as replacement for a cost are unavailable.
+25. **118.11** Engine gap. Repeating upkeep payments works. Paying a draw cost that a replacement skips still needs a cost that draws cards.
 26. **118.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 27. **118.12** Engine gap. Entry replacement does not redirect a creature to a different controller.
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
@@ -101,8 +101,8 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 78. **603.2g** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 79. **603.4** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 80. **603.6b** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-81. **603.7a** Engine gap. The engine supports delayed step and death triggers. It has no delayed leave trigger for an arbitrary zone.
-82. **603.7a** Engine gap. The engine has no delayed untap trigger.
+81. **603.7a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
+82. **603.7a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 83. **603.7c** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 84. **603.8** Engine gap. The engine has event triggers but no trigger for a state that can become temporarily true during resolution.
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
@@ -111,7 +111,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Engine gap. A static effect cannot add to the loyalty paid for an activation.
-91. **607.2i** Engine gap. The engine has one kicker selection. It lacks independently linked multikicker-like costs.
+91. **607.2i** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
 94. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -195,11 +195,11 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 169. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 170. **702.19c** Engine gap. The engine does not support trample over planeswalkers.
 171. **702.22h** Engine gap. Banding is unavailable.
-172. **702.24a** Engine gap. Cumulative upkeep is unavailable.
-173. **702.24a** Engine gap. Cumulative upkeep is unavailable.
-174. **702.24b** Engine gap. Cumulative upkeep is unavailable.
-175. **702.26b** Engine gap. Phasing is unavailable.
-176. **702.26b** Engine gap. Phasing is unavailable.
+172. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). All four distributions of white and blue mana pay the three repeated symbols.
+173. **702.24a** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
+174. **702.24b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
+175. **702.26b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
+176. **702.26b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 177. **702.44c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 178. **702.47a** Engine gap. Splice is unavailable.
 179. **702.47c** Engine gap. Splice is unavailable.
@@ -209,8 +209,8 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 183. **702.103d** Engine gap. Bestow is unavailable.
 184. **702.103d** Engine gap. Bestow and ongoing top-of-library cast permissions are unavailable.
 185. **702.164b** Engine gap. The engine stores printed toxic but cannot grant another instance.
-186. **702.177b** Engine gap. The engine can record one-time activation. It lacks the exhaust permission to bypass that history conditionally.
-187. **702.184c** Engine gap. Station is unavailable.
+186. **702.177b** Engine gap. Exhaust tracks use across turns. The continuous permission to reuse an exhaust ability and check for another activation in progress is unavailable.
+187. **702.184c** Engine gap. The ordinary station payment works. The engine lacks a continuous effect that substitutes toughness for power for eligible creatures.
 188. **704.4** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 189. **704.7** Engine gap. The engine has no replacement for simultaneous losses due to life and an empty library.
 190. **704.8** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
