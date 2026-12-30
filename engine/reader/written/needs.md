@@ -1604,7 +1604,7 @@ draft can be checked.
 
 | Needed | Cards |
 | --- | --- |
-| Attack, game outcome, and phasing effects that expire at a planeswalk | Agyrem, Celestine Reef, Unyaro |
+| Phasing effects that expire at a planeswalk | Unyaro |
 | Suspending a chosen card and granting unearth from a mana cost | Amy's Home, Grixis, Talon Gates |
 | Revealing and rearranging groups of planar cards, including multiple face-up planes and chaos on a revealed plane | Interplanar Tunnel, Norn's Seedcore, Pools of Becoming, Spatial Merging, The Fertile Lands of Saulvinia |
 | Shared turns, team choices and requirements for particular attackers | Choose Your Champion, For Each of You, a Gift, Kharasha Foothills, My Forces Are Innumerable, Rotted Ones, Lay Siege, Valor's Reach |
