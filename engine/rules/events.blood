@@ -49,7 +49,7 @@ priv fn listen_to(t: cards.Book, s: state.State, n: News, bit: u64, o: state.Obj
         let all = card_abilities(t, s, o, .Triggered)
         while next_card_ability(mut all) is .Some(k) { listen_for(t, s, n, k, o, x, by_itself, mut heard) }
     }
-    if here && traits(t, s).granted_triggers & bit != 0 { for k in given_by(t, s, sources, o, true) { listen_for(t, s, n, k, o, x, by_itself, mut heard) } }
+    if here && traits(t, s).granted_triggers & bit != 0 { for (k, _) in given_by(t, s, sources, o, true) { listen_for(t, s, n, k, o, x, by_itself, mut heard) } }
 }
 /// Whether this trigger of `o` hears it.
 priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj, x: state.Object, by_itself: bool, mut heard: Hearing, kept: Option<state.Ability> = .None) {
@@ -119,6 +119,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
                 (g.on != .GetsCounters || a.about == about) &&
                 (!g.by_source || (if g.on is .Attacks { a.who == n.who } else { a.about == about })) {
                 heard.abilities[i].ability.amount += std.num.max(n.amount, 1u32).to_i32()
+                if g.keeps_attackers { heard.attackers.push((i, about)) }
                 if add_more { extra_triggers(t, s, n, o, i, mut heard) }
                 return
             }
@@ -159,6 +160,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if add_more { extra_triggers(t, s, n, o, heard.abilities.len(), mut heard) }
     let ability = state.Ability { object: state.NOTHING, controller: x.controller, source: o, incarnation: x.incarnation, triggered: true, text: k, about, who: n.who, other: n.other, other_seat, amount: std.num.min(if g.batched { std.num.max(ev_amount, 1u32) } else { ev_amount }, 1000000u32).to_i32(), group, one_event, link_stamp: s.link_stamp(o), departure_results }
     let snapshot = state.AbilitySnapshot { source: source_was, about: if n.object == state.NOTHING { n.snapshot } else { as_it_was(t, s, n.object) }, other: other_was }
+    if g.keeps_attackers { heard.attackers.push((heard.abilities.len(), about)) }
     heard.abilities.push(HeardAbility { ability, snapshot })
 }
 /// How often this has happened to that player this turn, this time too.
@@ -198,12 +200,15 @@ priv fn as_it_was(t: cards.Book, s: state.State, o: state.Obj) -> state.Was {
     w.defender = attacking_defender(s, o)
     w.chosen_opponent = chosen_opponent(s, Eye { you: w.controller, source: o, spell: o })
     w.counter_total = w.plus
+    w.counter_kinds = if w.plus > 0 { 1 } else { 0 }
     for copied in s.copy_effects(o) {
         if copied.token_power.is_some() || copied.token_toughness.is_some() {
             w.token_size = .Some((copied.token_power, copied.token_toughness))
         }
     }
-    for c in s.other_counters() { if c.on == o { w.other = w.kind; w.others = w.count; w.kind = c.kind; w.count = c.count; w.counter_total += c.count } }
+    for c in s.other_counters() {
+        if c.on == o { w.other = w.kind; w.others = w.count; w.kind = c.kind; w.count = c.count; w.counter_total += c.count; w.counter_kinds += 1 }
+    }
     w
 }
 /// Several things that happen at the same moment.
@@ -383,6 +388,15 @@ priv fn after_damage(t: cards.Book, wounds: [Wound], mut s: state.State) needs {
             }
         }
         tell_all(t, removed, mut s)
+    }
+    if t.history() & cards.Did.DealtDamage.bit() != 0 {
+        for w in wounds {
+            if w.amount == 0 { continue }
+            let from = w.from
+            let detail = if w.in_combat { state.HistoryDetail.CombatDamage(w.amount) } else { state.HistoryDetail.NoncombatDamage(w.amount) }
+            state.note_history(mut s, state.Happened { did: .DealtDamage, object: from.object, card: 0, seat: from.controller,
+                kinds: from.kinds, incarnation: from.incarnation, colours: from.colours, other: w.on, detail })
+        }
     }
     if t.history() & cards.Did.Hurt.bit() != 0 {
         for w in wounds {
@@ -803,18 +817,21 @@ priv fn enter_tokens(t: cards.Book, staged: [state.Obj], tapped: bool, mut s: st
 }
 
 @derive(Copy)
-priv struct EnteringCount { kind: cards.Counter, amount: u32, by_effect: bool = true, if_kind: Option<cards.Kind> = .None }
+priv struct EnteringCount {
+    kind: cards.Counter, amount: u32, by_effect: bool = true, if_kind: Option<cards.Kind> = .None
+    actor: Option<state.Seat> = .None, entry_memo: Option<cards.Memo> = .None
+}
 
-priv fn include_entry_count(mut counts: Vec<EnteringCount>, kind: cards.Counter, amount: u32, by_effect: bool) {
+priv fn include_entry_count(mut counts: Vec<EnteringCount>, kind: cards.Counter, amount: u32, by_effect: bool, actor: Option<state.Seat> = .None, entry_memo: Option<cards.Memo> = .None) {
     if amount == 0 { return }
     for c in mut counts {
-        if c.kind == kind {
+        if c.kind == kind && c.actor == actor && c.entry_memo == entry_memo {
             c.amount += amount
             c.by_effect = c.by_effect || by_effect
             return
         }
     }
-    counts.push(EnteringCount { kind, amount, by_effect })
+    counts.push(EnteringCount { kind, amount, by_effect, actor, entry_memo })
 }
 priv fn arrived(t: cards.Book, all: Vec<state.Obj>, mut s: state.State, created: bool = false, origins: [state.Zone] = []) {
     // Look at all of them before anything is written, see `declare_attackers`.
@@ -1099,7 +1116,7 @@ priv fn put_trigger_on_stack(t: cards.Book, a: state.Ability, mut s: state.State
     }
     if c.modes != 0 || c.x != 0 { state.commit(mut s, .Choose { chosen: c }) }
     choose_targets(t, said(t, g.does, g.modes, c.modes), e, mut s)?
-    if targets_an_opponent(t, s, e) { tell(t, crime_news(e.you), mut s) }
+    if targets_an_opponent(t, s, e) { let crime = crime_news(t, e.you, mut s); tell(t, crime, mut s) }
     after_event(t, mut s)
 }
 priv fn top_of_stack(s: state.State) -> state.Obj { s.stack()[s.stack().len() - 1] }
