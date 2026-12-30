@@ -452,3 +452,10 @@ Akuba needs damage history for its current incarnation (CR 115.1d, 400.7).
 Vengeful Pharaoh needs verification of simultaneous damage grouping by
 recipient (CR 510.2, 603.2c, 603.4). Escape Detection awaits freerunning
 support from part A (CR 702.173).
+
+## Batch 20 records with existing rules
+
+[Second readings](second-20.json) include Shadow of Mortality and Ugin's
+Mastery. The cost reduction is the difference from starting life, with a
+floor of zero (CR 601.2f). The attack trigger checks total power at declaration
+and chooses a face-down creature during resolution (CR 508.3, 608.2d).
