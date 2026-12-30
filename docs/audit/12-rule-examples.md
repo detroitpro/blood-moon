@@ -180,7 +180,7 @@ command-zone activation (CR 902.3 to 902.7).
 130. **614.12** Partial in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The test checks intrinsic tapped entry from a graveyard. Applying continuous silence to graveyard cards is unavailable.
 131. **614.12** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 132. **614.13a** Engine gap. Entry replacement cannot exile an arbitrary chosen number of other creatures from a graveyard.
-133. **614.13a** Format. Planechase provides a second devour ability in this example. The engine has no Planechase or devour.
+133. **614.13a** Engine gap. Planechase is available. The example needs multiple devour choices on the same spell.
 134. **614.13b** Engine gap. Paying life by exiling cards from the library instead is unavailable.
 135. **615.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
@@ -326,9 +326,9 @@ command-zone activation (CR 902.3 to 902.7).
 
 ## Chapter 9
 
-270. **902.4** Format. Vanguard starting life modifier.
-271. **902.5a** Format. Vanguard starting hand modifier and mulligans.
-272. **902.5b** Format. Vanguard maximum hand size modifier.
+270. **902.4** Tested in [vanguard_tests.blood](../../engine/rulebook/vanguard_tests.blood).
+271. **902.5a** Tested in [vanguard_tests.blood](../../engine/rulebook/vanguard_tests.blood).
+272. **902.5b** Tested in [vanguard_tests.blood](../../engine/rulebook/vanguard_tests.blood).
 273. **903.3** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
 274. **903.4** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). An activation cost adds a color to the commander's color identity.
 275. **903.4d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
