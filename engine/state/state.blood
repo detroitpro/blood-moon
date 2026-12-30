@@ -250,7 +250,7 @@ priv fn end_bestow(mut chosen: Vec<Chosen>, object: Obj) {
     for c in mut chosen { if c.on == object { c.bestowed = false; return } }
 }
 
-/// Mana in a player's pool that carries a spending restriction, a grant on spend, or a special expiry (CR 106.6).
+/// Mana kept outside the compact pool, including mana with restrictions, grants, or a special expiry (CR 106.6).
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct SpecialMana {
     pub seat: Seat
@@ -385,7 +385,7 @@ pub struct Ability {
     /// Controller of `other` at trigger time, for LKI after it leaves or its token slot is reused (CR 608.2h).
     pub other_seat: Seat = Seat { n: 255 }
     /// The size of `other` when it left the battlefield, if it did.
-    pub other_was: Paid = NOT_THERE
+    pub other_was: Was = NOT_SEEN
     /// Characteristics of the object whose move caused a reflexive trigger (CR 603.12, 608.2h).
     pub reflex_paid: Paid = NOT_THERE
     /// For a delayed trigger: which things it keeps, see `Tied`.
@@ -408,6 +408,11 @@ pub struct Ability {
     pub owner: Option<Seat> = .None,
     pub value: Option<i32> = .None,
     pub kinds: cards.Kinds = cards.Kinds { bits: 0 },
+    pub token: bool = false,
+    pub face_down: bool = false,
+    pub legendary: bool = false,
+    pub name: u32 = 0,
+    pub flags: u8 = 0,
     pub publicly_seen: bool = false,
 }
 pub const NOT_SEEN: Was = Was { seen: false, power: 0, toughness: 0, plus: 0, kind: cards.PLUS, count: 0, other: cards.PLUS, others: 0, tapped: false, came: .Nowhere, spent: cards.NO_MANA, x: 0, kicked: false, way: 0, controller: Seat { n: 0 }, keywords: cards.Keywords { bits: 0 } }
@@ -683,6 +688,7 @@ pub enum Change {
     Wait { ability: Ability }
     /// The source of these abilities is about to leave. This is what it was.
     LastSeen { source: Obj, was: Was }
+    TrackOther { ability: Obj, other: Thing, was: Was }
     /// The waiting ability with this number goes on the stack, or is forgotten.
     PutOnStack { at: u32 }
     /// This whole waiting batch is being put on the stack in a separately recorded order.
@@ -958,7 +964,7 @@ pub fn State.has_ability_pending(s: State, o: Obj) -> bool {
 /// What an ability speaks of is what it was when it was last there (CR 608.2h).
 priv fn remember_last(it: Thing, was: Was, mut a: Ability) {
     if a.about == it { a.about_was = Was { defender: if was.defender.is_some() { was.defender } else { a.about_was.defender }, ..was } }
-    if a.other == it { a.other_was = Paid { seen: true, power: was.power, toughness: was.toughness, value: 0 } }
+    if a.other == it { a.other_was = was }
     if it is .Object { object, incarnation } {
         if a.source == object && a.incarnation == incarnation {
             a.source_was = Was { defender: if was.defender.is_some() { was.defender } else { a.source_was.defender }, ..was }
@@ -1069,7 +1075,14 @@ pub fn commit(mut s: State, change: Change) {
         .Undelay { at } => { let i: u32 = 0; s.delayed.retain { _ => i += 1; i != at + 1 } }
         .Expire { until, seat } => {
             if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat) } }
-            s.boosts.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) }
+            if !s.boosts.is_empty() {
+                let objects = s.objects
+                s.boosts.retain { b =>
+                    // A restriction on the permanent's next untap follows its controller. Exert names a player (CR 701.43a).
+                    let expires_for = if b.until is .Untap && b.loan != cards.STAYS_TAPPED_LOAN { objects[b.on.n.to_u64()].controller } else { b.seat }
+                    b.until != until || (expires_for != seat && until != cards.Until.EndOfCombat)
+                }
+            }
             remove_copies(mut s, { b => b.until == until && (b.seat == seat || until == cards.Until.EndOfCombat) })
             s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) }
             s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat) }
@@ -1316,19 +1329,29 @@ pub fn commit(mut s: State, change: Change) {
             for a in mut s.abilities { remember_last(it, was, mut a) }
             for a in mut s.waiting { remember_last(it, was, mut a) }
         }
+        .TrackOther { ability, other, was } => {
+            for a in mut s.abilities {
+                if a.object != ability { continue }
+                a.other = other
+                a.other_was = was
+                a.other_seat = was.controller
+                break
+            }
+        }
         .PutOnStack { at } => { if (try s.waiting.remove_copy(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
         .PutOnStackUnordered { at } => { if (try s.waiting.swap_remove(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
         .Forget { at } => { let i: u32 = 0; s.waiting.retain { _ => i += 1; i != at + 1 } }
         .Activate { ability } => put_ability(mut s, ability),
-        .AddMana { seat, colour } => { s.players[seat.n.to_u64()].mana.of[std.EnumTag.tag(colour)] += 1 }
+        .AddMana { seat, colour } => {
+            let index = std.EnumTag.tag(colour)
+            if s.players[seat.n.to_u64()].mana.of[index] == 255 {
+                add_special_mana(mut s, SpecialMana { seat, colour })
+            } else {
+                s.players[seat.n.to_u64()].mana.of[index] += 1
+            }
+        }
         .AddSpecialMana { mana } => {
-            let merged = for u in mut s.special_mana {
-                if u.seat == mana.seat && u.colour == mana.colour && u.limit == mana.limit && u.grant == mana.grant && u.chosen == mana.chosen && u.source == mana.source && u.incarnation == mana.incarnation && u.until_eot == mana.until_eot && u.snow == mana.snow && u.count.to_u32() + mana.count.to_u32() <= 255 {
-                    u.count += mana.count
-                    break true
-                }
-            } else { false }
-            if !merged { s.special_mana.push(mana) }
+            add_special_mana(mut s, mana)
         }
         .SpendMana { seat, mana } => { for c in 0..cards.COLOURS { s.players[seat.n.to_u64()].mana.of[c] -= mana.of[c] } }
         .SpendSpecialMana { index, count } => {
@@ -1445,6 +1468,16 @@ pub fn commit(mut s: State, change: Change) {
     }
 }
 
+priv fn add_special_mana(mut s: State, mana: SpecialMana) {
+    for entry in mut s.special_mana {
+        if (SpecialMana { count: mana.count, ..entry }) == mana && entry.count.to_u32() + mana.count.to_u32() <= 255 {
+            entry.count += mana.count
+            return
+        }
+    }
+    s.special_mana.push(mana)
+}
+
 priv fn count_on(mut s: State, object: Obj, kind: cards.Counter, by: i32) {
     if by == 0 { return }
     let now = std.num.clamp(s.counters(object, kind).to_i64() + by.to_i64(), 0i64, MOST.to_i64()).to_u32()
@@ -1496,7 +1529,7 @@ priv fn matters(change: Change) -> bool {
             | .ShowFor { .. } | .LinkExile { .. } | .SpliceText { .. } | .Announcing { .. } | .DrewWhileAnnouncing { .. }
             | .ClearDrawsDuringAnnouncement | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .UseEver { .. } | .ForbidCast { .. }
             | .Permit { .. } | .Guard { .. } | .Guarded { .. } | .ForceBlock { .. } | .Share { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. }
-            | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .PutOnStackUnordered { .. } | .Forget { .. }
+            | .Wait { .. } | .LastSeen { .. } | .TrackOther { .. } | .PutOnStack { .. } | .PutOnStackUnordered { .. } | .Forget { .. }
             | .Activate { .. } | .Now { .. } | .ExtraTurn { .. }
             | .TakeExtraTurn | .BeginUpkeep { .. } | .InsertPhase { .. } | .TakePhase | .ConcealExile { .. } | .AllowExileLook { .. }
             | .AdditionalLandPlays { .. } | .Skip { .. } | .TookSkip { .. } | .Experience { .. } | .RememberModes { .. } | .ChangeSpellCost(_)
@@ -1744,7 +1777,16 @@ priv fn end_borrowing(mut s: State, seat: Seat) {
 priv fn new_object(mut s: State, x: Object) -> Obj {
     let nowhere = list_of(s, x.owner, .Nowhere)
     let incarnation: u32 = 0
-    let object = if (try s.zones[nowhere].pop()) is .Ok(old) { incarnation = s.objects[old.n.to_u64()].incarnation + 1; old } else {
+    let reusable: Option<Obj> = if s.dungeon_runs.is_empty() {
+        if (try s.zones[nowhere].pop()) is .Ok(old) { .Some(old) } else { .None }
+    } else {
+        // The last ability of a completed dungeon can still refer to it (CR 309.5b).
+        // Leave its row in Nowhere until that ability is gone.
+        let i = s.zones[nowhere].len()
+        while i > 0 && s.has_ability_pending(s.zones[nowhere][i - 1]) { i -= 1 }
+        if i > 0 { .Some(s.zones[nowhere].remove_copy(i - 1) ?? NOTHING) } else { .None }
+    }
+    let object = if reusable is .Some(old) { incarnation = s.objects[old.n.to_u64()].incarnation + 1; old } else {
         s.objects.push(x)
         make_room(mut s)
         Obj { n: (s.objects.len() - 1).to_u32() }
