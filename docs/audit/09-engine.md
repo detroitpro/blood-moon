@@ -149,6 +149,8 @@ Recording damage to a player can keep a settled board when looks are stable. Lif
 
 When a whole token batch is ready to enter, its staging zone is reversed once and the tokens enter in their original order by removing the last entry each time. This replaces repeated searches and shifts. In three alternating `lab stress` runs, the best total for the four answers that doubled the Squirrel board to 16,384 fell from 20 ms to 7.443 ms. At 32,768 it fell from 72 ms to 14 ms. Pinned ordinary play took 1,699 and 1,695 ns per answer.
 
+A single guard now skips copying 16 rarely populated state lists when both copies of the game have none. A load recovers the guard from the lists. On the borrowed-print build, best pinned `play 60` CPU time dropped from 1,502 to 1,360 ns per answer in twelve alternating runs. A second series went from 1,605 to 1,538 ns with heavier machine load.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
