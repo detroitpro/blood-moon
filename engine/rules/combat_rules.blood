@@ -1,0 +1,598 @@
+/// Combat declaration restrictions, requirements, and permissions (CR 506 to 511).
+namespace rules
+
+/// A creature that requires at least `min_others` other creatures to attack or block with it (CR 508.1c, 509.1b).
+@derive(Copy, Eq, Show, bind.Pack) pub struct MinOthers { pub object: state.Obj, pub min_others: u8 }
+/// A creature that requires at least one of `partners` to also attack or block with it (CR 508.1c, 509.1b).
+@derive(Eq, Show, bind.Pack) pub struct PartnerRule { pub object: state.Obj, pub partners: Vec<state.Obj> }
+/// A requirement that `attacker` be blocked by at least one (or all, when `all`) of `blockers` (CR 509.1c).
+@derive(Eq, Show, bind.Pack) pub struct FilteredBlockReq { pub attacker: state.Obj, pub blockers: Vec<state.Obj>, pub all: bool }
+/// A per-defender cap on attackers aimed at `defender` (CR 508.1c).
+@derive(Copy, Eq, Show, bind.Pack) pub struct DefenderCap { pub defender: state.Thing, pub max: u8 }
+
+/// Less common attack restrictions and requirements stay out of line on `Question.Attack`.
+@derive(Eq, Show, bind.Pack) pub struct ExtraAttacking { priv row: Vec<AttackRules> = [] }
+
+@derive(Eq, Show, bind.Pack)
+pub struct AttackRules {
+    /// Maximum total creatures that may attack this combat (0 = unlimited, CR 508.1c).
+    pub max_attackers: u8 = 0
+    /// If any creature attacks, every untaxed able creature must also attack if able (CR 508.1d).
+    pub all_or_none: bool = false
+    /// At least one untaxed able creature must attack if able (CR 508.1d).
+    pub at_least_one: bool = false
+    /// These creatures can attack only if at least `min_others` other creatures also attack (CR 508.1c).
+    pub min_others: Vec<MinOthers> = []
+    /// These creatures can attack only if they are the sole attacker (CR 508.1c).
+    pub must_be_alone: Vec<state.Obj> = []
+    /// Each listed creature can attack only if at least one of its partners also attacks (CR 508.1c).
+    pub needs_partner: Vec<PartnerRule> = []
+    /// If any creature attacks, each of these untaxed creatures must also attack if able (CR 508.1d).
+    pub joins_any: Vec<state.Obj> = []
+    /// If any of these creatures attacks, every untaxed able creature must also attack if able (CR 508.1d).
+    pub triggers_all: Vec<state.Obj> = []
+    /// Untaxed subset of `able` for conditional attack requirements (CR 508.1d).
+    pub untaxed: Vec<state.Obj> = []
+    /// Minimum CR 508.1d requirement score a legal attack declaration must achieve.
+    pub need: u32 = 0
+}
+
+pub fn ExtraAttacking.empty() -> ExtraAttacking { ExtraAttacking {} }
+pub fn ExtraAttacking.new(move x: AttackRules) -> ExtraAttacking {
+    if x.max_attackers == 0 && !x.all_or_none && !x.at_least_one && x.min_others.len() == 0 &&
+        x.must_be_alone.len() == 0 && x.needs_partner.len() == 0 && x.joins_any.len() == 0 &&
+        x.triggers_all.len() == 0 && x.need == 0 {
+        ExtraAttacking {}
+    } else { ExtraAttacking { row: [move x] } }
+}
+pub fn ExtraAttacking.rules(x: ExtraAttacking) -> Option<view AttackRules> from { x } {
+    if x.row.len() == 0 { .None } else { .Some(x.row[0]) }
+}
+
+@derive(Copy)
+priv struct CombatRuleEntry {
+    source: state.Obj
+    host: state.Obj
+    controller: state.Seat
+    whose: cards.Whose
+    kind: u8
+    what: cards.FilterId
+    n: cards.AmountId
+    extra: u8
+    scope: u8
+}
+
+/// Collects active static combat rules once per declaration step (CR 508, 509).
+priv fn combat_rules(t: cards.Book, s: state.State) -> Vec<CombatRuleEntry> {
+    let out: Vec<CombatRuleEntry> = []
+    if !t.has_combat_rules() { return out }
+    let silences = traits(t, s).silences
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        if s.is_face_down(source) { continue }
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(i) {
+            let a = t.static_of(i)
+            let .CombatRule { kind, what, n, extra, scope } = a.change else { continue }
+            if x.zone == state.Zone.Battlefield && silences && look(t, s, source).silent { break }
+            if holds(t, s, a.only, resolving_static(s, source, x)) {
+                out.push(CombatRuleEntry { source, host: x.host, controller: x.controller, whose: a.whose, kind, what, n, extra, scope })
+            }
+        }
+    }
+    out
+}
+
+priv fn rule_applies(t: cards.Book, s: state.State, rule: CombatRuleEntry, o: state.Obj) -> bool {
+    match rule.whose {
+        .Itself => o == rule.source,
+        .Host => rule.host != state.NOTHING && o == rule.host,
+        .Fits(what) => fits_filter(t, s, what, o, Eye { you: rule.controller, source: rule.source, spell: rule.source }),
+        .Anything => true,
+    }
+}
+
+/// Who chooses which creatures attack this combat (CR 508.1a).
+priv fn combat_attack_chooser(s: state.State, active: state.Seat) -> state.Seat {
+    let n = s.turn().attack_chooser
+    if n != 255 && n < s.seats() && !s.player(state.Seat { n }).out { state.Seat { n } } else { active }
+}
+
+/// Who chooses which creatures block for `defender` this combat (CR 509.1a).
+priv fn combat_block_chooser(t: cards.Book, s: state.State, defender: state.Seat) -> state.Seat {
+    let n = s.turn().block_chooser
+    if n != 255 && n < s.seats() && !s.player(state.Seat { n }).out { return state.Seat { n } }
+    if t.has_combat_rules() {
+        for rule in combat_rules(t, s) {
+            if rule.kind == cards.COMBAT_ATTACKER_CHOOSES_BLOCKS { return s.turn().active }
+        }
+    }
+    defender
+}
+
+/// Static combat rules that goad non-host permanents (CR 701.15).
+priv fn combat_goads(t: cards.Book, s: state.State, mut out: Vec<state.Goaded>) {
+    if !t.has_combat_rules() { return }
+    let active_rules = combat_rules(t, s)
+    for rule in active_rules {
+        if rule.kind != cards.COMBAT_GOADED { continue }
+        for o in s.battlefield() {
+            if is(t, s, o, .Creature) && rule_applies(t, s, rule, o) {
+                out.push(state.Goaded { object: o, by: rule.controller })
+            }
+        }
+    }
+}
+
+/// Static attack orders forcing creatures to attack a specific player (e.g., aura host's controller, CR 508.1d).
+priv fn static_attack_orders(t: cards.Book, s: state.State, seat: state.Seat, rules: [CombatRuleEntry]) -> Vec<state.AttackOrder> {
+    let out: Vec<state.AttackOrder> = []
+    for rule in rules {
+        if rule.kind != cards.COMBAT_ATTACK_HOST_CONTROLLER { continue }
+        if rule.host == state.NOTHING || s.object(rule.host).zone != state.Zone.Battlefield { continue }
+        let target_seat = s.object(rule.host).controller
+        if s.teammates(target_seat, seat) || s.player(target_seat).out { continue }
+        for o in s.battlefield() {
+            if s.is_active(s.object(o).controller) && is(t, s, o, .Creature) && rule_applies(t, s, rule, o) {
+                out.push(state.AttackOrder { object: o, seat: target_seat })
+            }
+        }
+    }
+    out
+}
+
+/// Per-defender attack target caps from `MaxAttackersEachCombat` (CR 508.1c).
+priv fn defender_attack_caps(s: state.State, rules: [CombatRuleEntry]) -> Vec<DefenderCap> {
+    let caps: Vec<DefenderCap> = []
+    for rule in rules {
+        if rule.kind != cards.COMBAT_MAX_ATTACKERS || rule.extra == 0 || rule.scope == 0 { continue }
+        let target: state.Thing = if rule.scope == 1 { .Player(rule.controller) }
+            else if rule.scope == 2 && s.object(rule.source).zone == state.Zone.Battlefield { s.thing(rule.source) }
+            else { continue }
+        let merged = for i in 0..caps.len() {
+            if caps[i].defender == target {
+                if rule.extra < caps[i].max { caps[i].max = rule.extra }
+                break true
+            }
+        } else { false }
+        if !merged { caps.push(DefenderCap { defender: target, max: rule.extra }) }
+    }
+    caps
+}
+
+/// Global cap on total attacking creatures this combat, or 0 when unrestricted (CR 508.1c).
+priv fn global_max_attackers(rules: [CombatRuleEntry], targets: [state.Thing], caps: [DefenderCap]) -> u8 {
+    let max: u8 = 0
+    for rule in rules {
+        if rule.kind == cards.COMBAT_MAX_ATTACKERS && rule.scope == 0 && rule.extra > 0 {
+            if max == 0 || rule.extra < max { max = rule.extra }
+        }
+    }
+    // When every legal attack target is capped, the sum of their caps also bounds total attackers.
+    if targets.len() > 0 && caps.len() > 0 {
+        let all_capped = true
+        let sum: u32 = 0
+        for aim in targets {
+            let cap: u8 = 0
+            for c in caps { if c.defender == aim { cap = c.max; break } }
+            if cap == 0 { all_capped = false; break }
+            sum += cap.to_u32()
+        }
+        if all_capped {
+            let capped = std.num.min(sum, 250u32).to_u8()
+            if max == 0 || capped < max { max = capped }
+        }
+    }
+    max
+}
+
+/// Builds `ExtraAttacking` rules from active static combat rules (CR 508.1c, 508.1d).
+priv fn build_attack_rules(
+    t: cards.Book, s: state.State, seat: state.Seat, able: [state.Obj], must: [state.Obj],
+    taxes: [u8], budget: u32, targets: [state.Thing], rules: [CombatRuleEntry],
+) -> (ExtraAttacking, Vec<state.Seat>) {
+    let at_least_one_defenders: Vec<state.Seat> = []
+    if rules.is_empty() { return (ExtraAttacking.empty(), at_least_one_defenders) }
+    let caps = defender_attack_caps(s, rules)
+    let max_attackers = global_max_attackers(rules, targets, caps)
+    let all_or_none = false
+    let at_least_one = false
+    let min_others: Vec<MinOthers> = []
+    let must_be_alone: Vec<state.Obj> = []
+    let needs_partner: Vec<PartnerRule> = []
+    let joins_any: Vec<state.Obj> = []
+    let triggers_all: Vec<state.Obj> = []
+    let untaxed: Vec<state.Obj> = []
+    for i in 0..able.len() {
+        if taxes.len() == 0 || taxes[i] == 0 { untaxed.push(able[i]) }
+    }
+    for rule in rules {
+        match rule.kind {
+            cards.COMBAT_ALL_OR_NONE_ATTACK => {
+                let side_ok = rule.scope == 0 || (rule.scope == 1 && s.teammates(seat, rule.controller)) || (rule.scope == 2 && !s.teammates(seat, rule.controller))
+                if side_ok { all_or_none = true }
+            }
+            cards.COMBAT_AT_LEAST_ONE_ATTACK => {
+                let side_ok = rule.scope == 0 || (rule.scope == 1 && s.teammates(seat, rule.controller)) || ((rule.scope == 2 || rule.scope == 3) && !s.teammates(seat, rule.controller))
+                if side_ok && untaxed.len() > 0 {
+                    at_least_one = true
+                    if rule.scope == 3 && !at_least_one_defenders.contains(rule.controller) {
+                        at_least_one_defenders.push(rule.controller)
+                    }
+                }
+            }
+            cards.COMBAT_CANT_ATTACK_ALONE => {
+                let req = if rule.extra == 0 { 1u8 } else { rule.extra }
+                for o in able {
+                    if !rule_applies(t, s, rule, o) { continue }
+                    let updated = for i in 0..min_others.len() {
+                        if min_others[i].object == o {
+                            if req > min_others[i].min_others { min_others[i].min_others = req }
+                            break true
+                        }
+                    } else { false }
+                    if !updated { min_others.push(MinOthers { object: o, min_others: req }) }
+                }
+            }
+            cards.COMBAT_MUST_ATTACK_ALONE => {
+                for o in able { if rule_applies(t, s, rule, o) && !must_be_alone.contains(o) { must_be_alone.push(o) } }
+            }
+            cards.COMBAT_NEEDS_ATTACK_PARTNER => {
+                let eye = Eye { you: rule.controller, source: rule.source, spell: rule.source }
+                for o in able {
+                    if !rule_applies(t, s, rule, o) { continue }
+                    let own_power = if rule.extra == 1 { power(t, s, o) } else { 0 }
+                    let partners = [other for other in able if other != o &&
+                        (if rule.extra == 1 { power(t, s, other) > own_power } else { fits_filter(t, s, rule.what, other, eye) })]
+                    needs_partner.push(PartnerRule { object: o, partners })
+                }
+            }
+            cards.COMBAT_JOINS_ANY_ATTACK => {
+                for o in untaxed { if rule_applies(t, s, rule, o) && !joins_any.contains(o) { joins_any.push(o) } }
+            }
+            cards.COMBAT_TRIGGERS_ALL_ATTACK => {
+                for o in able { if rule_applies(t, s, rule, o) && !triggers_all.contains(o) { triggers_all.push(o) } }
+            }
+            _ => {}
+        }
+    }
+    let has_any = max_attackers > 0 || all_or_none || at_least_one || min_others.len() > 0 ||
+        must_be_alone.len() > 0 || needs_partner.len() > 0 || joins_any.len() > 0 || triggers_all.len() > 0
+    if !has_any { return (ExtraAttacking.empty(), at_least_one_defenders) }
+    let ar = AttackRules { max_attackers, all_or_none, at_least_one, min_others, must_be_alone, needs_partner, joins_any, triggers_all, untaxed }
+    let best = best_attacks(able, must, taxes, budget, ar)
+    ar.need = attack_score(best, must, ar)
+    (ExtraAttacking.new(ar), at_least_one_defenders)
+}
+
+/// Whether `chosen` obeys all CR 508.1c attack restrictions.
+pub fn obeys_attack_restrictions(chosen: [state.Obj], rules: AttackRules) -> bool {
+    let n = chosen.len()
+    if rules.max_attackers > 0 && n > rules.max_attackers.to_u64() { return false }
+    if n > 1 {
+        for o in rules.must_be_alone { if has_obj(chosen, o) { return false } }
+    }
+    for m in rules.min_others {
+        if has_obj(chosen, m.object) && n <= m.min_others.to_u64() { return false }
+    }
+    for p in rules.needs_partner {
+        if has_obj(chosen, p.object) && !p.partners.any({ other => has_obj(chosen, other) }) { return false }
+    }
+    true
+}
+
+/// How many unconditional CR 508.1d attack requirements `chosen` satisfies.
+/// Conditional requirements (`all_or_none`, `joins_any`, `triggers_all`) are enforced by `obeys_conditional_attack_reqs`
+/// so they never force a player to attack when choosing zero attackers is legal.
+pub fn attack_score(chosen: [state.Obj], must: [state.Obj], rules: AttackRules) -> u32 {
+    let score: u32 = 0
+    for o in must { if has_obj(chosen, o) { score += 1 } }
+    if rules.at_least_one && chosen.len() > 0 { score += 1 }
+    score
+}
+
+/// Whether `chosen` obeys CR 508.1d conditional requirements ("if any attacks, all attack if able").
+pub fn obeys_conditional_attack_reqs(chosen: [state.Obj], able: [state.Obj], taxes: [u8], budget: u32, rules: AttackRules) -> bool {
+    if chosen.is_empty() { return true }
+    let must_join: Vec<state.Obj> = []
+    if rules.all_or_none || rules.triggers_all.any({ t => has_obj(chosen, t) }) {
+        for o in rules.untaxed { if !has_obj(chosen, o) { must_join.push(o) } }
+    }
+    for o in rules.joins_any { if !has_obj(chosen, o) && !must_join.contains(o) { must_join.push(o) } }
+    if must_join.is_empty() { return true }
+    let spent = attack_tax_sum(chosen, able, taxes)
+    for o in must_join {
+        let extra_tax = tax_of_obj(o, able, taxes)
+        if taxes.len() == able.len() && taxes.len() > 0 && spent + extra_tax > budget { continue }
+        let probe = [x for x in chosen]
+        probe.push(o)
+        if obeys_attack_restrictions(probe, rules) { return false }
+    }
+    true
+}
+
+priv fn tax_of_obj(o: state.Obj, able: [state.Obj], taxes: [u8]) -> u32 {
+    if taxes.len() != able.len() { return 0 }
+    for i in 0..able.len() { if able[i] == o { return taxes[i].to_u32() } }
+    0
+}
+
+priv fn attack_tax_sum(chosen: [state.Obj], able: [state.Obj], taxes: [u8]) -> u32 {
+    if taxes.len() != able.len() || taxes.len() == 0 { return 0 }
+    let sum: u32 = 0
+    for o in chosen { sum += tax_of_obj(o, able, taxes) }
+    sum
+}
+
+/// Whether `chosen` is a legal answer to `Question.Attack` when `ExtraAttacking` is active (CR 508.1c, 508.1d).
+pub fn fits_attack_extra(chosen: [state.Obj], able: [state.Obj], must: [state.Obj], taxes: [u8], budget: u32, rules: AttackRules) -> bool {
+    if !obeys_attack_restrictions(chosen, rules) { return false }
+    if !obeys_conditional_attack_reqs(chosen, able, taxes, budget, rules) { return false }
+    attack_score(chosen, must, rules) >= rules.need
+}
+
+/// Finds a legal attack declaration maximizing CR 508.1d requirements without violating CR 508.1c.
+///
+/// shortcut: on huge boards where exact search exceeds 4096 nodes, falls back to the best valid prefix found.
+pub fn best_attacks(able: [state.Obj], must: [state.Obj], taxes: [u8], budget: u32, rules: AttackRules) -> Vec<state.Obj> {
+    // Fast check: all untaxed creatures together often satisfies every restriction and requirement at once.
+    let best: Vec<state.Obj> = []
+    let best_s: u32 = 0
+    let has_best = false
+    if obeys_attack_restrictions([], rules) {
+        best_s = attack_score([], must, rules)
+        has_best = true
+    }
+    if rules.untaxed.len() > 0 && obeys_attack_restrictions(rules.untaxed, rules) {
+        let s_all = attack_score(rules.untaxed, must, rules)
+        if !has_best || s_all > best_s {
+            best = [o for o in rules.untaxed]
+            best_s = s_all
+            has_best = true
+        }
+    }
+    // Order requirement-bearing creatures first so bounded search reaches optimal subsets rapidly.
+    let ordered: Vec<state.Obj> = []
+    for o in must { if has_obj(able, o) && !ordered.contains(o) { ordered.push(o) } }
+    for o in rules.untaxed { if !ordered.contains(o) { ordered.push(o) } }
+    for o in able { if !ordered.contains(o) { ordered.push(o) } }
+    let cur: Vec<state.Obj> = []
+    let nodes: u32 = 0
+    search_attacks(0, ordered, able, must, taxes, budget, rules, 0, mut cur, mut best, mut best_s, mut has_best, mut nodes)
+    best
+}
+
+priv fn search_attacks(
+    at: u64, ordered: [state.Obj], able: [state.Obj], must: [state.Obj], taxes: [u8], budget: u32, rules: AttackRules,
+    spent: u32, mut cur: Vec<state.Obj>, mut best: Vec<state.Obj>, mut best_s: u32, mut has_best: bool, mut nodes: u32,
+) {
+    if nodes >= 4096 { return }
+    nodes += 1
+    if at == ordered.len() {
+        if obeys_attack_restrictions(cur, rules) && obeys_conditional_attack_reqs(cur, able, taxes, budget, rules) {
+            let s = attack_score(cur, must, rules)
+            if !has_best || s > best_s { best_s = s; best = cur.clone(); has_best = true }
+        }
+        return
+    }
+    let o = ordered[at]
+    let cost = tax_of_obj(o, able, taxes)
+    let can_add = (rules.max_attackers == 0 || cur.len() < rules.max_attackers.to_u64()) &&
+        (taxes.len() == 0 || spent + cost <= budget)
+    if can_add {
+        cur.push(o)
+        search_attacks(at + 1, ordered, able, must, taxes, budget, rules, spent + cost, mut cur, mut best, mut best_s, mut has_best, mut nodes)
+        cur.truncate(cur.len() - 1)
+    }
+    search_attacks(at + 1, ordered, able, must, taxes, budget, rules, spent, mut cur, mut best, mut best_s, mut has_best, mut nodes)
+}
+
+/// Bitmask of basic landwalk keywords ignored for blocking (bit 0=Plains .. bit 4=Forest, CR 702.14).
+priv fn ignored_landwalk_mask(rules: [CombatRuleEntry]) -> u8 {
+    let mask: u8 = 0
+    for rule in rules {
+        if rule.kind == cards.COMBAT_IGNORE_LANDWALK { mask = mask | rule.extra }
+    }
+    mask
+}
+
+/// Whether `blocker` may block even while tapped (CR 509.1a).
+priv fn tapped_can_block(t: cards.Book, s: state.State, blocker: state.Obj, rules: [CombatRuleEntry]) -> bool {
+    for rule in rules {
+        if rule.kind == cards.COMBAT_TAPPED_CAN_BLOCK && rule_applies(t, s, rule, blocker) { return true }
+    }
+    false
+}
+
+/// Whether `blocker` can block `attacker` as though it had reach (CR 509.1b).
+priv fn blocks_as_reach(t: cards.Book, s: state.State, blocker: state.Obj, attacker: state.Obj, rules: [CombatRuleEntry]) -> bool {
+    for rule in rules {
+        if rule.kind == cards.COMBAT_BLOCK_AS_REACH && rule_applies(t, s, rule, blocker) {
+            let eye = Eye { you: rule.controller, source: rule.source, spell: rule.source }
+            if rule.what == cards.NO_FILTER || fits_filter(t, s, rule.what, attacker, eye) { return true }
+        }
+    }
+    false
+}
+
+/// Extra creatures `blocker` can block from dynamic static abilities (CR 509.1a).
+priv fn dynamic_extra_blocks(t: cards.Book, s: state.State, blocker: state.Obj, rules: [CombatRuleEntry]) -> u32 {
+    let total: u32 = 0
+    for rule in rules {
+        if rule.kind != cards.COMBAT_EXTRA_BLOCKS_DYNAMIC || rule.n == cards.NO_AMOUNT { continue }
+        if !rule_applies(t, s, rule, blocker) { continue }
+        let r = resolving_static(s, rule.source, s.object(rule.source))
+        r.eye.on = blocker
+        total += count_of(t, s, rule.n, r)
+    }
+    total
+}
+
+/// Populates extended CR 509.1b/c blocking restrictions and requirements from `CombatRule` statics.
+priv fn fill_extra_block_rules(
+    t: cards.Book, s: state.State, seat: state.Seat, able: [state.Block], rules: [CombatRuleEntry],
+    mut br: BlockRules,
+) {
+    if rules.is_empty() { return }
+    let blockers: Vec<state.Obj> = []
+    let attackers: Vec<state.Obj> = []
+    for p in able {
+        if !blockers.contains(p.blocker) { blockers.push(p.blocker) }
+        if !attackers.contains(p.attacker) { attackers.push(p.attacker) }
+    }
+    for rule in rules {
+        match rule.kind {
+            cards.COMBAT_MAX_BLOCKERS => {
+                if rule.extra > 0 && (br.max_blockers == 0 || rule.extra < br.max_blockers) {
+                    br.max_blockers = rule.extra
+                }
+            }
+            cards.COMBAT_CANT_BLOCK_ALONE => {
+                let req = if rule.extra == 0 { 1u8 } else { rule.extra }
+                for b in blockers {
+                    if !rule_applies(t, s, rule, b) { continue }
+                    let updated = for i in 0..br.block_min_others.len() {
+                        if br.block_min_others[i].object == b {
+                            if req > br.block_min_others[i].min_others { br.block_min_others[i].min_others = req }
+                            break true
+                        }
+                    } else { false }
+                    if !updated { br.block_min_others.push(MinOthers { object: b, min_others: req }) }
+                }
+            }
+            cards.COMBAT_MUST_BLOCK_ALONE => {
+                for b in blockers { if rule_applies(t, s, rule, b) && !br.block_must_be_alone.contains(b) { br.block_must_be_alone.push(b) } }
+            }
+            cards.COMBAT_NEEDS_BLOCK_PARTNER => {
+                let eye = Eye { you: rule.controller, source: rule.source, spell: rule.source }
+                for b in blockers {
+                    if !rule_applies(t, s, rule, b) { continue }
+                    let own_power = if rule.extra == 1 { power(t, s, b) } else { 0 }
+                    let partners = [other for other in blockers if other != b &&
+                        (if rule.extra == 1 { power(t, s, other) > own_power } else { fits_filter(t, s, rule.what, other, eye) })]
+                    br.block_needs_partner.push(PartnerRule { object: b, partners })
+                }
+            }
+            cards.COMBAT_UNLESS_ALL_BLOCK => {
+                for a in attackers {
+                    if rule_applies(t, s, rule, a) && !br.unless_all_block.contains(a) { br.unless_all_block.push(a) }
+                }
+            }
+            cards.COMBAT_MUST_BE_BLOCKED_BY => {
+                let eye = Eye { you: rule.controller, source: rule.source, spell: rule.source }
+                for a in attackers {
+                    if !rule_applies(t, s, rule, a) { continue }
+                    if rule.scope >= 2 {
+                        br.must_be_blocked_min.push(MinBlock { attacker: a, min: rule.scope })
+                    } else {
+                        let matching = [p.blocker for p in able if p.attacker == a &&
+                            (rule.what == cards.NO_FILTER || fits_filter(t, s, rule.what, p.blocker, eye))]
+                        if matching.len() > 0 {
+                            br.filtered_reqs.push(FilteredBlockReq { attacker: a, blockers: matching, all: rule.scope == 1 })
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if br.unless_all_block.len() > 0 {
+        let total: u32 = 0
+        for o in s.battlefield() {
+            if s.teammates(s.object(o).controller, seat) && is(t, s, o, .Creature) && !is(t, s, o, .Battle) { total += 1 }
+        }
+        br.defender_creatures = std.num.min(total, 255u32).to_u8()
+    }
+}
+
+/// Checks extended CR 509.1b blocking restrictions stored on `BlockRules`.
+pub fn obeys_extra_block_restrictions(blocks: [state.Block], x: BlockRules) -> bool {
+    if x.max_blockers == 0 && x.block_min_others.len() == 0 && x.block_must_be_alone.len() == 0 &&
+        x.block_needs_partner.len() == 0 && x.unless_all_block.len() == 0 {
+        return true
+    }
+    let distinct: Vec<state.Obj> = []
+    for b in blocks { if !distinct.contains(b.blocker) { distinct.push(b.blocker) } }
+    if x.max_blockers > 0 && distinct.len() > x.max_blockers.to_u64() { return false }
+    if distinct.len() > 1 {
+        for o in x.block_must_be_alone { if distinct.contains(o) { return false } }
+    }
+    for m in x.block_min_others {
+        if distinct.contains(m.object) && distinct.len() <= m.min_others.to_u64() { return false }
+    }
+    for p in x.block_needs_partner {
+        if distinct.contains(p.object) && !p.partners.any({ other => distinct.contains(other) }) { return false }
+    }
+    for a in x.unless_all_block {
+        let n: u32 = 0
+        for b in blocks { if b.attacker == a { n += 1 } }
+        if n > 0 && n != x.defender_creatures.to_u32() { return false }
+    }
+    true
+}
+
+/// Additional CR 509.1c blocking requirement score from `BlockRules` extensions.
+pub fn extra_block_score(blocks: [state.Block], x: BlockRules) -> u32 {
+    let score: u32 = 0
+    for m in x.must_be_blocked_min {
+        let n: u32 = 0
+        for b in blocks { if b.attacker == m.attacker { n += 1 } }
+        if n >= m.min.to_u32() { score += 1 }
+    }
+    for req in x.filtered_reqs {
+        if req.all {
+            for b in blocks { if b.attacker == req.attacker && req.blockers.contains(b.blocker) { score += 1 } }
+        } else {
+            if blocks.any({ b => b.attacker == req.attacker && req.blockers.contains(b.blocker) }) { score += 1 }
+        }
+    }
+    score
+}
+
+/// Makes target or matching attacking creatures become blocked (CR 509.1h).
+priv fn do_become_blocked(t: cards.Book, what: cards.Ref, all: cards.FilterId, r: Resolving, mut s: state.State) {
+    let targets: Vec<state.Obj> = if all != cards.NO_FILTER {
+        [a.object for a in s.attackers() if !a.blocked && fits_filter(t, s, all, a.object, r.eye)]
+    } else {
+        [o for o in objects(what, r, s) if s.attackers().any({ a => a.object == o && !a.blocked })]
+    }
+    if targets.is_empty() { return }
+    for o in targets { state.commit(mut s, .MarkBlocked { object: o }) }
+    let active = s.turn().active
+    let news = [attack_news(s, a, active, .BecomesBlocked) for a in s.attackers() if targets.contains(a.object)]
+    tell_all(t, news, mut s)
+}
+
+/// Lets the controller choose which creatures attack or block (CR 508.1a, 509.1a).
+priv fn do_control_combat(attacks: bool, blocks: bool, combat_only: bool, r: Resolving, mut s: state.State) {
+    state.commit(mut s, .SetCombatChooser { attacks, blocks, seat: r.eye.you, combat_only })
+}
+
+/// Forces target or matching creatures to attack a player, planeswalker, or any player if able (CR 508.1d).
+priv fn do_force_attack(
+    t: cards.Book, what: cards.Ref, all: cards.FilterId, defender: cards.Ref,
+    until: cards.Until, at_permanent: bool, any_player: bool, r: Resolving, mut s: state.State,
+) {
+    let creatures = if all != cards.NO_FILTER {
+        [o for o in s.battlefield() if is(t, s, o, .Creature) && fits_filter(t, s, all, o, r.eye)]
+    } else {
+        [o for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield && is(t, s, o, .Creature)]
+    }
+    if creatures.is_empty() { return }
+    let at = state.NOTHING
+    let seat = r.eye.you
+    if at_permanent {
+        let objs = objects(defender, r, s)
+        if objs.is_empty() || s.object(objs[0]).zone != state.Zone.Battlefield { return }
+        at = objs[0]
+        seat = s.object(at).controller
+    } else if !any_player {
+        let ps = players(defender, r, s)
+        if ps.is_empty() { return }
+        seat = ps[0]
+    }
+    let since = s.turn().number
+    for o in creatures {
+        state.commit(mut s, .OrderAttack { order: state.AttackOrder { object: o, seat, at, any_player, until, by: r.eye.you, since } })
+    }
+}
