@@ -326,14 +326,14 @@ pub struct NextDiscount { pub seat: Seat, pub what: cards.FilterId, pub amount: 
 /// An ability that was used this turn, for those that can only be used once.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Used { pub source: Obj, pub text: u32 }
 /// A casting restriction expires in cleanup, or in cleanup of the specified player's next turn.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Ban { pub seat: Seat, pub what: cards.FilterId, pub until: Option<Seat> = .None, pub since: u16 = 0 }
+@derive(Copy, Eq, Show, bind.Pack) pub struct Ban { pub seat: Seat, pub what: cards.FilterId, pub until: Option<Seat> = .None, pub since: u16 = 0, pub until_planeswalk: bool = false }
 /// A control effect from a resolved spell or ability (CR 613.1b, 613.7).
 @derive(Copy, Eq, Show, bind.Pack) priv struct ControlEffect {
     on: Obj, seat: Seat, stamp: u32 = 0, temporary: bool = false
 }
-/// Control gained for as long as `host` remains on the battlefield (CR 611.2b).
+/// Control gained for as long as a condition on the source holds (CR 611.2b).
 @derive(Copy, Eq, Show, bind.Pack) priv struct HostControl {
-    on: Obj, seat: Seat, host: Obj, stamp: u32
+    on: Obj, seat: Seat, host: Obj, stamp: u32, until: cards.Until
 }
 /// Records a creature that crewed a Vehicle or saddled a Mount this turn (CR 702.122c, 702.171c).
 @derive(Copy, Eq, Show, bind.Pack) pub struct CrewPair {
@@ -484,6 +484,7 @@ pub struct Turn {
     pub step: Step = .Untap
     /// Who has priority, and how many players passed in a row (CR 117.4).
     pub holder: Seat
+    /// A seat mask when teams have priority (CR 805.5).
     pub passes: u8 = 0
     /// Normal turn order resumes after this player when extra turns run out.
     pub normal_after: Option<Seat> = .None
@@ -511,6 +512,16 @@ pub struct ExtraTurn { pub seat: Seat, pub skip_untap: bool = false }
 
 @derive(Eq, bind.Pack)
 pub struct State {
+    priv format: Format = .Regular
+    priv scheme_deck: Vec<u16> = []
+    priv scheme_extra: u16 = 0
+    priv supplementary: Vec<Obj> = []
+    priv planar: Option<Seat> = .None
+    priv planar_decks: Vec<PlanarCard> = []
+    priv planar_rolls: u8 = 0
+    priv planar_blanks_chaos: bool = false
+    priv planar_restrictions: u32 = 0
+    priv vanguard_hands: Vec<u32> = []
     commanders: Vec<Commander>
     priv monarch: Option<Seat>
     initiative: Option<Seat> = .None
@@ -636,6 +647,21 @@ const MOST: u32 = 65535
 /// Everything that can happen to a game.
 @derive(Copy, Eq, Show)
 pub enum Change {
+    SetSchemeInMotion { seat: Seat }
+    ReturnScheme { object: Obj }
+    ShuffleSchemes
+    MoreSchemesNextTime { additional: u8 }
+    ClearSchemeExtra
+    ShufflePlanar
+    RevealPlanar { seat: Seat }
+    RotatePlanar { seat: Seat }
+    ReturnPlanar { object: Obj }
+    PlanarControl { seat: Seat }
+    LosePlanarDeck { seat: Seat }
+    PreservePhenomenon { object: Obj, seat: Seat }
+    RolledPlanar
+    PlanarBlanksAreChaos { on: bool }
+    ForbidUntilPlaneswalk { seat: Seat, what: cards.PlanarRestriction }
     /// Puts it on top of a library, or last in another zone. A zone change makes it a new object.
     Move { object: Obj, to: Zone, tapped: bool }
     /// The full staging batch will enter from first to last. Put its first member at the end of the list.
@@ -678,7 +704,7 @@ pub enum Change {
     ForbidCast { ban: Ban }
     AddNextDiscount { discount: NextDiscount }
     ConsumeNextDiscounts { mask: u64 }
-    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING }
+    GiveTo { object: Obj, seat: Seat, until_end_of_turn: bool, host: Obj = NOTHING, host_until: cards.Until = .HostLeaves }
     Hold { held: Held }
     /// Records that `held.card` was exiled by `held.host` for linked `ExiledBySource` abilities (CR 607.2a).
     /// It isn't held any more: it has come back, or will never.
@@ -716,7 +742,8 @@ pub enum Change {
     /// Sets or clears a permanent designation flag.
     Mark { object: Obj, flag: u8, on: bool }
     TurnDown { object: Obj, ward: bool, manifested: bool = false, card: u16 = cards.NO_CARD }
-    NoteCrew { helper: Obj, vehicle: Obj, saddle: bool }
+    /// Records a crew or saddle payment. A batch supplies its membership check in `new_entry`.
+    NoteCrew { helper: Obj, vehicle: Obj, saddle: bool, new_entry: Option<bool> = .None }
     Haunt { card: Obj, target: Obj, target_inc: u32 }
     TurnUp { object: Obj }
     RevealFaceDown { object: Obj }
@@ -1177,7 +1204,10 @@ pub fn commit(mut s: State, change: Change) {
         .ToLibrary { object, from_top } => move_object(mut s, object, .Library, false, false, from_top),
         .Meld { object, partner, back, tapped } => make_meld(mut s, object, partner, back, tapped),
         .SplitMeld { object, plan } => split_meld(mut s, object, plan),
-        .Tap { object, tapped } => { s.objects[object.n.to_u64()].tapped = tapped }
+        .Tap { object, tapped } => {
+            s.objects[object.n.to_u64()].tapped = tapped
+            if !tapped && s.looks.rare_lists { stop_while_tapped(mut s, object) }
+        }
         .Life { seat, by } => {
             let i = seat.n.to_u64()
             s.players[i].life += by
@@ -1226,23 +1256,28 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Undelay { at } => { let i: u32 = 0; s.delayed.retain { _ => i += 1; i != at + 1 } }
         .Expire { until, seat } => {
-            if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat) } }
+            let global = until is .Planeswalk
+            if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat && !global) } }
             if !s.boosts.is_empty() {
                 let objects = s.objects
                 s.boosts.retain { b =>
                     // A restriction on the permanent's next untap follows its controller. Exert names a player (CR 701.43a).
                     let expires_for = if b.until is .Untap && b.loan != cards.STAYS_TAPPED_LOAN { objects[b.on.n.to_u64()].controller } else { b.seat }
-                    b.until != until || (expires_for != seat && until != cards.Until.EndOfCombat)
+                    b.until != until || (expires_for != seat && until != cards.Until.EndOfCombat && !global)
                 }
             }
-            remove_copies(mut s, { b => b.until == until && (b.seat == seat || until == cards.Until.EndOfCombat) })
-            s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) }
-            s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat) }
-            s.permits.retain { p => p.until != until || p.seat != seat }
-            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || c.issuer != seat } }
-            if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat) } }
+            remove_copies(mut s, { b => b.until == until && (b.seat == seat || until == cards.Until.EndOfCombat || global) })
+            s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat && !global) }
+            s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat && !global) }
+            s.permits.retain { p => p.until != until || (p.seat != seat && !global) }
+            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || (c.issuer != seat && !global) } }
+            if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat && !global) } }
             if until == cards.Until.YourTurn { s.goaded.retain { g => g.by != seat } }
             if until == cards.Until.NextTurnEnd && s.bans.len() > 0 { s.bans.retain { b => b.until != .Some(seat) } }
+            if global {
+                s.planar_restrictions = 0
+                if s.bans.len() > 0 { s.bans.retain { b => !b.until_planeswalk } }
+            }
             // A skipped player's phased-out permanents return at the next actual untap (CR 702.26n).
             if until == cards.Until.YourTurn && s.phased.len() > 0 && s.player(seat).out {
                 for p in mut s.phased { if p.seat == seat { p.seat = Seat { n: 255 } } }
@@ -1258,7 +1293,10 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Permit { permit } => { s.permits.push(Permit { since: s.turn.number, ..permit }) }
         .ChangeSpellCost(adjustment) => { s.looks.rare_lists = true; s.spell_costs.push(adjustment) }
-        .Guard { guard } => { s.guards.push(guard) }
+        .Guard { guard } => {
+            if guard.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.guards.push(guard)
+        }
         .Guarded { place, by } => {
             let i = place.to_u64()
             if s.guards[i].once { s.guards[i].left = 0 }
@@ -1321,7 +1359,7 @@ pub fn commit(mut s: State, change: Change) {
             if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
             for u in mut s.special_mana { u.until_eot = false; u.until_eoc = false }
-            if s.bans.len() > 0 { s.bans.retain { b => b.until.is_some() && (b.until != .Some(active) || b.since == now) } }
+            if s.bans.len() > 0 { s.bans.retain { b => b.until_planeswalk || (b.until.is_some() && (b.until != .Some(active) || b.since == now)) } }
             s.next_discounts.clear()
             // "When it dies this turn."
             s.delayed.retain { d => !(d.at is .Dies || d.until is .EndOfTurn || d.until is .EndOfCombat) }
@@ -1329,17 +1367,21 @@ pub fn commit(mut s: State, change: Change) {
             s.control_effects.retain { c => !c.temporary }
             for object in expired { apply_control(mut s, object) }
         }
-        .Boost { boost } => { s.boosts.push(Boost { stamp: stamp(s), ..boost }) }
+        .Boost { boost } => {
+            if boost.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.boosts.push(Boost { stamp: stamp(s), ..boost })
+        }
         .Count { object, kind, by } => count_on(mut s, object, kind, by),
-        .GiveTo { object, seat, until_end_of_turn, host } => {
+        .GiveTo { object, seat, until_end_of_turn, host, host_until } => {
             if s.player(seat).out { return }
             if s.object(object).zone is .Battlefield {
                 let now = stamp(s)
                 if host != NOTHING {
-                    if s.object(host).zone != Zone.Battlefield { return }
+                    let source = s.object(host)
+                    if source.zone != Zone.Battlefield || (host_until is .WhileHostTapped && !source.tapped) || (host_until is .WhileControllingHost && source.controller != seat) { return }
                     s.looks.rare_lists = true
-                    s.host_controls.retain { h => !(h.on == object && h.host == host) }
-                    s.host_controls.push(HostControl { on: object, seat, host, stamp: now })
+                    s.host_controls.retain { h => !(h.on == object && h.host == host && h.seat == seat && h.until == host_until) }
+                    s.host_controls.push(HostControl { on: object, seat, host, stamp: now, until: host_until })
                 } else {
                     s.control_effects.push(ControlEffect { on: object, seat, stamp: now, temporary: until_end_of_turn })
                 }
@@ -1374,6 +1416,8 @@ pub fn commit(mut s: State, change: Change) {
             remove_copies(mut s, { b => b.source == o && b.until == cards.Until.WhileControllingHost })
             s.standing.retain { b => b.source != o || b.until != cards.Until.WhileControllingHost }
             s.guards.retain { g => g.issuer != o || g.until != cards.Until.WhileControllingHost }
+            stop_while_tapped(mut s, o)
+            release_host_control(mut s, o, { h => h.until is .WhileControllingHost })
         }
         .PhaseIn { object } => {
             let x = s.object(object)
@@ -1413,15 +1457,41 @@ pub fn commit(mut s: State, change: Change) {
         .Make { card, seat, tapped } => make_token(mut s, card, seat, tapped),
         .StageToken { card, seat } => { let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Entering }) }
         .Emblem { card, seat } => { let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Command }) }
+        .SetSchemeInMotion { seat } => {
+            if s.format == Format.Archenemy(seat) && (try s.scheme_deck.pop()) is .Ok(card) {
+                add_supplementary(mut s, card, seat, seat)
+            }
+        }
+        .ReturnScheme { object } => {
+            s.scheme_deck.insert_copy(0, s.card_of(object)) ?? ()
+            retire_supplementary(mut s, object)
+        }
+        .ShuffleSchemes => shuffle_schemes(mut s),
+        .MoreSchemesNextTime { additional } => {
+            s.scheme_extra = std.num.min(s.scheme_extra.to_u32() + additional.to_u32(), std.u16.MAX.to_u32()).to_u16()
+        }
+        .ClearSchemeExtra => { s.scheme_extra = 0 }
+        .ShufflePlanar => shuffle_planar(mut s),
+        .RevealPlanar { seat } => reveal_planar(mut s, seat),
+        .RotatePlanar { seat } => rotate_planar(mut s, seat),
+        .ReturnPlanar { object } => return_planar(mut s, object),
+        .PlanarControl { seat } => control_planar(mut s, seat),
+        .LosePlanarDeck { seat } => { if s.format is .Planechase { communal: false } { s.planar_decks.retain { x => x.seat != seat } } }
+        .PreservePhenomenon { object, seat } => preserve_phenomenon(mut s, object, seat),
+        .RolledPlanar => { s.planar_rolls = std.num.min(s.planar_rolls.to_u32() + 1, 255u32).to_u8() }
+        .PlanarBlanksAreChaos { on } => { s.planar_blanks_chaos = on }
+        .ForbidUntilPlaneswalk { seat, what } => {
+            s.planar_restrictions = s.planar_restrictions | planar_restriction_bit(seat, what)
+        }
         .Mark { object, flag, on } => {
             let i = object.n.to_u64()
             let marks = flag & (MONSTROUS | RENOWNED | SADDLED | EXERTED | SUSPECTED)
             s.objects[i].flags = if on { s.objects[i].flags | marks } else { s.objects[i].flags & ~marks }
         }
         .TurnDown { object, ward, manifested, card } => turn_down(mut s, object, ward, manifested, card),
-        .NoteCrew { helper, vehicle, saddle } => {
+        .NoteCrew { helper, vehicle, saddle, new_entry } => {
             let p = CrewPair { helper, vehicle, saddle }
-            if !s.crewed_turn.contains(p) { s.looks.rare_lists = true; s.crewed_turn.push(p) }
+            if new_entry ?? !s.crewed_turn.contains(p) { s.looks.rare_lists = true; s.crewed_turn.push(p) }
         }
         .Haunt { card, target, target_inc } => {
             s.looks.rare_lists = true
@@ -1476,6 +1546,7 @@ pub fn commit(mut s: State, change: Change) {
         .CopyEffect { copied } => {
             let face = physical_face(s, copied.on)
             let at = copy_past(s, copied.on)
+            if copied.until is .WhileHostTapped { s.looks.rare_lists = true }
             s.copies.insert_copy(at, Copied { stamp: stamp(s), ..copied }) ?? ()
             if copied.abilities_of != cards.NO_CARD { s.merged_abilities = true }
             set_copied_card(mut s, face)
@@ -1559,7 +1630,10 @@ pub fn commit(mut s: State, change: Change) {
         }
         .AddRider { rider } => { s.riders.push(rider) }
         .ClearRiders { on } => { s.riders.retain { r => r.on != on } }
-        .Stand { standing } => { s.standing.push(standing) }
+        .Stand { standing } => {
+            if standing.until is .WhileHostTapped { s.looks.rare_lists = true }
+            s.standing.push(standing)
+        }
         .Remember { remembered } => {
             // The effective text at the time of the choice determines its link (CR 607.5a).
             let copy_stamp = if remembered.memo is .Protector { 0 } else { choice_copy(s, remembered.on) }
@@ -1681,6 +1755,7 @@ pub fn commit(mut s: State, change: Change) {
             if turn.active != s.turn.active || turn.number != s.turn.number || (turn.step != s.turn.step && !s.looks.keeps_looks.get()) { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
                 archive_turn_counts(mut s)
+                if s.planar.is_some() { s.planar_rolls = 0; control_planar(mut s, turn.active) }
                 for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt = 0; p.energy_lost = 0 }
                 s.used.clear()
                 if !s.mode_history.is_empty() { s.mode_history.retain { used => !used.this_turn } }
@@ -1698,6 +1773,11 @@ pub fn commit(mut s: State, change: Change) {
                 if s.delayed.len() > 0 { s.delayed.retain { d => d.until != cards.Until.YourTurn || d.ability.controller != turn.active } }
                 if s.goaded.len() > 0 { s.goaded.retain { g => g.by != turn.active } }
                 s.players[turn.active.n.to_u64()].began = turn.number
+                if s.archenemy().is_some() {
+                    for n in 0..s.seats() {
+                        if s.teammates(Seat { n }, turn.active) { s.players[n.to_u64()].began = turn.number }
+                    }
+                }
             }
             s.turn = turn
         }
@@ -1743,7 +1823,7 @@ priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .D
         // Life, poison and commander damage have their own changes and loss checks.
         .PlayerDamage { .. } => true,
         // A Saga, a dungeon and a Siege wait for their last ability to be over (CR 714.4, 704.5t).
-        .FinishAbility { .. } => !s.traits().has_sagas && !s.traits().has_battles && s.dungeon_runs.is_empty(),
+        .FinishAbility { .. } => !s.traits().has_sagas && !s.traits().has_battles && s.dungeon_runs.is_empty() && s.format == Format.Regular,
         _ => false,
     }
 }
@@ -1782,6 +1862,18 @@ priv fn matters(change: Change) -> bool {
     }
 }
 
+/// Records a large crew payment in choice order, looking up each helper once.
+@cold pub fn note_crew_batch(mut s: State, helpers: [Obj], vehicle: Obj, saddle: bool) {
+    let noted = std.IdSet.with_dense_cap(65536)
+    for p in s.crewed_turn {
+        if p.vehicle == vehicle && p.saddle == saddle { let _ = noted.insert(p.helper.n) }
+    }
+    for helper in helpers {
+        let new_entry = noted.insert(helper.n)
+        commit(mut s, .NoteCrew { helper, vehicle, saddle, new_entry: .Some(new_entry) })
+    }
+}
+
 priv fn remember_aim_controller(mut s: State, object: Obj, was: Object) {
     if s.aims_with_control == 0 { return }
     let at: Thing = .Object { object, incarnation: was.incarnation }
@@ -1794,6 +1886,10 @@ priv fn move_object(mut s: State, object: Obj, to: Zone, tapped: bool, finished:
     if s.has_mutation(object) {
         let cards = [ComponentMove { object: part, to } for part in s.mutation_cards(object)]
         move_mutation(mut s, object, MutationMove { cards, from_top })
+        return
+    }
+    if s.format != Format.Regular && s.supplementary.contains(object) {
+        if to == Zone.Nowhere && s.player(s.object(object).owner).out { retire_supplementary(mut s, object) }
         return
     }
     if to is .Library && s.object(object).zone is .Library {
@@ -1927,9 +2023,8 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         s.shields.retain { x => x != object }
         s.control_effects.retain { b => b.on != object }
         if s.host_controls.len() > 0 {
-            let released = [h.on for h in s.host_controls if h.host == object && h.on != object]
-            s.host_controls.retain { h => h.on != object && h.host != object }
-            for o in released { if s.object(o).zone == Zone.Battlefield { apply_control(mut s, o) } }
+            s.host_controls.retain { h => h.on != object }
+            release_host_control(mut s, object, { _h => true })
         }
         if s.entry_control.len() > 0 { s.entry_control.retain { e => e.on != object } }
         s.taken.retain { b => b.on != object }
@@ -2013,9 +2108,28 @@ priv fn apply_control(mut s: State, object: Obj) {
         break
     }
     for h in s.host_controls {
-        if h.on == object && h.stamp > best_stamp && !s.player(h.seat).out && s.object(h.host).zone == Zone.Battlefield { who = h.seat; best_stamp = h.stamp }
+        if h.on == object && h.stamp > best_stamp && !s.player(h.seat).out { who = h.seat; best_stamp = h.stamp }
     }
     if !s.player(who).out { give_to(mut s, object, who) }
+}
+
+priv fn release_host_control(mut s: State, source: Obj, ends: (HostControl) -> bool) {
+    if s.host_controls.is_empty() { return }
+    let released = [h.on for h in s.host_controls if h.host == source && ends(h)]
+    if released.is_empty() { return }
+    s.host_controls.retain { h => h.host != source || !ends(h) }
+    s.looks.at.set(0)
+    for o in released { apply_control(mut s, o) }
+}
+
+priv fn stop_while_tapped(mut s: State, source: Obj) {
+    let before = s.boosts.len() + s.standing.len() + s.copies.len()
+    s.boosts.retain { b => b.source != source || b.until != cards.Until.WhileHostTapped }
+    s.standing.retain { b => b.source != source || b.until != cards.Until.WhileHostTapped }
+    s.guards.retain { g => g.issuer != source || g.until != cards.Until.WhileHostTapped }
+    remove_copies(mut s, { b => b.source == source && b.until == cards.Until.WhileHostTapped })
+    if before != s.boosts.len() + s.standing.len() + s.copies.len() { s.looks.at.set(0) }
+    release_host_control(mut s, source, { h => h.until is .WhileHostTapped })
 }
 
 priv fn remove_attack_target(mut s: State, object: Obj) {
@@ -2045,6 +2159,7 @@ priv fn give_to(mut s: State, object: Obj, seat: Seat) {
     if s.guards.len() > 0 { s.guards.retain { g => g.issuer != object || g.until != cards.Until.WhileControllingHost || g.seat == seat } }
     remove_copies(mut s, { b => b.source == object && b.until == cards.Until.WhileControllingHost && b.seat != seat })
     if s.standing.len() != 0 { s.standing.retain { b => b.source != object || b.until != cards.Until.WhileControllingHost || b.seat == seat } }
+    release_host_control(mut s, object, { h => h.until is .WhileControllingHost && h.seat != seat })
     remove_attack_target(mut s, object)
     leave_combat(mut s, object)
 }
@@ -2062,7 +2177,7 @@ priv fn end_borrowing(mut s: State, seat: Seat) {
 priv fn new_object(mut s: State, x: Object) -> Obj {
     let nowhere = list_of(s, x.owner, .Nowhere)
     let incarnation: u32 = 0
-    let reusable: Option<Obj> = if s.dungeon_runs.is_empty() {
+    let reusable: Option<Obj> = if s.dungeon_runs.is_empty() && s.format == Format.Regular {
         if (try s.zones[nowhere].pop()) is .Ok(old) { .Some(old) } else { .None }
     } else {
         // The last ability of a completed dungeon can still refer to it (CR 309.5b).
@@ -2153,6 +2268,16 @@ pub fn flip_coin(mut s: State) -> bool {
 pub fn State.twin(s: State) -> State {
     let looks = Looks { rare_lists: s.looks.rare_lists, ..no_looks() }
     let out = State {
+        format: s.format,
+        scheme_deck: s.scheme_deck.clone(),
+        scheme_extra: s.scheme_extra,
+        supplementary: s.supplementary.clone(),
+        planar: s.planar,
+        planar_decks: s.planar_decks.clone(),
+        planar_rolls: s.planar_rolls,
+        planar_blanks_chaos: s.planar_blanks_chaos,
+        planar_restrictions: s.planar_restrictions,
+        vanguard_hands: s.vanguard_hands.clone(),
         commanders: s.commanders.clone(),
         monarch: s.monarch,
         initiative: s.initiative,
@@ -2264,11 +2389,14 @@ pub fn copy_into(from: State, mut to: State) {
 }
 
 priv fn rare_lists_present(s: State) -> bool {
-    !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
+    s.format != Format.Regular || !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
         !s.extra_turns.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
         !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
-        !s.spell_costs.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() || !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty()
+        !s.spell_costs.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() ||
+        !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() || !s.haunts.is_empty() || !s.turn_counts.is_empty() ||
+        s.boosts.any({ b => b.until is .WhileHostTapped }) || s.standing.any({ b => b.until is .WhileHostTapped }) ||
+        s.guards.any({ g => g.until is .WhileHostTapped }) || s.copies.any({ c => c.until is .WhileHostTapped })
 }
 
 @cold priv fn copy_rare_lists(from: State, mut to: State) {
@@ -2276,6 +2404,18 @@ priv fn rare_lists_present(s: State) -> bool {
     if !from.split_mutations.is_empty() || !to.split_mutations.is_empty() { to.split_mutations = from.split_mutations.clone() }
     copy_list(from.worlds, mut to.worlds)
     copy_list(from.turn_counts, mut to.turn_counts)
+    if from.format != Format.Regular || to.format != Format.Regular {
+        to.format = from.format
+        copy_list(from.scheme_deck, mut to.scheme_deck)
+        to.scheme_extra = from.scheme_extra
+        copy_list(from.supplementary, mut to.supplementary)
+        to.planar = from.planar
+        copy_list(from.planar_decks, mut to.planar_decks)
+        to.planar_rolls = from.planar_rolls
+        to.planar_blanks_chaos = from.planar_blanks_chaos
+        to.planar_restrictions = from.planar_restrictions
+        copy_list(from.vanguard_hands, mut to.vanguard_hands)
+    }
     copy_list(from.dungeon_runs, mut to.dungeon_runs)
     copy_list(from.goaded, mut to.goaded)
     copy_list(from.host_controls, mut to.host_controls)

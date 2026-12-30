@@ -16,6 +16,8 @@ priv struct News {
     former: state.Thing = .Nothing
     snapshot: state.Was = state.NOT_SEEN
     first_draw: bool = false
+    team_step: bool = false
+    planar_die: bool = false
 }
 
 /// Adds every trigger on the battlefield that waits for this.
@@ -56,7 +58,9 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.on != n.on || g.step != n.step || (g.in_combat && !n.in_combat) || (g.outside_combat && n.in_combat) { return }
     if g.on is .StateMatches {
         if !zones_allow_state(g.origins, x.zone) { return }
-    } else if g.origins != 0 && g.origins & (1u8 << std.EnumTag.tag(n.origin).to_u8()) == 0 { return }
+    } else // A team has one step. Personal step triggers still see each appropriate player (CR 805.4d).
+    if n.team_step && !g.personal_step && (g.who is .Anyone || g.who is .Opponent) { return }
+    if g.origins != 0 && g.origins & (1u8 << std.EnumTag.tag(n.origin).to_u8()) == 0 { return }
     if kept.is_none() {
         if happens_to_a_card(n.on) && by_itself != (g.whose == cards.Whose.Itself) { return }
         if !by_itself && !(g.on is .StateMatches) && (g.from_graveyard != (x.zone == state.Zone.Graveyard) || g.from_exile != (x.zone == state.Zone.Exile)) { return }
@@ -90,7 +94,8 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.on is .GetsCounters && ((g.counter != cards.EVERY_COUNTER && g.counter != n.counter) || (g.reach > 0 && (n.had >= g.reach.to_u32() || n.had + n.amount < g.reach.to_u32()))) { return }
     if g.on is .Expends && (n.had >= g.reach.to_u32() || n.amount < g.reach.to_u32()) { return }
     if g.on is .LosesCounters && ((g.counter != cards.EVERY_COUNTER && g.counter != n.counter) || (g.reach == 1 && n.amount != n.had)) { return }
-    if g.on is .RolledDie && ((g.roll_mask != 0 && (n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || (g.reach > 0 && n.amount < g.reach.to_u32())) { return }
+    if g.on is .RolledDie && ((g.roll_mask != 0 && (n.planar_die || n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || (g.reach > 0 && (n.planar_die || n.amount < g.reach.to_u32()))) { return }
+    if g.on is .PlanarDieRolled && g.roll_mask != 0 && (g.roll_mask >> n.amount) & 1 == 0 { return }
     if g.on is .FlippedCoin && ((g.reach == 1 && n.amount == 0) || (g.reach == 2 && n.amount != 0)) { return }
     if g.on is .Exerts && g.whose == cards.Whose.Itself && (n.had != k + 1 || (g.does.at == 0 && g.modes.count == 0)) { return }
     if g.on is .ClassLevel && g.reach > 0 && n.amount != g.reach.to_u32() { return }
@@ -894,8 +899,9 @@ priv fn stand_up(t: cards.Book, object: state.Obj, mut s: state.State) {
 /// A stun counter replaces untapping itself (CR 122.1d).
 priv fn untap_or_remove_stun(object: state.Obj, mut s: state.State) -> News {
     if take_counter_event(object, cards.STUN, 1, mut s) is .Some(n) { return n }
+    let who = s.object(object).controller
     state.commit(mut s, .Tap { object, tapped: false })
-    News { on: .Untaps, object, who: s.object(object).controller }
+    News { on: .Untaps, object, who }
 }
 
 /// Does everything that has to happen before a player gets priority (CR 117.5). Whether anything did.
@@ -934,6 +940,7 @@ priv fn settle(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { 
 
 /// The active player's go on first, so they resolve last (CR 603.3b).
 priv fn put_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    if s.archenemy().is_some() { put_team_triggers_on_stack(t, mut s)?; return }
     let waiting = s.waiting().len()
     for seat in apnap(s) {
         let before = s.waiting().len()
@@ -957,6 +964,35 @@ priv fn put_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } f
     // What belongs to a player who is out never gets there. Others may have triggered just now, by being aimed at.
     let i: u64 = 0
     while i < s.waiting().len() { if s.player(s.waiting()[i].controller).out { state.commit(mut s, .Forget { at: i.to_u32() }) } else { i += 1 } }
+}
+
+/// Each team orders its triggers together, and their respective controllers
+/// make any choices the abilities require (CR 805.7 and 603.3d).
+priv fn put_team_triggers_on_stack(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    let seats = apnap(s)
+    let waiting = s.waiting().len()
+    for seat in seats {
+        let before = s.waiting().len()
+        choose_events(seat, mut s, waiting)?
+        waiting -= before - s.waiting().len()
+    }
+    let visited: Vec<state.Seat> = []
+    for seat in seats {
+        if visited.any({ first => s.teammates(first, seat) }) { continue }
+        visited.push(seat)
+        let mine = [a for a in s.waiting()[0..waiting] if !s.player(a.controller).out && s.teammates(seat, a.controller)]
+        if mine.len() > 1 && !all_alike(mine) {
+            let a = Ask.next() ?? fail Paused { question: .Order { seat, abilities: mine } }
+            if a is .Order(places) { mine = [mine[i.to_u64()] for i in places] }
+        }
+        for a in mine { put_trigger_on_stack(t, a, mut s)? }
+        waiting -= mine.len()
+    }
+    let i: u64 = 0
+    while i < s.waiting().len() {
+        if s.player(s.waiting()[i].controller).out { state.commit(mut s, .Forget { at: i.to_u32() }) }
+        else { i += 1 }
+    }
 }
 /// No targets or modes to choose, and no choices to record while it goes on the stack.
 priv fn puts_without_choices(t: cards.Book, a: state.Ability) -> bool {
@@ -1000,7 +1036,7 @@ priv fn put_trigger_on_stack(t: cards.Book, a: state.Ability, mut s: state.State
     let other_owner = if a.other is .Object { object, .. } { s.object(object).owner } else { NOBODY }
     let x = chosen_then(t, s, a).x
     let defender = snapshot.about.defender ?? snapshot.source.defender ?? NOBODY
-    let e = Eye { you: a.controller, source: a.source, spell: state.NOTHING, who: a.who, about: a.about, other_seat: a.other_seat, other_owner, about_ctrl, defender, chosen_opponent: snapshot.source.chosen_opponent ?? NOBODY, x }
+    let e = Eye { you: a.controller, source: a.source, source_inc: std.num.min(a.incarnation, 65534u32).to_u16(), spell: state.NOTHING, who: a.who, about: a.about, other_seat: a.other_seat, other_owner, about_ctrl, defender, chosen_opponent: snapshot.source.chosen_opponent ?? NOBODY, x }
     let earlier: Vec<state.Thing> = []
     // Without a legal target it never gets on the stack (CR 603.3c and d).
     let possible = if g.modes.count > 0 { can_choose_modes(t, s, g.modes, e, .Some(a.incarnation), .Some(a.amount)) } else { can_choose_all(t, s, t.spell(g.does).targets, e, mut earlier, .Some(a.amount)) }
