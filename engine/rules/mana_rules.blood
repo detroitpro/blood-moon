@@ -395,18 +395,10 @@ priv fn spend_pool_with_life(t: cards.Book, seat: state.Seat, cost: cards.Cost, 
 }
 
 /// A player may keep different ordinary mana after paying generic symbols (CR 106.4a, 107.4b).
-priv fn choose_plain_spend(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: PayFor, s: state.State) -> Option<cards.Mana> needs { Ask } fails { Paused } {
-    if cost.generic == 0 || cost.snow != 0 || cost.either[0] != 0 { return .None }
-    let pool = s.player(seat).mana
-    let special = s.special_mana().len() != 0
-    if !special && pool.total() <= cost.value() { return .None }
-    // The fixed allocation pays coloured symbols first. The player chooses the
-    // ordinary mana used for the part of the generic payment left by the plan.
-    // shortcut: the payment plan chooses between ordinary and special mana.
-    let fixed = if special { plan_pool_for(t, s, seat, cards.Cost { generic: 0, ..cost }, ctx).used[2] } else { cost.coloured }
-    let automatic = if special { plan_pool_for(t, s, seat, cost, ctx).used[2] } else { use_pool(cost, pool).1 }
-    let number = automatic.total() - fixed.total()
-    if number == 0 { return .None }
+priv fn choose_plain_spend(seat: state.Seat, cost: cards.Cost, ctx: PayFor, pool: cards.Mana) -> Option<cards.Mana> needs { Ask } fails { Paused } {
+    if cost.generic == 0 || pool.total() <= cost.value() { return .None }
+    let fixed = cost.coloured
+    let number = cost.generic.to_u32()
     let available = cards.NO_MANA
     let able: u8 = 0
     for c in 0..cards.COLOURS {
@@ -414,7 +406,8 @@ priv fn choose_plain_spend(t: cards.Book, seat: state.Seat, cost: cards.Cost, ct
         available.of[c] = pool.of[c] - fixed.of[c]
         if available.of[c] > 0 { able |= 1u8 << c.to_u8() }
     }
-    if able.popcount() < 2 || available.total() <= number { return .None }
+    if able.popcount() < 2 { return .None }
+    let automatic = use_pool(cost, pool).1
     let suggested = cards.NO_MANA
     for c in 0..cards.COLOURS { suggested.of[c] = automatic.of[c] - fixed.of[c] }
     let a = Ask.next() ?? fail Paused { question: .Colour {
@@ -426,14 +419,78 @@ priv fn choose_plain_spend(t: cards.Book, seat: state.Seat, cost: cards.Cost, ct
     .Some(chosen)
 }
 
+/// Choose how to pay fixed colour and generic symbols with ordinary and special mana (CR 106.6, 107.4).
+priv fn spend_fixed_from_pools(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: PayFor, mut s: state.State) -> cards.Mana needs { Ask } fails { Paused } {
+    let ordinary = s.player(seat).mana
+    let special = s.special_mana()
+    let order: Vec<u64> = []
+    let available: [u32; 6] = [0u32; 6]
+    for c in 0..cards.COLOURS { available[c] = ordinary.of[c].to_u32() }
+    let total = ordinary.total()
+    for priority in [true, false] {
+        let i = special.len()
+        while i > 0 {
+            i -= 1
+            let unit = special[i]
+            if unit.seat != seat || (unit.limit != cards.NO_LIMIT || unit.grant != cards.NO_GRANT) != priority ||
+                !allows_mana(t, s, seat, unit.limit, unit.chosen, ctx) { continue }
+            order.push(i)
+            available[std.EnumTag.tag(unit.colour)] += unit.count.to_u32()
+            total += unit.count.to_u32()
+        }
+    }
+    if total < cost.value() { return spend_pool_for(t, seat, cost, ctx, mut s) }
+    for c in 0..cards.COLOURS { if available[c] < cost.coloured.of[c].to_u32() { return spend_pool_for(t, seat, cost, ctx, mut s) } }
+    let left = cost
+    let chosen = Vec.filled<u8>(special.len(), 0)
+    for i in order {
+        let unit = special[i]
+        let colour = std.EnumTag.tag(unit.colour)
+        let capacity = unit.count.to_u32()
+        available[colour] -= capacity
+        total -= capacity
+        let matching = left.coloured.of[colour].to_u32()
+        let need_coloured = matching - std.num.min(matching, available[colour])
+        let need_total = left.value() - std.num.min(left.value(), total)
+        let least = std.num.max(need_coloured, need_total)
+        let most = std.num.min(capacity, matching + left.generic.to_u32())
+        let spend = least
+        if least < most {
+            let preferred = if unit.limit != cards.NO_LIMIT || unit.grant != cards.NO_GRANT { most } else { least }
+            let answer = Ask.next() ?? fail Paused { question: .Number { seat, spell: ctx_spell(ctx), most,
+                only: [n for n in least..most + 1], purpose: .SpendSpecial { from: unit.source, colour: unit.colour, pool: i.to_u32(), preferred } } }
+            if answer is .Number(n) { spend = n }
+        }
+        let fixed = std.num.min(spend, matching)
+        left.coloured.of[colour] -= fixed.to_u8()
+        left.generic -= (spend - fixed).to_u8()
+        chosen[i] = spend.to_u8()
+    }
+    let plain = choose_plain_spend(seat, left, ctx, ordinary)? ?? use_pool(left, ordinary).1
+    if plain != cards.NO_MANA { state.commit(mut s, .SpendMana { seat, mana: plain }) }
+    let paid = plain
+    let grants: Vec<(state.SpecialMana, u8)> = []
+    let i = chosen.len()
+    while i > 0 {
+        i -= 1
+        let count = chosen[i]
+        if count == 0 { continue }
+        let unit = s.special_mana()[i]
+        let c = std.EnumTag.tag(unit.colour)
+        paid.of[c] = std.num.min(paid.of[c].to_u32() + count.to_u32(), 255u32).to_u8()
+        state.commit(mut s, .SpendSpecialMana { index: i.to_u32(), count })
+        if unit.grant != cards.NO_GRANT { grants.push((unit, count)) }
+    }
+    if ctx is .Spell { object, .. } {
+        for (unit, count) in grants { apply_mana_grant(t, seat, object, unit.source, unit.incarnation, unit.grant, count, mut s) }
+    }
+    paid
+}
+
 /// Spends a concrete `cost` from `seat`'s pool for `ctx` using the same plan as `use_pool_for`,
 /// and applies any grants on spent mana (CR 106.6).
-priv fn spend_pool_for(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: PayFor, mut s: state.State, any_mana: u8 = 0, plain: Option<cards.Mana> = .None) -> cards.Mana {
+priv fn spend_pool_for(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: PayFor, mut s: state.State, any_mana: u8 = 0) -> cards.Mana {
     let plan = plan_pool_for(t, s, seat, cost, ctx, any_mana)
-    if plain is .Some(chosen) {
-        for c in 0..cards.COLOURS { plan.total.of[c] = plan.total.of[c] - plan.used[2].of[c] + chosen.of[c] }
-        plan.used[2] = chosen
-    }
     if plan.used[2] != cards.NO_MANA { state.commit(mut s, .SpendMana { seat, mana: plan.used[2] }) }
     if s.special_mana().len() == 0 { return plan.total }
     // Commit special mana spent (walk backwards so removals don't shift indices), collecting grants.
