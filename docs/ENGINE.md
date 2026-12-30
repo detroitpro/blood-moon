@@ -89,6 +89,23 @@ Add `offers` to try the answers to sampled play, target, number and payment ques
 
 Run `lab stress dist/cards.json offers` to use the offer checker on four-player boards. It tries all offers from each seat with a thousand creatures in play and again with a thousand abilities on the stack. The checks report which seat and position supplied an invalid offer.
 
+### Supplementary decks
+
+`Game.archenemy` takes the archenemy's seat and a scheme deck. `Game.planechase`
+takes one communal planar deck or one deck per seat. Put the top card last when
+passing preshuffled decks. `Game.vanguard` takes one vanguard per seat and reads
+its hand and life modifiers from the book. Hidden supplementary decks are
+private state. The command-zone view includes face-up cards, and a rule can
+explicitly reveal a card to everyone.
+
+Add `archenemy`, `planechase`, `personal-planar`, or `vanguard` to a storm
+with two to five seats. With `check`, the storm also checks deck privacy and
+save and restore in those formats. Phase has built-in default Archenemy and
+communal Planechase formats for the recorder. The Phase export leaves paper
+card legalities empty for these variants, so the importer checks printing sets
+to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
+and seven-card starting values use the signed modifiers on those printings.
+
 ## One group of cards, from start to end
 
 1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
