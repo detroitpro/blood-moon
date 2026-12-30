@@ -147,6 +147,8 @@ State-based actions now read the looks already computed for that board and skip 
 
 Recording damage to a player can keep a settled board when looks are stable. Life, poison and commander damage still have separate loss checks. Measured independently of the state-based action change, this brought the 5,747-ability resolution from 2.478 s to 1.301 s across three alternating runs. Pinned ordinary play went from 1,502 to 1,481 ns per answer.
 
+When a whole token batch is ready to enter, its staging zone is reversed once and the tokens enter in their original order by removing the last entry each time. This replaces repeated searches and shifts. In three alternating `lab stress` runs, the best total for the four answers that doubled the Squirrel board to 16,384 fell from 20 ms to 7.443 ms. At 32,768 it fell from 72 ms to 14 ms. Pinned ordinary play took 1,699 and 1,695 ns per answer.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
