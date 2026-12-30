@@ -631,3 +631,35 @@ compared the two by reading them. They mean the same, except for these:
 | Tithe | Equivalent. One search for one card, or for up to two. | CR 608.2h, 701.23b |
 | Show of Confidence | Second. The other spells are counted as the trigger resolves, so a spell cast in response counts too. | CR 608.2h |
 | Avatar Destiny | Equivalent. The two cards go back one after the other here, and nothing can tell the difference. | CR 608.2c |
+
+## Batches 28 to 31, first part
+
+Written and compared in the same way.
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Peer Pressure | First. "More than each other player" isn't true for a tie. My reading asked for the most, which a tie has too. | CR 107.1 |
+| Chandra Nalaar | First. The ten damage is dealt to the target and to the creatures at the same time. My reading had two steps. | CR 120.1, 608.2c |
+| Ludevic, Necro-Alchemist | First. "If a player other than you lost life" stands at the end, so it only counts on resolution. My reading had it as a condition of the trigger. | CR 603.4 |
+| Precursor Golem, Radiate | First. A spell that has the same target twice still targets only that one. | CR 115.9c |
+| Precursor Golem | Second. A Golem is any permanent of that type, creature or not. | CR 109.2 |
+| Sengir, the Dark Baron | First. "Another player" can be a teammate. | CR 102.3 |
+| Overburden | Second. The player who put the creature there chooses the land. | CR 608.2d |
+| Spiteful Repossession | Equivalent. Only an opponent with more lands is dealt damage, and the tokens count the damage that was dealt. | CR 120.4, 608.2c |
+| Showstopping Surprise | Equivalent. Turning a face-up creature face up does nothing. | CR 708.8 |
+| Weftwalking | Equivalent. The cast is free if no spell was cast yet in the caster's own turn. | CR 118.9, 601.2b |
+| Goblin Assassin | Open. All players flip before anybody sacrifices, and my reading does both for one player after the other. Not accepted yet. | CR 101.4, 608.2c |
+| Bag of Tricks | First. The creature card has to have a mana value equal to the result. Phase leaves that out, and I had copied its part. | CR 608.2h |
+| Cut Short | Second. Any activated ability of the planeswalker counts, also one that isn't a loyalty ability. | Ruling of 2023-04-14 |
+| Predatory Focus | Second. The choice is made once on resolution, for all creatures you control, also those that enter later. | Rulings of 2006-04-01 and 2008-04-01 |
+| Orator of Ojutai | First. The condition stands right after the event, so it is checked as the ability triggers and again as it resolves. | CR 603.4 |
+| Rigo, Streetwise Mentor | First. It triggers for each player or planeswalker that is attacked. | CR 508.3e |
+| Splinter, Aging Champion | First. "Another target player" can't be its controller. | CR 109.5 |
+| Frantic Scapegoat | First. The creature that gets suspected is one of those that just entered, and it is chosen on resolution. | CR 608.2d |
+| Demonfire | First. Damage that can't be prevented belongs to the same condition. My reading left it out, so the card waits. | CR 615.12 |
+| Gimli, Mournful Avenger | First. The fight is a trigger of its own that finds its target after the third time. My reading had it in the same ability, so the card waits. | CR 603.12 |
+| Suspend Aggression | Equivalent. Both cards go into exile together, and each owner has until the end of their own next turn. | CR 611.2a |
+| Rowan Kenrith | Equivalent. The creatures attack in each combat of that player's next turn, if they can. | CR 508.1d, 611.2a |
+| Ink-Treader Nephilim | First. You control the copies, and which creatures the spell could target is asked for the player who cast it. | Rulings of 2006-02-01 |
+| Crimson Honor Guard | Equivalent. Any player's commander counts, and it is checked on resolution. | Rulings of 2017-08-25 |
+| Sorcerer's Wand, Mana Short, Simulacrum, Kalitas, Bloodchief of Ghet | Equivalent. Only the form of the record differs. | |
