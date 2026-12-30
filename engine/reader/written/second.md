@@ -566,6 +566,12 @@ Where the two disagreed, the printed text, the rulings and these rules decided.
 | Razorfield Ripper | Either cost pays for both reconfigure abilities. The bonus goes to the creature that attacked and is counted after the energy (CR 602.2b, 608.2h, 702.151). |
 | Trap the Trespassers | Votes are for creatures the caster doesn't control, also those of a teammate. All votes are shown together, then the counters come before the tapping (CR 608.2c, 701.38). |
 | Círdan the Shipwright | A player may vote for themselves. Each player without votes is asked separately (CR 101.4, 608.2d, 701.38). |
+| The Valeyard | The whole choice is faced again, one time after the other. The second vote comes right after the first and may be declined (CR 701.38d, 701.55c). |
+| Midnight Crusader Shuttle | An option that can't be done may be chosen. The stolen creature attacks the same player without having been declared (CR 506.3, 508.4, 701.55b). |
+| Pirated Copy | The trigger is part of the copy, and it hears every creature with the same name, whoever controls it (CR 201.2, 603.2, 707.9a). |
+| Hulking Metamorph | The size is the one it would have entered with, 3/3 when it was cast prototyped (CR 707.9b, 719.3). |
+| Jaya's Phoenix | The delayed trigger waits for one loyalty ability this turn. The return works only from the graveyard and is chosen on resolution (CR 113.6, 603.7b, 606.1). |
+| Plasma Caster | The chosen creature is a target, so the text "choose target" and the coin stand in one ability (CR 115.1c, 705.2). |
 
 ## Batch 21 independent review
 
