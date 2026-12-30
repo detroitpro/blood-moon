@@ -226,6 +226,7 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
     let where_: Option<cards.Into> = match place {
         .Stack => .None, .Board => .Some(.Field), .Graveyard => .Some(.Graveyard), .Exile => .Some(.Exile),
         .Hand => .Some(.Hand), .Library => .Some(.TopOfLibrary),
+        .Command => fail Unsupported { what: "counting cards moved to the command zone" },
     }
     if !mentions(n, "Card") { return (b.add_filter(f), where_) }
     let .Is { all_of, none_of, side, tests } = f else { fail Unsupported { what: "a move filter with cards in alternatives" } }
@@ -238,7 +239,7 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
 
 /// Choose a permanent from a previously named group as the instruction resolves (CR 608.2d).
 priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|")?
+    only(e, "ChooseFromZone", "|type|zone|count|candidate_source|chooser|zone_owner|filter|up_to|random|")?
     if text_in(e, "zone") == "Battlefield" {
         if e.get("zone_owner") is .Some(owner) && has_field(owner, "Each") {
             only(owner, "each battlefield controller", "|Each|")?
@@ -261,32 +262,46 @@ priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) ->
     }
     let chooser = text_in(e, "chooser")
     let owner = text_in(e, "zone_owner")
-    if (chooser != "" && chooser != "Controller") || (owner != "" && owner != "AllOwners") ||
-        r.scope.is_some() || r.may || r.later {
+    if (chooser != "" && chooser != "Controller") || (owner != "" && owner != "AllOwners" && owner != "Controller") || r.scope.is_some() || r.later {
         fail Unsupported { what: "a choice from a zone with different terms" }
     }
-    if number_in(e, "count") != 1 { fail Unsupported { what: "a choice of several cards from a group" } }
+    let count = at(e, "count")?.as_u64() ?? 0
+    if count == 0 || count > std.u32.MAX.to_u64() || (yes(e, "random") && (yes(e, "up_to") || r.may)) { fail Unsupported { what: "a choice with an invalid count" } }
+    let most = count.to_u32()
+    let least = if yes(e, "up_to") { 0 } else { most }
     let zone = text_in(e, "zone")
     let provenance = text_in(e, "candidate_source")
-    if zone == "Exile" && (provenance == "Tracked" || (provenance == "" && r.instruction.contains("exiled this way"))) {
-        if r.effects.len() <= r.branch_start || !(r.effects[r.effects.len() - 1].what is .MoveAll { to: .Exile, face_down: false, .. }) {
+    let last = if r.effects.len() > r.branch_start { r.effects[r.effects.len() - 1].what } else { cards.Effect.Decide }
+    let tracked = provenance == "Tracked" || (provenance == "" && (last is .ExileTop { face_down: false, .. } || r.instruction.contains("exiled this way")))
+    if zone == "Exile" && tracked {
+        if !(last is .ExileTop { face_down: false, .. } || last is .Exile { .. } || last is .MoveAll { to: .Exile, face_down: false, .. }) {
             fail Unsupported { what: "a choice without a preceding face-up exile" }
         }
-        let n = at(e, "filter")?
-        let place = Place.Exile
-        let what = if provenance == "Tracked" { filter(n, mut place, r, mut b)? } else {
+        let wanted = if has_field(e, "filter") { at(e, "filter")? } else { e }
+        let what = if provenance == "" && r.instruction.contains("exiled this way") && mentions(wanted, "ExiledBySource") {
+            let n = wanted
             only(n, "choice from exiled cards", "|type|filters|")?
             let fs = at(n, "filters")?
             if tag(n) != "And" || fs.len() != 2 || tag(item(fs, 1)) != "ExiledBySource" {
                 fail Unsupported { what: "an unclear choice from exile" }
             }
             only(item(fs, 1), "the preceding exile group", "|type|")?
-            filter(item(fs, 0), mut place, r, mut b)?
-        }
-        if place != Place.Exile { fail Unsupported { what: "a choice of a card elsewhere" } }
-        return b.pick(cards.PickPlan { what: .InExile(b.add_filter(what)), least: 1, most: 1, from_group: .Some(.Moved) })
+            chosen_zone_filter(item(fs, 0), Place.Exile, r, mut b)?
+        } else { chosen_zone_filter(wanted, Place.Exile, r, mut b)? }
+        return b.pick(cards.PickPlan { what: .InExile(what), least, most, from_group: .Some(.Moved), at_random: yes(e, "random") })
     }
-    if zone != "Battlefield" || has_field(e, "filter") { fail Unsupported { what: "a choice from a zone with different terms" } }
+    if provenance == "Direct" {
+        let wanted = e.get("filter") ?? e
+        let what: cards.Target = match zone {
+            "Graveyard" => .InGraveyard(chosen_zone_filter(wanted, Place.Graveyard, r, mut b)?),
+            "Exile" => .InExile(chosen_zone_filter(wanted, Place.Exile, r, mut b)?),
+            "Battlefield" => .Permanent(chosen_zone_filter(wanted, Place.Board, r, mut b)?),
+            "Hand" if owner == "Controller" => .InHand(chosen_zone_filter(wanted, Place.Hand, r, mut b)?),
+            other => fail Unsupported { what: "a direct choice from $other" },
+        }
+        return b.pick(cards.PickPlan { what, least, most, at_random: yes(e, "random"), explicit_choice: true, own_only: owner == "Controller" })
+    }
+    if zone != "Battlefield" { fail Unsupported { what: "a choice from a zone with different terms" } }
     let from: cards.Ref = match text_in(e, "candidate_source") {
         "ParentTargets" => {
             let .Some((first, count)) = r.last else { fail Unsupported { what: "a choice without earlier targets" } }
@@ -306,12 +321,22 @@ priv fn choose_from_group(e: std.json.DocNode, r: Reading, mut b: cards.Book) ->
         }
         other => fail Unsupported { what: "a choice from $other" },
     }
-    b.pick(cards.PickPlan { what: .Permanent(cards.NO_FILTER), least: 1, most: 1, from_group: .Some(from) })
+    let what = chosen_zone_filter(e.get("filter") ?? e, Place.Board, r, mut b)?
+    b.pick(cards.PickPlan { what: .Permanent(what), least, most, from_group: .Some(from), at_random: yes(e, "random") })
+}
+
+priv fn chosen_zone_filter(n: std.json.DocNode, zone: Place, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
+    if n.is_null() || tag(n) == "ChooseFromZone" || tag(n) == "Any" { return cards.NO_FILTER }
+    let place = zone
+    let f = filter(n, mut place, r, mut b)?
+    if place != zone { fail Unsupported { what: "a choice of a card elsewhere" } }
+    b.add_filter(f)
 }
 
 /// Collect a public choice from each player's battlefield before the following instruction acts on the group.
 priv fn choose_from_seats(e: std.json.DocNode, who: cards.Ref, chooser: cards.Ref, restrict_controller: bool, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    if number_in(e, "count") != 1 || has_field(e, "candidate_source") || r.scope.is_some() || r.may || r.later || r.delayed {
+    if number_in(e, "count") != 1 || has_field(e, "candidate_source") || yes(e, "up_to") || yes(e, "random") ||
+        r.scope.is_some() || r.may || r.later || r.delayed {
         fail Unsupported { what: "a grouped battlefield choice with other terms" }
     }
     let what = on_board(at(e, "filter")?, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?
