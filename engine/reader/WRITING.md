@@ -45,6 +45,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 
 ## Reusable rule records
 
+- Use `CreateDelayedTrigger.capture_amount` for a quantity fixed when the instruction resolves and `CapturedAmount` to read it in the delayed effect. Use `Main` for the next main phase, or `gate: "AfterCreationTurn"` to restrict a delayed phase to a later turn. A delayed effect can use `ParentTargetController` or `ParentTargetOwner` to refer to the player when the trigger was created.
 - For `SetLifeTotal`, give the player filter as `target` and the new total as `amount`. Use `AllPlayers` when each player sets a total.
 - When resolving a trigger that names its event object as the damage dealer, use `DealDamage` with `damage_source: "TriggeringSource"`.
 - To announce the source for `PreventDamage`, use an `And` filter with a `ParentTargetSlot` for the new target's index and the source filter. For a shield in both directions, use two prevention steps that refer to the same announced target.
