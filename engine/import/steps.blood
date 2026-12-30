@@ -37,6 +37,8 @@ priv struct Reading {
     many_colours: bool = false
     /// A card-count record can call this player its target even when the effect names them directly.
     counted_player: Option<cards.Ref> = .None
+    /// A resolving effect chooses one commander and uses the same value in later steps.
+    commander_value: bool = false
     /// Dice table rows can refer to a target already named by the enclosing ability.
     die_result: bool = false
     /// An ability of a permanent: it can speak of "this creature".
@@ -134,13 +136,15 @@ priv fn spell(list: std.json.DocNode, which: Vec<u64>, mut b: cards.Book, sacrif
 }
 priv fn spell_steps(list: std.json.DocNode, which: Vec<u64>, mut r: Reading, mut b: cards.Book, fresh: bool = false) fails { Unsupported } {
     let first = fresh
+    let follows_clash = false
     for i in which {
         let step = item(list, i)
         r.instruction = ""
         if !mentions(step, "ParentTarget") && !mentions(step, "ParentTargetController") && !mentions(step, "ParentTargetOwner") && !mentions(step, "TrackedSet") && !mentions(step, "SameNameAsParentTarget") && !mentions(step, "DistinctFrom") { r.last = .None }
         let before = r.targets.len()
-        chain(step, false, mut r, mut b, first)?
+        chain(step, false, mut r, mut b, first || follows_clash)?
         first = false
+        follows_clash = mentions(step, "Clash")
         aims_as_said(text_in(step, "description"), r.targets[before..])?
     }
 }
@@ -193,6 +197,12 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             r.scope = .Some(who)
             r.scope_filter = b.add_condition(.Compare { left: have, than, right: n })
         } else { r.scope = .Some(each(x)?) }
+    } else if r.scope.is_none() && r.effects.len() > r.branch_start &&
+        r.effects[r.effects.len() - 1].what is .Discard { who, .. } && (who is .EachPlayer || who is .EachOpponent) &&
+        a.get("effect") is .Some(e) && tag(e) == "LoseLife" && tag(e.get("target") ?? e) == "ScopedPlayer" &&
+        a.get("condition") is .Some(c) && mentions(c, "ZoneChangedThisWay") {
+        // The following life loss uses the discard's player scope even when the record gives it only once.
+        r.scope = .Some(who)
     }
     r.several = .None
     r.limit = cards.NO_AMOUNT
@@ -232,7 +242,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     r.may = yes(a, "optional")
     r.by = .You
     if a.get("optional_player") is .Some(x) { if !x.is_null() { if !r.may { fail Unsupported { what: "somebody else may, or must" } }; r.by = decider(somebody(x, r)?)? } }
-    if r.may && r.scope is .Some(_) { fail Unsupported { what: "each player may" } }
+    if r.may && r.scope is .Some(.Defending) && r.by is .You { r.by = .Defender }
+    else if r.may && r.scope.is_some() { fail Unsupported { what: "each player may" } }
     r.only = goes_on
     r.scoped_condition = false
     if text_in(at(a, "effect")?, "selection") == "at_resolution" { r.later = true }
@@ -298,7 +309,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             fail Unsupported { what: "a tap followed by damage with an unclear source or recipient" }
         }
     }
-    if tag(e) == "LoseLife" && r.scope.is_some() && r.only is .When(_) && a.get("condition") is .Some(x) && mentions(x, "ScopedPlayer") {
+    if tag(e) == "LoseLife" && r.scope.is_some() && r.only is .When(_) && a.get("condition") is .Some(x) &&
+        (mentions(x, "ScopedPlayer") || mentions(x, "ScopedPlayerMatches")) {
         if next is .Some(x) && !x.is_null() { fail Unsupported { what: "a scoped life-loss condition with a following effect" } }
         r.scoped_condition = true
     }
@@ -386,6 +398,12 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     }
     if a.get("unless_pay") is .Some(x) { if !x.is_null() { unless(x, mut r, mut b)? } }
     if r.several is .Some(_) { fail Unsupported { what: "several of something that isn't a target" } }
+    if r.scope is .Some(.Defending) && r.other != "attack_target" {
+        if start != 0 || when != cards.If.Always || r.in_repeat || other.is_some() {
+            fail Unsupported { what: "choosing a defender inside another instruction" }
+        }
+        r.effects.insert_copy(start, cards.always(.ChooseDefender)) ?? ()
+    }
     if r.in_repeat {
         if r.effects.len() == start || r.targets.len() != before { fail Unsupported { what: "repeat_for with an empty instruction or new targets" } }
         if next is .Some(x) && !x.is_null() {
@@ -527,7 +545,7 @@ priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { U
         only(payment, "cumulative upkeep payment", "|type|base|counter|target|")?
         if tag(at(payment, "target")?) != "SelfRef" { fail Unsupported { what: "upkeep based on another object's counters" } }
         .PayPerCounter { who, counter: counter_kind("age", mut b)?, cost: upkeep_payment(at(payment, "base")?, r, mut b)? }
-    } else { .AskToPay { who, price: price_for(payment, r, mut b)? } }
+    } else { .AskToPay { who, price: unless_price(who, payment, r, mut b)? } }
     r.effects[last] = cards.always(ask)
     // "You may draw a card unless that player pays {1}": they are asked first.
     r.effects.push(cards.Do { what: step.what, may: step.may, only: .NotDone, by: step.by })
@@ -540,6 +558,7 @@ priv fn aims_at_player(e: std.json.DocNode) -> bool {
 priv fn each(x: std.json.DocNode) -> cards.Ref fails { Unsupported } {
     match tag(x) {
         "All" => .EachPlayer, "Opponent" => .EachOpponent, "Controller" => .You, "TriggeringPlayer" => .ThatPlayer,
+        "DefendingPlayer" => { only(x, "the defending player", "|type|")?; .Defending }
         "AllExcept" => { if tag(at(x, "exclude")?) == "Controller" { .EachOpponent } else { fail Unsupported { what: "all players except some" } } }
         other => fail Unsupported { what: "for each $other" },
     }
@@ -570,7 +589,7 @@ priv fn somebody(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupport
     match tag(n) {
         "ParentTargetController" => { if r.last is .Some(x) && x.1 == 1 { .TargetController(x.0) } else { fail Unsupported { what: "the player of no target" } } }
         "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
-        "Controller" => .You,
+        "Controller" => if r.scope is .Some(.Defending) { .Defending } else { .You },
         other => fail Unsupported { what: "$other may" },
     }
 }
@@ -582,6 +601,7 @@ priv fn duration_of(a: std.json.DocNode, field: str = "duration") -> str {
     if x.as_str() is .Some(word) { return word.clone() }
     if x.get("UntilNextStepOf") is .Some(how) && text_in(how, "step") == "Untap" && tag(how.get("player") ?? how) == "Controller" { return "UntilUntap" }
     if x.get("UntilNextTurnOf") is .Some(how) && tag(how.get("player") ?? how) == "Controller" { return "UntilYourTurn" }
+    if x.get("UntilEndOfNextTurnOf") is .Some(how) && tag(how.get("player") ?? how) == "Controller" { return "UntilEndOfYourNextTurn" }
     "?"
 }
 priv fn until_when(duration: str) -> cards.Until fails { Unsupported } {
