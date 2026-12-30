@@ -76,13 +76,13 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 68 | 73 | After a permanent loses a creature type, its subtype-based ability can still grant a bonus to other matching creatures. | Tested. The source loses both bonuses and the other creature keeps both. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 69 | 72 | A modal card cannot transform. | Superseded. The current rules allow modal permanents to transform and modal cards to enter transformed (CR 701.27, 712.3, 712.11a). The current behavior is tested. [copy and transform tests](../../engine/rulebook/copies_tests.blood) |
 | 70 | 70 | Kindred counts as its own card type. | Tested. A kindred instant counts as having two card types. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
-| 71 | 69 | A prepared spell copy can exist in exile. | Engine gap. Prepare is unavailable. |
+| 71 | 69 | A prepared spell copy can exist in exile. | Tested. The exiled spell copy is visible to both players and stays until the cast completes. [test file](../../engine/rulebook/prepare_tests.blood) |
 | 72 | 69 | A prepared spell is cast by its current controller. | Engine gap. Prepare is unavailable. |
 | 73 | 69 | Clearing preparation removes its associated spell copy. | Engine gap. Prepare is unavailable. |
 | 74 | 69 | Preparation persists through changes to type or text. | Engine gap. Prepare is unavailable. |
 | 75 | 69 | A failed or countered prepare spell leaves the source unprepared. | Engine gap. Prepare is unavailable. |
 | 76 | 69 | Preparation is not copied. | Engine gap. Prepare is unavailable. |
-| 77 | 69 | Only an object with a prepare spell can create the exiled copy when it becomes prepared. | Engine gap. Prepare is unavailable. |
+| 77 | 69 | Only an object with a prepare spell can create the exiled copy when it becomes prepared. | Tested. A face-down object cannot prepare its hidden spell. A face-up copy with a prepare spell can. [test file](../../engine/rulebook/prepare_tests.blood) |
 | 78 | 68 | The chosen Army is remembered even if it gets no counters. | Engine gap. Amass chooses an Army but does not keep it for a later instruction. |
 | 79 | 68 | Proliferation allows selecting no objects and only reaches permanents and players. | Tested. A player can choose nothing, and cards outside the battlefield are excluded. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
 | 80 | 66 | Simultaneous chapter abilities are ordered and aimed before any resolve. | Tested. Both chapters choose targets after ordering and before either resolves. [ruling tests](../../engine/rulebook/rulings_tests.blood) |
@@ -217,7 +217,7 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 209 | 39 | A trigger can see a Blood token sacrificed for any reason. | Partial. The equivalent subtype-independent sacrifice trigger is tested for a Clue. [test file](../../engine/rulebook/rulings_tests.blood) |
 | 210 | 39 | The current monarch controls the two inherent, sourceless triggers. | Partial. End-step drawing and combat transfer are tested. The trigger's controller and lack of source need assertions. [test file](../../engine/rules/players_tests.blood) |
 | 211 | 39 | One Blood token cannot pay two costs. | Tested. An artifact cannot be sacrificed twice to pay two costs. [test file](../../engine/rulebook/rulings_tests.blood) |
-| 212 | 38 | Historic includes artifacts, legendary objects and Sagas, each counted once. | Open. The filter accepts all three categories. A permanent with two qualifying qualities needs a test. |
+| 212 | 38 | Historic includes artifacts, legendary objects and Sagas, each counted once. | Tested. A Saga, a legendary creature and a legendary artifact count as three. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
 | 213 | 38 | Speed four is maximum speed. | Tested. Repeated life-loss triggers raise speed and stop at four. [test file](../../engine/rules/mechanics_tests.blood) |
 | 214 | 38 | An unblocked attack trigger uses the result of declaring blockers. | Partial. When an attacker becomes blocked is tested. A separate case for the absence of a blocker is needed. [test file](../../engine/rulebook/combat_tests.blood) |
 | 215 | 38 | Speed is tracked separately for each player. | Open. Speed counters have a separate record for each player. The interaction needs a multiplayer regression. |
@@ -347,3 +347,29 @@ The fifth pass uses the 200 newly supported cards with the most copies in 9,154 
 | 330 | 5 | Spectacle leaves a spell's casting timing alone. | Tested. A sorcery cannot be cast through spectacle on an opponent's turn even after that opponent lost life. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 331 | 1 | An instant's addendum effect waits for resolution. | Tested. There is no bonus at cast time or if the instant is countered. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
 | 332 | 1 | A spell copy gets no addendum even in its controller's main phase. | Tested. Only the original spell was cast and gives the bonus. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+
+The refreshed sample uses 10,066 recorded games. Its 200 most played newly supported cards produced 365 distinct official ruling wordings before grouping by rule.
+
+| Rank | Cards | Ruling | Result |
+| ---: | ---: | --- | --- |
+| 333 | 1 | Paying an untap symbol untaps the source before anyone gets priority. | Tested. The source untaps while the effect waits on the stack. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 334 | 1 | A newly controlled creature needs haste to pay an untap symbol. | Tested with two newly arrived creatures, one with haste. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 335 | 1 | A permanent that is already untapped cannot pay an untap symbol. | Tested. The same ability is legal while its source is tapped. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 336 | 1 | Moving a counter counts as removing it from one permanent and placing it on another. | Tested. Both corresponding abilities trigger. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 337 | 1 | Moving a counter fails when the source leaves before the move. | Tested. Returning the source to hand leaves the intended recipient without a counter. [test file](../../engine/rulebook/permanent_rulings_tests.blood) |
+| 338 | 1 | Moving a counter fails without removing it when the destination cannot receive it. | Tested. A permanent's counter prohibition leaves the counter on its source. [test file](../../engine/rules/counters_tests.blood) |
+| 339 | 1 | Creature entry trigger suppression leaves entry choices alone. | Tested. The creature's controller still makes a color choice. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 340 | 1 | Creature entry trigger suppression leaves entry counters alone. | Tested. The creature receives its counter even though neither trigger goes on the stack. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 341 | 1 | A suppressor that enters alongside a creature can prevent the entry from triggering abilities. | Tested. Both cards are returned together by the same spell. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 342 | 1 | Creature entry trigger suppression affects the entrant's own trigger and other permanents' triggers. | Tested with a distinct listener and a creature with its own trigger. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 343 | 1 | Entry trigger suppression checks the entrant's actual types after continuous effects apply. | Tested. Turning artifacts into creatures means their entry triggers are suppressed. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 344 | 1 | A trigger for artifact entry can be stopped by creature entry suppression. | Tested. The same artifact triggers the ability unless it enters as a creature. [test file](../../engine/rulebook/trigger_rulings_tests.blood) |
+| 345 | 1 | Declining the rebound cast leaves the card in exile and spends its one opportunity. | Tested by declining a legal sorcery cast during upkeep. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
+| 346 | 1 | A base-size setting leaves separate size bonuses and counters in effect. | Tested. The new base combines with an earlier boost and a counter. [test file](../../engine/rulebook/layers_tests.blood) |
+| 347 | 1 | The latest effect setting an animated permanent's base size wins. | Tested. An animated land uses the later base size and keeps its additive bonus. [test file](../../engine/rulebook/layers_tests.blood) |
+| 348 | 1 | An ability granted after an effect removed all abilities can apply. | Tested with a grant and an ability removal in both timestamp orders. [test file](../../engine/rulebook/layers_tests.blood) |
+| 349 | 1 | One target of a spell copy can be changed while another retains its original target. | Tested. Both resulting targets receive their original damage shares. [test file](../../engine/rulebook/copies_tests.blood) |
+| 350 | 1 | An already animated land retains its land type alongside its new types. | Tested with separate type and size assertions. [test file](../../engine/rulebook/objects_tests.blood) |
+| 351 | 1 | Exiling a card and casting a copy can leave the original card in exile. | Tested. The spell copy resolves while the original remains in exile. [test file](../../engine/rules/copies_tests.blood) |
+| 352 | 1 | An intervening condition must hold both when the event happens and when the trigger resolves. | Tested. The fixture compares the two checks. [test file](../../engine/rulebook/triggers_tests.blood) |
+| 353 | 1 | A spell with no targets can still be copied. | Tested. Copying a surge spell with no targets gives the reward twice. [test file](../../engine/rulebook/casting_rulings_tests.blood) |
