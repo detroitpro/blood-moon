@@ -157,10 +157,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     if r.counted_player.is_none() && r.their is .None && (mentions(e, "TargetPlayer") || mentions(e, "TargetOpponent")) && !aims_at_player(e) {
         r.sided = true
         // "For each opponent, destroy up to one target creature that player controls": nobody aims at the player.
-        if r.limit != cards.NO_AMOUNT && b.amount(r.limit) is .PlayersInGame {
-            fail Unsupported { what: "targets for each player in $kind" }
-        }
-        if r.limit != cards.NO_AMOUNT && b.amount(r.limit) is .Opponents {
+        let wanted: cards.Amount = if r.limit != cards.NO_AMOUNT { b.amount(r.limit) } else { .Fixed(0) }
+        r.everyone_aimed = wanted is .PlayersInGame
+        r.aimed_if = if wanted is .PlayersWho { who: .EachOpponent, have, than, n } { b.add_condition(.Compare { left: have, than, right: n }) } else { cards.ALWAYS }
+        if wanted is .PlayersInGame || wanted is .Opponents || r.aimed_if != cards.ALWAYS {
             if !(r.several is .Some((0, _)) || r.several is .Some((1, _))) {
                 fail Unsupported { what: "targets for each opponent in $kind" }
             }
@@ -242,14 +242,29 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     }
     if kind == "FreeCastFromZones" {
         only(e, kind, "|type|count|filter|zones|")?
-        let filter = at(e, "filter")?
-        only(filter, kind, "|type|")?
         let count = number_in(e, "count")
-        if duration != "" || tag(filter) != "Any" || size_in(e, "zones") != 1 ||
-            !has_word(e, "zones", "Hand") || count == 0 || count > 255 || r.scope.is_some() {
+        if duration != "" || size_in(e, "zones") != 1 || count == 0 || count > 255 || r.scope.is_some() {
             fail Unsupported { what: "a different free choice of spells to cast" }
         }
-        add_step(mut r, b.offer_cast(cards.CastOffer { from: .Hand, free: true, count: count.to_u32(), up_to: true }))
+        let from: cards.CastFrom = if has_word(e, "zones", "Hand") { .Hand }
+            else if has_word(e, "zones", "Exile") { .Exile }
+            else { fail Unsupported { what: "a free choice of spells in another zone" } }
+        let wanted = at(e, "filter")?
+        let which = if tag(wanted) == "Any" {
+            only(wanted, kind, "|type|")?
+            cards.NO_FILTER
+        } else {
+            only(wanted, kind, "|type|properties|")?
+            let props = at(wanted, "properties")?
+            let owner = item(props, 0)
+            only(owner, kind, "|type|controller|")?
+            if !(from is .Exile) || tag(wanted) != "Typed" || props.len() != 1 || tag(owner) != "Owned" {
+                fail Unsupported { what: "a free choice with characteristics that can change on the stack" }
+            }
+            let place = Place.Exile
+            b.add_filter(filter(wanted, mut place, r, mut b)?)
+        }
+        add_step(mut r, b.offer_cast(cards.CastOffer { from, filter: which, free: true, count: count.to_u32(), up_to: true }))
         return
     }
     if kind == "GiftDelivery" { add_step(mut r, gift_delivery(e, mut b)?); return }
@@ -263,7 +278,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         return
     }
     if kind == "BecomeCopy" { let _ = copying_effect(e, duration, group, mut r, mut b)?; return }
-    if kind == "AddRestriction" || kind == "ReduceNextSpellCost" || kind == "GrantNextSpellAbility" { let _ = paying_effect(e, duration, group, mut r, mut b)?; return }
+    if kind == "AddRestriction" || kind == "ReduceNextSpellCost" || kind == "GrantNextSpellAbility" ||
+        kind == "LimitSpellsAfterResolution" || kind == "RepeatLifePayments" {
+        let _ = paying_effect(e, duration, group, mut r, mut b)?
+        return
+    }
     if combat_effect(e, duration, group, mut r, mut b, description)? { return }
     if kind == "CreateDamageReplacement" {
         if duration != "" && duration != "UntilEndOfTurn" { fail Unsupported { what: "damage redirection with duration $duration" } }
@@ -452,8 +471,9 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             only(e, kind, "|type|target_a|target_b|")?
             let first = at(e, "target_a")?
             let second = at(e, "target_b")?
-            if tag(first) == "Typed" && is_same(first, second) && mentions(first, "SharesQuality") && r.several.is_none() && !r.later {
-                let shared_permanent_type = shared_quality_constraint(first).contains(.SharesPermanentType)
+            // "Two target creatures": one group, so they are two different ones (CR 115.3).
+            if tag(first) == "Typed" && is_same(first, second) && r.several.is_none() && !r.later {
+                let shared_permanent_type = mentions(first, "SharesQuality") && shared_quality_constraint(first).contains(.SharesPermanentType)
                 r.several = .Some((2, 2))
                 let .Targets { first: slot, count: 2 } = about(first, group, mut r, mut b)? else {
                     fail Unsupported { what: "an exchange without two targets" }
@@ -600,6 +620,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             .IgnoreOpposingHexproof { what: on_board(who, r, mut b)? }
         }
+        "RepeatExileUntilIntoHand" => repeat_exile_to_hand(e, group, mut r, mut b)?,
         "ChooseFromZone" => choose_from_group(e, mut r, mut b)?,
         "ChooseObjectsIntoTrackedSet" => choose_tracked_objects(e, mut r, mut b)?,
         "ChooseRandomObject" => choose_random_object(e, mut r, mut b)?,
@@ -629,10 +650,18 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 add_step(mut r, .ChooseFor { who: .You, of: land_type_choice(b)? })
                 return
             }
-            if what == "Opponent" && chooser == "" && !yes(e, "highest_life") {
+            if what == "OtherPlayer" && chooser == "" {
                 only(e, kind, "|type|choice_type|")?
+                if r.scope.is_some() { fail Unsupported { what: "choosing another player for another player" } }
+                add_step(mut r, .ChoosePlayer { who: .You, opponents: false, highest_life: false, others: true })
+                return
+            }
+            if what == "Opponent" && chooser == "" && !yes(e, "highest_life") {
+                only(e, kind, "|type|choice_type|selection|")?
+                let at_random = e.get("selection") is .Some(how) && !how.is_null() && tag(how) == "Random"
+                if has_field(e, "selection") && !at_random { fail Unsupported { what: "choosing an opponent in another way" } }
                 if r.scope.is_some() { fail Unsupported { what: "choosing an opponent for another player" } }
-                add_step(mut r, .ChooseAnOpponent)
+                add_step(mut r, .ChooseAnOpponent { at_random })
                 return
             }
             if what == "Player" || what == "Opponent" {
@@ -645,24 +674,42 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if who == cards.Ref.You { .Choose(of) } else { .ChooseFor { who, of } }
             }
         }
+        "OpponentGuess" => {
+            only(e, kind, "|type|guesser|subject|")?
+            let about_it = at(e, "subject")?
+            only(about_it, "what is guessed", "|type|lhs|comparator|rhs|")?
+            let left = at(about_it, "lhs")?
+            let chose = r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Pick { plan } && b.pick_plan(plan).what is .InHand(_)
+            if tag(about_it) != "Proposition" || text_in(about_it, "comparator") != "GT" || !chose || !mentions(left, "ObjectManaValue") || !mentions(left, "Target") {
+                fail Unsupported { what: "a guess about something else" }
+            }
+            let who: cards.Ref = match text_in(e, "guesser") {
+                "DefendingPlayer" if r.is_trigger => .Defending,
+                "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+                other => fail Unsupported { what: "$other guesses" },
+            }
+            .GuessValue { who, over: amount(at(about_it, "rhs")?, r, mut b)? }
+        }
         "ChooseOneOf" => {
             only(e, kind, "|type|chooser|branches|")?
-            if tag(at(e, "chooser")?) != "Controller" { fail Unsupported { what: "one of these, and another player chooses" } }
-            let all = at(e, "branches")?
-            let before = r.effects.len()
-            let options: Vec<cards.SpellId> = []
-            for i in 0..all.len() {
-                let branch = r.clone()
-                branch.only = .Always
-                branch.may = false
-                branch.branch_start = before
-                chain(item(all, i), false, mut branch, mut b)?
-                if branch.targets.len() > r.targets.len() { fail Unsupported { what: "one of these, with a target" } }
-                if branch.effects[before..].any({ x => x.may && x.by != cards.Decider.You }) { fail Unsupported { what: "one of these, and another player decides" } }
-                let effects = b.effects(branch.effects[before..].to_vec())
-                options.push(b.add_spell(cards.Spell { targets: b.targets([]), effects }))
+            let chooser = at(e, "chooser")?
+            if tag(chooser) != "Controller" { faced_choice(chooser, at(e, "branches")?, mut r, mut b)? } else {
+                let all = at(e, "branches")?
+                let before = r.effects.len()
+                let options: Vec<cards.SpellId> = []
+                for i in 0..all.len() {
+                    let branch = r.clone()
+                    branch.only = .Always
+                    branch.may = false
+                    branch.branch_start = before
+                    chain(item(all, i), false, mut branch, mut b)?
+                    if branch.targets.len() > r.targets.len() { fail Unsupported { what: "one of these, with a target" } }
+                    if branch.effects[before..].any({ x => x.may && x.by != cards.Decider.You }) { fail Unsupported { what: "one of these, and another player decides" } }
+                    let effects = b.effects(branch.effects[before..].to_vec())
+                    options.push(b.add_spell(cards.Spell { targets: b.targets([]), effects }))
+                }
+                .OneOf(b.modes(options, 1, 1))
             }
-            .OneOf(b.modes(options, 1, 1))
         }
         "Transform" => {
             only(e, kind, "|type|target|scope|")?
@@ -773,8 +820,43 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if place != Place.Stack { fail Unsupported { what: "a group counter outside the stack" } }
             .CounterEachUnlessPaid { what: b.add_filter(what), generic: mana.generic.to_u32() }
         }
+        "ActivateLoyaltyTwice" => {
+            only(e, kind, "|type|target|")?
+            if !r.on_permanent || r.delayed || r.reflex || tag(at(e, "target")?) != "SelfRef" { fail Unsupported { what: "more loyalty activations of something else" } }
+            .TwoLoyaltyUses
+        }
+        "PermanentsEnterTapped" => {
+            only(e, kind, "|type|filter|duration|")?
+            let until: cards.Until = match text_in(e, "duration") { "UntilYourNextTurn" => .YourTurn, "UntilEndOfTurn" => .EndOfTurn, other => fail Unsupported { what: "entering tapped for $other" } }
+            .TapEntering { what: on_board(at(e, "filter")?, r, mut b)?, until }
+        }
+        "ExchangeHandAndLibrary" => { only(e, kind, "|type|")?; if r.scope.is_some() || r.may { fail Unsupported { what: "exchanging zones by choice" } }; .SwapHandAndLibrary }
+        "ForbidCasting" => {
+            only(e, kind, "|type|who|filter|")?
+            let who = about(at(e, "who")?, group, mut r, mut b)?
+            let place = Place.Stack
+            let what = b.add_filter(filter(at(e, "filter")?, mut place, r, mut b, true)?)
+            if place != Place.Stack || r.may { fail Unsupported { what: "forbidding to cast cards from one place" } }
+            .ForbidCast { who, what }
+        }
+        "SearchEachLibrary" => {
+            only(e, kind, "|type|filter|count|")?
+            if r.scope.is_some() || r.may || r.later { fail Unsupported { what: "a search of each library with other choices" } }
+            let place = Place.Library
+            let what = b.add_filter(filter(at(e, "filter")?, mut place, r, mut b)?)
+            if place != Place.Library { fail Unsupported { what: "a search of each library for something elsewhere" } }
+            let one = cards.Effect.Search { who: .Their, what, count: amount(at(e, "count")?, r, mut b)?, to: .Exile, by_controller: true }
+            .SearchForEach { who: .EachPlayer, search: b.effects([cards.always(one)]), shuffle: true }
+        }
+        "NoteLifeTotal" => {
+            only(e, kind, "|type|player|")?
+            if !r.on_permanent || r.scope.is_some() || r.delayed || r.reflex || tag(at(e, "player")?) != "Controller" { fail Unsupported { what: "noting a life total for something else" } }
+            .NoteLife
+        }
         "DistributeCounters" => {
-            only(e, kind, "|type|target|counter_type|count|")?
+            only(e, kind, "|type|target|counter_type|count|choice_timing|")?
+            let when = text_in(e, "choice_timing")
+            if (when != "" && when != "Resolution") || r.scope.is_some() { fail Unsupported { what: "a counter distribution outside one resolution choice" } }
             .DistributeCounters { what: on_board(at(e, "target")?, r, mut b)?,
                 kind: counter_kind(text_in(e, "counter_type"), mut b)?,
                 count: amount(at(e, "count")?, r, mut b)? }
@@ -980,7 +1062,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     let source = about(target_, group, mut r, mut b)?
                     let previous: Option<cards.Effect> = if count > r.branch_start { .Some(r.effects[count - 1].what) } else { .None }
                     match previous {
-                        .Some(.Exile { what: moved, more: false, .. }) | .Some(.ExileWithTime { what: moved, .. }) |
+                        .Some(.Exile { what: moved, more: false, .. }) | .Some(.ExileWithCounters { what: moved, .. }) |
                         .Some(.CounterToExile(moved)) if moved == source => cards.Ref.Moved,
                         _ => source,
                     }
@@ -1154,7 +1236,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     else if mentions(what, "ParentTargetController") { parent_player(true, r)? }
                     else if mentions(what, "ParentTargetOwner") { parent_player(false, r)? }
                     else if r.scope is .None && mentions(what, "ScopedPlayer") {
-                        if instruction_players(r) is .Some(w) { w }
+                        if r.facing { cards.Ref.Their }
+                        else if instruction_players(r) is .Some(w) { w }
                         else if r.their is .Some(n) && n != EACH_OPPONENT { .Target(n) }
                         else { .ThatPlayer }
                     }
@@ -1498,6 +1581,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "MultiplyCounter" => {
             only(e, kind, "|type|counter_type|multiplier|target|")?
             if number_in(e, "multiplier") != 2 { fail Unsupported { what: "three times as many counters" } }
+            if text_in(e, "counter_type") == "Any" { add_step(mut r, .DoubleCounterKinds { what: about(at(e, "target")?, group, mut r, mut b)? }); return }
             // "On each creature you control": nobody chooses one.
             if r.later && tag(at(e, "target")?) == "Typed" { r.later = false; add_step(mut r, .DoubleAll { what: on_board(at(e, "target")?, r, mut b)?, kind: counter_kind(text_in(e, "counter_type"), mut b)? }); return }
             .DoubleCounters { what: about(at(e, "target")?, group, mut r, mut b)?, kind: counter_kind(text_in(e, "counter_type"), mut b)? }
@@ -1518,6 +1602,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if size_in(e, "zones") != 2 || !has_word(e, "zones", "Graveyard") || !has_word(e, "zones", "Library") { fail Unsupported { what: "exchanging other zones" } }
             .ExchangeLibraryAndGraveyard { who: somebody(at(e, "player")?, r)? }
         }
+        "CopyAttachments" => copy_attachments(e, r, mut b)?,
         "Populate" => {
             only(e, kind, "|type|tapped|enters_attacking|")?
             let what = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([.Token]) })
@@ -1591,7 +1676,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "TokensAgainstOpponents" => {
             only(e, kind, "|type|token|permanent_requirement|haste|sacrifice_at_end|")?
             let token = at(e, "token")?
-            if tag(token) != "Token" || fixed(token, "count")? != 1 { fail Unsupported { what: "an attack token other than one per opponent" } }
+            let each = if tag(token) == "Token" { fixed(token, "count")? } else { 0 }
+            if each < 1 || each > 20 { fail Unsupported { what: "an attack token other than one per opponent" } }
             let .Token { who: .You, card, tapped: false, attacking: false, .. } = tokens(token, group, mut r, mut b)? else {
                 fail Unsupported { what: "an attack token with a different recipient or entry" }
             }
@@ -1599,7 +1685,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 card,
                 haste: if yes(e, "haste") { b.add_loan(cards.Loan { gains: bit(.Haste) }) } else { cards.NO_LOAN },
                 until: if yes(e, "permanent_requirement") { .Always } else { .EndOfTurn },
-                sacrifice: yes(e, "sacrifice_at_end"),
+                sacrifice: yes(e, "sacrifice_at_end"), count: each.to_u32(),
             }
         }
         "Meld" => read_meld(e, r, mut b)?,

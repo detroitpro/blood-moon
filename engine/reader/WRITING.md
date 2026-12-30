@@ -123,3 +123,25 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - The filter of `RevealUntil` can read `PreviousEffectAmount`, such as the result of a die.
 - `PlayFromExile` with `grantee: {"type":"ObjectOwner"}` can last `UntilEndOfNextTurnOf` the `ObjectOwner`: each owner's own next turn.
 - `ActivatedThisTurn` as a property is true for a permanent that had any of its abilities activated this turn.
+- `MoveCounters` with `mode: "Put"` and no `counter_type` puts as many counters of each kind on the `target` as the `source` has. The source keeps its own.
+- For a villainous choice, give `ChooseOneOf` the player who faces it as `chooser`: `EachOpponent`, `TriggeringPlayer`, `DefendingPlayer`, `ParentTargetController`, or a `PlayerAttribute`. Inside the two `branches`, `ScopedPlayer` is the player who chose, and `Controller` is still the controller.
+- `OpponentGuess` with a `Proposition` asks a player whether the mana value of the card just chosen from a hand is more than `rhs`. The `guesser` is `DefendingPlayer` or `TriggeringPlayer`. A condition reads the result as `{"type":"EffectOutcome","signal":{"Guessed":{"outcome":"Incorrect"}}}`.
+- For "for each player, target ...", write a filter with `controller: "TargetPlayer"` and a `multi_target` with a `min` of 0 or 1 and a `max` of `PlayerCount`. `All` includes yourself, `Opponent` doesn't, and a `PlayerAttribute` limits it to the players for whom it is true as the targets are chosen. In a graveyard, the controller is the owner.
+- After a `Sacrifice` of earlier targets, the `player_scope` `PerformedActionThisWay` with `action: "Sacrifice"` is each player who sacrificed something.
+- `FlipCoins` with `UntilLoss` and `most` stops at the first loss or after that many flips.
+- `CastVariantPaid` knows `Madness`. A madness cost can have an {X}, and the spell keeps it.
+- `TokensAgainstOpponents.token.count` can be more than one for each opponent. `haste` ends when the requirement to attack does.
+- `GraveyardCastPermission.graveyard_destination_replacement: "Exile"` exiles a spell cast like this instead of putting it into a graveyard.
+- `DigByCategory` with `each_required: 1` takes a card for each category that has one, and they go to hand.
+- `GrantNextSpellAbility` also takes `EntersWithCounters` with one `P1P1`.
+- `DamageReceived` with a player as `valid_source` hears each source that player controls on its own. `ParentTargetController` is then the controller of the source.
+- `Choose` with `TwoColors` and `persist`, then `IsChosenColor` for either of them, and `ChosenColorsOf` for how many of them an object has.
+- `Power` with `value: "Base"` is the base power.
+- `for_each_target: true` on an instruction repeats it and what follows for each target. Inside it, `ParentTarget` is that target. `for_each_player` with `All` or `Opponent` does the same for players: `ScopedPlayer` is that player, and `Controller` is still you.
+- `repeat_while` on the first instruction repeats the whole text while the condition is true afterwards: `EventOutcomeWon` for a clash, or `EffectOutcome` with `OptionalEffectPerformed` for "if you do".
+- `PlayFromExile.play_window` with a `condition` is a permission that can only be used while that is true. `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
+- `GraveyardCastPermission.grants_permanent` lists changes for the permanent that was played like this.
+- `ModifyCost.dynamic_count` can be `TargetCountOfSpell`, with a `filter` for only some targets.
+- `Choose` with `Opponent` and `selection: {"type":"Random"}`, or with `OtherPlayer`, names the player who is `ChosenPlayer` with `index` 0 afterwards.
+- A replacement of `Moved` with `ChooseOneOf` and only `PutCounter` branches is "enters with your choice of a counter".
+- `Dig.constraint` can be `DifferentPowers`. `ColorPairsAmong` counts the pairs of colours among objects that have exactly two. `CannotCastSpells` is mana for anything but spells.
