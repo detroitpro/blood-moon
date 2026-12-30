@@ -87,6 +87,8 @@ Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of
 
 Add `offers` to try the answers to sampled play, target, number and payment questions. Each answer gets a twin made from the same save. The lab follows an announcement through payment or checks that it can be taken back. The summary counts tested plays, alternate answers and reversals.
 
+Run `lab stress dist/cards.json offers` to use the offer checker on four-player boards. It tries all offers from each seat with a thousand creatures in play and again with a thousand abilities on the stack. The checks report which seat and position supplied an invalid offer.
+
 ## One group of cards, from start to end
 
 1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.

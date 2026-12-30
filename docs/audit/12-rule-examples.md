@@ -8,11 +8,11 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 The numbers in this section are example numbers. Within each group, the first example is the next useful test when the supporting rule lands.
 
-- Graveyard move destinations and other replacements (59, 134, 141, 189). The most played missing records use the shuffle replacement from any zone. Battlefield moves and competing destinations share the rule now tested in examples 138, 155 and 222.
+- Graveyard move destinations and other replacements (59, 134, 141, 189). Battlefield moves and competing destinations share the rule tested in examples 138, 155 and 222. The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) also check moves from hand, library, stack and exile.
 - Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Restrictions on the portion of a library searched are covered by example 151.
 - Mana pools, payments, and mana counts (4, 25, 90, 144, 146, 161, 187, 215). Part E has work on mana doubling and waterbend. Part A has work on expend.
 - Entry changes and casting restrictions (1, 27, 70, 74, 104, 107, 132, 139, 159, 208). Several need to evaluate a proposed card or spell with characteristics it would have after a choice.
-- Abilities and characteristics across layers or zones (18, 20, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
+- Abilities and characteristics across layers or zones (18, 22, 38, 40, 86, 93, 109, 124, 162, 164, 165, 166, 181, 182, 185, 186, 212). Group linked grants and copying separately from ordinary characteristic changes when implementing them.
 - Combat and declarations (61, 62, 170, 171). Part H has the two declaration examples. Example 56 also has a related partial test for effects of crewing a Vehicle.
 - Facts carried from earlier events (37, 100). Part A has these and the remaining part of example 218.
 - Splitting a set of cards into piles (143).
@@ -40,7 +40,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 17. **111.12** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 18. **112.4** Engine gap. The engine does not carry a colour change from a spell to the permanent it becomes.
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
-20. **113.6k** Engine gap. Haunt and triggers linked to a card in exile are unavailable.
+20. **113.6k** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood). The shared ability destroys an enchantment on entry and when the haunted creature dies while the source is exiled.
 21. **113.6m** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 22. **113.12** Engine gap. The filter model cannot select creatures with no abilities.
 23. **115.1a** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
@@ -199,7 +199,7 @@ The numbers in this section are example numbers. Within each group, the first ex
 158. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 159. **701.27j** Engine gap. A chain of daybound, copy as entry and a nonpermanent back face needs support for the combined replacements.
 160. **701.42c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A card exiled with a token partner stays in exile and the token disappears.
-161. **701.67b** Engine gap. Waterbend is unavailable.
+161. **701.67b** Engine gap. Activated abilities can use waterbend. The spell cost model cannot separate its waterbend portion from its other generic mana.
 162. **702.1a** Engine gap. The engine cannot grant scavenge dynamically to cards in graveyards.
 163. **702.1b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). The life total falls after the ability triggers and the payment uses the lower total.
 164. **702.1b** Engine gap. The tested snapshot cannot grant a split spell a flashback cost equal to the chosen half's own cost.
@@ -318,15 +318,25 @@ The numbers in this section are example numbers. Within each group, the first ex
 271. **902.5a** Format. Vanguard starting hand modifier and mulligans.
 272. **902.5b** Format. Vanguard maximum hand size modifier.
 273. **903.3** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
-274. **903.4** Partial in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). The catalogue identity retains the activation color. The engine does not derive it from ability costs.
+274. **903.4** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). An activation cost adds a color to the commander's color identity.
 275. **903.4d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
 276. **903.5c** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
 277. **903.5d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
-278. **903.5e** Engine gap. Commander deck validation does not handle the Rulebreaker exception.
+278. **903.5e** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). A designated commander permits cards of a specified creature type and basic lands across color identities.
 
 ## Additional findings
 
+Unearth returns the card with haste, makes it leave for exile, and creates a delayed trigger for the next end step (CR 702.84). Exploit sees its own sacrifice (CR 702.110). Transmute reveals only the chosen card (CR 702.53). The same file covers scavenge, recover, and web-slinging (CR 702.97, 702.59, 702.188). [Keyword tests](../../engine/rulebook/zone_keywords_tests.blood)
+
+A characteristic-defining ability from a lower component can set a mutated creature's size (CR 604.3, 702.140e). [Mutation tests](../../engine/rulebook/mutate_tests.blood)
+
 The ability lookup now uses the recipients determined in the first applicable layer (CR 613.6). Two regressions cover an activated ability whose recipient stops matching the original filter and a triggered ability whose source loses its abilities after the first layer. [Layer tests](../../engine/rulebook/layers_tests.blood)
+
+An attack-time exert condition is checked before the exert cost is paid (CR 508.1g, 701.43d). [Combat tests](../../engine/rulebook/combat_tests.blood)
+
+Two searches of the same library before a shuffle trigger once and preserve hidden cards (CR 701.23b, 701.23e, 701.23h). Countering a spell can trigger based on the controller of the spell or ability that countered it (CR 701.6a, 109.5). [Trigger tests](../../engine/rulebook/trigger_events_tests.blood)
+
+An activated ability that mills as a cost uses the stack (CR 605.1a, 701.17b). A station striation contributes possible mana colours only while its counter threshold is met (CR 106.7, 722.2a). [Mana tests](../../engine/rulebook/mana_tests.blood)
 
 ## Card rulings
 

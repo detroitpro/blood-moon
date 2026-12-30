@@ -40,7 +40,7 @@ priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, group: u64, m
 }
 /// Phase finds the cards in one step and moves them in the next.
 priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
-    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|forward_result|face_down_in_exile|")?
+    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|forward_result|face_down_in_exile|forward_result|")?
     let to = at(put, "effect")?
     let or_graveyard = has_field(e, "source_zones")
     if or_graveyard && (size_in(e, "source_zones") != 2 || !has_word(e, "source_zones", "Library") ||
@@ -95,7 +95,9 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
         } else { somebody(x, r)? }
     } else { you(r) }
     let forward_result = yes(put, "forward_result")
-    if forward_result && b.amount(count) != cards.Amount.Fixed(1) { fail Unsupported { what: "a search that forwards multiple results" } }
+    if forward_result && !(into is .Field || into is .FieldTapped) && b.amount(count) != cards.Amount.Fixed(1) {
+        fail Unsupported { what: "a search that forwards multiple results outside the battlefield" }
+    }
     add_step(mut r, .Search { who, what, count, to: into, reveal: yes(e, "reveal"), forward_result, require_count, common_land_type, or_graveyard, face_down, by_controller })
     who
 }
@@ -223,6 +225,14 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     let from = text_in(e, "origin")
     let to = text_in(e, "destination")
     let named = at(e, "target")?
+    if from == "Command" && to == "Hand" && r.later && r.several.is_none() && group == 0 {
+        only(e, "moving a card from the command zone", "|type|origin|destination|target|")?
+        let place = Place.Command
+        let what = b.add_filter(filter(named, mut place, r, mut b)?)
+        if place != Place.Command { fail Unsupported { what: "a command zone choice from another zone" } }
+        add_step(mut r, b.pick(cards.PickPlan { what: .InCommand(what), least: 1, most: 1 }))
+        return .ToHand(.Picked)
+    }
     let from_moved = tag(named) == "TrackedSetFiltered"
     let instruction = std.text.ascii_lower_str(r.instruction)
     let names_self = r.on_permanent && tag(named) == "ParentTarget" && r.last.is_none() && !r.has_moved &&
@@ -268,6 +278,18 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         fail Unsupported { what: "exile of a card just granted permission to be cast" }
     }
     if from != "" && (from == "Hand") != (what is .Picked && r.picked_from is .InHand(_)) { fail Unsupported { what: "ChangeZone from $from of something else" } }
+    if r.opponent_batch && r.may {
+        let .Targets { first, count } = what else { fail Unsupported { what: "an optional move without its target group" } }
+        let wanted = r.targets[first.to_u64()].what
+        if !(wanted is .InGraveyard(_)) || to != "Battlefield" {
+            fail Unsupported { what: "an optional move for each opponent outside graveyard returns" }
+        }
+        // Decide which of the legal targets to return before putting them onto the battlefield together.
+        r.may = false
+        r.picked_from = wanted
+        add_step(mut r, b.pick(cards.PickPlan { what: .InGraveyard(cards.NO_FILTER), least: 0, most: count, from_group: .Some(what) }))
+        what = .Picked
+    }
     let tapped = yes(e, "enter_tapped")
     let transformed = yes(e, "enter_transformed")
     let attacking = yes(e, "enters_attacking")
@@ -350,6 +372,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         .InExile(_) => {
             match to { "Graveyard" => { return .ToGraveyard(what) }, "Hand" => { return .ToHand(what) }, "Battlefield" => { return back }, _ => {} }
         }
+        .Spell(_) if to == "Exile" && (from == "" || from == "Stack") => { return .Exile { what, more } }
         .Player(_) if from == "Graveyard" && to == "Exile" => {
             match what {
                 .Target(k) => { return .MoveAll { what: b.add_filter(.Is { all_of: 0, none_of: 0, side: .Target(k), tests: b.tests([]) }), from: .Graveyard, to: .Exile } }
@@ -674,7 +697,17 @@ priv fn may_play(e: std.json.DocNode, b: cards.Book, mut r: Reading, gate: cards
     }
     let free = yes(p, "without_paying_mana_cost")
     let spell_kinds: u32 = if has_field(p, "card_filter") { permission_spell_kinds(at(p, "card_filter")?)? } else { 0 }
-    add_step(mut r, .MayPlay { what, until, lands: text_in(p, "mode") != "Cast" && spell_kinds == 0, free, any_mana, only: gate, for_owner, spell_kinds, next_turn_only })
+    if what is .Moved && !for_owner && r.effects.len() == 1 && r.effects[0].what is .ExileTop { face_down: true, .. } {
+        // Some records retain the playing permission and omit the separate permission to look (CR 406.3).
+        let instruction = std.text.ascii_lower_str(r.instruction)
+        if instruction.contains("you may look at and play ") || instruction.contains("you may look at and cast ") {
+            add_step(mut r, .ConcealExiled { what, for_owner: false })
+        }
+    }
+    // Granted triggers can lack a description. Their paired face-down exile and permission still bind the same cards.
+    let just_concealed = what is .Moved && !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .ExileTop { face_down: true, .. }
+    let look = just_concealed && gate == cards.ALWAYS && (r.instruction == "" || std.text.ascii_lower_str(r.instruction).contains("look at and play"))
+    add_step(mut r, .MayPlay { what, until, lands: text_in(p, "mode") != "Cast" && spell_kinds == 0, free, any_mana, only: gate, for_owner, spell_kinds, next_turn_only, look })
 }
 
 priv fn permission_spell_kinds(n: std.json.DocNode) -> u32 fails { Unsupported } {
