@@ -3,9 +3,13 @@ namespace rules
 
 /// Does all of them until there is nothing left to do. Whether anything happened.
 pub fn check(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Paused } {
+    after_event(t, mut s)
     if s.is_settled() { return false }
     let any = false
-    while check_once(t, mut s)? { any = true }
+    while check_once(t, mut s)? {
+        any = true
+        after_event(t, mut s)
+    }
     state.commit(mut s, .Checked)
     any
 }
@@ -24,7 +28,7 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
     }
     // A token is nothing in any other zone (CR 704.5d).
     if s.has_strays() {
-        let gone: Vec<state.Obj> = [o for o in s.exile() if s.object(o).token]
+        let gone: Vec<state.Obj> = [o for o in s.exile() if s.object(o).token && s.prepare_host(o) == state.NOTHING]
         for n in 0..s.seats() { for z in [state.Zone.Library, .Hand, .Graveyard] { for o in s.own(state.Seat { n }, z) { if s.object(o).token { gone.push(o) } } } }
         for object in gone { state.commit(mut s, .Move { object, to: .Nowhere, tapped: false }) }
     }
@@ -33,8 +37,9 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
     if check_speed(t, mut s) { any = true }
     if sync_day_night(t, mut s) { any = true }
     if commanders_return(mut s)? { any = true }
-    // An attacked planeswalker that stops being one leaves combat (CR 506.4).
-    for o in [a.at for a in s.attackers() if a.at != state.NOTHING && !a.target_gone && !is(t, s, a.at, .Planeswalker)] {
+    // An attacked permanent must still be a battle or an appropriate planeswalker (CR 506.4, 506.4e).
+    for o in [a.at for a in s.attackers() if a.at != state.NOTHING && !a.target_gone && !is(t, s, a.at, .Battle) &&
+        (!is(t, s, a.at, .Planeswalker) || (protector(s, a.at).is_some() && a.defender != s.object(a.at).controller))] {
         state.commit(mut s, .RemoveAttackTarget { object: o })
     }
     // "You control enchanted creature", as long as the Aura is there (CR 613.1b).
@@ -54,25 +59,38 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         let known = s.taken().any({ x => x.on == host && x.aura == aura && x.seat == seat && x.stamp == stamp })
         if !known { state.commit(mut s, .TakeFor { object: host, seat, aura }); any = true }
     }
+    for a in [a.object for a in s.attackers() if is(t, s, a.object, .Battle) || !is(t, s, a.object, .Creature)] {
+        state.commit(mut s, .RemoveFromCombat { object: a })
+    }
+    for o in [b.blocker for b in s.blocks() if is(t, s, b.blocker, .Battle) || !is(t, s, b.blocker, .Creature)] {
+        state.commit(mut s, .RemoveFromCombat { object: o })
+    }
     let dying: Vec<state.Obj> = []
     let destroyed: Vec<state.Obj> = []
     let fallen: Vec<state.Obj> = []
-    let shielded: Vec<state.Obj> = []
     // Equipment comes loose from what isn't a creature any more (CR 704.5n).
     let loose: Vec<state.Obj> = []
     let told: Vec<state.Obj> = []
+    let protectors: Vec<state.Remembered> = []
     for o in s.battlefield() {
         let x = s.object(o)
         let l = look(t, s, o)
+        if l.kinds.has(.Battle) {
+            let siege = t.rare(printed(t, s, o).rare).siege
+            if x.host != state.NOTHING { loose.push(o) }
+            if s.counters(o, cards.DEFENSE) == 0 && (!siege || !s.has_trigger_pending(o)) { fallen.push(o); continue }
+            if siege && s.still_in() < 2 { fallen.push(o); continue }
+            if repair_protector(t, s, o, x.controller, siege)? is .Some(picked) {
+                protectors.push(picked)
+                any = true
+            }
+        }
         // Only an Aura has a text of its own, and only an Aura or Equipment is attached.
-        if (x.host == state.NOTHING || s.object(x.host).zone != state.Zone.Phased) && (x.host != state.NOTHING || l.kinds.has(.Enchantment)) {
-            let text = printed(t, s, o).spell
-            if text is .Some(id) {
-                if !may_enchant(t, s, o, t.spell(id)) {
-                    if s.chosen(o).bestowed { loose.push(o) } else { fallen.push(o) }
-                    continue
-                }
-            } else if x.host != state.NOTHING { if !is(t, s, x.host, .Creature) || l.kinds.has(.Creature) || (printed(t, s, o).is_back && printed(t, s, o).shape is .Turns && !attaches(t, printed(t, s, o))) || is_protected(t, s, x.host, o, true) { loose.push(o) } }
+        if !l.kinds.has(.Battle) && (x.host == state.NOTHING || s.object(x.host).zone != state.Zone.Phased) && (x.host != state.NOTHING || l.kinds.has(.Enchantment)) {
+            let p = printed(t, s, o)
+            if p.spell is .Some(id) { if !may_enchant(t, s, o, t.spell(id)) { if s.chosen(o).bestowed { loose.push(o) } else { fallen.push(o) }; continue } } else if x.host != state.NOTHING {
+                if !attaches(t, p) || !is(t, s, x.host, .Creature) || l.kinds.has(.Creature) || is_protected(t, s, x.host, o, true) { loose.push(o) }
+            }
         }
         // A Saga that has told its last chapter (CR 714.4). Face-down permanents are not Sagas (CR 708.2a).
         let chapters = printed(t, s, o).chapters
@@ -84,11 +102,17 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         if tough <= 0 { dying.push(o) } else if (x.damage > 0 || x.deathtouched) && (x.damage.to_i32() >= tough || x.deathtouched) && !l.keywords.has(.Indestructible) { destroyed.push(o) }
     }
     // They go together, and their owners may put them in any order. This is the order phase has.
-    for o in destroyed { if s.has_shield(o) { shielded.push(o) } else { dying.push(o) } }
-    for o in fallen { dying.push(o) }
+    let destruction = plan_destruction(t, s, destroyed, false, false)?
+    for o in destruction.going { dying.push(o) }
+    if fallen.len() > 0 {
+        let going = Set.new<state.Obj>()
+        for o in dying { let _ = going.insert(o) }
+        for o in fallen { if going.insert(o) { dying.push(o) } }
+    }
     if traits(t, s).legends > 1 || (traits(t, s).legends > 0 && s.has_bearers()) { extra_legends(t, s, mut dying)? }
+    for picked in protectors { state.commit(mut s, .Remember { remembered: picked }) }
     for object in loose { state.commit(mut s, .Attach { object, to: state.NOTHING }) }
-    for object in shielded { state.commit(mut s, .Regenerate { object }) }
+    apply_destruction(t, destruction, mut s)
     move_all(t, dying, .Graveyard, mut s)?
     if told.len() > 0 { move_all(t, told, .Graveyard, mut s, true)? }
     // Departing objects are seen with both kinds of counters (CR 704.5q, 704.8).
@@ -102,7 +126,7 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
     }
     if !removed.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, removed, mut s) }
     if finish_losses(t, losers, mut s) { return false }
-    dying.len() > 0 || losers.len() > 0 || shielded.len() > 0 || loose.len() > 0 || told.len() > 0 || any
+    dying.len() > 0 || losers.len() > 0 || destruction.saved.len() > 0 || loose.len() > 0 || told.len() > 0 || any
 }
 
 /// Whether an Aura is attached to something it can enchant (CR 704.5m).
