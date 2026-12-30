@@ -84,6 +84,7 @@ pub struct Player {
     /// Ten of these and the game is lost (CR 704.5c).
     pub poison: u8 = 0
     pub energy: u16 = 0
+    pub energy_lost: i32 = 0
     pub experience: u32 = 0
     pub rad: u16 = 0
     /// Life gained and lost, and cards drawn, this turn.
@@ -284,6 +285,8 @@ pub struct Rider {
     pub since: u16 = 0
     pub front_only: bool = false
     pub any_mana: u8 = 0
+    /// If specified, at least one of these types must be on the spell being cast.
+    pub spell_kinds: u32 = 0
     pub later_turn: bool = false
     pub slow: bool = false
     /// 1 + the alternative cost available under this permission, or zero for ordinary costs.
@@ -291,6 +294,8 @@ pub struct Rider {
     /// A restriction on using the grant, checked while the card is offered.
     pub only: cards.ConditionId = cards.ALWAYS
 }
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct SpellCostChange { pub what: cards.FilterId, pub by: i32, pub until: cards.Until, pub caster: Seat, pub issuer: Seat, pub source: Obj }
 /// The numbers of what was sacrificed for a spell or ability.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Paid { pub seen: bool, pub power: i32, pub toughness: i32, pub value: i32, pub colours: u8 = 0 }
 pub const NOT_THERE: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0 }
@@ -309,7 +314,7 @@ pub const NOT_THERE: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0
 @derive(Copy, Eq, Show, bind.Pack) pub struct Held { pub card: Thing, pub host: Thing }
 /// A hand card revealed for a spell or ability still on the stack (CR 701.20a).
 @derive(Copy, Eq, Show, bind.Pack) pub struct ShownFor { pub card: Obj, pub spell: Obj }
-@derive(Copy, Eq, Show, bind.Pack) pub struct LinkedExile { pub card: Thing, pub source: Thing, pub stamp: u32 }
+@derive(Copy, Eq, Show, bind.Pack) pub struct LinkedExile { pub card: Thing, pub source: Thing, pub stamp: u32, pub grants_look: bool = true }
 @derive(Copy, Eq, Show, bind.Pack) pub struct Spliced { pub spell: Thing, pub text: u32 }
 /// Where a permanent returns from phasing. Indirect phasing tracks the attached object's host (CR 702.26g).
 @derive(Copy, Eq, Show, bind.Pack) pub struct Phased { pub on: Obj, pub seat: Seat, pub through: Obj = NOTHING }
@@ -375,6 +380,7 @@ pub struct Ability {
     /// look up any more (CR 603.10a, 608.2h).
     pub source_was: Was = NOT_SEEN
     pub about_was: Was = NOT_SEEN
+    pub departure_results: u64 = 0
     pub other: Thing = .Nothing
     /// Controller of `other` at trigger time, for LKI after it leaves or its token slot is reused (CR 608.2h).
     pub other_seat: Seat = Seat { n: 255 }
@@ -394,11 +400,13 @@ pub struct Ability {
 @derive(Copy, Eq, Show, bind.Pack) pub struct Was {
     pub seen: bool, pub power: i32, pub toughness: i32, pub plus: u32, pub kind: cards.Counter, pub count: u32, pub other: cards.Counter, pub others: u32,
     pub tapped: bool, pub came: Zone, pub spent: cards.Mana, pub x: u32, pub kicked: bool, pub way: u32, pub controller: Seat, pub keywords: cards.Keywords,
-    pub host: Thing = .Nothing, pub card: u16 = 0, pub chosen_colour: u32 = cards.NOT_CHOSEN,
+    pub host: Thing = .Nothing, pub card: u16 = 0, pub chosen_colour: u32 = cards.NOT_CHOSEN, pub chosen_label: u32 = cards.NOT_CHOSEN,
     pub colours: u8 = 0, pub defender: Option<Seat> = .None, pub chosen_opponent: Option<Seat> = .None,
     pub kicker_mask: u32 = 0, pub kicker_count: u32 = 0, pub bargained: bool = false, pub counter_total: u32 = 0,
     pub gift: Seat = Seat { n: 255 }
     pub token_size: Option<(Option<i32>, Option<i32>)> = .None,
+    pub owner: Option<Seat> = .None,
+    pub value: Option<i32> = .None,
     pub kinds: cards.Kinds = cards.Kinds { bits: 0 },
     pub publicly_seen: bool = false,
 }
@@ -501,6 +509,7 @@ pub struct State {
     priv separated: Vec<SeparatedMeld> = []
     priv revealed: Vec<u16>
     priv permits: Vec<Permit>
+    priv spell_costs: Vec<SpellCostChange> = []
     priv guards: Vec<Guard>
     priv remembered: Vec<Remembered>
     priv standing: Vec<Standing>
@@ -552,6 +561,8 @@ const MOST: u32 = 65535
 pub enum Change {
     /// Puts it on top of a library, or last in another zone. It becomes a new object.
     Move { object: Obj, to: Zone, tapped: bool }
+    /// The full staging batch will enter from first to last. Put its first member at the end of the list.
+    ReverseEntering
     /// Removes the ability that just resolved, which is still at the top of the stack.
     FinishAbility { object: Obj }
     /// Puts it at a numbered position in its owner's library, or at the bottom for zero.
@@ -573,6 +584,7 @@ pub enum Change {
     Prepare { object: Obj, card: u16 }
     Unprepare { object: Obj }
     Permit { permit: Permit }
+    ChangeSpellCost(SpellCostChange)
     Damage { object: Obj, by: u32, deathtouch: bool }
     ClearDamage { object: Obj }
     PairUp { pair: Pair }
@@ -673,6 +685,8 @@ pub enum Change {
     LastSeen { source: Obj, was: Was }
     /// The waiting ability with this number goes on the stack, or is forgotten.
     PutOnStack { at: u32 }
+    /// This whole waiting batch is being put on the stack in a separately recorded order.
+    PutOnStackUnordered { at: u32 }
     Forget { at: u32 }
     /// An activated ability goes on the stack at once.
     Activate { ability: Ability }
@@ -802,9 +816,11 @@ pub fn State.blocked_turn(s: State) -> [BlockRecord] { s.blocked_turn }
 @inline pub fn State.phased(s: State) -> [Phased] { s.phased }
 @inline pub fn State.entering(s: State) -> [Obj] { s.zones[s.players.len() * LISTS + 6] }
 
-/// Saves from before token staging have one fewer shared zone.
+/// Finish restoring the in-memory state from a save.
 pub fn State.ensure_entry_zone(mut s: State) {
+    // Saves from before token staging have one fewer shared zone.
     if s.zones.len() == s.players.len() * LISTS + SHARED - 1 { s.zones.push([]) }
+    s.looks.rare_lists = rare_lists_present(s)
 }
 
 @inline pub fn State.version(s: State) -> u64 { s.version }
@@ -860,6 +876,7 @@ pub fn State.leaves_with_borrowing(s: State) -> Vec<Obj> {
 }
 pub fn State.controller_without_aura(s: State, object: Obj) -> Seat { latest_control(s, object, true).seat }
 pub fn State.permits(s: State) -> [Permit] { s.permits }
+pub fn State.spell_costs(s: State) -> [SpellCostChange] { s.spell_costs }
 pub fn State.guards(s: State) -> [Guard] { s.guards }
 pub fn State.held(s: State) -> [Held] { s.held }
 pub fn State.public_hand_cards(s: State, viewer: Seat) -> Vec<Obj> {
@@ -1002,6 +1019,7 @@ pub fn commit(mut s: State, change: Change) {
     } else if hurts(change) { s.touched = s.version }
     match change {
         .Move { object, to, tapped } => move_object(mut s, object, to, tapped),
+        .ReverseEntering => s.zones[list_of(s, s.turn.active, .Entering)].reverse(),
         .FinishAbility { object } => move_object(mut s, object, .Nowhere, false, true),
         .ToLibrary { object, from_top } => move_object(mut s, object, .Library, false, false, from_top),
         .Meld { object, partner, back, tapped } => make_meld(mut s, object, partner, back, tapped),
@@ -1021,16 +1039,17 @@ pub fn commit(mut s: State, change: Change) {
             s.players[seat.n.to_u64()].drawn += 1
             if seat == s.turn.active && s.turn.step is .Draw { s.turn.drew_in_step = true }
         }
-        .ExtraTurn { seat, skip_untap } => { s.extra_turns.push(ExtraTurn { seat, skip_untap }) }
+        .ExtraTurn { seat, skip_untap } => { s.looks.rare_lists = true; s.extra_turns.push(ExtraTurn { seat, skip_untap }) }
         .TakeExtraTurn => { let _ = s.extra_turns.pop() ?? ExtraTurn { seat: s.turn.active } }
         .Skip { skip } => {
+            s.looks.rare_lists = true
             s.skips.push(skip)
         }
         .TookSkip { at } => {
             let skip = s.skips[at]
             if skip.count == 1 { let _ = s.skips.remove_copy(at) ?? skip } else { s.skips[at].count -= 1 }
         }
-        .InsertPhase { step } => { s.phases.push(step) }
+        .InsertPhase { step } => { s.looks.rare_lists = true; s.phases.push(step) }
         .TakePhase => { let _ = s.phases.pop() ?? Step.Untap }
         .BeginUpkeep { seat } => {
             let n = seat.n.to_u64()
@@ -1056,6 +1075,7 @@ pub fn commit(mut s: State, change: Change) {
             s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) }
             s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat) }
             s.permits.retain { p => p.until != until || p.seat != seat }
+            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || c.issuer != seat } }
             if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat) } }
             if until == cards.Until.YourTurn { s.goaded.retain { g => g.by != seat } }
             if until == cards.Until.NextTurnEnd && s.bans.len() > 0 { s.bans.retain { b => b.until != .Some(seat) } }
@@ -1073,6 +1093,7 @@ pub fn commit(mut s: State, change: Change) {
             if s.objects[i].zone == Zone.Battlefield { restamp(mut s, object); s.restamped = true }
         }
         .Permit { permit } => { s.permits.push(Permit { since: s.turn.number, ..permit }) }
+        .ChangeSpellCost(adjustment) => { s.looks.rare_lists = true; s.spell_costs.push(adjustment) }
         .Guard { guard } => { s.guards.push(guard) }
         .Guarded { place, by } => {
             let i = place.to_u64()
@@ -1080,7 +1101,13 @@ pub fn commit(mut s: State, change: Change) {
             else if s.guards[i].left != ALL_OF_IT { s.guards[i].left -= std.num.min(by, s.guards[i].left) }
         }
         .Share { spell, place, part } => { let i: u32 = 0; for a in mut s.aims { if a.spell == spell { if i == place { a.share = part }; i += 1 } } }
-        .Energy { seat, by } => { let i = seat.n.to_u64(); s.players[i].energy = std.num.clamp(s.players[i].energy.to_i32() + by, 0, 65535).to_u16() }
+        .Energy { seat, by } => {
+            let i = seat.n.to_u64()
+            let before = s.players[i].energy.to_i64()
+            let after = std.num.clamp(before + by.to_i64(), 0i64, 65535i64)
+            s.players[i].energy = after.to_u16()
+            if after < before { s.players[i].energy_lost = std.num.min(s.players[i].energy_lost.to_i64() + before - after, std.i32.MAX.to_i64()).to_i32() }
+        }
         .TakeFor { object, seat, aura } => {
             let .Object { object: source, .. } = aura else { return }
             s.taken.retain { x => x.on != object }
@@ -1099,7 +1126,7 @@ pub fn commit(mut s: State, change: Change) {
             if deathtouch { s.objects[i].deathtouched = true }
         }
         .ClearDamage { object } => unhurt(mut s, object),
-        .PairUp { pair } => s.pairs.push(pair),
+        .PairUp { pair } => { s.looks.rare_lists = true; s.pairs.push(pair) }
         .Unpair { object } => unpair(mut s, object),
         .WearOff => {
             s.attack_orders.clear()
@@ -1126,6 +1153,7 @@ pub fn commit(mut s: State, change: Change) {
             // "Until the end of your next turn" doesn't end in the turn in which it began.
             let (now, active) = (s.turn.number, s.turn.active)
             s.permits.retain { p => p.until != cards.Until.EndOfTurn && !(p.until == cards.Until.NextTurnEnd && p.seat == active && p.since < now) }
+            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != cards.Until.EndOfTurn } }
             if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
             s.special_mana.clear()
@@ -1150,7 +1178,7 @@ pub fn commit(mut s: State, change: Change) {
             give_to(mut s, object, seat)
         }
         .EndBorrowing { seat } => end_borrowing(mut s, seat),
-        .Hold { held } => { s.held.push(held) }
+        .Hold { held } => { s.looks.rare_lists = true; s.held.push(held) }
         .LetGo { card } => { s.held.retain { h => h.card != card } }
         .Flip { object, physical } => flip(mut s, object, physical),
         .Prepare { object, card } => make_prepare_copy(mut s, object, card),
@@ -1164,6 +1192,7 @@ pub fn commit(mut s: State, change: Change) {
             s.zones[list_of(s, x.owner, .Battlefield)].retain { at => at != o }
             s.zones[list_of(s, x.owner, .Phased)].push(o)
             s.objects[o.n.to_u64()].zone = .Phased
+            s.looks.rare_lists = true
             s.phased.push(permanent)
             remove_attack_target(mut s, o)
             leave_combat(mut s, o)
@@ -1199,7 +1228,7 @@ pub fn commit(mut s: State, change: Change) {
                     break true
                 }
             } else { false }
-            if !found { s.mode_history.push(used) }
+            if !found { s.looks.rare_lists = true; s.mode_history.push(used) }
         }
         .ForbidCast { ban } => { s.bans.push(ban) }
         .Choose { chosen } => { s.chosen.retain { c => c.on != chosen.on }; s.chosen.push(chosen) }
@@ -1219,17 +1248,18 @@ pub fn commit(mut s: State, change: Change) {
         .RevealCard { card } => s.revealed.push(card),
         .ShowFor { card, spell } => {
             s.revealed.push(s.card_of(card))
+            s.looks.rare_lists = true
             s.shown_for.push(ShownFor { card, spell })
         }
         .LinkExile { link } => {
-            s.linked_exile.push(link)
+            if !s.linked_exile.contains(link) { s.looks.rare_lists = true; s.linked_exile.push(link) }
             if link.source is .Object { object, .. } && s.object(object).zone is .Battlefield {
                 allow_linked_look(mut s, link, s.thing(object), s.object(object).controller)
             }
         }
-        .SpliceText { splice } => s.spliced.push(splice),
+        .SpliceText { splice } => { s.looks.rare_lists = true; s.spliced.push(splice) }
         .Announcing { open } => { if open { s.announcing += 1 } else { s.announcing -= 1 } }
-        .DrewWhileAnnouncing { card, first } => s.draws_during_announcement.push((card, first)),
+        .DrewWhileAnnouncing { card, first } => { s.looks.rare_lists = true; s.draws_during_announcement.push((card, first)) }
         .ClearDrawsDuringAnnouncement => s.draws_during_announcement.clear(),
         .Bless { seat } => { s.players[seat.n.to_u64()].blessing = true }
         .Speed { seat, to, mark_sped } => { let i = seat.n.to_u64(); s.players[i].speed = to; if mark_sped { s.players[i].sped = true } }
@@ -1237,7 +1267,7 @@ pub fn commit(mut s: State, change: Change) {
         .OrderAttack { order } => { s.attack_orders.push(order) }
         .Goad { object, by } => {
             let one = Goaded { object, by }
-            if !s.goaded.contains(one) { s.goaded.push(one) }
+            if !s.goaded.contains(one) { s.looks.rare_lists = true; s.goaded.push(one) }
         }
         .DayNight { to } => { s.day_night = to }
         .ClassLevel { object, level } => { s.class_levels.retain { c => c.on != object }; if level > 1 { s.class_levels.push(ClassLevel { on: object, level }) } }
@@ -1288,6 +1318,7 @@ pub fn commit(mut s: State, change: Change) {
             for a in mut s.waiting { remember_last(it, was, mut a) }
         }
         .PutOnStack { at } => { if (try s.waiting.remove_copy(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
+        .PutOnStackUnordered { at } => { if (try s.waiting.swap_remove(at.to_u64())) is .Ok(a) { put_ability(mut s, a) } }
         .Forget { at } => { let i: u32 = 0; s.waiting.retain { _ => i += 1; i != at + 1 } }
         .Activate { ability } => put_ability(mut s, ability),
         .AddMana { seat, colour } => { s.players[seat.n.to_u64()].mana.of[std.EnumTag.tag(colour)] += 1 }
@@ -1393,7 +1424,7 @@ pub fn commit(mut s: State, change: Change) {
             if turn.stage == Stage.Over && s.turn.stage != Stage.Over { reveal_owned(mut s, .None) }
             if turn.active != s.turn.active || turn.number != s.turn.number || (turn.step != s.turn.step && !s.looks.keeps_looks.get()) { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
-                for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt = 0 }
+                for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt = 0; p.energy_lost = 0 }
                 s.used.clear()
                 if !s.mode_history.is_empty() { s.mode_history.retain { used => !used.this_turn } }
                 s.happened.clear()
@@ -1404,6 +1435,7 @@ pub fn commit(mut s: State, change: Change) {
                 if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.YourTurn || g.seat != turn.active } }
                 remove_copies(mut s, { b => b.until == cards.Until.YourTurn && b.seat == turn.active })
                 s.standing.retain { b => b.until != cards.Until.YourTurn || b.seat != turn.active }
+                if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != cards.Until.YourTurn || c.issuer != turn.active } }
                 s.forced.retain { f => f.until != cards.Until.YourTurn || f.seat != turn.active }
                 if s.delayed.len() > 0 { s.delayed.retain { d => d.until != cards.Until.YourTurn || d.ability.controller != turn.active } }
                 if s.goaded.len() > 0 { s.goaded.retain { g => g.by != turn.active } }
@@ -1440,6 +1472,8 @@ priv fn hurts(change: Change) -> bool { change is .Damage { .. } || change is .D
     if s.traits().has_attachments || s.traits().hears & cards.When.StateMatches.bit() != 0 { return false }
     match change {
         .Life { seat, by } => s.player(seat).life.to_i64() + by.to_i64() > 0,
+        // Life, poison and commander damage have their own changes and loss checks.
+        .PlayerDamage { .. } => true,
         // A Saga, a dungeon and a Siege wait for their last ability to be over (CR 714.4, 704.5t).
         .FinishAbility { .. } => !s.traits().has_sagas && !s.traits().has_battles && s.dungeon_runs.is_empty(),
         _ => false,
@@ -1463,9 +1497,11 @@ priv fn matters(change: Change) -> bool {
             | .ShowFor { .. } | .LinkExile { .. } | .SpliceText { .. } | .Announcing { .. } | .DrewWhileAnnouncing { .. }
             | .ClearDrawsDuringAnnouncement | .Struck { .. } | .Checked | .Choose { .. } | .Use { .. } | .UseEver { .. } | .ForbidCast { .. }
             | .Permit { .. } | .Guard { .. } | .Guarded { .. } | .ForceBlock { .. } | .Share { .. } | .Hold { .. } | .LetGo { .. } | .Shield { .. }
-            | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .Forget { .. } | .Activate { .. } | .Now { .. } | .ExtraTurn { .. }
+            | .Wait { .. } | .LastSeen { .. } | .PutOnStack { .. } | .PutOnStackUnordered { .. } | .Forget { .. }
+            | .Activate { .. } | .Now { .. } | .ExtraTurn { .. }
             | .TakeExtraTurn | .BeginUpkeep { .. } | .InsertPhase { .. } | .TakePhase | .ConcealExile { .. } | .AllowExileLook { .. }
-            | .AdditionalLandPlays { .. } | .Skip { .. } | .TookSkip { .. } | .Experience { .. } | .RememberModes { .. } => false,
+            | .AdditionalLandPlays { .. } | .Skip { .. } | .TookSkip { .. } | .Experience { .. } | .RememberModes { .. } | .ChangeSpellCost(_)
+            | .ReverseEntering => false,
         _ => true,
     }
 }
@@ -1779,7 +1815,7 @@ pub fn flip_coin(mut s: State) -> bool {
 
 /// A second copy of the game, for `copy_into` to use.
 pub fn State.twin(s: State) -> State {
-    let looks = no_looks()
+    let looks = Looks { rare_lists: s.looks.rare_lists, ..no_looks() }
     let out = State {
         commanders: s.commanders.clone(),
         monarch: s.monarch,
@@ -1794,7 +1830,7 @@ pub fn State.twin(s: State) -> State {
         attacked_objs: s.attacked_objs.clone(),
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), attacked: s.attacked, blocks: s.blocks.clone(), blocked_combat: s.blocked_combat.clone(), blocked_turn: s.blocked_turn.clone(), struck: s.struck.clone(),
         aims: s.aims.clone(), aims_with_control: s.aims_with_control, boosts: s.boosts.clone(), copies: s.copies.clone(), departed: s.departed.clone(), gone_aims: s.gone_aims.clone(), gone_copies: s.gone_copies.clone(), encoded: s.encoded.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), mode_history: s.mode_history.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), control_effects: s.control_effects.clone(), pairs: s.pairs.clone(), prepared: s.prepared.clone(), held: s.held.clone(), shown_for: s.shown_for.clone(), linked_exile: s.linked_exile.clone(), spliced: s.spliced.clone(), announcing: s.announcing, draws_during_announcement: s.draws_during_announcement.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), faces: s.faces.clone(), revealed: s.revealed.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), skips: s.skips.clone(), phases: s.phases.clone(),
-        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), entry_control: s.entry_control.clone(),
+        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(),
     }
     make_room(mut out)
     out
@@ -1804,13 +1840,10 @@ pub fn State.twin(s: State) -> State {
 /// copy of the other: what `to` knows about a board they both had stays.
 pub fn copy_into(from: State, mut to: State) {
     copy_list(from.commanders, mut to.commanders)
-    copy_list(from.goaded, mut to.goaded)
     copy_list(from.attack_orders, mut to.attack_orders)
     to.monarch = from.monarch
     to.initiative = from.initiative
-    if !from.dungeon_runs.is_empty() || !to.dungeon_runs.is_empty() {
-        copy_list(from.dungeon_runs, mut to.dungeon_runs)
-    }
+    if from.looks.rare_lists || to.looks.rare_lists { copy_rare_lists(from, mut to) }
     to.in_game = from.in_game
     copy_list(from.rings, mut to.rings)
     copy_list(from.ballots, mut to.ballots)
@@ -1840,25 +1873,14 @@ pub fn copy_into(from: State, mut to: State) {
     copy_list(from.counters, mut to.counters)
     copy_list(from.class_levels, mut to.class_levels)
     copy_list(from.used, mut to.used)
-    copy_list(from.mode_history, mut to.mode_history)
     copy_list(from.used_ever, mut to.used_ever)
     copy_list(from.bans, mut to.bans)
     copy_list(from.control_effects, mut to.control_effects)
-    copy_list(from.pairs, mut to.pairs)
-    copy_list(from.prepared, mut to.prepared)
     copy_list(from.entry_control, mut to.entry_control)
-    copy_list(from.held, mut to.held)
-    copy_list(from.shown_for, mut to.shown_for)
-    copy_list(from.linked_exile, mut to.linked_exile)
-    copy_list(from.spliced, mut to.spliced)
     to.announcing = from.announcing
-    copy_list(from.draws_during_announcement, mut to.draws_during_announcement)
-    copy_list(from.phased, mut to.phased)
     copy_list(from.taken, mut to.taken)
     copy_list(from.control_times, mut to.control_times)
     copy_list(from.faces, mut to.faces)
-    copy_list(from.melds, mut to.melds)
-    copy_list(from.separated, mut to.separated)
     copy_list(from.revealed, mut to.revealed)
     copy_list(from.permits, mut to.permits)
     copy_list(from.guards, mut to.guards)
@@ -1884,12 +1906,38 @@ pub fn copy_into(from: State, mut to: State) {
     to.strays = from.strays
     to.day_night = from.day_night
     to.turn = from.turn
-    copy_list(from.extra_turns, mut to.extra_turns)
-    copy_list(from.skips, mut to.skips)
-    copy_list(from.phases, mut to.phases)
     to.version = from.version
     to.seed = from.seed
     to.drawn = from.drawn
+}
+
+priv fn rare_lists_present(s: State) -> bool {
+    !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
+        !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
+        !s.extra_turns.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
+        !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
+        !s.spell_costs.is_empty()
+}
+
+@cold priv fn copy_rare_lists(from: State, mut to: State) {
+    copy_list(from.dungeon_runs, mut to.dungeon_runs)
+    copy_list(from.goaded, mut to.goaded)
+    copy_list(from.pairs, mut to.pairs)
+    copy_list(from.prepared, mut to.prepared)
+    copy_list(from.held, mut to.held)
+    copy_list(from.spell_costs, mut to.spell_costs)
+    copy_list(from.phased, mut to.phased)
+    copy_list(from.melds, mut to.melds)
+    copy_list(from.separated, mut to.separated)
+    copy_list(from.extra_turns, mut to.extra_turns)
+    copy_list(from.skips, mut to.skips)
+    copy_list(from.phases, mut to.phases)
+    copy_list(from.mode_history, mut to.mode_history)
+    copy_list(from.shown_for, mut to.shown_for)
+    copy_list(from.linked_exile, mut to.linked_exile)
+    copy_list(from.spliced, mut to.spliced)
+    copy_list(from.draws_during_announcement, mut to.draws_during_announcement)
+    to.looks.rare_lists = from.looks.rare_lists
 }
 /// Most lists are empty most of the time.
 @inline priv fn copy_list<T: std.Copy>(from: Vec<T>, mut to: Vec<T>) {
