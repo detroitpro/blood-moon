@@ -21,7 +21,7 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 13. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 14. **111.4** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 15. **111.4** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-16. **111.11** Engine gap. Creating tokens by name from the Oracle card catalogue is unavailable.
+16. **111.11** Tested in [token_cards_tests.blood](../../engine/import/token_cards_tests.blood) and [permanent_rulings_tests.blood](../../engine/rulebook/permanent_rulings_tests.blood). A named token receives the matching card's abilities and mana cost and can be created by a combat damage trigger.
 17. **111.12** Engine gap. Linked exile does not preserve a card association for copying the exiled card later.
 18. **112.4** Engine gap. The engine does not carry a colour change from a spell to the permanent it becomes.
 19. **113.2a** Illustration. Classifies a sentence as an ability. The card model stores the restriction as a keyword.
