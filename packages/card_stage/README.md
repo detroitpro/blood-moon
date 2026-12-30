@@ -5,7 +5,7 @@ Draws hundreds of flat cards in 3D: they lie on a table that leans away, stand u
 ## Install
 
 ```sh
-blood toolchain use 0.0.26
+blood toolchain use 0.0.27
 blood pkg add github:detroitpro/blood-moon@v0.1.1 --path packages/card_stage
 ```
 
