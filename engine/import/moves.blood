@@ -317,13 +317,63 @@ priv fn single_move(to: str, said: str) -> Option<bool> {
     }
     only
 }
+priv fn library_player(p: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    let who = match tag(p) {
+        "Player" | "Typed" | "ParentTargetController" | "ParentTargetOwner" | "ParentTarget" => about(p, group, mut r, mut b)?,
+        _ => player_named(p, r)?,
+    }
+    if who is .Target(i) && !(r.targets[i.to_u64()].what is .Player(_)) { fail Unsupported { what: "a library specified by a target that isn't a player" } }
+    if who is .Moved || who is .It || who is .Host || who is .Picked { fail Unsupported { what: "a library specified by a card" } }
+    who
+}
+
+/// Reads a public reveal that stops after the required number of matching cards.
+priv fn reveal_until(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "RevealUntil", "|type|player|count|filter|kept_destination|rest_destination|rest_order|enter_tapped|enters_under|")?
+    let who = library_player(at(e, "player")?, group, mut r, mut b)?
+    let to: cards.Into = match text_in(e, "kept_destination") {
+        "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile,
+        "Battlefield" => if yes(e, "enter_tapped") { .FieldTapped } else { .Field },
+        other => fail Unsupported { what: "RevealUntil keeps cards in $other" },
+    }
+    if yes(e, "enter_tapped") && to != cards.Into.FieldTapped { fail Unsupported { what: "RevealUntil taps cards outside the battlefield" } }
+    let under_caster = match text_in(e, "enters_under") {
+        "" => false,
+        "You" if to is .Field || to is .FieldTapped => true,
+        other => fail Unsupported { what: "RevealUntil under $other" },
+    }
+    let rest: cards.RevealRemainder = match (text_in(e, "rest_destination"), text_in(e, "rest_order")) {
+        ("Hand", "") => .Move(.Hand),
+        ("Graveyard", "") => .Move(.Graveyard),
+        ("Exile", "") => .Move(.Exile),
+        ("Library", "player_choice") => .Bottom,
+        ("Library", "random") => .BottomAtRandom,
+        // Phase normally exports the shuffle as a separate instruction.
+        ("Library", "") if std.text.ascii_lower_str(r.instruction).contains("shuffle") => .Stay,
+        (zone, order) => fail Unsupported { what: "RevealUntil, the rest to $zone $order" },
+    }
+    let place = Place.Library
+    let what = filter(at(e, "filter")?, mut place, r, mut b, true)?
+    if place != Place.Library { fail Unsupported { what: "RevealUntil with a filter in another zone" } }
+    .RevealUntil { who, count: amount(at(e, "count")?, r, mut b)?, what: b.add_filter(what), to, rest, under_caster }
+}
+
 /// "Look at the top three cards. Put one into your hand and the rest into your graveyard."
 priv fn dig(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
     only(e, "Dig", "|type|player|count|destination|keep_count|up_to|filter|rest_destination|rest_order|rest_remainder|reveal|enter_tapped|")?
     if tag(at(e, "player")?) != "Controller" || r.scope is .Some(_) { fail Unsupported { what: "Dig in another library" } }
+    let count = amount(at(e, "count")?, r, mut b)?
+    let most = number_in(e, "keep_count")
+    let instruction = std.text.ascii_lower_str(r.instruction)
+    if text_in(e, "destination") == "" && text_in(e, "rest_destination") == "" && text_in(e, "rest_order") == "" &&
+        text_in(e, "rest_remainder") == "" && at(e, "keep_count")?.as_u64() == .Some(0) &&
+        tag(at(e, "filter")?) == "Any" && !yes(e, "up_to") && !yes(e, "enter_tapped") {
+        return if yes(e, "reveal") { .Reveal { who: .You, count } } else { .LookAtTop { who: .You, count } }
+    }
     let to: cards.Into = match text_in(e, "destination") {
         "Hand" => .Hand, "Exile" => .Exile, "Graveyard" => .Graveyard,
         "Battlefield" => if yes(e, "enter_tapped") { .FieldTapped } else { .Field },
+        "Library" if most == 1 && instruction.contains("on top") => .TopOfLibrary,
         other => fail Unsupported { what: "Dig to $other" },
     }
     if yes(e, "enter_tapped") && to != cards.Into.FieldTapped { fail Unsupported { what: "Dig with tapped cards outside the battlefield" } }
@@ -335,14 +385,17 @@ priv fn dig(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Eff
         ("", "", "stay_in_library") => .None,
         (where_, how, remainder) => fail Unsupported { what: "Dig, the rest to $where_ $how $remainder" },
     }
-    if to is .Hand && yes(e, "reveal") && (rest.is_none() || rest == .Some(.Hand)) { fail Unsupported { what: "Dig with a public reveal into the hand" } }
-    let most = number_in(e, "keep_count")
     if most == 0 || most > std.u32.MAX.to_u64() { fail Unsupported { what: "Dig for an unclear number of cards" } }
+    // The export uses the same flag for a public pile and for revealing a card picked after a private look.
+    let reveal: cards.DigReveal = if !yes(e, "reveal") { .None }
+        else if instruction.contains("reveal the top") { .All }
+        else if instruction.contains("look at") && instruction.contains("reveal") { .Chosen }
+        else { fail Unsupported { what: "Dig with an unclear reveal" } }
     let n = most.to_u32()
     let place = Place.Library
     let what = if tag(at(e, "filter")?) == "Any" { nothing_special(mut b) } else { filter(at(e, "filter")?, mut place, r, mut b)? }
     if place != Place.Library { fail Unsupported { what: "Dig somewhere else" } }
-    .Take { count: amount(at(e, "count")?, r, mut b)?, what: b.add_filter(what), least: if yes(e, "up_to") { 0 } else { n }, most: n, to, rest }
+    .Take { count, what: b.add_filter(what), least: if yes(e, "up_to") { 0 } else { n }, most: n, to, rest, reveal }
 }
 /// "You may play it", from exile.
 priv fn may_play(e: std.json.DocNode, mut r: Reading, gate: cards.ConditionId = cards.ALWAYS) fails { Unsupported } {
