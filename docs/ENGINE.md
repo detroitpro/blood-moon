@@ -87,6 +87,23 @@ Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of
 
 Add `offers` to try the answers to sampled play, target, number and payment questions. Each answer gets a twin made from the same save. The lab follows an announcement through payment or checks that it can be taken back. The summary counts tested plays, alternate answers and reversals.
 
+### Supplementary decks
+
+`Game.archenemy` takes the archenemy's seat and a scheme deck. `Game.planechase`
+takes one communal planar deck or one deck per seat. Put the top card last when
+passing preshuffled decks. `Game.vanguard` takes one vanguard per seat and reads
+its hand and life modifiers from the book. Hidden supplementary decks are
+private state. The command-zone view includes face-up cards, and a rule can
+explicitly reveal a card to everyone.
+
+Add `archenemy`, `planechase`, `personal-planar`, or `vanguard` to a storm
+with two to five seats. With `check`, the storm also checks deck privacy and
+save and restore in those formats. Phase has built-in default Archenemy and
+communal Planechase formats for the recorder. The Phase export leaves paper
+card legalities empty for these variants, so the importer checks printing sets
+to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
+and seven-card starting values use the signed modifiers on those printings.
+
 ## One group of cards, from start to end
 
 1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.

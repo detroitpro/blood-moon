@@ -321,7 +321,7 @@ pub struct NextDiscount { pub seat: Seat, pub what: cards.FilterId, pub amount: 
 /// An ability that was used this turn, for those that can only be used once.
 @derive(Copy, Eq, Show, bind.Pack) pub struct Used { pub source: Obj, pub text: u32 }
 /// A casting restriction expires in cleanup, or in cleanup of the specified player's next turn.
-@derive(Copy, Eq, Show, bind.Pack) pub struct Ban { pub seat: Seat, pub what: cards.FilterId, pub until: Option<Seat> = .None, pub since: u16 = 0 }
+@derive(Copy, Eq, Show, bind.Pack) pub struct Ban { pub seat: Seat, pub what: cards.FilterId, pub until: Option<Seat> = .None, pub since: u16 = 0, pub until_planeswalk: bool = false }
 /// A control effect from a resolved spell or ability (CR 613.1b, 613.7).
 @derive(Copy, Eq, Show, bind.Pack) priv struct ControlEffect {
     on: Obj, seat: Seat, stamp: u32 = 0, temporary: bool = false
@@ -506,7 +506,13 @@ pub struct ExtraTurn { pub seat: Seat, pub skip_untap: bool = false }
 pub struct State {
     priv format: Format = .Regular
     priv scheme_deck: Vec<u16> = []
+    priv scheme_extra: u16 = 0
     priv supplementary: Vec<Obj> = []
+    priv planar: Option<Seat> = .None
+    priv planar_decks: Vec<PlanarCard> = []
+    priv planar_rolls: u8 = 0
+    priv planar_blanks_chaos: bool = false
+    priv vanguard_hands: Vec<u32> = []
     commanders: Vec<Commander>
     priv monarch: Option<Seat>
     initiative: Option<Seat> = .None
@@ -624,6 +630,17 @@ pub enum Change {
     SetSchemeInMotion { seat: Seat }
     ReturnScheme { object: Obj }
     ShuffleSchemes
+    MoreSchemesNextTime { additional: u8 }
+    ClearSchemeExtra
+    ShufflePlanar
+    RevealPlanar { seat: Seat }
+    RotatePlanar { seat: Seat }
+    ReturnPlanar { object: Obj }
+    PlanarControl { seat: Seat }
+    LosePlanarDeck { seat: Seat }
+    PreservePhenomenon { object: Obj, seat: Seat }
+    RolledPlanar
+    PlanarBlanksAreChaos { on: bool }
     /// Puts it on top of a library, or last in another zone. A zone change makes it a new object.
     Move { object: Obj, to: Zone, tapped: bool }
     /// The full staging batch will enter from first to last. Put its first member at the end of the list.
@@ -1195,23 +1212,25 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Undelay { at } => { let i: u32 = 0; s.delayed.retain { _ => i += 1; i != at + 1 } }
         .Expire { until, seat } => {
-            if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat) } }
+            let global = until is .Planeswalk
+            if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat && !global) } }
             if !s.boosts.is_empty() {
                 let objects = s.objects
                 s.boosts.retain { b =>
                     // A restriction on the permanent's next untap follows its controller. Exert names a player (CR 701.43a).
                     let expires_for = if b.until is .Untap && b.loan != cards.STAYS_TAPPED_LOAN { objects[b.on.n.to_u64()].controller } else { b.seat }
-                    b.until != until || (expires_for != seat && until != cards.Until.EndOfCombat)
+                    b.until != until || (expires_for != seat && until != cards.Until.EndOfCombat && !global)
                 }
             }
-            remove_copies(mut s, { b => b.until == until && (b.seat == seat || until == cards.Until.EndOfCombat) })
-            s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat) }
-            s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat) }
-            s.permits.retain { p => p.until != until || p.seat != seat }
-            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || c.issuer != seat } }
-            if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat) } }
+            remove_copies(mut s, { b => b.until == until && (b.seat == seat || until == cards.Until.EndOfCombat || global) })
+            s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat && !global) }
+            s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat && !global) }
+            s.permits.retain { p => p.until != until || (p.seat != seat && !global) }
+            if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || (c.issuer != seat && !global) } }
+            if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat && !global) } }
             if until == cards.Until.YourTurn { s.goaded.retain { g => g.by != seat } }
             if until == cards.Until.NextTurnEnd && s.bans.len() > 0 { s.bans.retain { b => b.until != .Some(seat) } }
+            if global && s.bans.len() > 0 { s.bans.retain { b => !b.until_planeswalk } }
             // A skipped player's phased-out permanents return at the next actual untap (CR 702.26n).
             if until == cards.Until.YourTurn && s.phased.len() > 0 && s.player(seat).out {
                 for p in mut s.phased { if p.seat == seat { p.seat = Seat { n: 255 } } }
@@ -1290,7 +1309,7 @@ pub fn commit(mut s: State, change: Change) {
             if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
             for u in mut s.special_mana { u.until_eot = false; u.until_eoc = false }
-            if s.bans.len() > 0 { s.bans.retain { b => b.until.is_some() && (b.until != .Some(active) || b.since == now) } }
+            if s.bans.len() > 0 { s.bans.retain { b => b.until_planeswalk || (b.until.is_some() && (b.until != .Some(active) || b.since == now)) } }
             s.next_discounts.clear()
             // "When it dies this turn."
             s.delayed.retain { d => !(d.at is .Dies || d.until is .EndOfTurn || d.until is .EndOfCombat) }
@@ -1392,6 +1411,19 @@ pub fn commit(mut s: State, change: Change) {
             retire_supplementary(mut s, object)
         }
         .ShuffleSchemes => shuffle_schemes(mut s),
+        .MoreSchemesNextTime { additional } => {
+            s.scheme_extra = std.num.min(s.scheme_extra.to_u32() + additional.to_u32(), std.u16.MAX.to_u32()).to_u16()
+        }
+        .ClearSchemeExtra => { s.scheme_extra = 0 }
+        .ShufflePlanar => shuffle_planar(mut s),
+        .RevealPlanar { seat } => reveal_planar(mut s, seat),
+        .RotatePlanar { seat } => rotate_planar(mut s, seat),
+        .ReturnPlanar { object } => return_planar(mut s, object),
+        .PlanarControl { seat } => control_planar(mut s, seat),
+        .LosePlanarDeck { seat } => { if s.format is .Planechase { communal: false } { s.planar_decks.retain { x => x.seat != seat } } }
+        .PreservePhenomenon { object, seat } => preserve_phenomenon(mut s, object, seat),
+        .RolledPlanar => { s.planar_rolls = std.num.min(s.planar_rolls.to_u32() + 1, 255u32).to_u8() }
+        .PlanarBlanksAreChaos { on } => { s.planar_blanks_chaos = on }
         .Mark { object, flag, on } => {
             let i = object.n.to_u64()
             let marks = flag & (MONSTROUS | RENOWNED | SADDLED | EXERTED | SUSPECTED)
@@ -1657,6 +1689,7 @@ pub fn commit(mut s: State, change: Change) {
             if turn.step != s.turn.step || turn.number != s.turn.number { s.attacked_this_step = 0 }
             if turn.active != s.turn.active || turn.number != s.turn.number || (turn.step != s.turn.step && !s.looks.keeps_looks.get()) { s.board = s.version; s.touched = s.version }
             if turn.number != s.turn.number {
+                if s.planar.is_some() { s.planar_rolls = 0; control_planar(mut s, turn.active) }
                 for p in mut s.players { p.lands_played = 0; p.gained = 0; p.lost = 0; p.drawn = 0; p.damage_received = 0; p.discarded = 0; p.cast_before = p.cast; p.cast = 0; p.sped = false; p.hurt = 0; p.energy_lost = 0 }
                 s.used.clear()
                 if !s.mode_history.is_empty() { s.mode_history.retain { used => !used.this_turn } }
@@ -2130,7 +2163,13 @@ pub fn State.twin(s: State) -> State {
     let out = State {
         format: s.format,
         scheme_deck: s.scheme_deck.clone(),
+        scheme_extra: s.scheme_extra,
         supplementary: s.supplementary.clone(),
+        planar: s.planar,
+        planar_decks: s.planar_decks.clone(),
+        planar_rolls: s.planar_rolls,
+        planar_blanks_chaos: s.planar_blanks_chaos,
+        vanguard_hands: s.vanguard_hands.clone(),
         commanders: s.commanders.clone(),
         monarch: s.monarch,
         initiative: s.initiative,
@@ -2245,7 +2284,13 @@ priv fn rare_lists_present(s: State) -> bool {
     if from.format != Format.Regular || to.format != Format.Regular {
         to.format = from.format
         copy_list(from.scheme_deck, mut to.scheme_deck)
+        to.scheme_extra = from.scheme_extra
         copy_list(from.supplementary, mut to.supplementary)
+        to.planar = from.planar
+        copy_list(from.planar_decks, mut to.planar_decks)
+        to.planar_rolls = from.planar_rolls
+        to.planar_blanks_chaos = from.planar_blanks_chaos
+        copy_list(from.vanguard_hands, mut to.vanguard_hands)
     }
     copy_list(from.dungeon_runs, mut to.dungeon_runs)
     copy_list(from.goaded, mut to.goaded)

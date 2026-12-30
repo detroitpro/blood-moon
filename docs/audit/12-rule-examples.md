@@ -19,6 +19,18 @@ The numbers in this section are example numbers. Within each group, the first ex
 - Commander deck rules (278). Part G has this and the remaining part of example 274.
 - Name stickers (31, 32, 33, 34), control of a player (224, 225, 226, 227), restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
 
+## Supplementary formats
+
+Archenemy tests cover the first turn, visibility, scheme motion, abandonment,
+and shared turns and victory (CR 701.33, 805.4, 805.5, 904.5 to 904.11).
+Planechase tests cover the starting plane, the planar die, phenomena, players
+leaving and deck visibility (CR 311.7, 312.7, 701.31, 901.5 to 901.10).
+Vanguard tests cover ownership, opening hands, mulligans, cleanup and
+command-zone activation (CR 902.3 to 902.7).
+[Archenemy](../../engine/rulebook/archenemy_tests.blood),
+[Planechase](../../engine/rulebook/planechase_tests.blood),
+[Vanguard](../../engine/rulebook/vanguard_tests.blood).
+
 ## Chapter 1
 
 1. **101.2** Engine gap. Engine has additional land plays but no rule that forbids playing lands.
