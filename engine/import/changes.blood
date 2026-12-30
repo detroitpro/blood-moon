@@ -373,6 +373,7 @@ priv fn life_amount(x: std.json.DocNode) -> cards.Quantity fails { Unsupported }
 priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book) -> Option<cards.Replacement> fails { Unsupported } {
     let kind = text_in(x, "event")
     if kind == "DamageDone" { return .Some(damage_replacement(x, attaches, mut b)?) }
+    if kind == "ProduceMana" { return .Some(mana_replacement(x, mut b)?) }
     let on: cards.Proposed = match kind {
         "AddCounter" => .Counters,
         "CreateToken" => .Tokens,
@@ -382,7 +383,7 @@ priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book)
         _ => return .None,
     }
     let fields = match on {
-        .Counters => "|event|mode|description|quantity_modification|valid_card|counter_match|condition|",
+        .Counters => "|event|mode|description|quantity_modification|valid_card|counter_match|condition|valid_player|counter_replacement_subject|",
         .Tokens => "|event|mode|description|quantity_modification|token_owner_scope|condition|",
         .GainLife => "|event|mode|description|quantity_modification|execute|valid_player|condition|",
         _ => "|event|mode|description|quantity_modification|valid_player|condition|",
@@ -402,16 +403,41 @@ priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book)
     let out = cards.Replacement { on, how, optional }
     if has_field(x, "condition") { replacement_test(at(x, "condition")?, on, mut out, mut b)? }
     if on is .Counters {
-        out.recipient = .Object
+        out.recipient = if has_field(x, "valid_card") { .Object } else { .Any }
+        if has_field(x, "counter_replacement_subject") {
+            if text_in(x, "counter_replacement_subject") != "Actor" { fail Unsupported { what: "counter replacement with another subject" } }
+            out.counter_by_actor = true
+        }
+        if has_field(x, "valid_player") { out.side = replacement_side(text_in(x, "valid_player"), .Anyone)? }
         if has_field(x, "counter_match") {
             let of = at(x, "counter_match")?
             only(of, "replacement counter match", "|type|data|")?
             if tag(of) != "OfType" { fail Unsupported { what: "replacement counters of ${tag(of)}" } }
             out.counter = .Some(counter_kind(text_in(of, "data"), mut b)?)
         }
-        let whom = at(x, "valid_card")?
-        out.subject = on_board(whom, Reading { on_permanent: true }, mut b)?
-        out.on_its_entry = tag(whom) == "SelfRef" && how is .Prevent
+        if has_field(x, "valid_card") {
+            let whom = at(x, "valid_card")?
+            let reading = Reading { on_permanent: true }
+            if tag(whom) == "Or" {
+                only(whom, "replacement recipients", "|type|filters|")?
+                let recipients = at(whom, "filters")?
+                let objects: Vec<cards.Filter> = []
+                for i in 0..recipients.len() {
+                    let recipient = item(recipients, i)
+                    if tag(recipient) == "Controller" {
+                        only(recipient, "counter recipient player", "|type|")?
+                        out.counters_on_player = .Some(.You)
+                    } else {
+                        let what = on_board(recipient, reading, mut b)?
+                        objects.push(b.filter(what))
+                    }
+                }
+                if objects.is_empty() { fail Unsupported { what: "counter replacement without an object recipient" } }
+                out.subject = either(objects, mut b)
+                if out.counters_on_player.is_some() { out.recipient = .Any }
+            } else { out.subject = on_board(whom, reading, mut b)? }
+            out.on_its_entry = tag(whom) == "SelfRef" && how is .Prevent
+        } else if !out.counter_by_actor { fail Unsupported { what: "counter replacement without a recipient or actor" } }
     } else if on is .Tokens {
         if !(how is .Times || how is .Prevent) { fail Unsupported { what: "token quantity replacement that changes a mixed batch" } }
         out.side = replacement_side(text_in(x, "token_owner_scope"), .Anyone)?
@@ -419,6 +445,23 @@ priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book)
         out.side = replacement_side(text_in(x, "valid_player"), .You)?
     }
     .Some(out)
+}
+
+/// A mandatory multiplier for mana produced by an activated ability with a tap cost (CR 106.12).
+priv fn mana_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
+    only(x, "mana replacement", "|event|mode|valid_card|mana_modification|mana_replacement_scope|description|")?
+    let mode = at(x, "mode")?
+    let scope = at(x, "mana_replacement_scope")?
+    let more = at(x, "mana_modification")?
+    only(mode, "mana replacement mode", "|type|")?
+    only(scope, "mana replacement scope", "|type|")?
+    only(more, "mana multiplier", "|type|factor|")?
+    let factor = number_in(more, "factor")
+    if tag(mode) != "Mandatory" || tag(scope) != "TappedForMana" || tag(more) != "Multiply" || factor < 1 || factor > 255 {
+        fail Unsupported { what: "mana replacement other than a mandatory tap multiplier" }
+    }
+    let subject = on_board(at(x, "valid_card")?, Reading { on_permanent: true }, mut b)?
+    cards.Replacement { on: .Mana, recipient: .Object, subject, how: .Times(factor.to_u32()) }
 }
 
 /// An individual draw, possibly changed into several draws or a draw from the graveyard (CR 121.2, 702.52).
@@ -451,12 +494,21 @@ priv fn draw_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<cards
     let e = at(step, "effect")?
     let target = at(e, "target")?
     only(target, "draw replacement recipient", "|type|")?
-    if text_in(step, "kind") != "Spell" || tag(target) != "Controller" || out.side != cards.Side.You { fail Unsupported { what: "draw replacement for a different player" } }
+    if text_in(step, "kind") != "Spell" || tag(target) != "Controller" { fail Unsupported { what: "draw replacement for a different player" } }
+    if tag(e) == "WinTheGame" {
+        only(e, "winning instead of drawing", "|type|target|")?
+        if from_grave || optional || out.side != cards.Side.You || has_field(step, "sub_ability") || out.only == cards.ALWAYS {
+            fail Unsupported { what: "winning instead of drawing with another condition" }
+        }
+        out.change = .WinInsteadOfDrawing
+        out.how = .Prevent
+        return .Some(out)
+    }
     let n = fixed(e, "count")?
     if n == 0 || n > 100 { fail Unsupported { what: "draw replacement of $n cards" } }
     if from_grave {
         only(e, "dredge mill", "|type|count|destination|target|")?
-        if !optional || tag(e) != "Mill" || text_in(e, "destination") != "Graveyard" || has_field(x, "condition") { fail Unsupported { what: "another replacement from the graveyard" } }
+        if !optional || out.side != cards.Side.You || tag(e) != "Mill" || text_in(e, "destination") != "Graveyard" || has_field(x, "condition") { fail Unsupported { what: "another replacement from the graveyard" } }
         let then = at(step, "sub_ability")?
         only(then, "dredge return", "|kind|effect|description|")?
         let back = at(then, "effect")?
@@ -470,7 +522,7 @@ priv fn draw_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<cards
     } else {
         only(e, "draw replacement count", "|type|count|target|")?
         if tag(e) != "Draw" || has_field(step, "sub_ability") { fail Unsupported { what: "draw replaced with another instruction" } }
-        out.change = .DrawCards(n.to_u32())
+        out.change = if out.side is .You { .DrawCards(n.to_u32()) } else { .DrawForController(n.to_u32()) }
     }
     .Some(out)
 }
