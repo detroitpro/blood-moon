@@ -9,6 +9,7 @@ The names in the Gap column of each batch use the definitions below. A record co
 | Action restrictions | Apply the specified limit to targeting, casting, attacking, activating, or another named action. |
 | Attack history | Retain which creatures or players took part in earlier attacks and any requirements that applied. |
 | Casting cost choices | Check alternate or additional casting costs and payment conditions at the correct casting step. |
+| Casting timing | Permit spells at the stated timing and restrict the permission to the eligible player, duration, and cards. |
 | Class levels | Track the correct class level and the rules or payments that apply at that level. |
 | Coin sequences | Repeat coin flips with the required stopping rule and track each result. |
 | Combat choices | Identify the exact group of attackers, blockers, defenders, or restrictions involved in a combat event. |
@@ -27,7 +28,9 @@ The names in the Gap column of each batch use the definitions below. A record co
 | Distribute counters | Allocate counters among the correct eligible objects at the correct selection time. |
 | Draw instructions | Implement the stated draw restriction or replacement and preserve which draw triggered the follow-up. |
 | Emblem abilities | Keep the emblem's own static, activated, or triggered rule text in the command zone. |
+| Energy payments | Offer the permitted energy payment and preserve the amount actually paid. |
 | Entry characteristics | Apply the selected counters, type, abilities, or controller as the object enters. |
+| Entry choices | Complete a choice or other action before the entering object is placed on the battlefield. |
 | Event history | Query prior game events with their original source, recipient, controller, or recorded amounts. |
 | Event-based duration | End a continuous effect at the specified event, turn boundary, or change to its source. |
 | Excess damage | Measure the amount of damage left after the lethal or equivalent part of that event. |
@@ -83,74 +86,77 @@ Sorted by how many cards could be enabled by this gap alone, then by total affec
 
 | Gap | Only this gap | Needs gap | Cards that need only this gap |
 | --- | ---: | ---: | --- |
-| Action restrictions | 2 | 6 | Autumn's Veil; Detection Tower |
-| Mana restrictions | 2 | 6 | Crypt Rats; Oath of Nissa |
-| Cost adjustments | 2 | 5 | Belt of Giant Strength; Shadow of Mortality |
-| Loyalty adjustments | 2 | 4 | Carth the Lion; Nissa, Steward of Elements |
-| Casting cost choices | 1 | 12 | Open the Way |
-| Event history | 1 | 11 | Ephara, God of the Polis |
-| Moved subset | 1 | 11 | Zero Point Ballad |
-| Conditional branches | 1 | 8 | Marcus, Mutant Mayor |
-| Last known characteristics | 1 | 7 | Hateful Eidolon |
-| First qualifying event | 1 | 4 | Botanical Brawler |
-| Object choices | 1 | 4 | Creeping Renaissance |
-| Turn usage limits | 1 | 4 | Irencrag Feat |
-| Continuous characteristics | 1 | 3 | Altar of the Pantheon |
-| Radiation | 1 | 3 | Strong, the Brutish Thespian |
+| Event history | 6 | 34 | Ephara, God of the Polis; Ghost of Ramirez DePietro; Needle Drop; Revivify; Sentinel Tower; Visions of Phyrexia |
+| Casting cost choices | 4 | 24 | From Under the Floorboards; Invigorate; Open the Way; Razorfield Ripper |
+| Mana restrictions | 4 | 10 | Crypt Rats; Myr Superion; Oath of Nissa; Thran Turbine |
+| Granted abilities | 3 | 26 | Hammerheim; Urborg; Yidris, Maelstrom Wielder |
+| Cost adjustments | 3 | 24 | Belt of Giant Strength; Hinata, Dawn-Crowned; Shadow of Mortality |
+| Object choices | 3 | 16 | Creeping Renaissance; Kamiz, Obscura Oculus; Sigarda's Vanguard |
+| Conditional branches | 3 | 15 | Discerning Financier; Marcus, Mutant Mayor; Modify Memory |
+| Action restrictions | 3 | 12 | Autumn's Veil; Detection Tower; Tomik, Distinguished Advokist |
+| Resolving quantities | 2 | 34 | Officious Interrogation; Surveyor's Scope |
+| Combat choices | 2 | 29 | Frenzied Saddlebrute; Plasma Caster |
+| Target scope | 2 | 21 | Erebos's Intervention; V.A.T.S. |
+| Last known characteristics | 2 | 20 | Hateful Eidolon; Jason Bright, Glowing Prophet |
+| Continuous characteristics | 2 | 14 | Altar of the Pantheon; Symmetry Matrix |
+| Cost selection | 2 | 14 | Axebane Ferox; Heirloom Epic |
+| Intrinsic token abilities | 2 | 14 | Daxos the Returned; Tarmogoyf Nest |
+| Loyalty adjustments | 2 | 7 | Carth the Lion; Nissa, Steward of Elements |
+| Attack history | 2 | 4 | O-Kagachi, Vengeful Kami; You Cannot Pass! |
+| Energy payments | 2 | 4 | Localized Destruction; Rampaging Aetherhood |
+| Exile casting permissions | 1 | 32 | Gandalf, Goblins' Bane |
+| Triggered choices | 1 | 24 | Ravenous Rotbelly |
+| Moved subset | 1 | 23 | Zero Point Ballad |
+| Counter changes | 1 | 16 | Slippery Bogbonder |
+| Mana production | 1 | 13 | Boseiju, Who Shelters All |
+| Commander rules | 1 | 10 | Commander's Insight |
+| Emblem abilities | 1 | 10 | Ob Nixilis of the Black Oath |
+| Keyword parameters | 1 | 9 | Pollywog Symbiote |
+| First qualifying event | 1 | 8 | Botanical Brawler |
+| Game outcomes | 1 | 7 | The Golden Throne |
+| Random choice | 1 | 7 | Last One Standing |
+| Turn usage limits | 1 | 7 | Irencrag Feat |
+| Life payments | 1 | 6 | Font of Agonies |
+| Radiation | 1 | 4 | Strong, the Brutish Thespian |
+| Casting timing | 1 | 3 | Final-Word Phantom |
+| Land subtype sets | 1 | 3 | Planar Nexus |
+| Planar actions | 1 | 3 | Fractured Powerstone |
 | Excess damage | 1 | 2 | Fall of Cair Andros |
-| Land subtype sets | 1 | 2 | Planar Nexus |
-| Life payments | 1 | 2 | Font of Agonies |
-| Planar actions | 1 | 1 | Fractured Powerstone |
-| Special actions | 1 | 1 | Leonin Arbiter |
-| Combat choices | 0 | 14 | None |
-| Grouped choices | 0 | 13 | None |
-| Entry characteristics | 0 | 11 | None |
-| Exile casting permissions | 0 | 11 | None |
-| Granted abilities | 0 | 10 | None |
-| Linked permissions | 0 | 10 | None |
-| Graveyard casting permissions | 0 | 9 | None |
-| Stack objects | 0 | 9 | None |
-| Target scope | 0 | 8 | None |
-| Counter changes | 0 | 7 | None |
-| Die results | 0 | 7 | None |
-| Intrinsic token abilities | 0 | 7 | None |
-| Mixed zone batch | 0 | 7 | None |
-| Resolving quantities | 0 | 7 | None |
-| Commander rules | 0 | 6 | None |
-| Event-based duration | 0 | 6 | None |
-| Mana production | 0 | 6 | None |
-| Repeated choices | 0 | 6 | None |
-| Copy exceptions | 0 | 5 | None |
-| Damage event amounts | 0 | 5 | None |
-| Exile sequences | 0 | 5 | None |
-| Grouped library searches | 0 | 5 | None |
-| Other players' zones | 0 | 5 | None |
-| Owner and controller roles | 0 | 5 | None |
-| Private visibility | 0 | 5 | None |
-| Stored values | 0 | 5 | None |
-| Cost selection | 0 | 4 | None |
-| Damage prevention | 0 | 4 | None |
-| Emblem abilities | 0 | 4 | None |
-| Library selection | 0 | 4 | None |
-| Trigger grouping | 0 | 4 | None |
-| Turn segments | 0 | 4 | None |
-| Vote results | 0 | 4 | None |
-| Coin sequences | 0 | 3 | None |
-| Draw instructions | 0 | 3 | None |
-| Face changes | 0 | 3 | None |
-| Game outcomes | 0 | 3 | None |
-| Target changes | 0 | 3 | None |
-| Token batches | 0 | 3 | None |
-| Triggered choices | 0 | 3 | None |
-| Attack history | 0 | 2 | None |
+| Special actions | 1 | 2 | Leonin Arbiter |
+| Grouped choices | 0 | 45 | None |
+| Linked permissions | 0 | 33 | None |
+| Stack objects | 0 | 30 | None |
+| Owner and controller roles | 0 | 28 | None |
+| Entry characteristics | 0 | 22 | None |
+| Other players' zones | 0 | 20 | None |
+| Graveyard casting permissions | 0 | 17 | None |
+| Mixed zone batch | 0 | 16 | None |
+| Private visibility | 0 | 15 | None |
+| Repeated choices | 0 | 15 | None |
+| Trigger grouping | 0 | 15 | None |
+| Stored values | 0 | 14 | None |
+| Vote results | 0 | 14 | None |
+| Damage event amounts | 0 | 12 | None |
+| Die results | 0 | 12 | None |
+| Grouped library searches | 0 | 12 | None |
+| Library selection | 0 | 12 | None |
+| Face changes | 0 | 11 | None |
+| Target changes | 0 | 11 | None |
+| Copy exceptions | 0 | 10 | None |
+| Token batches | 0 | 10 | None |
+| Damage prevention | 0 | 8 | None |
+| Draw instructions | 0 | 8 | None |
+| Coin sequences | 0 | 7 | None |
+| Event-based duration | 0 | 7 | None |
+| Exile sequences | 0 | 7 | None |
+| Turn segments | 0 | 6 | None |
+| Entry choices | 0 | 4 | None |
+| Pile choices | 0 | 4 | None |
+| Damage replacement | 0 | 3 | None |
+| Class levels | 0 | 2 | None |
 | Distribute counters | 0 | 2 | None |
-| Keyword parameters | 0 | 2 | None |
 | Life total comparisons | 0 | 2 | None |
-| Pile choices | 0 | 2 | None |
-| Random choice | 0 | 2 | None |
 | Text changes | 0 | 2 | None |
-| Class levels | 0 | 1 | None |
-| Damage replacement | 0 | 1 | None |
 | Delayed card casts | 0 | 1 | None |
 | Room doors | 0 | 1 | None |
 
@@ -160,15 +166,23 @@ The intake starts with front faces on the bench unread list and also checks for 
 
 | Inventory group | Cards at intake |
 | --- | --- |
-| Eligible with no existing draft | 1,464 |
-| Already drafted or accepted | 594 |
-| Digital-only | 258 |
+| Eligible with no existing draft | 1,425 |
+| Already drafted or accepted | 593 |
+| Paper Ninjutsu cards with an importer being built | 36 |
+| Digital-only | 256 |
 | Conspiracy | 37 |
 | Un-sets | 349 |
 | Stickers and attractions | 2 |
 | Other cards outside paper formats | 863 |
 
 The counts classify the intake once. A card in more than one excluded category appears in the first matching class. An out-of-scope first draft such as Celebr-8000 stays in its earlier batch for reference and does not enter the gap table.
+
+The inventory includes explicit unread markers and excludes intentional runtime handlers from that category.
+
+## Being built
+
+- Ninjutsu is implemented on `t3/part-a6` for the `NinjutsuFamily` records that Phase already reads. Its paper cards are outside this draft queue.
+- Graveyard casting permissions are assigned to Part B. The queue retains the affected cards so they can be checked when that work lands.
 
 ## Unclear cards
 
