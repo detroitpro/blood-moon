@@ -391,7 +391,14 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let any_mana = price.any_mana
     let tr = traits(t, s)
     if tr.forbids || s.bans().len() > 0 {
-        if cast_forbidden(t, s, seat, object, sorcery_time ?? sorcery_timing(s, seat), .Some(from)) { return false }
+        let slow = sorcery_time ?? sorcery_timing(s, seat)
+        if cast_forbidden(t, s, seat, object, slow, .Some(from)) {
+            // Some value of X may lift the prohibition. The lowest one is the cheapest (CR 601.3a).
+            if cost.xs == 0 { return false }
+            let xs = permitted_xs(t, s, seat, object, 20, slow, from)
+            if xs.is_empty() || xs[0] == 0 { return false }
+            cost = cost_at_x(cost, xs[0])
+        }
     }
     let e = Eye { you: seat, source: object, source_inc: std.num.min(s.object(object).incarnation, 65534u32).to_u16(), spell: object }
     let forbid_life = (tr.forbids || !s.guards().is_empty()) && forbid_pay_life(t, s, seat)
@@ -1078,11 +1085,12 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         }
         move gains
     } else { [] }
+    let bends: u8 = 0
     if p.cast_costs.choice != cards.CostChoice.None {
         let picked = choose_cast_cost(t, s, p, cards.Price { mana: cost, extra }, e, from, any_mana, mut c)?
         cost = picked.mana
         extra = picked.extra
-        if picked.waterbend { p.keywords.bits |= cards.Keywords.of([.Waterbend]).bits }
+        bends = picked.bends
         state.commit(mut s, .Choose { chosen: c })
         by = cost_change(t, s, seat, object, true, .Some(from)) - discount
     }
@@ -1142,6 +1150,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     let ctx = PayFor.Spell { object, from, x_cost: has_x, kicked: c.kicked }
     let with_assist = p.marks.has(.Assist) && has_x
     let x_by = if with_assist { by - assist_budget(t, s, seat, ctx, 255) } else { by }
+    if bends == BENDS_X { x_by -= bend_budget(t, s, seat, 255, mana_sources(t, s, seat)) }
     let words = p.spell ?? cards.SpellId { at: 0 }
     if extra.needs_x() {
         let cap = additional_x_cap(t, s, p, cost, price.way)
@@ -1150,7 +1159,8 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         extra = goods
     } else {
         let cap = spell_mana_x_cap(t, s, p, eff_cost)
-        let _ = choose_x(t, s, eff_cost, x_by, state.NOTHING, words, e, ctx, mut c, avail_life, cap, tap_for_harmonize.clone(), .Some(kw), extra, any_mana)?
+        let permitted: Vec<u32> = if eff_cost.xs > 0 { permitted_xs(t, s, seat, object, 255, slow, from) } else { [] }
+        let _ = choose_x(t, s, eff_cost, x_by, state.NOTHING, words, e, ctx, mut c, avail_life, cap, tap_for_harmonize.clone(), .Some(kw), extra, any_mana, 0, permitted)?
         if cost.xs > 0 { cost = cost_at_x(cost, c.x); eff_cost = cost_at_x(eff_cost, c.x) }
     }
     if c != (state.Chosen { on: object }) { state.commit(mut s, .Choose { chosen: c }) }
@@ -1204,6 +1214,10 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     if p.marks.has(.Assist) {
         assisted = assist(t, seat, object, ctx, changed(cost, by_final), promised, mut s)?
         by_final -= assisted.total().to_i32()
+    }
+    if bends > 0 {
+        let sources = sources_for(t, s, seat, payment_sources(t, s, seat, state.NOTHING, .Some(kw), promised), true, ctx)
+        by_final -= waterbend(t, seat, object, cost, by_final, if bends == BENDS_X { c.x } else { bends.to_u32() }, sources, if forbid_life { 0 } else { life_to_pay(s, seat, extra.life.to_i32()) }, ctx, any_mana, promised, mut s)?
     }
     let mana = pay(t, seat, cost, state.NOTHING, mut s, .Some(kw), ctx, by_final, if forbid_life { s.player(seat).life } else { extra.life.to_i32() }, any_mana, promised, during)?
     note_expend(t, seat, mana, mut s)
@@ -1412,7 +1426,7 @@ priv fn cost_at_x(cost: cards.Cost, x: u32) -> cards.Cost {
 /// Asks for X and puts it in the cost. `but` can't be tapped for it.
 priv fn choose_x(t: cards.Book, s: state.State, cost: cards.Cost, by: i32, but: state.Obj, text: cards.SpellId, e: Eye, ctx: PayFor, mut c: state.Chosen,
     life: i32 = 0, cap: Option<u32> = .None, promised: Vec<(state.Obj, cards.How)> = [], helping: Option<cards.Keywords> = .None,
-    extra: cards.Extra = cards.NO_EXTRA, any_mana: u8 = 0, min_x: u32 = 0) -> cards.Cost needs { Ask } fails { Paused } {
+    extra: cards.Extra = cards.NO_EXTRA, any_mana: u8 = 0, min_x: u32 = 0, permitted: [u32] = []) -> cards.Cost needs { Ask } fails { Paused } {
     if cost.xs == 0 && cap.is_none() { return cost }
     let a = Ask.next() ?? {
         let srcs = sources_for(t, s, e.you, payment_sources(t, s, e.you, but, helping, promised), true, ctx)
@@ -1432,6 +1446,9 @@ priv fn choose_x(t: cards.Book, s: state.State, cost: cards.Cost, by: i32, but: 
         }
         let only: Vec<u32> = if text.at != 0 && t.spell(text).by_x { useful_x(t, s, t.spell(text), most, e) } else { [] }
         if min_x > 0 { only.retain { x => x >= min_x } }
+        if !permitted.is_empty() {
+            if only.is_empty() { only = [x for x in permitted if x >= min_x && x <= most] } else { only.retain { x => permitted.any({ y => y == x }) } }
+        }
         fail Paused { question: .Number { seat: e.you, spell: e.spell, most, only, least: min_x } }
     }
     if a is .Number(n) { c.x = n }
