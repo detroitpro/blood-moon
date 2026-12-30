@@ -303,11 +303,11 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 271. **902.5a** Format. Vanguard starting hand modifier and mulligans.
 272. **902.5b** Format. Vanguard maximum hand size modifier.
 273. **903.3** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
-274. **903.4** Partial in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). The catalogue identity retains the activation color. The engine does not derive it from ability costs.
+274. **903.4** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). An activation cost adds a color to the commander's color identity.
 275. **903.4d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
 276. **903.5c** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
 277. **903.5d** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood).
-278. **903.5e** Engine gap. Commander deck validation does not handle the Rulebreaker exception.
+278. **903.5e** Tested in [commander_tests.blood](../../engine/rulebook/commander_tests.blood). A designated commander permits cards of a specified creature type and basic lands across color identities.
 
 ## Additional findings
 
