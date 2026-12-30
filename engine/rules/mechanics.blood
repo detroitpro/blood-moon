@@ -86,7 +86,7 @@ priv fn do_emblem(who: cards.Ref, card: u32, r: Resolving, mut s: state.State) {
 
 /// Makes tokens at the same moment, with any calculated size fixed before they enter.
 priv fn make_tokens(t: cards.Book, spec: cards.TokenCreation, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let cards.TokenCreation { who, card, count, tapped, attacking, power, toughness, plus_on_entry } = spec
+    let cards.TokenCreation { who, card, count, tapped, attacking, power, toughness, plus_on_entry, enters_blocking, blocking } = spec
     r.created = []
     let sizes: Vec<(state.Seat, u32, Option<i32>, Option<i32>, u32)> = []
     for (seat, n) in player_counts_for(t, s, who, count, mut r) {
@@ -117,6 +117,12 @@ priv fn make_tokens(t: cards.Book, spec: cards.TokenCreation, mut r: Resolving, 
     let new = enter_tokens(t, pending, tapped, mut s, entry_counts)?
     for o in new { r.created.push(s.thing(o)) }
     if attacking { join_attack(t, new, mut s)? }
+    if enters_blocking {
+        let atks = objects(blocking, r, s)
+        if atks.len() > 0 && attacks(s, atks[0]) {
+            for o in new { if s.object(o).zone == state.Zone.Battlefield { state.commit(mut s, .Block { blocker: o, attacker: atks[0] }) } }
+        }
+    }
     arrived(t, new, mut s, true)
 }
 
@@ -280,10 +286,15 @@ priv fn do_set_class_level(t: cards.Book, level: u32, r: Resolving, mut s: state
     tell(t, News { on: .ClassLevel, object: me, who: s.object(me).controller, amount: level }, mut s)
 }
 
-/// Marks each object in `what` as saddled until end of turn (CR 702.171b).
-priv fn do_saddle(what: cards.Ref, r: Resolving, mut s: state.State) {
+/// Marks each object in `what` as saddled until end of turn and fires BecomesSaddled triggers (CR 702.171b).
+priv fn do_saddle(t: cards.Book, what: cards.Ref, r: Resolving, mut s: state.State) {
     for o in objects(what, r, s) {
-        if s.object(o).zone == state.Zone.Battlefield { state.commit(mut s, .Mark { object: o, flag: state.SADDLED, on: true }) }
+        if s.object(o).zone == state.Zone.Battlefield {
+            state.commit(mut s, .Mark { object: o, flag: state.SADDLED, on: true })
+            if anyone_hears(t, s, cards.When.BecomesSaddled.bit()) {
+                tell(t, News { on: .BecomesSaddled, object: o, who: s.object(o).controller }, mut s)
+            }
+        }
     }
 }
 
@@ -291,41 +302,87 @@ priv fn do_saddle(what: cards.Ref, r: Resolving, mut s: state.State) {
 pub const WARD2_TRIGGER: u32 = cards.WARD2_TRIGGER
 
 /// The cost to turn a face-down permanent face up via special action, and whether it puts a +1/+1 counter on it (Megamorph).
-priv fn turn_up_cost(t: cards.Book, s: state.State, o: state.Obj) -> Option<(cards.Cost, bool)> {
+priv fn turn_up_cost(t: cards.Book, s: state.State, o: state.Obj) -> Option<(cards.Price, bool)> {
+    if (look(t, s, o).extra_flags & state.LOOK_CANT_TURN_UP) != 0 { return .None }
     let .Some(card) = s.card_if_turned_up(o) else { return .None }
     let p = t.card(card)
     if p.rare != 0 {
         let r = t.rare(p.rare)
-        if r.turn_up > 0 { return .Some((t.price(r.turn_up - 1).mana, r.megamorph)) }
+        if r.turn_up > 0 { return .Some((t.price(r.turn_up.to_u32() - 1), r.megamorph)) }
     }
     let .Some(physical) = s.manifested_card_for_turning_up(o) else { return .None }
     let p = t.card(physical)
-    if p.is(.Creature) { if p.cost is .Some(c) && c.xs == 0 { return .Some((c, false)) } }
+    if p.is(.Creature) { if p.cost is .Some(c) && c.xs == 0 { return .Some((cards.Price { mana: c, extra: cards.NO_EXTRA }, false)) } }
     .None
+}
+
+/// Applies "as this permanent is turned face up" counter replacements (CR 708.8, 614.1c).
+priv fn apply_turn_up_counters(t: cards.Book, object: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let p = printed(t, s, object)
+    if p.rare == 0 { return }
+    let r_rare = t.rare(p.rare)
+    if r_rare.turn_up_counters == 0 { return }
+    let counters = t.turn_up_counters(r_rare.turn_up_counters)
+    let n = count_of(t, s, counters.count, resolving_static(s, object, s.object(object)))
+    if n > 0 { add_counters(t, object, counters.kind, n, mut s)? }
 }
 
 /// Special action: turn a face-down permanent face up (CR 116.2b, 702.37e, 701.34b, 701.58b).
 priv fn do_turn_face_up_action(t: cards.Book, object: state.Obj, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
-    let .Some((cost, megamorph)) = turn_up_cost(t, s, object) else { return }
-    let _ = pay(t, seat, cost, state.NOTHING, mut s)?
+    let .Some((price, megamorph)) = turn_up_cost(t, s, object) else { return }
+    let e = Eye { you: seat, source: object, spell: state.NOTHING }
+    let given = choose_costs(t, s, price.extra, e)?
+    let promised = promised_costs(price.extra, given)
+    if price.mana != cards.FREE { let _ = pay(t, seat, price.mana, state.NOTHING, mut s, .None, .Effect, 0, price.extra.life.to_i32(), 0, promised)? }
+    give_up(t, price.extra, given, seat, object, mut s)?
+    if s.object(object).zone != state.Zone.Battlefield || !s.is_face_down(object) { return }
     state.commit(mut s, .TurnUp { object })
     if megamorph { add_counters(t, object, cards.PLUS, 1, mut s)? }
+    apply_turn_up_counters(t, object, mut s)?
     let p = printed(t, s, object)
     if p.marks.has(.Daybound) { if s.day_night() == 0 { set_day_night(t, 1, mut s) } else { let _ = sync_day_night(t, mut s) } }
     tell(t, News { on: .TurnedFaceUp, object, who: seat }, mut s)
 }
 
 /// Effect: turn each face-down permanent in `what` face up (CR 708.8, 701.34f).
-priv fn do_turn_face_up(t: cards.Book, what: cards.Ref, r: Resolving, mut s: state.State) {
+priv fn do_turn_face_up(t: cards.Book, what: cards.Ref, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     for o in objects(what, r, s) {
+        if (look(t, s, o).extra_flags & state.LOOK_CANT_TURN_UP) != 0 { continue }
         let .Some(card) = s.card_for_turning_up(o) else { continue }
         if s.object(o).zone != state.Zone.Battlefield { continue }
         if t.card(card).is_permanent() {
             state.commit(mut s, .TurnUp { object: o })
+            apply_turn_up_counters(t, o, mut s)?
             let p = printed(t, s, o)
             if p.marks.has(.Daybound) { if s.day_night() == 0 { set_day_night(t, 1, mut s) } else { let _ = sync_day_night(t, mut s) } }
             tell(t, News { on: .TurnedFaceUp, object: o, who: s.object(o).controller }, mut s)
         } else { state.commit(mut s, .RevealFaceDown { object: o }) }
+    }
+}
+
+/// Effect: turn permanents face down (CR 708.2, 712.16). Double-faced permanents cannot be turned face down.
+priv fn do_turn_face_down(t: cards.Book, what: cards.Ref, all: cards.FilterId, card: u32, r: Resolving, mut s: state.State) {
+    let list = if all != cards.NO_FILTER { every(t, s, all, r.eye) } else { objects(what, r, s) }
+    let profile: u16 = if card > 0 { (card - 1).to_u16() } else { cards.NO_CARD }
+    for o in list {
+        if s.object(o).zone != state.Zone.Battlefield || s.is_face_down(o) { continue }
+        if printed(t, s, o).shape.double_faced() { continue }
+        state.commit(mut s, .TurnDown { object: o, ward: false, manifested: false, card: profile })
+    }
+}
+
+/// Effect: exile the source card from graveyard haunting target creature (CR 702.55a).
+priv fn do_exile_haunting(t: cards.Book, what: cards.Ref, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let me = r.eye.source
+    if me == state.NOTHING || s.object(me).zone != state.Zone.Graveyard { return }
+    let targets = objects(what, r, s)
+    if targets.len() == 0 { return }
+    let tgt = targets[0]
+    if s.object(tgt).zone != state.Zone.Battlefield { return }
+    let tgt_inc = s.object(tgt).incarnation
+    move_all(t, [me], .Exile, mut s)?
+    if s.object(me).zone == state.Zone.Exile {
+        state.commit(mut s, .Haunt { card: me, target: tgt, target_inc: tgt_inc })
     }
 }
 
