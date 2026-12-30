@@ -52,7 +52,7 @@ The records are first drafts for independent review. The play ranks continue fro
 | Thieves' Auction | CR 101.4, 400.7j, 608.2c, 608.2d | Repeated choices, Owner and controller roles, Moved subset | Retain just actual exile arrivals, remove a selection for each player in turn order, and repeat until the group is empty. |
 | Scion of Halaster | CR 121.2, 614.5, 903.3 | Granted abilities, Draw instructions, Library selection | Grant each owned commander creature the draw replacement and apply the controller's first-draw history. |
 | Eater of Virtue | CR 400.7e, 607.2a, 702.6 | Linked permissions, Granted abilities | Bind the exiled cards to this Equipment and grant each keyword separately using the linked group. |
-| Gale's Redirection | CR 400.7j, 608.2h, 611.2a, 706.2 | None | Compiles. Measure the spell's last mana value and attach only the selected permission to the resulting exile card. |
+| Gale's Redirection | CR 202.3e, 400.7j, 608.2h, 706.2 | Last known characteristics | Read the mana value of the spell as it last existed on the stack, including chosen X, before the die roll. |
 | Dead Man's Chest | CR 303.4, 400.7j, 603.10a, 608.2h | Last known characteristics, Other players' zones | Use the enchanted object's last power and owner, then allow spells from that linked exile batch. |
 | Sphinx Ambassador | CR 400.2, 608.2d, 701.23 | Grouped library searches, Private visibility, Owner and controller roles | The damaged player names a card before learning the result and shuffles their library in every branch. |
 | Critical Hit | CR 603.2c, 706.2 | Die results, Triggered choices | Listen from the graveyard for a natural twenty and return that exact card. |

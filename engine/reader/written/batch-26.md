@@ -13,7 +13,7 @@ The records are first drafts for independent review. The play ranks continue fro
 | Daxos the Returned | CR 122.1, 603.2, 604.3 | Intrinsic token abilities | The token's size follows the experience total of its current controller. |
 | Baba Lysaga, Night Witch | CR 118.3, 602.2b, 608.2h | Cost selection, Last known characteristics | Sacrifice zero to three permanents during activation and count distinct card types from their last battlefield characteristics. |
 | Enduring Angel | CR 104.3, 614.1a, 712.14 | Game outcomes, Face changes | Replace the pending life change and test whether the same replacement transformed the Angel before deciding the loss. |
-| Karai, Future of the Foot | CR 400.7c, 603.2, 702.191 | None | Compiles. Compiles. Check the source's sneak payment history for this turn and move the one announced card to the correct destination. |
+| Karai, Future of the Foot | CR 400.7d, 603.2, 702.191 | Event history | Preserve the source permanent's sneak payment and casting turn across control changes when choosing the destination. |
 | Sanctum Prelate | CR 601.2e, 611.3a, 614.12 | Stored values, Action restrictions | Remember the number on this incarnation and compare against mana value as the spell would exist on the stack. |
 | Abstract Performance | CR 406.3, 608.2c, 608.2d | Pile choices, Private visibility, Exile casting permissions | Keep each exile pile separate, let the opponent choose without seeing the hidden pile, and use the other pile for the cast and hand move. |
 | Hunted by The Family | CR 115.3, 608.2b, 611.2a, 701.60 | Grouped choices, Continuous characteristics, Owner and controller roles | Resolve one villainous choice per legal creature using its current controller, with the spell's controller creating any copy. |
@@ -29,7 +29,7 @@ The records are first drafts for independent review. The play ranks continue fro
 | Yavimaya Bloomsage | CR 115.1d, 608.2b, 608.2c, 718 | Special actions, Linked permissions | Check the target's power after the counter and keep the preparation copy linked to the source. |
 | Stalking Leonin | CR 400.2, 602.2b, 607.2d | Private visibility, Stored values, Combat choices | Keep the opponent secret until the activation cost is paid and exile only an attacker of the activating controller from that opponent. |
 | Missy | CR 101.4, 400.7e, 708.2, 701.60 | Face changes, Grouped choices, Planar actions | Use the dead card for the tapped Cyberman and handle each opponent's villainous choice separately. |
-| Mind Funeral | CR 115.1a, 608.2c, 701.20 | None | Compiles. Put the full revealed group, including the four lands or all remaining cards, in the opponent's graveyard. |
+| Mind Funeral | CR 404.3, 608.2c, 701.20 | Grouped choices | The targeted player orders the entire revealed group as it enters their graveyard together, including the lands. |
 | Inventive Iteration | CR 400.7j, 608.2c, 712.14, 714.2 | Grouped choices, Face changes, Cost adjustments | The second chapter chooses during resolution. The third chapter transforms the exiled Saga, whose back checks spells' mana values. |
 | Hinata, Dawn-Crowned | CR 115.3, 601.2c, 601.2f | Cost adjustments | Determine each adjustment after target announcements and count a repeated object once per legal target slot. |
 | Sail into the West | CR 101.4, 608.2c, 701.38 | Vote results, Grouped choices | The return branch wins only outright and exiles the spell after all returns; embark includes a tie and gives each player a choice. |
