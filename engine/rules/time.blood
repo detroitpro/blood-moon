@@ -1,13 +1,13 @@
 /// Turn order and extra turns (CR 500.7).
 namespace rules
 
-priv fn extra_turns(t: cards.Book, who: cards.Ref, count: cards.AmountId, mut r: Resolving, mut s: state.State) {
+priv fn extra_turns(t: cards.Book, who: cards.Ref, count: cards.AmountId, skip_untap: bool, mut r: Resolving, mut s: state.State) {
     let taking = players(who, r, s)
     let seat = still(s, s.turn().active)
     for _i in 0..s.still_in() {
         if taking.contains(seat) {
             let n = for_each(t, s, count, seat, mut r)
-            for _j in 0..n { state.commit(mut s, .ExtraTurn { seat }) }
+            for _j in 0..n { state.commit(mut s, .ExtraTurn { seat, skip_untap }) }
         }
         seat = s.after(seat)
     }
@@ -19,19 +19,47 @@ priv fn next_turn(mut s: state.State) {
     let normal = turn.normal_after ?? turn.active
     while s.extra_turns().len() > 0 {
         let turns = s.extra_turns()
-        let next = turns[turns.len() - 1]
+        let extra = turns[turns.len() - 1]
+        let next = extra.seat
         state.commit(mut s, .TakeExtraTurn)
         if s.player(next).out { expire_skipped_turn(next, mut s); continue }
-        state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, normal_after: .Some(normal), planned: false, upkeep_only: false, extra_upkeeps: 0, ..turn } })
+        if take_skip(next, .Turn, mut s) { continue }
+        start_turn(next, .Some(normal), mut s, extra.skip_untap)
         return
     }
-    let next = s.after(normal)
-    let n = (normal.n + 1) % s.seats()
-    while n != next.n {
-        expire_skipped_turn(state.Seat { n }, mut s)
-        n = (n + 1) % s.seats()
+    let before = normal
+    let next = s.after(before)
+    while true {
+        let n = (before.n + 1) % s.seats()
+        while n != next.n {
+            expire_skipped_turn(state.Seat { n }, mut s)
+            n = (n + 1) % s.seats()
+        }
+        if !take_skip(next, .Turn, mut s) { break }
+        before = next
+        next = s.after(next)
     }
-    state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, normal_after: .None, planned: false, upkeep_only: false, extra_upkeeps: 0, ..turn } })
+    start_turn(next, .None, mut s)
+}
+
+priv fn start_turn(next: state.Seat, normal_after: Option<state.Seat>, mut s: state.State, skip_untap: bool = false) {
+    let turn = s.turn()
+    state.commit(mut s, .Now { turn: state.Turn { number: turn.number + 1, active: next, holder: next, step: .Untap, normal_after, planned: false, upkeep_only: false, extra_upkeeps: 0, combats: 0, skip_untap, ..turn } })
+}
+
+/// One replacement is used for each skipped occurrence (CR 614.10a).
+priv fn take_skip(seat: state.Seat, what: cards.TurnSkip, mut s: state.State) -> bool {
+    let all = s.skips()
+    let at: Option<u64> = for i in 0..all.len() { if all[i].what == what && all[i].seat == seat { break .Some(i) } } else { .None }
+    let .Some(i) = at else { return false }
+    state.commit(mut s, .TookSkip { at: i })
+    true
+}
+
+priv fn schedule_skip(t: cards.Book, who: cards.Ref, count: cards.AmountId, what: cards.TurnSkip, mut r: Resolving, mut s: state.State) {
+    for (seat, skips) in player_counts_for(t, s, who, count, mut r) {
+        if skips > 0 && seat.n < s.seats() && !s.player(seat).out { state.commit(mut s, .Skip { skip: state.Skip { seat, what, count: skips } }) }
+    }
 }
 
 /// A duration tied to a departed player's next turn ends when it would begin (CR 800.4m).
@@ -42,19 +70,26 @@ priv fn expire_skipped_turn(seat: state.Seat, mut s: state.State) {
 }
 
 /// At a phase boundary, resume the ordinary plan or take the most recently added phase (CR 500.8).
-@inline priv fn next_segment(ordinary: state.Step, mut s: state.State) -> state.Step {
+@inline priv fn next_segment(ordinary: state.Step, after: state.Step, mut s: state.State) -> state.Step {
     let turn = s.turn()
-    if turn.step == state.Step.Upkeep && turn.extra_upkeeps > 0 {
+    if after == state.Step.Upkeep && turn.extra_upkeeps > 0 {
         state.commit(mut s, .Now { turn: state.Turn { extra_upkeeps: turn.extra_upkeeps - 1, ..turn } })
         return .Upkeep
     }
     if !turn.planned { return ordinary }
-    let boundary = match turn.step {
+    let boundary = match after {
         .Upkeep => turn.upkeep_only || ordinary == state.Step.Main1,
         .Draw | .Main1 | .EndCombat | .Main2 | .Cleanup => true,
         _ => false,
     }
     if !boundary { return ordinary }
+    phase_after(ordinary, mut s)
+}
+
+/// The phase boundary is reached even when its last step or the whole phase was skipped.
+priv fn phase_after(ordinary: state.Step, mut s: state.State) -> state.Step {
+    let turn = s.turn()
+    if !turn.planned { return ordinary }
     let phases = s.phases()
     if phases.len() == 0 { return .Untap }
     let next = phases[phases.len() - 1]
@@ -62,6 +97,23 @@ priv fn expire_skipped_turn(seat: state.Seat, mut s: state.State) {
     let upkeep_only = next == state.Step.Upkeep
     if upkeep_only != turn.upkeep_only { state.commit(mut s, .Now { turn: state.Turn { upkeep_only, ..turn } }) }
     next
+}
+
+/// Stop resolving and enter cleanup without putting pending triggers on the stack (CR 725.1).
+priv fn end_turn(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    while s.waiting().len() > 0 { state.commit(mut s, .Forget { at: (s.waiting().len() - 1).to_u32() }) }
+    for object in [o for o in s.stack()] {
+        if s.ability(object).is_some() { state.commit(mut s, .FinishAbility { object }) }
+        else { state.commit(mut s, .Move { object, to: .Exile, tapped: false }) }
+    }
+    let _ = check(t, mut s)?
+    let turn = s.turn()
+    if turn.step >= state.Step.BeginCombat && turn.step <= state.Step.EndCombat {
+        state.commit(mut s, .CombatOver)
+        state.commit(mut s, .Expire { until: .EndOfCombat, seat: turn.active })
+    }
+    while s.phases().len() > 0 { state.commit(mut s, .TakePhase) }
+    state.commit(mut s, .Now { turn: state.Turn { ending: true, planned: false, upkeep_only: false, extra_upkeeps: 0, ..s.turn() } })
 }
 
 priv fn plan_phases(mut s: state.State) {

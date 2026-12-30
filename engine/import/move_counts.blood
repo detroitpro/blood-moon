@@ -11,6 +11,43 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupp
     fail Unsupported { what: "TrackedSet without a known batch" }
 }
 
+/// A choice from a preceding move keeps that move's object identities (CR 400.7j).
+priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    only(n, "TrackedSetFiltered", "|type|id|filter|caused_by|")?
+    if has_field(n, "id") && at(n, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "a named filtered tracked set" } }
+    if r.effects.len() <= r.branch_start || r.only is .NotDone || r.delayed || r.scope.is_some() || r.topmost || r.random_pick || r.pick_by != cards.Ref.You {
+        fail Unsupported { what: "a filtered tracked choice outside its moving instruction" }
+    }
+    let previous = r.effects[r.effects.len() - 1].what
+    let cause = text_in(n, "caused_by")
+    if cause != "" && cause != supported_move(previous) { fail Unsupported { what: "a filtered tracked choice after a different kind of move" } }
+    let here = match previous {
+        .Mill { .. } | .Take { to: .Graveyard, .. } => Place.Graveyard,
+        .Exile { .. } | .ExileTop { .. } | .Take { to: .Exile, .. } | .FromHand { to: .Exile, .. } => Place.Exile,
+        _ => fail Unsupported { what: "a filtered tracked choice after an unsupported move" },
+    }
+    let wanted_filter = at(n, "filter")?
+    if tag(wanted_filter) == "Or" && r.instruction.contains(" or a ") && mentions(wanted_filter, "Cmc") {
+        let named = at(wanted_filter, "filters")?
+        let qualifying = 0u64
+        for i in 0..named.len() { if mentions(item(named, i), "Cmc") { qualifying += 1 } }
+        if qualifying > 1 && r.instruction.split("mana value").len() - 1 == 1 {
+            fail Unsupported { what: "a filtered tracked choice with an unclear mana value restriction" }
+        }
+    }
+    let place = Place.Stack
+    let f = b.add_filter(filter(wanted_filter, mut place, r, mut b)?)
+    if place != Place.Stack && place != here { fail Unsupported { what: "a filtered tracked choice in another zone" } }
+    let wanted: cards.Target = if here is .Graveyard { .InGraveyard(f) } else { .InExile(f) }
+    let .Some((least, most)) = r.several else { fail Unsupported { what: "a filtered tracked choice without a count" } }
+    if r.limit != cards.NO_AMOUNT { fail Unsupported { what: "a filtered tracked choice with a dynamic bound" } }
+    r.several = .None
+    r.picked_from = wanted
+    let follow_mill = previous is .Mill { .. } && place is .Stack
+    add_step(mut r, b.pick(cards.PickPlan { what: wanted, least, most, from_moved: true, follow_mill }))
+    .Picked
+}
+
 priv fn supported_move(e: cards.Effect) -> str {
     match e {
         .Destroy { .. } | .DestroyAll { .. } => "Destroyed",
@@ -27,28 +64,59 @@ priv fn supported_move(e: cards.Effect) -> str {
     }
 }
 
-priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_seat: bool = false) -> cards.Amount fails { Unsupported } {
     let kind = tag(q)
     only(q, kind, "|type|filter|caused_by|destination|")?
     let cause = text_in(q, "caused_by")
-    if r.effects.len() == 0 { fail Unsupported { what: "$kind with no move" } }
-    let step = r.effects[r.effects.len() - 1]
-    if step.count_moves == 0 || (cause != "" && cause != supported_move(step.what)) {
-        fail Unsupported { what: "$kind of a different action" }
+    let idx = r.effects.len()
+    let found: Option<cards.Do> = .None
+    while idx > r.branch_start {
+        idx -= 1
+        let step = r.effects[idx]
+        if step.count_moves != 0 && (cause == "" || cause == supported_move(step.what)) {
+            found = .Some(step)
+            break
+        }
+        if cause == "" { break }
     }
+    let .Some(step) = found else { fail Unsupported { what: "$kind of a different action" } }
     let what = if kind == "TrackedSetSize" { b.add_filter(nothing_special(mut b)) } else { moved_filter(at(q, "filter")?, r, mut b)? }
     let to = move_destination(text_in(q, "destination"))?
-    .Moved { step: step.count_moves, query: b.count_moves(step.count_moves, cards.MoveCount { what, to }) }
+    .Moved { step: step.count_moves, query: b.count_moves(step.count_moves, cards.MoveCount { what, to, per_seat }) }
+}
+
+priv fn moved_quality(from: std.json.DocNode, of: cards.Quality, how: str, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    only(from, "tracked property aggregate", "|type|id|")?
+    if has_field(from, "id") && at(from, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "aggregate of a named tracked set" } }
+    if r.effects.len() <= r.branch_start || of == cards.Quality.Name { fail Unsupported { what: "aggregate without a preceding move or numerical property" } }
+    let moved = r.effects[r.effects.len() - 1]
+    if moved.count_moves == 0 || supported_move(moved.what) == "" { fail Unsupported { what: "aggregate of an untracked move" } }
+    let measure: cards.MoveMeasure = match how {
+        "Max" => .Max(of), "Sum" => .Sum(of), other => fail Unsupported { what: "tracked property aggregate $other" },
+    }
+    let what = b.add_filter(nothing_special(mut b))
+    .Moved { step: moved.count_moves, query: b.count_moves(moved.count_moves, cards.MoveCount { what, measure }) }
 }
 
 priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Condition fails { Unsupported } {
     only(q, "ZoneChangedThisWay", "|type|filter|destination|")?
     if r.effects.len() == 0 { fail Unsupported { what: "ZoneChangedThisWay with no move" } }
-    let step = r.effects[r.effects.len() - 1].count_moves
+    let per_seat = false
+    let step = for i in 0..r.effects.len() - r.branch_start {
+        let e = r.effects[r.effects.len() - 1 - i]
+        if e.count_moves != 0 {
+            per_seat = e.what is .Discard { who, .. } && (who is .EachPlayer || who is .EachOpponent) && r.scope == .Some(who)
+            break e.count_moves
+        }
+        match e.what {
+            .MayPlay { .. } | .Token { .. } | .SizedToken(_) | .GainLife { .. } | .LoseLife { .. } => {},
+            _ => break 0,
+        }
+    } else { 0 }
     if step == 0 { fail Unsupported { what: "ZoneChangedThisWay after a different action" } }
     let what = moved_filter(at(q, "filter")?, r, mut b)?
     let to = move_destination(text_in(q, "destination"))?
-    let query = b.count_moves(step, cards.MoveCount { what, to, on_arrival: true })
+    let query = b.count_moves(step, cards.MoveCount { what, to, on_arrival: true, per_seat })
     .Compare { left: b.add_amount(.Moved { step, query }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
 }
 

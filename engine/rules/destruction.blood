@@ -1,0 +1,132 @@
+namespace rules
+
+priv struct Destruction {
+    going: Vec<state.Obj>
+    saved: Vec<state.Change>
+}
+
+/// Plan every replacement before anything moves or loses damage (CR 614.5, 616.1, 702.89a).
+priv fn plan_destruction(t: cards.Book, s: state.State, all: [state.Obj], by_effect: bool, no_regeneration: bool) -> Destruction needs { Ask } fails { Paused } {
+    let going: Vec<state.Obj> = []
+    let saved: Vec<state.Change> = []
+    if all.is_empty() { return Destruction { going, saved } }
+    let armor: Map<state.Obj, Vec<state.Obj>> = Map.new()
+    if traits(t, s).has_attachments {
+        for aura in s.battlefield() {
+            let host = s.object(aura).host
+            if host == state.NOTHING || !has(t, s, aura, .UmbraArmor) { continue }
+            let attached = armor.remove(host) ?? []
+            attached.push(aura)
+            armor.insert(host, attached)
+        }
+    }
+    let pending = Set.new<state.Obj>()
+    let queue: Vec<state.Obj> = [o for o in all if pending.insert(o)]
+    if armor.is_empty() {
+        let events: Vec<Proposal> = []
+        for object in queue {
+            if s.object(object).zone != state.Zone.Battlefield || has(t, s, object, .Indestructible) { continue }
+            let can_regenerate = !no_regeneration && may_regenerate(t, s, object)
+            if can_regenerate || (by_effect && s.counters(object, cards.SHIELD) > 0) || t.replaces() & cards.Proposed.Destroy.bit() != 0 {
+                events.push(Proposal { on: .Destroy, object, seat: s.object(object).controller, amount: 1, by_effect, can_regenerate })
+            } else { going.push(object) }
+        }
+        let results = rewrite_together(t, s, events)?
+        for i in 0..events.len() {
+            let object = events[i].object
+            let result = results[i]
+            if result.amount > 0 { going.push(object) }
+            if result.regenerate { saved.push(.Regenerate { object }) }
+            if result.shield_counter { saved.push(.Count { object, kind: cards.SHIELD, by: -1 }) }
+        }
+        return Destruction { going, saved }
+    }
+    let finished = Set.new<state.Obj>()
+    let used_armor = Set.new<state.Obj>()
+    let redirected: Map<state.Obj, state.Obj> = Map.new()
+    let no_regen = Set.new<state.Obj>()
+    if no_regeneration { for o in all { let _ = no_regen.insert(o) } }
+    let turn_from = s.turn().active.n.to_u64()
+    let seats = s.seats().to_u64()
+    let at: u64 = 0
+    while at < queue.len() {
+        let end = queue.len()
+        let group = queue[at..end].to_vec()
+        // Order the replacement choices without changing how the initial objects are ordered for movement.
+        if !armor.is_empty() && group.len() > 1 {
+            group.sort_by { a, b =>
+                let a_seat = (s.object(a).controller.n.to_u64() + seats - turn_from) % seats
+                let b_seat = (s.object(b).controller.n.to_u64() + seats - turn_from) % seats
+                std.Ord.cmp(a_seat, b_seat)
+            }
+        }
+        for object in group {
+            let _ = pending.remove(object)
+            let _ = finished.insert(object)
+            if s.object(object).zone != state.Zone.Battlefield || has(t, s, object, .Indestructible) { continue }
+            let can_regenerate = !no_regen.contains(object) && may_regenerate(t, s, object)
+            let has_shield_counter = by_effect && s.counters(object, cards.SHIELD) > 0
+            let auras = armor.get_view(object) ?? []
+            if !can_regenerate && !has_shield_counter && auras.is_empty() && t.replaces() & cards.Proposed.Destroy.bit() == 0 {
+                going.push(object)
+                continue
+            }
+            let event = Proposal { on: .Destroy, seat: s.object(object).controller, amount: 1, object, by_effect, can_regenerate }
+            let candidates = replacements_for(t, s, event, [])
+            for aura in auras {
+                if !used_armor.contains(aura) { candidates.push(Instead { source: aura, text: 0, intrinsic: true, change: .UmbraArmor, how: .Prevent }) }
+            }
+            let result = rewrite(t, s, event, move candidates)?
+            if result.amount > 0 { going.push(object) }
+            if result.regenerate { saved.push(.Regenerate { object }) }
+            if result.shield_counter { saved.push(.Count { object, kind: cards.SHIELD, by: -1 }) }
+            if result.armor != state.NOTHING {
+                saved.push(.ClearDamage { object })
+                let _ = used_armor.insert(result.armor)
+                // An Aura subject to both destructions is destroyed once. An event replaced by
+                // a different Aura can come up again through a chain of attached Auras (CR 614.5).
+                let following = result.armor
+                if !finished.contains(following) || closes_chain(redirected, following, object) {
+                    if pending.insert(following) { queue.push(following) }
+                    let _ = redirected.remove(following)
+                }
+                redirected.insert(object, following)
+            }
+        }
+        at = end
+    }
+    let in_order = if armor.is_empty() || going.len() < 2 { going } else {
+        let gone = Set.new<state.Obj>()
+        for object in going { let _ = gone.insert(object) }
+        [object for object in queue if gone.remove(object)]
+    }
+    Destruction { going: in_order, saved }
+}
+
+priv fn closes_chain(redirected: Map<state.Obj, state.Obj>, first: state.Obj, object: state.Obj) -> bool {
+    let at = first
+    while redirected.lookup(at) is .Some(next) {
+        if next == object { return true }
+        at = next
+    }
+    false
+}
+
+priv fn apply_destruction(t: cards.Book, plan: Destruction, mut s: state.State) {
+    let removed: Vec<News> = []
+    for change in plan.saved {
+        if change is .Count { object, kind, by } && by < 0 {
+            if take_counter_event(object, kind, (0 - by).to_u32(), mut s) is .Some(n) { removed.push(n) }
+        } else { state.commit(mut s, change) }
+    }
+    if !removed.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, removed, mut s) }
+}
+
+priv fn destroy(t: cards.Book, step: u32, all: [state.Obj], no_regeneration: bool, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let plan = plan_destruction(t, s, all, true, no_regeneration)?
+    let kept = before_moves(t, s, step, plan.going, r.eye)
+    apply_destruction(t, plan, mut s)
+    move_all(t, plan.going, .Graveyard, mut s)?
+    after_moves(t, s, step, kept, mut r)
+    if step != 0 { r.moved = moved_cards(s, [o for o in plan.going if s.object(o).zone != state.Zone.Battlefield]) }
+}
