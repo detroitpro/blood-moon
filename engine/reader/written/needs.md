@@ -2,7 +2,7 @@
 
 The card list covers 1,876 entries, including 154 previously drafted cards and two printings of Channel. Each remaining card is listed once, under one of its concrete requirements. A card can require more than one rule. The index counts candidate uses across all sections and is a guide to investigation. The importer and a gameplay test establish whether a requirement still needs code and whether a draft is complete.
 
-The written batches cover 208 faces, including 54 in [building.json](building.json). The remaining entries include 95 exclusions and 1,572 cards with no draft. Of those 1,572 cards, 883 have card-specific or unresolved combinations. The notes below preserve the original gaps while the drafts await independent comparison.
+The written batches cover 212 faces, including 58 in [building.json](building.json). The remaining entries include 95 exclusions and 1,568 cards with no draft. Of those 1,568 cards, 883 have card-specific or unresolved combinations. The notes below preserve the original gaps while the drafts await independent comparison.
 
 ## Shared requirements
 

@@ -142,11 +142,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     let done: cards.Effect = match kind {
         "WinTheGame" | "LoseTheGame" => {
             only(e, kind, "|type|target|")?
-            let who = about(at(e, "target")?, group, mut r, mut b)?
-            if !(who is .You || who is .ThatPlayer || (who is .Target(i) && r.targets[i.to_u64()].what is .Player(_))) {
+            let who = if !has_field(e, "target") && kind == "LoseTheGame" && r.scope_filter != cards.ALWAYS { you(r) }
+                else { about(at(e, "target")?, group, mut r, mut b)? }
+            if r.scope_filter != cards.ALWAYS && r.scope != .Some(who) { fail Unsupported { what: "an outcome with two player scopes" } }
+            if !(who is .You || who is .ThatPlayer || (who is .Target(i) && r.targets[i.to_u64()].what is .Player(_)) ||
+                (kind == "LoseTheGame" && r.scope_filter != cards.ALWAYS && (who is .EachPlayer || who is .EachOpponent))) {
                 fail Unsupported { what: "$kind for an unclear player" }
             }
-            .GameResult { who, wins: kind == "WinTheGame" }
+            .GameResult { who, wins: kind == "WinTheGame", when: r.scope_filter }
         }
         "DealDamage" => {
             only(e, kind, "|type|amount|target|damage_source|")?
@@ -222,19 +225,27 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             else { .DestroyAll { what: on_board(t_, r, mut b)?, no_shield: yes(e, "cant_regenerate") } }
         }
         "ExileTop" => {
-            only(e, kind, "|type|player|count|position|actor|face_down|")?
-            if tag(at(e, "position")?) != "Top" { fail Unsupported { what: "exiling from another place" } }
+            only(e, kind, "|type|player|count|position|actor|face_down|link_to_source|")?
+            let position = at(e, "position")?
+            only(position, "a place in the library", "|type|")?
+            let bottom = match tag(position) {
+                "Top" => false, "Bottom" => true,
+                other => fail Unsupported { what: "exiling from library position $other" },
+            }
             let p = at(e, "player")?
             let who = if tag(p) == "Player" || (is_player(p) && text_in(p, "controller") == "Opponent") {
                 about(p, group, mut r, mut b)?
             } else { player_named(p, r)? }
+            if r.scope_filter != cards.ALWAYS && r.scope != .Some(who) { fail Unsupported { what: "exiling with two player scopes" } }
             if e.get("actor") is .Some(actor) && !actor.is_null() && actor.as_str().is_none() { fail Unsupported { what: "ExileTop by a separately specified player" } }
             let by_library_player = match text_in(e, "actor") {
                 "" | "AbilityController" => false,
                 "LibraryPlayer" => true,
                 other => fail Unsupported { what: "exiling for $other" },
             }
-            .ExileTop { who, count: amount(at(e, "count")?, r, mut b)?, face_down: yes(e, "face_down"), by_library_player }
+            let link_to_source = yes(e, "link_to_source")
+            if link_to_source && !r.on_permanent { fail Unsupported { what: "linking exile to a nonpermanent" } }
+            .ExileTop { who, count: amount(at(e, "count")?, r, mut b)?, face_down: yes(e, "face_down"), by_library_player, link_to_source, bottom, when: r.scope_filter }
         }
         "HideawayConceal" => conceal_exiled(e, group, mut r, mut b)?,
         "RevealTop" => {
@@ -299,12 +310,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if is_ref_target(t_) { .Bounce(about(t_, group, mut r, mut b)?) } else { .BounceAll(on_board(t_, r, mut b)?) }
         }
         "Counter" => {
-            only(e, kind, "|type|target|")?
+            only(e, kind, "|type|target|countered_spell_zone|")?
             let what = about(at(e, "target")?, group, mut r, mut b)?
             let event_spell = r.event == "spell" && (what is .It || (what is .Itself && r.about_itself))
             let ok = event_spell || what is .It || what is .Other || (what is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) || (what is .Targets { first, .. } && r.targets[first.to_u64()].what is .Spell(_))
             if !ok { fail Unsupported { what: "Counter of something else" } }
-            .Counter(what)
+            let exile = if e.get("countered_spell_zone") is .Some(to) && !to.is_null() {
+                only(to, "countered spell zone", "|type|")?
+                if tag(to) != "Exile" { fail Unsupported { what: "countering into ${tag(to)}" } }
+                true
+            } else { false }
+            if exile { .CounterToExile(what) } else { .Counter(what) }
         }
         "Draw" => { only(e, kind, "|type|count|target|")?; let who = about(at(e, "target")?, group, mut r, mut b)?; .Draw { who, count: amount(at(e, "count")?, r, mut b)? } }
         "Discard" => {
@@ -598,31 +614,40 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .Pay { cost: b.add_cost(mana), who }
         }
         "ChangeZoneAll" => {
-            only(e, kind, "|type|origin|destination|target|enter_tapped|actor|")?
+            only(e, kind, "|type|origin|destination|target|enter_tapped|face_down|actor|")?
             let act = actor_of(e, r)?
             let prev_actor = r.actor
             let prev_side = r.actor_side
             if act is .Some(who) { r.actor = .Some(who); r.actor_side = side_of_ref(who) }
             let t_ = at(e, "target")?
+            let from = text_in(e, "origin")
+            let dest = text_in(e, "destination")
+            let from_hand = from == "Hand"
+            let face_down = yes(e, "face_down")
+            if face_down && (!from_hand || dest != "Exile" || yes(e, "enter_tapped")) { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "a face-down group move outside hand-to-exile" } }
+            if tag(t_) == "ExiledBySource" && from == "Exile" && dest == "Graveyard" && !yes(e, "enter_tapped") && r.on_permanent && r.scope.is_none() {
+                only(t_, "linked exile", "|type|")?
+                r.actor = prev_actor; r.actor_side = prev_side
+                add_step(mut r, .ToGraveyard(.LinkedExile))
+                return
+            }
             if tag(t_) == "TrackedSet" || tag(t_) == "LastCreated" {
                 let res = change_zone(e, group, mut r, mut b)?
                 r.actor = prev_actor; r.actor_side = prev_side
                 add_step(mut r, res)
                 return
             }
-            let from = text_in(e, "origin")
-            let dest = text_in(e, "destination")
             let to_into: Option<cards.Into> = match dest {
                 "Exile" => .Some(.Exile), "Hand" => .Some(.Hand), "Graveyard" => .Some(.Graveyard),
                 "Battlefield" => .Some(if yes(e, "enter_tapped") { .FieldTapped } else { .Field }),
                 _ => .None,
             }
-            if from == "Graveyard" && (tag(t_) == "Player" || tag(t_) == "ParentTarget" || tag(t_) == "DeclaredPlayer" || tag(t_) == "ScopedPlayer" || tag(t_) == "Controller") {
-                let .Some(to) = to_into else { fail Unsupported { what: "ChangeZoneAll to $dest" } }
+            if (from == "Graveyard" || (from_hand && dest == "Exile")) && (tag(t_) == "Player" || tag(t_) == "ParentTarget" || tag(t_) == "DeclaredPlayer" || tag(t_) == "ScopedPlayer" || tag(t_) == "Controller") {
+                let .Some(to) = to_into else { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "ChangeZoneAll to $dest" } }
                 let side: Option<cards.Side> = match tag(t_) {
                     "Player" => {
-                        if r.scope is .Some(_) { fail Unsupported { what: "ChangeZoneAll of a player" } }
-                        let .Target(n) = about(t_, group, mut r, mut b)? else { fail Unsupported { what: "ChangeZoneAll of nobody" } }
+                        if r.scope is .Some(_) { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "ChangeZoneAll of a player" } }
+                        let .Target(n) = about(t_, group, mut r, mut b)? else { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "ChangeZoneAll of nobody" } }
                         .Some(.Target(n))
                     }
                     "ParentTarget" => {
@@ -637,20 +662,28 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 }
                 r.actor = prev_actor; r.actor_side = prev_side
                 if side is .Some(s_) {
-                    add_step(mut r, .MoveAll { what: b.add_filter(.Is { all_of: 0, none_of: 0, side: s_, tests: b.tests([]) }), from: 1, to })
+                    add_step(mut r, .MoveAll { what: b.add_filter(.Is { all_of: 0, none_of: 0, side: s_, tests: b.tests([]) }), from: if from_hand { .Hand } else { .Graveyard }, to, face_down })
                     return
                 }
                 fail Unsupported { what: "ChangeZoneAll of ${tag(t_)}" }
             }
-            let place = if from == "Graveyard" { Place.Graveyard } else if from == "Exile" { Place.Exile } else { Place.Board }
+            let place = if from == "Graveyard" { Place.Graveyard } else if from == "Exile" { Place.Exile } else if from_hand { Place.Hand } else { Place.Board }
+            r.mass_move = from == "Graveyard"
             let what = filter(t_, mut place, r, mut b, place != Place.Board)?
+            r.mass_move = false
             r.actor = prev_actor; r.actor_side = prev_side
-            if !((place == Place.Board && (from == "" || from == "Battlefield")) || (place == Place.Graveyard && from == "Graveyard") || (place == Place.Exile && from == "Exile")) { fail Unsupported { what: "ChangeZoneAll from $from" } }
+            let origin: cards.MoveOrigin = match (place, from) {
+                (.Board, "" | "Battlefield") => .Field,
+                (.Graveyard, "Graveyard") => .Graveyard,
+                (.Hand, "Hand") => .Hand,
+                (.Exile, "Exile") => .Exile,
+                _ => fail Unsupported { what: "ChangeZoneAll from $from" },
+            }
             let .Some(to) = to_into else { fail Unsupported { what: "ChangeZoneAll to $dest" } }
             if r.scope is .Some(s_) && !(s_ is .Their) { fail Unsupported { what: "ChangeZoneAll by each player" } }
-            if place == Place.Board && (to is .Field || to is .FieldTapped) { fail Unsupported { what: "ChangeZoneAll to where it is" } }
-            let from_zone: u32 = match place { .Board => 0, .Graveyard => 1, .Exile => 2, _ => 0 }
-            .MoveAll { what: b.add_filter(what), from: from_zone, to }
+            if origin is .Field && (to is .Field || to is .FieldTapped) { fail Unsupported { what: "ChangeZoneAll to where it is" } }
+            if origin is .Hand && !(to is .Exile) { fail Unsupported { what: "a hand moved all at once to a place other than exile" } }
+            .MoveAll { what: b.add_filter(what), from: origin, to, face_down }
         }
         "Mana" => {
             let x = mana_effect(e, r, mut b)?
@@ -752,7 +785,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             .Tuck { what: about(at(e, "target")?, group, mut r, mut b)?, from_top, beneath }
         }
-        "Dig" => dig(e, mut r, mut b)?,
+        "Dig" => dig(e, group, mut r, mut b)?,
         "ChangeZone" => change_zone(e, group, mut r, mut b)?,
         "Token" => tokens(e, mut r, mut b)?,
         "Meld" => read_meld(e, r, mut b)?,
