@@ -204,13 +204,15 @@ priv fn resolve_stack_object(t: cards.Book, mut s: state.State) needs { Ask } fa
         if still_there(s, a.other) is .Some(o) { r.other_was = as_it_was(t, s, o) }
         let texts = if a.triggered { said(t, t.trigger(a.text).does, t.trigger(a.text).modes, s.chosen(object).modes) } else { said(t, t.ability(a.text).does, t.ability(a.text).modes, s.chosen(object).modes) }
         // "Whenever ..., if ...": it has to be true again (CR 603.4).
-        if !a.triggered || ((!t.trigger(a.text).until_adds_mana || !ability_added_mana(s, a.source, a.incarnation, a.text)) &&
-            (t.trigger(a.text).only_once || holds(t, s, t.trigger(a.text).only, r))) { let _ = follow(t, texts, r, mut s)? }
+        let saga = final_chapter(t, s, a)
+        let resolved = if !a.triggered || ((!t.trigger(a.text).until_adds_mana || !ability_added_mana(s, a.source, a.incarnation, a.text)) &&
+            (t.trigger(a.text).only_once || holds(t, s, t.trigger(a.text).only, r))) { follow(t, texts, r, mut s)? } else { false }
         if s.turn().stage is .Over || s.turn().interrupted() { return }
         if !a.triggered && t.ability(a.text).is_crew && s.object(a.source).zone == state.Zone.Battlefield && s.object(a.source).incarnation == a.incarnation {
             became_crewed(t, a.source, a.controller, a.amount.to_u32(), mut s)
         }
         state.commit(mut s, .FinishAbility { object })
+        if resolved && saga.seen { tell(t, chapter_news(a, saga, true), mut s) }
         return
     }
     let p = casting_text(t, printed(t, s, object), s.chosen(object).way)
@@ -436,6 +438,8 @@ priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.St
     // "If you do" after something that wasn't even tried isn't true.
     // Skipping an `.Otherwise` branch means the prior alternative ran and keeps its moved/reported result.
     if !now { if step.may || step.only is .When(_) { r.done = false }; if !(step.only is .Otherwise) { no_result(t, step, mut r) }; return }
+    let limit: Option<state.Used> = if step.may { action_limit(t, s, r) } else { .None }
+    if limit is .Some(done) && s.has_used(done.source, done.text) { r.done = false; no_result(t, step, mut r); return }
     // Nobody is asked to do what they can't (CR 608.2d).
     if step.may || step.what is .Pay { .. } || step.what is .PayX { .. } || step.what is .PayLife(_) || step.what is .PayEnergy(_) {
         let possible = if path is .Some(body) { body.count > 0 && is_possible(t, s, t.effect(body, 0).what, r) } else { is_possible(t, s, step.what, r) }
@@ -446,6 +450,7 @@ priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.St
         if who.len() == 0 { r.done = false; no_result(t, step, mut r); return }
         r.done = (Ask.next() ?? fail Paused { question: .May { seat: who[0], spell: r.eye.spell } }) is .Yes
         if !r.done { no_result(t, step, mut r); return }
+        if limit is .Some(done) { state.commit(mut s, .Use { used: done }) }
     }
     // This step may move the source, and the next may ask what it was.
     if itself(r, s) is .Some(o) { if s.object(o).zone == state.Zone.Battlefield { r.source_was = as_it_was(t, s, o) } }
@@ -458,6 +463,7 @@ priv fn do_step(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.St
     } else {
         let linked_from = if step.link_exile && (step.what is .Exile { more: true, .. } || step.what is .ExileTop { more: true, .. }) { r.moved.len() } else { 0 }
         do_effect(t, step, mut r, mut s)?
+        if limit is .Some(done) && step.what is .CastNow { .. } && r.done { state.commit(mut s, .Use { used: done }) }
         if step.link_exile {
             let source = link_source(r)
             for card in r.moved[linked_from..] {
@@ -726,6 +732,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         .PowerOf(what) => measured(t, s, what, r).power,
         .ToughnessOf(what) => measured(t, s, what, r).toughness,
         .ValueOf(what) => measured(t, s, what, r).value,
+        .OwnManaCost => measured(t, s, .Itself, r).value,
         .DiscoveredValue => r.discovered ?? 0,
         .ValueRevealedByPlayer => {
             for x in r.moved {
@@ -1751,6 +1758,12 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 state.commit(mut s, .ConcealExile { object: o })
                 state.commit(mut s, .AllowExileLook { object: o, seat: r.eye.you })
                 state.commit(mut s, .LinkExile { link: state.LinkedExile { card: s.thing(o), source, stamp: r.link_stamp } })
+            }
+        }
+        .CastFor { what, cost } => {
+            for o in objects(what, r, s) {
+                let x = s.object(o)
+                if x.zone == state.Zone.Exile && !x.token { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat: x.owner, until: .Always, lands: false, cost } }) }
             }
         }
         .MayPlay { what, until, lands, free, any_mana, only, for_owner, spell_kinds, next_turn_only, bottom_on_grave, look, single_use } => {
@@ -3299,10 +3312,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .Connive { what, count } => {
             let all = objects(what, r, s)
-            // Who controlled it connives also when it's gone (CR 701.50c).
+            // It connives also when it's gone, for the player who controlled it last (CR 701.50b).
             if all.len() == 0 && what is .Itself { all.push(r.eye.source) }
+            if all.len() == 0 && what is .It && r.about_was.seen && r.about is .Object { object, .. } { all.push(object) }
             for o in all {
-                let seat = if s.object(o).zone == state.Zone.Battlefield { s.object(o).controller } else { r.eye.you }
+                let seat = if objects(what, r, s).contains(o) && s.object(o).zone == state.Zone.Battlefield { s.object(o).controller } else if what is .It && r.about_was.seen { r.about_was.controller } else { r.eye.you }
                 let n = count_of(t, s, count, r)
                 draw(t, seat, n, mut s)?
                 let going = choose_discard([o for o in s.own(seat, .Hand)], seat, n, false)?
@@ -3314,6 +3328,8 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .Explore(what) => explore_together(t, what, r, mut s)?,
         .ExploreAll(what) => explore_present(t, every(t, s, what, r.eye), r.eye.spell, mut s)?,
         .Learn { who, lesson } => learn(t, who, lesson, mut r, mut s)?,
+        .BecomeAura => become_aura(t, r, mut s),
+        .Wish { what, exile_too } => wish(t, what, exile_too, mut r, mut s)?,
         .Amass { who, count, card, add_tribe } => {
             for (you, n_counters) in player_counts_for(t, s, who, count, mut r) {
                 let army = [o for o in s.battlefield() if s.object(o).controller == you && is(t, s, o, .Creature) && (look(t, s, o).keywords.has(.Changeling) || has_type(t, s, o, printed(t, s, o), t.army(), r.eye, true))]
@@ -3342,6 +3358,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 r.moved = [s.thing(one)]
             }
         }
+        .EmpowerJace { count, what, card } => empower_jace(t, count, what, card, mut r, mut s)?,
         .Bolster(count) => {
             let mine = [o for o in s.battlefield() if s.object(o).controller == r.eye.you && is(t, s, o, .Creature)]
             if mine.len() == 0 { return }
