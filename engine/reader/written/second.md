@@ -502,3 +502,17 @@ controller. Norn's attack trigger checks the players being attacked for
 poison (CR 122.1, 508.3, 510.2, 603.2c, 603.4). Papalymo uses the turn's
 life-loss total, then collects each opponent's choice before moving any of
 the chosen creatures (CR 101.4, 608.2h, 701.21a).
+
+Necromantic Selection chooses from the cards its destruction actually moved
+to a graveyard. The chosen card gains its extra color and subtype as it
+enters (CR 400.7j, 608.2d, 614.12). For Teferi, Temporal Pilgrim, the targeted
+opponent chooses the returned permanent, and the remaining cards go to
+their respective owners' libraries before those owners shuffle
+(CR 608.2d, 701.24d).
+
+Biomancer's Familiar spends the exception on the next adapt even if the
+creature started with no counters (CR 609.4a, 701.46a). Timeline Culler uses
+the same alternative cost and end-step trigger from either eligible zone
+(CR 118.9a). Yes Man uses the ability's original controller for the reflexive
+trigger and counts quest counters before leaving, for its owner
+(CR 113.7a, 603.10a, 603.12).
