@@ -75,7 +75,7 @@ command-zone activation (CR 902.3 to 902.7).
 37. **201.5a** Engine gap. A token's ability cannot refer to a specific saved source of its creation.
 38. **201.5b** Engine gap. Copying all activated abilities of another permanent and rebinding their sources is unavailable.
 39. **201.5b** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
-40. **201.5b** Engine gap. A copy effect cannot use the sacrificed-cost reference. The engine preserves only numbers for that reference.
+40. **201.5b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 41. **202.2a** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 42. **202.3** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 43. **202.3b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
@@ -258,7 +258,7 @@ command-zone activation (CR 902.3 to 902.7).
 205. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 206. **707.9d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 207. **707.9e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-208. **707.9f** Engine gap. A copy-as-entry effect can add counters conditionally by type but cannot conditionally grant changeling by the copied characteristics.
+208. **707.9f** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 209. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 210. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 211. **707.10** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
