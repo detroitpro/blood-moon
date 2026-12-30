@@ -86,7 +86,7 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
         match shield.report {
             .None => {},
             .GainLife => {
-                if spent[0..i].any({ x => x.place == hit.place }) { continue }
+                if spent[0..i].any({ x => x.place == hit.place && x.amount > 0 }) { continue }
                 let amount: u32 = 0
                 for x in spent[i..] { if x.place == hit.place { amount += x.amount } }
                 gain_life(t, shield.controller, amount, mut s)?
@@ -128,79 +128,121 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
     wounds
 }
 
-/// Keep the remaining capacity of a prevention effect while choosing which simultaneous damage uses it.
+/// Plan prevention and redirection together while retaining each hit's used effects (CR 615.7, 616.1f).
 priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent: Vec<SpentShield>, mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
     let projection = s.twin()
-    let parts = [event for event in events]
-    let origin = [i for i in 0..events.len()]
-    let used = [Vec.new<Instead>() for _ in events]
-    let results = [DamageResult { amount: 0, seat: event.seat, object: event.object } for event in events]
+    let hits = [event for event in events]
+    let used = [Vec.new<Instead>() for _event in events]
+    let origins = [i for i in 0..events.len()]
     let shielded = Set.new<state.Obj>()
     let removed: Vec<state.Obj> = []
-    let pending = [i for i in 0..events.len()]
+    let pending = apnap_indexes(s, [event.seat for event in events])
     while !pending.is_empty() {
-        let seat = first_decider(s, [parts[i].seat for i in pending])
-        let mine = [i for i in pending if parts[i].seat == seat]
         let choices: Map<u64, Vec<Instead>> = Map.new()
-        let uses: Map<u32, u64> = Map.new()
-        for i in mine {
-            let hit = parts[i]
-            if shielded.contains(hit.object) { continue }
-            let past = used[i]
-            let options = [a for a in replacements_for(t, projection, hit, []) if !past.any({ p => same_replacement(a, p) }) && applies(t, projection, hit, a)]
+        let guard_uses: Map<u32, u32> = Map.new()
+        let guard_demand: Map<u32, u64> = Map.new()
+        for i in pending {
+            let hit = hits[i]
+            if shielded.contains(hit.object) { hits[i].amount = 0; continue }
+            if hit.amount == 0 { continue }
+            let options = [a for a in replacements_for(t, projection, hit, []) if
+                !used[i].any({ previous => same_replacement(a, previous) }) && applies(t, projection, hit, a)]
+            if options.is_empty() { continue }
             for a in options {
                 if a.source != state.NOTHING { continue }
-                let guard = projection.guards()[a.text.to_u64()]
-                let need = if guard.once { 1u64 } else if guard.left != state.ALL_OF_IT { hit.amount.to_u64() } else { continue }
-                uses.insert(a.text, (uses.lookup(a.text) ?? 0) + need)
+                guard_uses.insert(a.text, (guard_uses.lookup(a.text) ?? 0) + 1)
+                guard_demand.insert(a.text, (guard_demand.lookup(a.text) ?? 0) + hit.amount.to_u64())
             }
             choices.insert(i, options)
         }
-        // Only a shield that can't cover everything makes the order matter.
+        pending.retain { i => choices.contains(i) }
+        if pending.is_empty() { break }
+        // Redirection can bring another hit within a shield's reach (CR 614.9, 615.7).
+        let redirecting = [i for i in pending if choices.get_view(i) is .Some(xs) && xs.any({ a => a.change is .Redirect })]
+        let ready = if redirecting.is_empty() { pending.clone() } else { redirecting }
+        let seat = first_decider(s, [hits[i].seat for i in ready])
+        let mine = [i for i in pending if hits[i].seat == seat]
         let affected: Vec<u64> = []
-        for i in mine {
-            let .Some(options) = choices.get_view(i) else { continue }
+        let deciding = [i for i in ready if hits[i].seat == seat]
+        for j in deciding {
+            let .Some(options) = choices.get_view(j) else { continue }
             if options.any({ a =>
-                if a.source != state.NOTHING { false } else {
-                    let guard = projection.guards()[a.text.to_u64()]
-                    let limit = if guard.once { 1u64 } else { std.num.max(parts[i].amount, guard.left).to_u64() }
-                    (uses.lookup(a.text) ?? 0) > limit
+                if a.optional { true }
+                else if a.source != state.NOTHING || (guard_uses.lookup(a.text) ?? 0) <= 1 { false }
+                else {
+                    let g = projection.guards()[a.text.to_u64()]
+                    g.once || options.len() > 1 ||
+                        (a.change is .Redirect && g.left != state.ALL_OF_IT && (guard_demand.lookup(a.text) ?? 0) > g.left.to_u64())
                 }
-            }) { affected.push(i) }
+            }) { affected.push(j) }
         }
-        let i = if affected.len() > 1 { next_replacement(s, seat, affected, parts)? } else { mine[0] }
-        pending.retain { j => j != i }
-        let hit = parts[i]
-        if shielded.contains(hit.object) { continue }
-        let result = rewrite_event(t, projection, hit, [], used[i])?
-        for g in result.spent {
-            spent.push(g)
-            state.commit(mut projection, .Guarded { place: g.place, by: g.amount })
-        }
-        if result.split is .Some(split) {
-            let new = parts.len()
-            parts[i] = split.remaining
-            used[i] = split.used.clone()
-            parts.push(split.redirected)
-            used.push(split.used)
-            origin.push(origin[i])
-            results.push(DamageResult { amount: 0, seat: split.redirected.seat, object: split.redirected.object })
-            pending.push(i)
-            pending.push(new)
-            continue
-        }
-        if !shielded.contains(result.object) {
-            results[i] = DamageResult { amount: result.amount, seat: result.seat, object: result.object, original: origin[i] }
-        }
-        if result.shield_counter {
-            let _ = shielded.insert(result.object)
-            removed.push(result.object)
-            let _ = take_counter_event(result.object, cards.SHIELD, 1, mut projection)
+        let i = if affected.is_empty() { deciding[0] } else { next_replacement(s, seat, affected, hits)? }
+        let .Some(options) = choices.get_view(i) else { break }
+        let hit = hits[i]
+        let next = choose_replacement(t, projection, hit, options.clone(), options.len())?
+        used[i].push(next)
+        if !accepts_replacement(projection, hit, next)? { continue }
+        let guard: Option<state.Guard> = if next.source == state.NOTHING { .Some(projection.guards()[next.text.to_u64()]) } else { .None }
+        if guard is .Some(g) && !g.once && next.how is .Minus(capacity) {
+            let shared = [j for j in mine if choices.get_view(j) is .Some(xs) && xs.contains(next)]
+            let limits = [hits[j].amount for j in shared]
+            let parts = prevention_parts(s, seat, g.issuer, shared, hits, limits, capacity)?
+            let consumed: u32 = 0
+            for k in 0..shared.len() {
+                let j = shared[k]
+                hits[j].amount -= parts[k]
+                consumed += parts[k]
+                if j != i { used[j].push(next) }
+                if parts[k] > 0 { spent.push(SpentShield { place: next.text, amount: parts[k], dealer: hits[j].source_controller }) }
+            }
+            state.commit(mut projection, .Guarded { place: next.text, by: consumed })
+        } else if next.change is .ShieldCounter {
+            let _ = shielded.insert(hit.object)
+            hits[i].amount = 0
+            removed.push(hit.object)
+            let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
+        } else if next.change is .Redirect {
+            let sent = if guard is .Some(g) { std.num.min(g.left, hit.amount) } else { hit.amount }
+            let destination = redirected(t, projection, Proposal { amount: sent, ..hit }, next)
+            if sent == hit.amount {
+                hits[i] = destination
+            } else {
+                let prior = used[i].clone()
+                let origin = origins[i]
+                pending.push(hits.len())
+                hits[i].amount -= sent
+                hits.push(destination)
+                used.push(prior)
+                origins.push(origin)
+            }
+            if guard is .Some(g) && (g.once || g.left != state.ALL_OF_IT) {
+                spent.push(SpentShield { place: next.text, amount: sent })
+                state.commit(mut projection, .Guarded { place: next.text, by: sent })
+            }
+        } else {
+            hits[i].amount = adjusted(hit.amount, next.how)
+            if guard is .Some(g) && (g.once || g.report != cards.PreventionReport.None) {
+                let consumed = hit.amount - hits[i].amount
+                spent.push(SpentShield { place: next.text, amount: consumed, dealer: hit.source_controller })
+                state.commit(mut projection, .Guarded { place: next.text, by: consumed })
+            }
         }
     }
     for g in spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }
     let news: Vec<News> = []
     for object in removed { if take_counter_event(object, cards.SHIELD, 1, mut s) is .Some(n) { news.push(n) } }
     if !news.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, news, mut s) }
-    results
+    [DamageResult { amount: hits[i].amount, seat: hits[i].seat, object: hits[i].object, original: origins[i] } for i in 0..hits.len()]
+}
+
+priv fn prevention_parts(s: state.State, seat: state.Seat, issuer: state.Obj, shared: [u64], hits: [Proposal], limits: Vec<u32>, capacity: u32) -> Vec<u32> needs { Ask } fails { Paused } {
+    if shared.len() == 1 { return [std.num.min(capacity, limits[0])] }
+    let whole: u64 = 0
+    for n in limits { whole += n.to_u64() }
+    if whole <= capacity.to_u64() { return limits.clone() }
+    let among = [s.thing(hits[j].source) for j in shared]
+    let .Amounts(parts) = Ask.next() ?? fail Paused { question: .Divide { seat, spell: issuer, among, total: capacity, limits: limits.clone() } } else {
+        return suggest_division(capacity, shared.len(), limits)
+    }
+    parts
 }
