@@ -9,7 +9,7 @@ Give your app a small program of its own, with this `package.blood`. A developme
 ```blood
 Package {
     name: "app_dev"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     entry: "app_dev.main"
     deps: [
         Dep { name: "webdev", source: .Git { url: "https://github.com/detroitpro/blood-moon", tag: "v0.1.1", path: "packages/webdev" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
