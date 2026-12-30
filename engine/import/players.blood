@@ -11,6 +11,7 @@ priv fn attack_watch(n: std.json.DocNode, mode: str) -> (cards.AttackTarget, car
         "Player" => .Player,
         "PlayerOrPlaneswalker" => .PlayerOrPlaneswalker,
         "Monarch" => .Monarch,
+        "Battle" => .Battle,
         _ => if x.get("Planeswalker") is .Some(w) && !has_filter(w, "subtype") { .Planeswalker } else { fail Unsupported { what: "attack target ${text(x)}" } },
     }
     let defender: cards.Side = if has_filter(n, "valid_target") && tag(at(n, "valid_target")?) != "PlayerMatching" { attack_side(at(n, "valid_target")?)? } else { .Anyone }
@@ -57,7 +58,12 @@ priv fn printed_attack_keyword(b: cards.Book, triggers: Vec<cards.Trigger>, word
             if b.amount(power) == cards.Amount.AttackedPlayers(true) && b.amount(toughness) == cards.Amount.AttackedPlayers(true) { return true }
         }
         if word == "Dethrone" && step is .PutCounters { what, count, kind, .. } && what == cards.Ref.Itself && kind == cards.PLUS {
-            if b.amount(count) == cards.Amount.Fixed(1) && g.attack == cards.AttackTarget.Player && g.attack_condition != cards.ALWAYS { return true }
+            if b.amount(count) != cards.Amount.Fixed(1) || g.attack != cards.AttackTarget.Player { continue }
+            if g.attack_condition != cards.ALWAYS { return true }
+            if g.only_once && b.condition(g.only) is .Compare { left, than: .AtLeast, right } &&
+                b.amount(left) == cards.Amount.LifeOf(.Defending) &&
+                b.amount(right) is .AcrossPlayers { who: .EachPlayer, value, how: .Max } &&
+                b.amount(value) == cards.Amount.LifeOf(.Their) { return true }
         }
     }
     false
@@ -94,6 +100,59 @@ priv fn granted_attack_keyword(word: str, mut b: cards.Book) -> cards.Trigger {
 /// Reads an effect of this part. False when it isn't one.
 priv fn players_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
+        "ChooseAndSacrificeRest" => {
+            only(e, "choose and sacrifice the rest", "|type|choose_filter|sacrifice_filter|chooser_scope|keeper_constraint|categories|total_power_cap|")?
+            let chooser_controls_effect = match text_in(e, "chooser_scope") {
+                "EachPlayerSelf" => false,
+                "ControllerForAll" => true,
+                other => fail Unsupported { what: "choosing who keeps permanents: $other" },
+            }
+            let who = r.scope ?? (if chooser_controls_effect { cards.Ref.EachPlayer } else { cards.Ref.You })
+            let keep = on_board(at(e, "choose_filter")?, r, mut b)?
+            let sacrifice = on_board(at(e, "sacrifice_filter")?, r, mut b)?
+            let power_cap = if has_field(e, "total_power_cap") {
+                if has_field(e, "categories") || has_field(e, "keeper_constraint") {
+                    fail Unsupported { what: "keeping by total power and another restriction" }
+                }
+                if r.several is .Some((0, _)) { r.several = .None }
+                amount(at(e, "total_power_cap")?, r, mut b)?
+            } else { cards.NO_AMOUNT }
+            let (count, categories, up_to) = if power_cap != cards.NO_AMOUNT { (cards.NO_AMOUNT, 0u32, false) }
+            else if e.get("categories") is .Some(all) && !is_nothing(all) {
+                if has_field(e, "keeper_constraint") { fail Unsupported { what: "mixed ways of keeping permanents" } }
+                let kinds: Vec<cards.Kind> = []
+                for i in 0..all.len() {
+                    let name = text(item(all, i))
+                    let k: cards.Kind = match name {
+                        "Land" => .Land, "Creature" => .Creature, "Artifact" => .Artifact,
+                        "Enchantment" => .Enchantment, "Planeswalker" => .Planeswalker, "Battle" => .Battle,
+                        _ => fail Unsupported { what: "a category of kept permanents: $name" },
+                    }
+                    kinds.push(k)
+                }
+                (cards.NO_AMOUNT, cards.Kinds.of(kinds).bits, false)
+            } else {
+                let limit = at(e, "keeper_constraint")?
+                only(limit, "keeping permanents", "|type|count|")?
+                if tag(limit) != "count" { fail Unsupported { what: "keeping permanents without a count" } }
+                let (n, optional) = count_limit(at(limit, "count")?, r, mut b)?
+                (n, 0u32, optional)
+            }
+            add_step(mut r, .KeepAndSacrifice { who, keep, sacrifice, count, categories, up_to, chooser_controls_effect, power_cap })
+            true
+        }
+        "TakeTheInitiative" => {
+            only(e, "TakeTheInitiative", "|type|")?
+            b.initiative_dungeon()
+            add_step(mut r, .TakeInitiative)
+            true
+        }
+        "VentureIntoDungeon" => {
+            only(e, "VentureIntoDungeon", "|type|")?
+            b.venture_dungeons()
+            add_step(mut r, .Venture)
+            true
+        }
         "BecomeMonarch" => {
             only(e, "BecomeMonarch", "|type|target|")?
             let who = you(r)
@@ -108,6 +167,7 @@ priv fn players_effect(e: std.json.DocNode, _how_long: str, group: u64, mut r: R
         "Myriad" => {
             only(e, "Myriad", "|type|")?
             if !r.is_trigger || !r.about_itself { fail Unsupported { what: "Myriad outside its own attack trigger" } }
+            r.may = false
             add_step(mut r, .Myriad)
             true
         }
@@ -133,7 +193,8 @@ priv fn vote_words(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
     if r.in_vote || r.scope.is_some() || text_in(e, "starting_with") != "You" || tag(at(e, "visibility")?) != "Open" { fail Unsupported { what: "a nested or secret vote, or one with a special starting player" } }
     let who = at(e, "voter_scope")?
     only(who, "voter scope", "|type|")?
-    let opponents_only = match tag(who) { "AllPlayers" => false, "EachOpponent" => true, other => fail Unsupported { what: "voters $other" } }
+    let controller_labels = tag(who) == "ControllerLabels"
+    let opponents_only = match tag(who) { "AllPlayers" | "ControllerLabels" => false, "EachOpponent" => true, other => fail Unsupported { what: "voters $other" } }
     let subject = at(e, "subject")?
     let tally = at(e, "tally_mode")?
     let tie = vote_tie(tally)?
@@ -145,7 +206,7 @@ priv fn vote_words(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
         only(then, "vote outcome", "|kind|effect|description|")?
         let to = at(then, "effect")?
         only(to, "vote outcome", "|type|origin|destination|target|")?
-        if tie != -1 || tag(to) != "ChangeZone" || text_in(to, "origin") != "Battlefield" || text_in(to, "destination") != "Exile" || tag(at(to, "target")?) != "Any" {
+        if controller_labels || tie != -1 || tag(to) != "ChangeZone" || text_in(to, "origin") != "Battlefield" || text_in(to, "destination") != "Exile" || tag(at(to, "target")?) != "Any" {
             fail Unsupported { what: "an object vote that doesn't exile its winners" }
         }
         return .VoteForExile { candidates: on_board(at(d, "candidate_filter")?, r, mut b)?, opponents_only }
@@ -160,13 +221,16 @@ priv fn vote_words(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
     let run_once: u32 = 0
     for i in 0..outcomes.len() {
         let outcome = item(outcomes, i)
-        let reading = Reading { in_vote: true, on_permanent: r.on_permanent, about_itself: r.about_itself, is_trigger: r.is_trigger, attaches: r.attaches }
+        let scope = outcome.get("player_scope") ?? outcome
+        let one_ballot = tag(scope) == "VotedFor"
+        if (one_ballot && tie != -2) || (controller_labels && !one_ballot) || (one_ballot && mentions(outcome, "VoteCount")) { fail Unsupported { what: "a ballot scope with an aggregate outcome" } }
+        let reading = Reading { in_vote: true, ballot: .Some(i.to_u32()), controller_labels, on_permanent: r.on_permanent, about_itself: r.about_itself, is_trigger: r.is_trigger, attaches: r.attaches }
         chain(outcome, false, mut reading, mut b)?
         if !reading.targets.is_empty() { fail Unsupported { what: "targeting as a vote outcome" } }
-        if has_field(outcome, "player_scope") || mentions(outcome, "VoteCount") { run_once = run_once | (1u32 << i.to_u32()) }
+        if !one_ballot && (has_field(outcome, "player_scope") || mentions(outcome, "VoteCount")) { run_once = run_once | (1u32 << i.to_u32()) }
         spells.push(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(reading.effects) }))
     }
-    .Vote { of: b.modes(spells, 0, 0), run_once, tie, opponents_only }
+    .Vote { of: b.modes(spells, 0, 0), run_once, tie, opponents_only, controller_labels }
 }
 
 /// -2 counts each ballot, -1 selects every winner, and a nonnegative tie goes to that fixed choice.

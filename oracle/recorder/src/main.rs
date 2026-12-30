@@ -4,8 +4,12 @@
 //! `recorder CARDS.json OUT FIRST_SEED COUNT` writes `OUT/<seed>.jsonl`: a header line, then one line for
 //! each action, with the board after it. With `-` for `OUT` it only prints a digest per game.
 //!
-//! A fifth argument is a file with card names, one per line (`lab cards` makes it). Decks then come from
-//! those cards. Without it they are creatures with nothing but printed numbers and combat keywords.
+//! A fifth argument is a file with card names, one per line (`lab cards` makes it).
+//! Add `--commander` for four-player games with legal singleton decks.
+//! Add `--turn-limit N` for a shorter recorded prefix of each game.
+//! Add `--focus NAMES` to prefer cards from a second list in Commander decks.
+mod commander;
+
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -18,7 +22,7 @@ use engine::database::combo_table::ComboTable;
 use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList, PlayerDeckList};
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
-use engine::game::engine::{apply, start_game_with_starting_player};
+use engine::game::engine::{apply, apply_for_simulation, start_game_with_starting_player};
 use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{GameState, StackEntry, StackEntryKind, WaitingFor};
@@ -181,6 +185,7 @@ fn place_of(state: &GameState, source: ObjectId, description: &str) -> usize {
 /// What our engine must agree with. Everything is visible here: this never goes to a player.
 fn view(state: &GameState) -> Value {
     let combat = state.combat.as_ref();
+    let commander = state.format_config.commander_damage_threshold.is_some();
     let board: Vec<Value> = state
         .battlefield
         .iter()
@@ -205,6 +210,9 @@ fn view(state: &GameState) -> Value {
             if let Some(c) = combat {
                 if let Some(a) = c.attackers.iter().find(|a| a.object_id == *id) {
                     v["atk"] = json!(a.blocked);
+                    if commander {
+                        v["defender"] = json!(a.attack_target);
+                    }
                 }
                 if let Some(b) = c.blocker_to_attacker.get(id) {
                     v["blk"] = json!(b.iter().map(|x| x.0).collect::<Vec<_>>());
@@ -257,10 +265,20 @@ fn view(state: &GameState) -> Value {
             })
             .collect()
     });
-    json!({
+    let mut snapshot = json!({
         "next": next, "turn": state.turn_number, "phase": serde_json::to_value(state.phase).unwrap(), "active": state.active_player.0,
         "players": players, "board": board, "stack": stack, "exile": ids(&state.exile),
-    })
+    });
+    if commander {
+        let mut casts: Vec<_> = state.commander_cast_count.iter().map(|(id, count)| (id.0, *count)).collect();
+        let mut damage: Vec<_> = state.commander_damage.iter().map(|hit| (hit.commander.0, hit.player.0, hit.damage)).collect();
+        casts.sort_unstable();
+        damage.sort_unstable();
+        snapshot["command"] = json!(ids(&state.command_zone));
+        snapshot["commander_casts"] = json!(casts);
+        snapshot["commander_damage"] = json!(damage);
+    }
+    snapshot
 }
 
 /// Phase lets players mulligan in any order. The rules have everyone decide once, in turn order, and then
@@ -269,7 +287,8 @@ fn next_to_act(state: &GameState) -> PlayerId {
     let asks = serde_json::to_value(&state.waiting_for).unwrap();
     if let Some(pending) = asks["data"]["pending"].as_array() {
         let seat = |p: &Value| p["player"].as_u64().unwrap() as u8;
-        let turn_order = |p: &Value| (seat(p) + 2 - state.active_player.0) % 2;
+        let seats = state.players.len() as u8;
+        let turn_order = |p: &Value| (seat(p) + seats - state.active_player.0) % seats;
         // A player who still has to put cards back does that at once. It decides nothing for the others.
         let busy = pending.iter().find(|p| p["phase"]["type"].as_str().is_some_and(|t| t != "Declare"));
         let next = busy.or_else(|| pending.iter().min_by_key(|p| (p["mulligan_count"].as_u64(), turn_order(p))));
@@ -313,25 +332,47 @@ struct Played {
     ended: bool,
 }
 
-fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
+enum DeckPool {
+    Standard(Pool),
+    Commander(commander::CommanderPool),
+}
+
+fn play(db: &Arc<CardDatabase>, pool: &DeckPool, seed: u64, turn_limit: u32) -> Played {
     // The game's own generator gets `seed`. Decks and choices use another one, so ours needs only the first.
     let mut rng = StdRng::seed_from_u64(seed ^ 0x9e37_79b9_7f4a_7c15);
-    let decks = [pool.deck(&mut rng), pool.deck(&mut rng)];
-    let list = |cards: &Vec<String>| PlayerDeckList { main_deck: cards.clone(), ..Default::default() };
-    let decklist = DeckList { player: list(&decks[0]), opponent: list(&decks[1]), ..Default::default() };
-    let mut state = GameState::new(FormatConfig::standard(), 2, seed);
+    let is_commander = matches!(pool, DeckPool::Commander(_));
+    let mut lists: Vec<_> = match pool {
+        DeckPool::Standard(p) => (0..2).map(|_| PlayerDeckList { main_deck: p.deck(&mut rng), ..Default::default() }).collect(),
+        DeckPool::Commander(p) => (0..4).map(|_| p.deck(&mut rng)).collect(),
+    };
+    let seats = lists.len();
+    let decks: Vec<_> = lists.iter().map(|list| list.main_deck.clone()).collect();
+    let ai_decks = lists.split_off(2);
+    let opponent = lists.pop().expect("second seat");
+    let player = lists.pop().expect("first seat");
+    let decklist = DeckList { player, opponent, ai_decks, ..Default::default() };
+    let format = if is_commander { FormatConfig::commander() } else { FormatConfig::standard() };
+    let mut state = GameState::new(format, seats as u8, seed);
     let payload = resolve_deck_list(db, &ComboTable::default(), &decklist);
     load_and_hydrate_decks(&mut state, &payload, Some(db));
-    let first = PlayerId(rng.random_range(0..2));
+    let first = PlayerId(rng.random_range(0..seats as u8));
     start_game_with_starting_player(&mut state, first);
     let mut cards: Vec<(u64, &str)> = state.objects.iter().map(|(id, o)| (id.0, o.name.as_str())).collect();
     cards.sort_unstable();
-    let mut lines = vec![json!({
+    let mut header = json!({
         "phase": "2111541", "seed": seed, "decks": decks, "first": first.0, "rng": state.rng.get_word_pos() as u64, "cards": cards, "view": view(&state),
         "asks": asks(&state),
-    })
-    .to_string()];
-    while lines.len() < MAX_STEPS && state.turn_number <= MAX_TURNS && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
+    });
+    if is_commander {
+        let mut leaders = vec![Vec::new(); seats];
+        for id in &state.command_zone {
+            let card = &state.objects[id];
+            if card.is_commander { leaders[card.owner.0 as usize].push(id.0); }
+        }
+        header["commanders"] = json!(leaders);
+    }
+    let mut lines = vec![header.to_string()];
+    while lines.len() < MAX_STEPS && state.turn_number <= turn_limit && !matches!(state.waiting_for, WaitingFor::GameOver { .. }) {
         let who = next_to_act(&state);
         let mut legal = legal_for(&state, who);
         // "And do the same next time" would answer later questions out of sight.
@@ -349,7 +390,8 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
         for a in &legal {
             *names.entry(tag(&serde_json::to_value(a).unwrap()).to_string()).or_default() += 1;
         }
-        let result = apply(&mut state, who, action.clone());
+        // The recorder reads rules state. Commander games never need a display mana sweep.
+        let result = if is_commander { apply_for_simulation(&mut state, who, action.clone()) } else { apply(&mut state, who, action.clone()) };
         let mut line = json!({
             "who": who.0, "do": serde_json::to_value(&action).unwrap(), "legal": names, "view": view(&state),
             "asks": asks(&state),
@@ -365,30 +407,62 @@ fn play(db: &Arc<CardDatabase>, pool: &Pool, seed: u64) -> Played {
 }
 
 fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let focus = args.iter().position(|word| word == "--focus").map(|i| {
+        args.remove(i);
+        if i == args.len() || args[i].starts_with("--") {
+            eprintln!("--focus requires a names file");
+            std::process::exit(2);
+        }
+        std::fs::read_to_string(args.remove(i)).expect("focused names file")
+    });
+    let turn_limit = if let Some(i) = args.iter().position(|word| word == "--turn-limit") {
+        args.remove(i);
+        let limit = args.get(i).and_then(|word| word.parse::<u32>().ok()).filter(|n| *n > 0);
+        let Some(limit) = limit else {
+            eprintln!("--turn-limit requires a positive number of turns");
+            std::process::exit(2);
+        };
+        args.remove(i);
+        limit
+    } else {
+        MAX_TURNS
+    };
+    let is_commander = args.last().is_some_and(|arg| arg == "--commander");
+    if is_commander { args.pop(); }
+    if !is_commander && focus.is_some() {
+        eprintln!("--focus requires --commander");
+        std::process::exit(2);
+    }
     let (cards, out, first, count, names) = match &args[..] {
         [a, b, c, d] => (a, b, c, d, None),
         [a, b, c, d, e] => (a, b, c, d, Some(e)),
         _ => {
-            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES]");
+            eprintln!("recorder CARDS.json OUT|- FIRST_SEED COUNT [NAMES] [--commander] [--turn-limit N] [--focus NAMES]");
             std::process::exit(2);
         }
     };
     let bytes = std::fs::read(cards).expect("card file");
     let raw: BTreeMap<String, Value> = serde_json::from_slice(&bytes).expect("card JSON");
-    let pool = match names {
-        Some(file) => Pool::named(&raw, &std::fs::read_to_string(file).expect("names file")),
-        None => Pool::read(&raw),
+    let names = names.map(|file| std::fs::read_to_string(file).expect("names file"));
+    let pool = if is_commander {
+        DeckPool::Commander(commander::CommanderPool::new(&raw, names.as_deref(), focus.as_deref()).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }))
+    } else {
+        let pool = match names { Some(names) => Pool::named(&raw, &names), None => Pool::read(&raw) };
+        eprintln!("{} creatures and {} other spells in the pool", pool.creatures.len(), pool.spells.len());
+        DeckPool::Standard(pool)
     };
     drop(raw);
     let db = Arc::new(CardDatabase::from_export_bytes(bytes).expect("card database"));
     let first: u64 = first.parse().expect("seed");
     let count: u64 = count.parse().expect("count");
-    eprintln!("{} creatures and {} other spells in the pool", pool.creatures.len(), pool.spells.len());
     let start = std::time::Instant::now();
     let (mut steps, mut ended) = (0, 0);
     for seed in first..first + count {
-        let game = play(&db, &pool, seed);
+        let game = play(&db, &pool, seed, turn_limit);
         steps += game.lines.len() - 1;
         ended += usize::from(game.ended);
         let mut hash = DefaultHasher::new();

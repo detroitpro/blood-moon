@@ -1,41 +1,156 @@
 /// Permissions that remain in force after an effect resolves (CR 611.2a).
 namespace rules
 
-fn has_paid_permit(s: state.State, seat: state.Seat, object: state.Obj) -> bool {
-    let card = s.thing(object)
-    s.permits().any({ p => p.seat == seat && p.card == card && !p.free && p.way == 0 && (!p.later_turn || p.since < s.turn().number) })
+@derive(Copy) priv struct PlayGrant { permit: state.Permit, front: bool = true, back: bool = true, prototype: bool = true }
+@derive(Copy) priv struct ActivePlayRule { source: state.Obj, rule: cards.PlayRule }
+
+priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<ActivePlayRule> {
+    let live: Vec<ActivePlayRule> = []
+    if !t.has_play_rules() { return live }
+    for zone in [s.battlefield(), s.own(seat, .Graveyard), s.exile(), s.command()] {
+        for source in zone {
+            let x = s.object(source)
+            let who = if x.zone == state.Zone.Battlefield { x.controller } else { x.owner }
+            let mask = 1u8 << std.EnumTag.tag(x.zone).to_u8()
+            let span = t.rare(printed(t, s, source).rare).play_rules
+            if span.count == 0 || s.is_face_down(source) || s.exile_face_down(source) || (x.zone == state.Zone.Battlefield && look(t, s, source).silent) { continue }
+            for i in span.first..span.first + span.count {
+                let rule = t.play_rule(i)
+                if rule.source_zones & mask == 0 || (!rule.everyone && who != seat) { continue }
+                let r = resolving_static(s, source, x)
+                if holds(t, s, rule.only, r) { live.push(ActivePlayRule { source, rule }) }
+            }
+        }
+    }
+    live
 }
 
-priv fn permitted_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, sources: Vec<Tap>, has_restricted: bool, pool: cards.Mana, mut out: Vec<Play>) {
+priv fn has_paid_permit(grants: [PlayGrant], object: state.Obj) -> bool {
+    grants.any({ g => g.front && !g.permit.free && g.permit.way == 0 && g.permit.card is .Object { object: at, .. } && at == object })
+}
+
+priv fn permit_available(t: cards.Book, s: state.State, p: state.Permit, object: state.Obj) -> bool {
+    if p.later_turn && p.since == s.turn().number { return false }
+    if p.only == cards.ALWAYS { return true }
+    let r = resolving_static(s, object, s.object(object))
+    r.eye.you = p.seat
+    holds(t, s, p.only, r)
+}
+
+priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: bool) -> Vec<PlayGrant> {
+    let out: Vec<PlayGrant> = []
     for permit in s.permits() {
         let .Object { object, .. } = permit.card else { continue }
-        if permit.seat != seat || s.thing(object) != permit.card || !in_cast_zone(s.object(object).zone) { continue }
-        if permit.later_turn && permit.since == s.turn().number || permit.slow && !slow { continue }
+        if permit.seat != seat || s.thing(object) != permit.card || !in_cast_zone(s.object(object).zone) || !s.can_look_in_exile(seat, object) { continue }
+        if (permit.slow && !slow) || !permit_available(t, s, permit, object) { continue }
+        out.push(PlayGrant { permit, back: !permit.front_only })
+    }
+    let rules = active_play_rules(t, s, seat)
+    let sees_top = rules.any({ x => x.rule.access is .RevealTop || x.rule.access is .LookAtTop })
+    for x in rules {
+        let a = x.rule
+        if !(a.access is .Graveyard || (a.access is .Top && sees_top)) { continue }
+        let candidates: Vec<state.Obj> = if a.itself { [x.source] } else if a.access is .Top { top_of(s, seat, 1) } else { s.own(seat, .Graveyard).to_vec() }
+        let eye = Eye { you: seat, source: x.source, spell: x.source }
+        for object in candidates {
+            if !in_cast_zone(s.object(object).zone) || s.is_face_down(object) || !s.can_look_in_exile(seat, object) { continue }
+            let front = a.what == cards.NO_FILTER || fits_filter(t, s, a.what, object, eye)
+            let p = printed(t, s, object)
+            let back = false
+            if p.other != cards.NO_CARD && p.shape.can_play_other() {
+                if a.what == cards.NO_FILTER { back = true }
+                else {
+                    let other = s.twin()
+                    state.commit(mut other, .Face { object, card: p.other })
+                    back = fits_filter(t, other, a.what, object, eye)
+                }
+            }
+            let prototype = false
+            if has_way(t, p, .Prototype) {
+                if a.what == cards.NO_FILTER { prototype = true }
+                else {
+                    let i = for i in p.ways.first..p.ways.first + p.ways.count { if t.way(i).kind is .Prototype { break i } } else { 0 }
+                    let other = s.twin()
+                    state.commit(mut other, .Face { object, card: t.way(i).face })
+                    prototype = fits_filter(t, other, a.what, object, eye)
+                }
+            }
+            if front || back || prototype {
+                let permit = state.Permit { card: s.thing(object), seat, until: .Always, lands: a.lands }
+                out.push(PlayGrant { permit, front, back, prototype })
+            }
+        }
+    }
+    out
+}
+
+/// The top cards visible through static abilities, before the view applies seat-specific names.
+pub fn visible_tops(t: cards.Book, s: state.State, viewer: state.Seat) -> Vec<state.Obj> {
+    let out: Vec<state.Obj> = []
+    if !t.has_play_rules() { return out }
+    for n in 0..s.seats() {
+        let seat = state.Seat { n }
+        let can_see = active_play_rules(t, s, seat).any({ x => x.rule.access is .RevealTop || (viewer == seat && x.rule.access is .LookAtTop) })
+        if can_see { for o in top_of(s, seat, 1) { out.push(o) } }
+    }
+    out
+}
+
+priv fn cast_with_flash(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, way: u32 = 0) -> bool {
+    if !t.has_flash_rules() { return false }
+    let face = casting_face(t, way)
+    let bestowed = way > 0 && t.way(way - 1).kind is .Bestow
+    let zone = s.object(object).zone
+    let mask = 1u8 << std.EnumTag.tag(zone).to_u8()
+    for x in active_play_rules(t, s, seat) {
+        if !(x.rule.access is .Flash) || (x.rule.from != 0 && x.rule.from & mask == 0) { continue }
+        let eye = Eye { you: s.object(x.source).controller, source: x.source, spell: object }
+        if x.rule.what == cards.NO_FILTER { return true }
+        if s.object(object).controller == seat && face == cards.NO_CARD && !bestowed {
+            if fits_filter(t, s, x.rule.what, object, eye) { return true }
+        } else {
+            let proposed = s.twin()
+            if s.object(object).controller != seat { move_to_stack(object, seat, mut proposed) }
+            if face != cards.NO_CARD { state.commit(mut proposed, .Face { object, card: face }) }
+            if bestowed { state.commit(mut proposed, .Choose { chosen: state.Chosen { on: object, way, bestowed: true } }) }
+            if fits_filter(t, proposed, x.rule.what, object, eye) { return true }
+        }
+    }
+    false
+}
+
+priv fn permitted_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, sources: Vec<Tap>, has_restricted: bool, pool: cards.Mana, grants: [PlayGrant], mut out: Vec<Play>) {
+    for g in grants {
+        let permit = g.permit
+        let .Object { object, .. } = permit.card else { continue }
         let hidden = s.is_face_down(object)
         if hidden && permit.way == 0 { continue }
         let p = if hidden { t.card(s.card_for_view(seat, object)) } else { printed(t, s, object) }
         if permit.way > 0 {
             let way = permit.way - 1 - p.ways.first
             let play = Play.As { object, way }
-            if (slow || p.is(.Instant) || p.keywords.has(.Flash)) && !out.contains(play) {
+            if (slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) && !out.contains(play) {
                 let proposed = s.twin()
                 if hidden { state.commit(mut proposed, .TurnUp { object }) }
                 if can_announce(t, proposed, seat, object, p, way_price(t, p, way), sources, pool, has_restricted) { out.push(play) }
             }
             continue
         }
-        if p.is(.Land) {
+        if g.front && p.is(.Land) {
             let play = Play.Land(object)
             if slow && permit.lands && !out.contains(play) && may_play_land(t, s, seat) { out.push(play) }
-        } else if slow || p.is(.Instant) || p.keywords.has(.Flash) {
+        } else if g.front && (slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) {
             let play = if permit.free { Play.As { object, way: WITHOUT_MANA } } else { Play.Cast(object) }
             if !out.contains(play) && (permit.free || p.cost.is_some()) {
                 let mana = if permit.free { cards.FREE } else { p.cost ?? cards.FREE }
                 if can_cast(t, s, seat, object, p, mana, p.extra, sources, has_restricted, pool, permit.any_mana) { out.push(play) }
             }
         }
-        if p.ways.count > 0 && !permit.free { other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out, permit.any_mana) }
-        if !permit.front_only && p.other != cards.NO_CARD && !(p.shape is .Turns) {
+        if g.front && p.ways.count > 0 && !permit.free { other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out, permit.any_mana, false, .Some(false)) }
+        if g.prototype && has_way(t, p, .Prototype) {
+            other_ways(t, s, seat, object, p, .Hand, slow, sources, has_restricted, pool, mut out, permit.any_mana, permit.free, .Some(true))
+        }
+        if g.back && p.other != cards.NO_CARD && p.shape.can_play_other() {
             other_face(t, s, seat, object, p.other, slow, sources, has_restricted, pool, mut out, permit.free, permit.lands, permit.any_mana)
         }
     }
@@ -43,4 +158,17 @@ priv fn permitted_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: b
 
 fn in_cast_zone(zone: state.Zone) -> bool {
     zone is .Hand || zone is .Library || zone is .Graveyard || zone is .Exile
+}
+
+/// How many redundant land plays a recorder may count for overlapping permissions.
+pub fn overlapping_land_permissions(t: cards.Book, s: state.State, seat: state.Seat, plays: [Play]) -> u64 {
+    let grants = available_grants(t, s, seat, true)
+    let extra: u64 = 0
+    for play in plays {
+        let .Land(object) = play else { continue }
+        let card = s.thing(object)
+        let n = [g for g in grants if g.front && g.permit.lands && g.permit.card == card].len()
+        if n > 1 { extra += n - 1 }
+    }
+    extra
 }

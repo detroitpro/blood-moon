@@ -1,0 +1,107 @@
+/// The choices are made before paying, and either all costs are paid or none (CR 702.24a).
+namespace rules
+
+priv fn pay_upkeep(t: cards.Book, seat: state.Seat, host: state.Obj, cost: cards.UpkeepPayment, count: u32, r: Resolving, mut s: state.State) -> bool needs { Ask } fails { Paused } {
+    let eye = Eye { you: seat, source: host, spell: r.eye.spell }
+    let .Some(price) = upkeep_price(t, s, seat, cost, count, r)? else { return false }
+    let life = price.extra.life.to_u64() * count.to_u64()
+    if life > std.num.max(s.player(seat).life, 0).to_u64() { return false }
+    let able: Vec<state.Obj> = if price.extra.count > 0 { to_give_up(t, s, price.extra.gives[0], eye, false) } else { [] }
+    let give = if price.extra.count > 0 { price.extra.gives[0].count.to_u64() * count.to_u64() } else { 0 }
+    if give > able.len() || (cost is .ExileTop && s.own(seat, .Library).len() < count.to_u64()) { return false }
+    let first = price.parts[0]
+    if !can_pay_now(t, s, seat, first) { return false }
+    let .Yes = Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } } else { return false }
+    if price.parts.len() == 1 {
+        let _ = pay(t, seat, first, state.NOTHING, mut s)?
+    } else {
+        // Use the ordinary mana questions but keep large payments provisional until every part is paid.
+        let projected = s.twin()
+        for part in price.parts {
+            if !can_pay_now(t, projected, seat, part) { return false }
+            let paid = pay(t, seat, part, state.NOTHING, mut projected)?
+            if paid.total() != part.value() { return false }
+        }
+        state.copy_into(projected, mut s)
+    }
+    if give > 0 {
+        let g = price.extra.gives[0]
+        if g.how is .Sacrifice {
+            let chosen = choose_to_sacrifice(seat, able, give.to_u32(), true)?
+            move_all(t, chosen, .Graveyard, mut s, true)?
+        } else {
+            let chosen = choose_discard(able, seat, give.to_u32(), true)?
+            discard(t, chosen, false, mut s)?
+        }
+    }
+    if life > 0 { let _ = lose_life(t, seat, life.to_u32(), mut s)? }
+    match cost {
+        .AddMana(colour) => {
+            let room = 255u32 - s.player(seat).mana.of[colour.to_u64()].to_u32()
+            let n = std.num.min(room, count)
+            let fixed = cards.NO_MANA
+            fixed.of[colour.to_u64()] = n.to_u8()
+            let _ = add_mana(t, seat, cards.Adds { fixed }, r, mut s)?
+            // More of the same colour goes in separate pool rows and empties at the usual time.
+            let left = count - n
+            let snow = printed(t, s, host).snow
+            while left > 0 {
+                let part = std.num.min(left, 255u32)
+                state.commit(mut s, .AddSpecialMana { mana: state.SpecialMana { seat, colour: cards.colour_at(colour.to_u64()), count: part.to_u8(),
+                    source: host, incarnation: r.incarnation, snow } })
+                left -= part
+            }
+        }
+        .Draw => draw(t, seat, count, mut s)?,
+        .PutCounter(kind) => add_counters(t, host, kind, count, mut s, false, .Some(seat))?,
+        .ExileTop => move_all(t, top_of(s, seat, count), .Exile, mut s)?,
+        _ => {},
+    }
+    true
+}
+
+priv struct UpkeepPrice { parts: Vec<cards.Cost>, extra: cards.Extra = cards.NO_EXTRA }
+
+priv fn upkeep_price(t: cards.Book, s: state.State, seat: state.Seat, payment: cards.UpkeepPayment, count: u32, r: Resolving) -> Option<UpkeepPrice> needs { Ask } fails { Paused } {
+    let p = if payment is .Price(id) { t.price(id) } else { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } }
+    let coloured = [p.mana.coloured.of[c].to_u64() * count.to_u64() for c in 0..cards.COLOURS]
+    if payment is .ManaChoice(able) {
+        let left = count
+        while left > 0 {
+            let n = std.num.min(left, 255u32)
+            let .Mana(chosen) = Ask.next() ?? fail Paused { question: .Colour { seat, spell: r.eye.spell, able: able.to_u8(), count: n, mixed: true } } else { return .None }
+            for c in 0..cards.COLOURS { coloured[c] += chosen.of[c].to_u64() }
+            left -= n
+        }
+    }
+    let generic = p.mana.generic.to_u64() * count.to_u64()
+    let snow = p.mana.snow.to_u64() * count.to_u64()
+    // Bound work even if a replacement has created far more counters than the players have mana sources.
+    let total = generic + snow
+    for n in coloured { total += n }
+    if total > 0 {
+        let sources = payment_sources(t, s, seat, state.NOTHING, .None, [])
+        let upper = s.player(seat).mana.total().to_u64()
+        for row in s.special_mana() { if row.seat == seat { upper += row.count.to_u64() } }
+        for row in sources { upper += row.makes.to_u64() + row.also.total().to_u64() }
+        if upper < total { return .None }
+    }
+    let parts: Vec<cards.Cost> = []
+    while generic > 0 || snow > 0 || coloured.any({ n => n > 0 }) {
+        let part = cards.FREE
+        part.snow = std.num.min(snow, 255u64).to_u8()
+        snow -= part.snow.to_u64()
+        for c in 0..cards.COLOURS {
+            part.coloured.of[c] = std.num.min(coloured[c], 255u64).to_u8()
+            coloured[c] -= part.coloured.of[c].to_u64()
+        }
+        // Save generic mana for last when the full coloured portion does not fit.
+        if snow == 0 && !coloured.any({ n => n > 0 }) {
+            part.generic = std.num.min(generic, 255u64).to_u8()
+            generic -= part.generic.to_u64()
+        }
+        parts.push(part)
+    }
+    if parts.is_empty() { parts.push(cards.FREE) }
+    .Some(UpkeepPrice { parts, extra: p.extra })
+}

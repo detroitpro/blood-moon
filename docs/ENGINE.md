@@ -25,6 +25,8 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 - **Cite the rule:** `(CR 608.2h)`. A simplification gets a comment that starts with `shortcut:` and says what is left out.
 - **Look first, write later.** Every `commit` throws away what was worked out about the board. A loop that looks and commits in turns took 21 seconds for 8,192 tokens. Collect everything, then commit.
 - **Never walk the whole board for each thing on the board.** Find the few permanents that matter once, as `givers` does.
+- **Don't build or clone a `Resolving` in code that runs for the whole board.** It is a large record. One clone in the layers made every answer 15% slower. `bench speed` shows such a thing.
+- **A keyword costs one of 64 bits.** A word that is only ever printed on a card belongs into `Mark`.
 - **Keep what every card has small:** `Do`, `Object`, `Printed`, `Ability`. Rare facts go into `Rare`.
 - **Keep rules data within its native size budget.** An inline payload may use up to 36 bytes in `Effect`, 24 in `Amount`, and 16 in `Test` or `Condition`. The full values, with tags and padding, are capped at 40, 28, 20 and 20 bytes respectively. A `Do` may use up to 56 bytes. Store larger payloads in the book's node table and give the variant a typed ID, as with cast offers and token copies.
 - New code for a part goes into a file of its own in `engine/rules` too, and gets one line in the big `match`. That keeps merges easy.
@@ -64,10 +66,16 @@ $B new                     # the cards you have won
 $B record                  # games with them on phase's engine, replayed on ours
 $B look GAME STEP          # what happened there
 $B storm known             # crashes, stuck questions, slow answers
+$B speed                   # one answer before and now, and what takes more time
 $B done                    # everything, before you report
 ```
 
 The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
+
+The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
+### Invariant checks in storm
+
+Run the lab with `storm dist/cards.json 0 500 known check 3` to check a range of three-player games. Omit `check` for the normal storm. The checker samples the board every tenth answer, checks mana across step boundaries, and plays a restored save alongside the original game. It also pairs some seeds from the opening hand and compares a seat's view after swapping another player's private cards. A reported anomaly includes the game seed and answer number. Checked games are also cut off once the battlefield and stack together reach 300 objects.
 
 ## One group of cards, from start to end
 
