@@ -237,7 +237,7 @@ command-zone activation (CR 902.3 to 902.7).
 184. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 185. **702.164b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 186. **702.177b** Engine gap. Exhaust tracks use across turns. The continuous permission to reuse an exhaust ability and check for another activation in progress is unavailable.
-187. **702.184c** Engine gap. The ordinary station payment works. The engine lacks a continuous effect that substitutes toughness for power for eligible creatures.
+187. **702.184c** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 188. **704.4** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 189. **704.7** Engine gap. The engine has no replacement for simultaneous losses due to life and an empty library.
 190. **704.8** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
