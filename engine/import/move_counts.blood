@@ -64,7 +64,14 @@ priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -
     if r.effects.len() <= r.branch_start || r.only is .NotDone || r.delayed || r.scope.is_some() || r.topmost || r.random_pick || r.pick_by != cards.Ref.You {
         fail Unsupported { what: "a filtered tracked choice outside its moving instruction" }
     }
-    let previous = r.effects[r.effects.len() - 1].what
+    let end = r.effects.len()
+    let previous = r.effects[end - 1].what
+    // Paying mana and life does not change which cards the preceding instruction milled.
+    if r.only is .Done && end >= r.branch_start + 2 && previous is .AskToPay { who: .You, price } &&
+        r.effects[end - 2].what is .Mill { .. } {
+        let p = b.price(price)
+        if p.alt == 0 && p.extra.count == 0 { previous = r.effects[end - 2].what }
+    }
     let cause = text_in(n, "caused_by")
     if cause != "" && cause != supported_move(previous) { fail Unsupported { what: "a filtered tracked choice after a different kind of move" } }
     let here = match previous {
@@ -82,7 +89,10 @@ priv fn pick_from_move(n: std.json.DocNode, mut r: Reading, mut b: cards.Book) -
         }
     }
     let place = Place.Stack
-    let f = b.add_filter(filter(wanted_filter, mut place, r, mut b)?)
+    let f = if tag(wanted_filter) == "Any" {
+        only(wanted_filter, "an unfiltered tracked choice", "|type|")?
+        cards.NO_FILTER
+    } else { b.add_filter(filter(wanted_filter, mut place, r, mut b)?) }
     if place != Place.Stack && place != here { fail Unsupported { what: "a filtered tracked choice in another zone" } }
     let wanted: cards.Target = if here is .Graveyard { .InGraveyard(f) } else { .InExile(f) }
     let .Some((least, most)) = r.several else { fail Unsupported { what: "a filtered tracked choice without a count" } }
@@ -108,7 +118,7 @@ priv fn supported_move(e: cards.Effect) -> str {
         .RevealUntil { to: .Field, .. } | .RevealUntil { to: .FieldTapped, .. } |
         .Take { to: .Field | .FieldTapped, fallback_hand: false, .. } => "Entered",
         .Counter(_) | .CounterToExile(_) | .CounterToHand(_) | .CounterAll(_) => "Countered",
-        .FromHand { to: .Exile, .. } | .Hold(_) => "Exiled",
+        .FromHand { to: .Exile, .. } | .Hold(_) | .HoldUntilOpposingMonarch(_) => "Exiled",
         _ => "",
     }
 }
@@ -478,14 +488,31 @@ priv fn per_player_pick(step: cards.Effect, b: cards.Book) -> bool {
 }
 
 /// A later instruction can move only the qualifying objects of the previous batch (CR 400.7j).
+/// A mandatory move of all the indicated cards needs no per-player choice (CR 101.4).
+priv fn all_players_move(e: std.json.DocNode) -> bool fails { Unsupported } {
+    if tag(e) != "ChangeZoneAll" || has_field(e, "actor") || has_field(e, "enters_under") ||
+        has_field(e, "library_position") || yes(e, "face_down") { return false }
+    let named = at(e, "target")?
+    if tag(named) == "TrackedSetFiltered" {
+        return text_in(named, "caused_by") == "Exiled" && text_in(e, "destination") == "Battlefield" && !mentions(named, "ScopedPlayer")
+    }
+    text_in(e, "origin") == "Graveyard" && text_in(e, "destination") == "Exile" && tag(named) == "Typed" &&
+        mentions(named, "Owned") && mentions(named, "ScopedPlayer")
+}
+
 priv fn move_tracked_group(e: std.json.DocNode, named: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    let i = r.effects.len()
-    if i <= r.branch_start || r.scope.is_some() || r.delayed || yes(e, "face_down") { fail Unsupported { what: "a filtered move without its preceding batch" } }
-    let previous = r.effects[i - 1].what
+    let end = r.effects.len()
+    if end <= r.branch_start || r.scope.is_some() || r.delayed || yes(e, "face_down") { fail Unsupported { what: "a filtered move without its preceding batch" } }
+    let previous = r.effects[end - 1].what
     if previous is .Destroy { .. } || previous is .DestroyAll { .. } { return return_destroyed(e, named, mut r, mut b)? }
     only(named, "a filtered group being moved", "|type|id|filter|caused_by|")?
     if has_field(named, "id") && at(named, "id")?.as_u64() != .Some(0) { fail Unsupported { what: "moving a named filtered group" } }
     let cause = text_in(named, "caused_by")
+    // Sacrificing permanents does not replace an earlier set of exiled cards.
+    if cause == "Exiled" && end >= r.branch_start + 2 && previous is .SacrificeSome { .. } &&
+        r.effects[end - 2].what is .MoveAll { to: .Exile, face_down: false, .. } {
+        previous = r.effects[end - 2].what
+    }
     if cause != "" && cause != supported_move(previous) { fail Unsupported { what: "moving a group filtered by a different action" } }
     let (from, origin, zone): (cards.Into, str, Place) = match previous {
         .Reveal { .. } | .LookAtTop { .. } => (.TopOfLibrary, "Library", .Library),
@@ -509,7 +536,15 @@ priv fn move_tracked_group(e: std.json.DocNode, named: std.json.DocNode, mut r: 
         "You" if to is .Field || to is .FieldTapped => true,
         other => fail Unsupported { what: "moving a filtered group under $other" },
     }
-    let what = chosen_zone_filter(at(named, "filter")?, zone, r, mut b)?
+    let wanted = at(named, "filter")?
+    if tag(wanted) == "TrackedSetFiltered" {
+        only(wanted, "another filter over the same moved cards", "|type|filter|id|caused_by|")?
+        if (has_field(wanted, "id") && at(wanted, "id")?.as_u64() != .Some(0)) || text_in(wanted, "caused_by") != cause {
+            fail Unsupported { what: "a filtered move with two different groups" }
+        }
+        wanted = at(wanted, "filter")?
+    }
+    let what = chosen_zone_filter(wanted, zone, r, mut b)?
     .MoveTracked { what, from, to, yours }
 }
 
