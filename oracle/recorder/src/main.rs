@@ -216,7 +216,7 @@ fn view(state: &GameState) -> Value {
             if let Some(c) = combat {
                 if let Some(a) = c.attackers.iter().find(|a| a.object_id == *id) {
                     v["atk"] = json!(a.blocked);
-                    if commander {
+                    if commander || state.archenemy.is_some() || state.planar_controller.is_some() {
                         v["defender"] = json!(a.attack_target);
                     }
                 }
