@@ -452,3 +452,82 @@ Akuba needs damage history for its current incarnation (CR 115.1d, 400.7).
 Vengeful Pharaoh needs verification of simultaneous damage grouping by
 recipient (CR 510.2, 603.2c, 603.4). Escape Detection awaits freerunning
 support from part A (CR 702.173).
+
+## Batch 20 records with existing rules
+
+[Second readings](second-20.json) include Shadow of Mortality and Ugin's
+Mastery. The cost reduction is the difference from starting life, with a
+floor of zero (CR 601.2f). The attack trigger checks total power at declaration
+and chooses a face-down creature during resolution (CR 508.3, 608.2d).
+
+### Batch 20 resolution rules
+
+- Tibalt's Trickery uses the targeted spell's controller and its name at
+  resolution. The cast offer uses only the matching card and the cleanup
+  uses every card exiled by the instruction (CR 608.2c, 608.2g, 608.2h).
+- Call the Coppercoats counts creatures controlled by the legal player
+  targets, once for the entire token batch (CR 601.2c, 608.2b).
+- Glimpse the Impossible retains the exile group and counts only the cards
+  that reach the graveyard (CR 400.7j, 603.7c).
+- Turntimber Symbiosis checks the selected card in the library before
+  applying any entry replacement (CR 608.2h, 614.12).
+- Planar Nexus applies every nonbasic land subtype in all zones
+  (CR 205.3i, 604.3, 613.1d).
+
+Battle Angels of Tyr retains its printed myriad trigger. Its three tests each
+compare the damaged player to every other player during resolution
+(CR 603.2c, 608.2h). Sab-Sunen checks all kinds of counters, including the
+counter just placed by its main-phase trigger (CR 122.1, 608.2c).
+
+Goblin Welder requires both targets to remain legal. Entry replacements see
+the old battlefield, and graveyard arrival triggers see the final battlefield
+(CR 608.2b, 614.12, 701.21a). Detection Tower lets only the ability controller
+ignore opposing hexproof for that turn (CR 611.2a, 702.11b, 702.11c).
+
+Akiri groups the equipped attackers by the player they attack. The activated
+ability remembers the former host and grants indestructible even if that host
+was already tapped (CR 508.3, 608.2c, 701.3d). Delina gives each token a copiable
+end-of-combat trigger and offers another roll only after making the copy on a
+qualifying result (CR 706.2, 707.9a).
+
+Bounding Felidar counts the creatures selected by its counter instruction
+even when they cannot receive counters (CR 608.2c, 614.1e). Vengeful Pharaoh
+groups simultaneous combat damage by recipient and rechecks the source's
+graveyard incarnation before resolving (CR 400.7, 510.2, 603.4).
+
+Hope of Ghirapur checks the ability source's original incarnation when
+announcing the target and again on resolution (CR 113.7a, 115.1c, 608.2b).
+Nelly Borca and Norn's Decree group creatures' combat damage by their
+controller. Norn's attack trigger checks the players being attacked for
+poison (CR 122.1, 508.3, 510.2, 603.2c, 603.4). Papalymo uses the turn's
+life-loss total, then collects each opponent's choice before moving any of
+the chosen creatures (CR 101.4, 608.2h, 701.21a).
+
+Necromantic Selection chooses from the cards its destruction actually moved
+to a graveyard. The chosen card gains its extra color and subtype as it
+enters (CR 400.7j, 608.2d, 614.12). For Teferi, Temporal Pilgrim, the targeted
+opponent chooses the returned permanent, and the remaining cards go to
+their respective owners' libraries before those owners shuffle
+(CR 608.2d, 701.24d).
+
+Biomancer's Familiar spends the exception on the next adapt even if the
+creature started with no counters (CR 609.4a, 701.46a). Timeline Culler uses
+the same alternative cost and end-step trigger from either eligible zone
+(CR 118.9a). Yes Man uses the ability's original controller for the reflexive
+trigger and counts quest counters before leaving, for its owner
+(CR 113.7a, 603.10a, 603.12).
+
+### Next quick reviews
+
+Two of the 12 records in [the second reading](second-43.json) compiled to
+the same rules as the first reading before settlement. The four Keepers' extra
+comparisons apply during announcement. Wicked Akuba and Rix Maadi Guildmage
+check turn history again during resolution. In the first reading, the `Player`
+form did not pass its controller and history restrictions through the importer
+(CR 115.1c, 602.2b, 608.2b).
+
+Pia's Revolution and Reins of Power also need their opponent restriction
+to survive import. Choosing damage for Pia's Revolution is sufficient even
+if that damage is prevented. Rhystic Syphon skips both effects if the target
+pays. Liliana keeps the two abilities Phase read and repairs the one that
+divides permanents into piles (CR 608.2b, 608.2c, 608.2d).
