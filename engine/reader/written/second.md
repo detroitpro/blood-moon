@@ -516,3 +516,18 @@ the same alternative cost and end-step trigger from either eligible zone
 (CR 118.9a). Yes Man uses the ability's original controller for the reflexive
 trigger and counts quest counters before leaving, for its owner
 (CR 113.7a, 603.10a, 603.12).
+
+### Next quick reviews
+
+Two of the 12 records in [the second reading](second-43.json) compiled to
+the same rules as the first reading before settlement. The four Keepers' extra
+comparisons apply during announcement. Wicked Akuba and Rix Maadi Guildmage
+check turn history again during resolution. In the first reading, the `Player`
+form did not pass its controller and history restrictions through the importer
+(CR 115.1c, 602.2b, 608.2b).
+
+Pia's Revolution and Reins of Power also need their opponent restriction
+to survive import. Choosing damage for Pia's Revolution is sufficient even
+if that damage is prevented. Rhystic Syphon skips both effects if the target
+pays. Liliana keeps the two abilities Phase read and repairs the one that
+divides permanents into piles (CR 608.2b, 608.2c, 608.2d).
