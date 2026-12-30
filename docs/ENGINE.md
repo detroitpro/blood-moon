@@ -87,13 +87,13 @@ On Linux x86-64, CI also uses Callgrind to count instructions in the lab executa
 
 ### When the instruction count rises
 
-Run `bench base` on your starting revision once, then `bench build` on your change. Run `bench cost` to see the change in instructions per answer for each function. It uses the two release builds with symbols, counts each instruction under the function that ran it, and sorts by the size of the change. Start with the largest positive rows. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
+Run `bench base` on your starting revision once, then `bench build` on your change. Run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
 
 - If a new rule does work on every priority pass or state-based check, use the card book's existing capability flags to skip it when no card in the game can use it. Add a flag when compiling the rule if there is no suitable one already.
 - If a new check scans the same zone for each candidate, collect the relevant sources once per question and pass them to the check. Keep the list in rule order so choices and answers stay the same.
 - If a checkpoint copies new fields on every answer, group rarely used lists under the existing state-copy hint. Set it when a list becomes live and restore it when loading a save. Copy in both directions so taking back a partial announcement also clears those lists.
 
-Run `bench cost` again after the fix. If work moved from a caller into a helper, compare both rows and the total. Confirm the change with `bench old` and the full tests.
+Run `bench cost` again after the fix. If the compiler moved work between functions, compare the attributed rows and the total. Confirm the change with `bench old` and the full tests.
 
 `bench cost known` compares the known-card workload used by the second ratchet. It plays the same seeded 16 games with two players and 16 with four. The [catalogue key list](../apps/house_rules/storm-card-keys.txt) fixes the pool sampled from known cards so teaching the importer a new card cannot reshuffle these decks. Callgrind counts the lab's instructions while answering questions. The ratchet divides by the number of answers and rounds down to 100 instructions per answer.
 
