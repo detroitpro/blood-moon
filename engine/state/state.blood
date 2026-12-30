@@ -281,6 +281,8 @@ pub struct Chosen {
     pub way: u32 = 0
     /// Mana with "can't be countered" was spent to cast this spell (CR 106.6).
     pub uncounterable: bool = false
+    /// The card asks for something as it is cast, and that was true (`Rare.noted_if`).
+    pub noted: bool = false
     /// Override for planeswalker starting loyalty on a spell copy (65535 = printed loyalty, CR 707.10f).
     pub starting_loyalty: u16 = 65535
 }
@@ -701,6 +703,8 @@ pub struct State {
     priv permits: Vec<Permit>
     priv spell_costs: Vec<SpellCostChange> = []
     priv combat_taxes: Vec<CombatTax> = []
+    priv brief: Vec<Brief> = []
+    priv enchanting: Vec<Enchanting> = []
     priv guards: Vec<Guard>
     priv remembered: Vec<Remembered>
     priv standing: Vec<Standing>
@@ -788,6 +792,7 @@ pub enum Change {
     Life { seat: Seat, by: i32 }
     PlayerDamage { seat: Seat, amount: u32, combat: bool = false }
     Poison { seat: Seat, by: u32 }
+    ClearPlayerCounters { seat: Seat, kind: cards.Counter }
     Experience { seat: Seat, by: u32 }
     Energy { seat: Seat, by: i32 }
     /// An Aura has it for its player, until the Aura is gone.
@@ -860,7 +865,8 @@ pub enum Change {
     /// Reserves a token while players choose how it enters (CR 614.12a).
     StageToken { card: u16, seat: Seat }
     /// Creates an emblem in the command zone (CR 114). `card` is its place in the book.
-    Emblem { card: u16, seat: Seat }
+    /// `until` is for the rules that a spell or ability of `by` makes for a while.
+    Emblem { card: u16, seat: Seat, until: cards.Until = .Always, by: Seat = Seat { n: 0 } }
     /// Sets or clears a permanent designation flag.
     Mark { object: Obj, flag: u8, on: bool }
     TurnDown { object: Obj, ward: bool, manifested: bool = false, card: u16 = cards.NO_CARD }
@@ -909,6 +915,7 @@ pub enum Change {
     /// A guard has kept away this much.
     Guarded { place: u32, by: u32 }
     /// `to` can be `NOTHING`.
+    /// `to` can be `host_player`.
     Attach { object: Obj, to: Obj }
     /// Something triggered, and waits until a player would get priority.
     Wait { ability: Ability, snapshot: AbilitySnapshot = AbilitySnapshot {} }
@@ -933,7 +940,8 @@ pub enum Change {
     /// It was cast from there with this mana.
     CastWith { object: Obj, from: Zone, mana: cards.Mana }
     EmptyPools
-    EmptyPoolFor { seat: Seat, retain: u8, into: u8 }
+    /// `lost`: an effect takes all of it, also what would stay past the end of a step.
+    EmptyPoolFor { seat: Seat, retain: u8, into: u8, lost: bool = false }
     PlayedLand { seat: Seat }
     AdditionalLandPlays { seat: Seat, count: u32 }
     Mulligan { seat: Seat }
@@ -1522,6 +1530,13 @@ pub fn commit(mut s: State, change: Change) {
             s.taken.retain { x => x.on != object }
             apply_control(mut s, object)
         }
+        .ClearPlayerCounters { seat, kind } => {
+            let i = seat.n.to_u64()
+            if kind == cards.POISON { s.players[i].poison = 0 }
+            if kind == cards.RAD { s.players[i].rad = 0 }
+            if kind == cards.EXPERIENCE { s.players[i].experience = 0 }
+            if kind == cards.ENERGY { s.players[i].energy_lost += s.players[i].energy.to_i32(); s.players[i].energy = 0 }
+        }
         .Poison { seat, by } => { let p = s.players[seat.n.to_u64()].poison.to_u32(); s.players[seat.n.to_u64()].poison = std.num.min(p + std.num.min(by, 200u32), 200u32).to_u8() }
         .Experience { seat, by } => { let i = seat.n.to_u64(); s.players[i].experience = std.num.min(s.players[i].experience.to_u64() + by.to_u64(), std.i32.MAX.to_u64()).to_u32() }
         .Damage { object, by, deathtouch } => {
@@ -1544,6 +1559,7 @@ pub fn commit(mut s: State, change: Change) {
                 s.attack_orders = kept
             }
             if !s.combat_taxes.is_empty() { s.combat_taxes.retain { c => c.until != cards.Until.EndOfTurn } }
+            if !s.brief.is_empty() { end_brief(mut s, .EndOfTurn, .None); end_brief(mut s, .NextTurnEnd, .Some(active)) }
             for p in mut s.players { p.additional_land_plays = 0 }
             // Nothing else has damage: a card that changes zones is a new object.
             let field = s.players.len() * LISTS
@@ -1693,7 +1709,10 @@ pub fn commit(mut s: State, change: Change) {
         .Choose { chosen } => { s.chosen.retain { c => c.on != chosen.on }; s.chosen.push(chosen) }
         .Make { card, seat, tapped } => make_token(mut s, card, seat, tapped),
         .StageToken { card, seat } => { let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Entering }) }
-        .Emblem { card, seat } => { let _ = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Command }) }
+        .Emblem { card, seat, until, by } => {
+            let object = new_object(mut s, Object { card, owner: seat, controller: seat, zone: .Command })
+            if until != cards.Until.Always { s.looks.rare_lists = true; s.brief.push(Brief { object, until, seat: by, since: s.turn.number }) }
+        }
         .SetSchemeInMotion { seat } => {
             if s.format == Format.Archenemy(seat) && (try s.scheme_deck.pop()) is .Ok(card) {
                 add_supplementary(mut s, card, seat, seat)
@@ -1811,7 +1830,10 @@ pub fn commit(mut s: State, change: Change) {
             s.aims.push(Aim { spell, at, controller })
         }
         .Attach { object, to } => {
-            s.objects[object.n.to_u64()].host = to
+            if !s.enchanting.is_empty() { s.enchanting.retain { e => e.aura != object } }
+            let seat = player_host(to)
+            s.objects[object.n.to_u64()].host = if seat.is_some() { NOTHING } else { to }
+            if seat is .Some(at) { s.looks.rare_lists = true; s.enchanting.push(Enchanting { aura: object, seat: at }) }
             if to == NOTHING { end_bestow(mut s.chosen, object) }
             // It counts as new from now on (CR 613.7e).
             let field = s.players.len() * LISTS
@@ -1922,7 +1944,7 @@ pub fn commit(mut s: State, change: Change) {
                 if end_combat { for u in mut s.special_mana { u.until_eoc = false } }
             }
         }
-        .EmptyPoolFor { seat, retain, into } => {
+        .EmptyPoolFor { seat, retain, into, lost } => {
             let p = s.players[seat.n.to_u64()]
             let m = p.mana
             let next = cards.NO_MANA
@@ -1943,6 +1965,7 @@ pub fn commit(mut s: State, change: Change) {
                 for u in s.special_mana {
                     if u.seat != seat { kept.push(u); continue }
                     let c = std.EnumTag.tag(u.colour).to_u8()
+                    if lost { continue }
                     if u.until_eot || (u.until_eoc && !end_combat) || ((retain >> c) & 1) == 1 {
                         kept.push(u)
                     } else if into > 0 {
@@ -2085,6 +2108,7 @@ pub fn commit(mut s: State, change: Change) {
                 s.standing.retain { b => b.until != cards.Until.YourTurn || !same_team(format, b.seat, active) }
                 if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != cards.Until.YourTurn || !same_team(format, c.issuer, active) } }
                 if !s.combat_taxes.is_empty() { s.combat_taxes.retain { c => c.until != cards.Until.YourTurn || c.by != turn.active } }
+                if !s.brief.is_empty() { end_brief(mut s, .YourTurn, .Some(active)) }
                 s.forced.retain { f => f.until != cards.Until.YourTurn || !same_team(format, f.seat, active) }
                 if s.delayed.len() > 0 {
                     let ending = s.turn.extra_turn_mark
@@ -2222,6 +2246,13 @@ pub fn expire_untap(mut s: State, seat: Seat, move due: Vec<Obj>) {
     expire(mut s, .Untap, seat, .Some(due))
 }
 
+/// Ends the rules that spells and abilities made for a while (CR 611.2a). `whose`: only those of this player's team.
+@cold priv fn end_brief(mut s: State, until: cards.Until, whose: Option<Seat>) {
+    let format = s.format
+    let over = [b.object for b in s.brief if b.until == until && !(until is .NextTurnEnd && b.since >= s.turn.number) && (if whose is .Some(seat) { same_team(format, b.seat, seat) } else { true })]
+    s.brief.retain { b => !over.contains(b.object) }
+    for object in over { if s.objects[object.n.to_u64()].zone is .Command { move_object(mut s, object, .Nowhere, false) } }
+}
 priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<Vec<Obj>> = .None) {
     let global = until is .Planeswalk
     if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat && !global) } }
@@ -2244,6 +2275,7 @@ priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<V
     s.permits.retain { p => p.until != until || (!global && (if until is .YourEndStep { !same_team(format, p.seat, seat) } else { p.seat != seat })) }
     if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || (c.issuer != seat && !global) } }
     if !s.combat_taxes.is_empty() { s.combat_taxes.retain { c => c.until != until || (c.by != seat && until != cards.Until.EndOfCombat && !global) } }
+    if !s.brief.is_empty() { end_brief(mut s, until, if until is .EndOfCombat || global { .None } else { .Some(seat) }) }
     if s.delayed.len() > 0 { s.delayed.retain { d => d.until != until || (d.ability.controller != seat && until != cards.Until.EndOfCombat && !global) } }
     if until == cards.Until.YourTurn {
         s.planar_walks_chaos &= ~(1u8 << seat.n)
@@ -2471,6 +2503,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         if s.standing.len() != 0 { s.standing.retain { b => b.source != object || !b.until.needs_host() } }
         s.forced.retain { f => f.blocker != object }
         if s.goaded.len() > 0 { s.goaded.retain { g => g.object != object } }
+        if s.enchanting.len() > 0 { s.enchanting.retain { e => e.aura != object } }
         if s.attack_orders.len() > 0 { s.attack_orders.retain { a => a.object != object } }
         if s.class_levels.len() > 0 { s.class_levels.retain { c => c.on != object } }
         s.used.retain { u => u.source != object }
@@ -2850,7 +2883,7 @@ priv fn rare_lists_present(s: State) -> bool {
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
         !s.extra_turns.is_empty() || !s.player_controls.is_empty() || !s.bands.is_empty() || !s.skips.is_empty() || !s.phases.is_empty() || !s.mode_history.is_empty() ||
         !s.shown_for.is_empty() || !s.linked_exile.is_empty() || !s.spliced.is_empty() || !s.draws_during_announcement.is_empty() ||
-        !s.spell_costs.is_empty() || !s.combat_taxes.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() ||
+        !s.spell_costs.is_empty() || !s.combat_taxes.is_empty() || !s.brief.is_empty() || !s.enchanting.is_empty() || !s.mutations.is_empty() || !s.split_mutations.is_empty() || !s.worlds.is_empty() ||
         !s.devoured.is_empty() || !s.next_discounts.is_empty() || !s.host_controls.is_empty() || !s.crewed_turn.is_empty() ||
         !s.haunts.is_empty() || !s.turn_counts.is_empty() || !s.last_arrivals.is_empty() ||
         s.boosts.any({ b => b.until is .WhileHostTapped }) || s.standing.any({ b => b.until is .WhileHostTapped }) ||
@@ -2908,6 +2941,8 @@ priv fn rare_lists_present(s: State) -> bool {
     copy_list(from.held, mut to.held)
     copy_list(from.spell_costs, mut to.spell_costs)
     copy_list(from.combat_taxes, mut to.combat_taxes)
+    copy_list(from.brief, mut to.brief)
+    copy_list(from.enchanting, mut to.enchanting)
     copy_list(from.next_discounts, mut to.next_discounts)
     copy_list(from.phased, mut to.phased)
     copy_list(from.melds, mut to.melds)

@@ -102,3 +102,24 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `cast_cost_modifier` with `mode: "Raise"` on `PlayFromExile` makes spells cast with that permission cost more.
 - `ReplaceWith` for land mana takes `amount: 1` for a single mana and `minimum_amount` when it applies only from that much mana on.
 - `Prevention.amount: {"AllBut": N}` prevents all but N of the damage. `{"Freerunning": {"type": "NonMana", "data": COST}}` is a freerunning cost other than mana.
+- For a rule that lasts for a while, such as "you may activate loyalty abilities twice this turn", use `CreateEmblem` with a `duration`: `UntilEndOfTurn`, `UntilYourTurn`, or `UntilEndOfNextTurnOf` the `Target`. `recipient` is the player the rule belongs to, and "you" inside it is that player. Changes of characteristics don't belong here, because they only apply to what is there when the effect begins (CR 611.2c).
+- `countered_spell_zone: {"type":"Library","position":POSITION}` puts a countered spell into its owner's library. `ControllerChoosesTopOrBottom` lets the player who counters it choose.
+- `CopySpellForOtherTargets` makes a copy for each other target the spell or ability could have. `filter` limits them to a group, and `copier: "TriggeringPlayer"` gives the copies to the caster.
+- An Aura with `Enchant` and a player attaches to that player. `AttachedTo` as `valid_target` and `EnchantedPlayer` as `controller` are the enchanted player.
+- When another player chooses something of theirs on resolution, give the filter `controller: "ScopedPlayer"` and `target_choice_timing: "Resolution"`. With `TriggeringPlayer` as the controller, the controller of the ability would choose.
+- `ControlsMost` is also true for a tie. `strictly: true` asks for more than each other player.
+- `Difference` is the distance between two numbers and never negative. For "more than", use `PositiveDifference`.
+- `WasMonarchAtTurnStart`, `UntappedLandsAtTurnStart`, and `LifeTotalAtTurnStart` look back to the beginning of the turn. A `LosesGame` trigger hears that a player lost, and `TriggeringPlayer` is that player.
+- `PermanentSacrificedToActivate` after `ActivatedAbilityIsNonMana` in an `And` limits an activation trigger to abilities that a permanent was sacrificed for.
+- `multi_target.max` can be `RepeatedPaymentCount` with a `min` of 0: "up to that many targets".
+- `CastWithAlternativeCost` takes any price: mana, energy, life, a discard. `timing_permission: "AsThoughHadFlash"` and `frequency: "OncePerTurn"` belong to it. The spell can come from the hand or, for a commander, from the command zone.
+- `GameLoss` as the event of a replacement needs `valid_player: "You"` and an `execute` that says what happens instead.
+- `Discard.filter` asks for one kind of card. For "discards all cards that ...", use a `ZoneCardCount` with `zone: "Hand"`, `scope: "ScopedPlayer"` and the same filter as the `count`.
+- `MaxUntapPerType` limits what untaps in a player's own untap step. Give `affected` when it is only for some players.
+- `LosePlayerCounters` with a `counter_kind`, `LoseUnspentMana`, and `ExchangeZones` with `zones: ["Graveyard","Library"]` are effects for a player. `CantBecomeMonarch` is a static mode for one.
+- `IsInitiative.player` can be `ScopedPlayer`, for example inside `AnyPlayerMatches` with `BeingAttacked`. `ScopedPlayerIsController` tells that player apart from the controller.
+- `CantPayCost.except_mana_abilities` lets mana abilities cost life.
+- `NoRepeatThisGame` on an activated ability is "choose one that hasn't been chosen". `min_x_value: 1` with a cost that removes any number of counters is "remove one or more".
+- The filter of `RevealUntil` can read `PreviousEffectAmount`, such as the result of a die.
+- `PlayFromExile` with `grantee: {"type":"ObjectOwner"}` can last `UntilEndOfNextTurnOf` the `ObjectOwner`: each owner's own next turn.
+- `ActivatedThisTurn` as a property is true for a permanent that had any of its abilities activated this turn.
