@@ -312,7 +312,7 @@ priv fn keep_copy_text(t: cards.Book, s: state.State, move copied: state.Copied,
     }
     if l.flags & cards.LOAN_RETAIN_TRIGGER != 0 && l.trigger != 0 {
         let want = (l.trigger - 1).to_u8()
-        if resolving is .Some(a) && a.source == copied.source && a.triggered && a.text != SPEED_TRIGGER && a.text != WARD2_TRIGGER && t.trigger(a.text).place == want {
+        if resolving is .Some(a) && a.source == copied.source && a.triggered && !is_builtin_trigger(a.text) && t.trigger(a.text).place == want {
             copied.kept_trigger = a.text + 1
         } else {
             for c in s.copy_effects(copied.source) {
@@ -349,7 +349,7 @@ priv fn snapshot_copy(t: cards.Book, s: state.State, orig: state.Obj, on: state.
     out
 }
 
-priv struct EntryCopyPlan { copies: Vec<state.Copied>, counters: Vec<EnteringCount> }
+priv struct EntryCopyPlan { copies: Vec<state.Copied>, counters: Vec<EnteringCount>, tapped: bool = false }
 
 /// A copy replacement can supply another copy replacement, but each applies only once (CR 614.5, 616.1f).
 priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat: state.Seat, initial: cards.Printed, entering: [state.Obj] = []) -> EntryCopyPlan needs { Ask } fails { Paused } {
@@ -357,6 +357,7 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
     let p = initial
     let copies: Vec<state.Copied> = []
     let last: u32 = 0
+    let tapped = false
     while p.rare != 0 {
         let id = t.rare(p.rare).copy_as
         if id == 0 || used.contains(id) { break }
@@ -369,6 +370,7 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
         let .Thing(.Object { object: original, .. }) = answer else { break }
         copies = snapshot_copy(t, s, original, object, ec.loan, ec.until, seat, object)
         p = t.card(copies[0].card)
+        tapped = tapped || ec.tapped
         last = id
         used.push(id)
     }
@@ -390,11 +392,12 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
             include_entry_count(mut counters, ec.extra2_kind, count_of(t, s, ec.extra2_count, r), false)
         }
     }
-    EntryCopyPlan { copies, counters }
+    EntryCopyPlan { copies, counters, tapped }
 }
 
 /// Applies `BecomeCopy`: each recipient becomes a copy of `what` in layer 1 (CR 707.2, 613.2).
 priv fn become_copy(t: cards.Book, what: cards.Ref, onto: cards.Ref, each: cards.FilterId, loan: cards.LoanId, until: cards.Until, r: Resolving, mut s: state.State) {
+    if !host_still_there(s, until, r) { return }
     let orig_obj: Option<state.Obj> = match what {
         .Itself => .Some(r.eye.source),
         .It => if r.about is .Object { object, .. } { .Some(object) } else { .None },
@@ -431,6 +434,72 @@ priv fn become_copy(t: cards.Book, what: cards.Ref, onto: cards.Ref, each: cards
     for entries in plan {
         for c in entries { state.commit(mut s, .CopyEffect { copied: c }) }
     }
+}
+
+/// Encore delayed sacrifice sentinel (CR 702.141a).
+priv const ENCORE_SACRIFICE: u32 = 4294967282
+
+/// Encore (CR 702.141a): for each opponent, create a hasty token copy that attacks that opponent if able.
+/// Sacrifice the tokens at the beginning of the next end step.
+priv fn encore(t: cards.Book, haste: cards.LoanId, must_attack: cards.LoanId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = r.eye.you
+    let opponents: Vec<state.Seat> = []
+    let other = s.after(seat)
+    while other != seat {
+        opponents.push(other)
+        other = s.after(other)
+    }
+    if opponents.is_empty() { return }
+    let card = s.card_of(r.eye.source)
+    let entry_rules = entry_sources(t, s)
+    let new: Vec<state.Obj> = []
+    let copy_extras: Vec<(state.Obj, Vec<EnteringCount>)> = []
+    r.created = []
+    for _opp in opponents {
+        for _i in 0..more_tokens(t, s, seat, 1)? {
+            let host = state.NOTHING
+            if t.card(card).is_permanent() && t.card(card).spell is .Some(id) {
+                let able = targets(t, s, t.target(t.spell(id).targets, 0), Eye { you: seat, source: r.eye.source, spell: r.eye.source, unaimed: true }, [], false)
+                if able.len() == 0 { continue }
+                if (Ask.next() ?? fail Paused { question: .Target { seat, spell: r.eye.source, slot: 0, able, optional: false } }) is .Thing(.Object { object, .. }) { host = object }
+            }
+            state.commit(mut s, .Make { card, seat, tapped: false })
+            let o = s.battlefield()[s.battlefield().len() - 1]
+            new.push(o)
+            if host != state.NOTHING { state.commit(mut s, .Attach { object: o, to: host }) }
+            let copying = choose_entry_copy(t, s, o, seat, printed(t, s, o), new)?
+            for c in copying.copies { state.commit(mut s, .CopyEffect { copied: c }) }
+            if copying.tapped { state.commit(mut s, .Tap { object: o, tapped: true }) }
+            if !copying.counters.is_empty() { copy_extras.push((o, copying.counters)) }
+            let p = printed(t, s, o)
+            if p.enters.asks is .Some(of) { if (Ask.next() ?? fail Paused { question: .Choose { seat, spell: o, of } }) is .Number(n) { state.commit(mut s, .Remember { remembered: state.Remembered { on: o, memo: of.memo(), what: n } }) } }
+            if p.enters.choose_opponent && choose_opponent(s, seat, o)? is .Some(picked) { state.commit(mut s, .Remember { remembered: picked }) }
+            // CR 702.141a: tokens gain haste permanently and must attack this turn if able.
+            // shortcut: in multiplayer, each token must attack some opponent rather than a specific paired opponent.
+            state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: haste, until: .Always, seat, source: r.eye.source } })
+            state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: must_attack, until: .EndOfTurn, seat, source: r.eye.source } })
+        }
+    }
+    if new.is_empty() { return }
+    token_entry(t, new, false, entry_rules, mut s, true, copy_extras)?
+    for o in new {
+        r.created.push(s.thing(o))
+        state.commit(mut s, .Tie { thing: s.thing(o) })
+    }
+    arrived(t, new, mut s, true)
+    let at = cards.Moment.Step { step: std.EnumTag.tag(state.Step.End).to_u32(), yours: false }
+    state.commit(mut s, .Delay { delayed: state.Delayed { at, ability: state.Ability {
+        object: state.NOTHING, source: r.eye.source, incarnation: r.incarnation, controller: seat, triggered: true,
+        text: ENCORE_SACRIFICE, about: .Nothing, who: seat,
+    } } })
+}
+
+priv fn sacrifice_encore(t: cards.Book, group: u32, mut s: state.State) needs { Ask } fails { Paused } {
+    let gone: Vec<state.Obj> = []
+    for x in s.tied(group) {
+        if still_there(s, x) is .Some(o) && s.object(o).zone == state.Zone.Battlefield { gone.push(o) }
+    }
+    move_all(t, gone, .Graveyard, mut s, true)?
 }
 
 /// Fires `When.Targeted` for permanents newly targeted by `target_spell` (CR 603.2, 707.10c, 115.7).
