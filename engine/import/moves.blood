@@ -25,7 +25,7 @@ priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, mut r: Readin
     let (what, count) = searched(e, r, mut b)?
     add_step(mut r, .Find { what, count })
     add_step(mut r, .Shuffle(.You))
-    add_step(mut r, .Tuck { what: .Picked, top: true })
+    add_step(mut r, .Tuck { what: .Picked, from_top: 1 })
 }
 /// Phase finds the cards in one step and moves them in the next.
 priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
@@ -183,9 +183,21 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     only(e, "ChangeZone", "|type|origin|destination|target|enter_tapped|enters_under|enter_transformed|enter_with_counters|conditional_enter_with_counters|enters_modified_if|up_to|actor|")?
     let from = text_in(e, "origin")
     let to = text_in(e, "destination")
+    let named = at(e, "target")?
+    let from_moved = tag(named) == "TrackedSetFiltered"
+    let instruction = std.text.ascii_lower_str(r.instruction)
+    let names_self = r.on_permanent && tag(named) == "ParentTarget" && r.last.is_none() && !r.has_moved &&
+        ((to == "Hand" && instruction.contains("return ~ to ")) || (to == "Exile" && instruction.contains("exile ~")))
     // A card in your hand is always chosen when it happens.
     if from == "Hand" && !r.later { fail Unsupported { what: "a card in the hand that isn't chosen" } }
-    if yes(e, "up_to") && !(r.several is .Some(k) && k.0 == 0) { fail Unsupported { what: "a move of up to a number without that choice" } }
+    let one: Option<bool> = if from_moved || yes(e, "up_to") || has_field(e, "actor") { single_move(to, r.instruction) } else { .None }
+    if yes(e, "up_to") && !(r.several is .Some(k) && k.0 == 0) {
+        if r.several.is_some() || !(r.later || from_moved) || one.is_none() {
+            fail Unsupported { what: "a move of up to a number without that choice" }
+        }
+        r.several = .Some((if !r.may && one == .Some(true) { 0 } else { 1 }, 1))
+    }
+    if from_moved && r.several.is_none() && one.is_some() { r.several = .Some((if !r.may && one == .Some(true) { 0 } else { 1 }, 1)) }
     if e.get("actor") is .Some(actor) && !actor.is_null() {
         only(actor, "a move's actor", "|Player|")?
         let player = at(actor, "Player")?
@@ -198,11 +210,14 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
             other => fail Unsupported { what: "a move by $other" },
         }
         if r.pick_by != cards.Ref.You && !r.later { fail Unsupported { what: "a move by another player without a resolution choice" } }
-        if r.pick_by != cards.Ref.You && r.several.is_none() { fail Unsupported { what: "a move by another player without an exported count" } }
-        if r.pick_by != cards.Ref.You && mentions(at(e, "target")?, "You") { fail Unsupported { what: "a move with an ambiguous controller and chooser" } }
+        if r.pick_by != cards.Ref.You && r.several.is_none() {
+            if one.is_none() { fail Unsupported { what: "a move by another player without an exported count" } }
+            r.several = .Some((1, 1))
+        }
+        if r.pick_by != cards.Ref.You && mentions(named, "You") { fail Unsupported { what: "a move with an ambiguous controller and chooser" } }
     }
     let entering = from == "Hand" && to == "Battlefield" && r.may && !yes(e, "enter_transformed")
-    let what = about(at(e, "target")?, group, mut r, mut b, false, false, entering)?
+    let what: cards.Ref = if names_self { .Itself } else if from_moved { pick_from_move(named, mut r, mut b)? } else { about(named, group, mut r, mut b, false, false, entering)? }
     if r.pick_by != cards.Ref.You && !(what is .Picked) { fail Unsupported { what: "a move by another player without a choice" } }
     if to == "Exile" && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .MayPlay { what: allowed, .. } && allowed == what {
         // The export can turn a replacement on leaving the stack into an
@@ -234,7 +249,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         match (from, to) {
             ("", "Exile") | ("Battlefield", "Exile") | ("Graveyard", "Exile") => { return .Exile { what, more } }
             ("Graveyard", "Hand") => { return .ToHand(what) }
-            ("", "Hand") => { if r.about_itself { return .ToHand(what) } }
+            ("", "Hand") | ("Battlefield", "Hand") => { if r.about_itself || names_self { return .ToHand(what) } }
             ("Graveyard", "Battlefield") => { return back }
             ("", "Battlefield") => { if r.is_trigger && !r.delayed && r.attaches == 1 && r.event == "object" { return back } }
             _ => {}
@@ -262,7 +277,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
             "Library" => { if r.picked_from is .InHand(_) {
                 // Phase shuffles for the card, and once more because the text says so. With one shuffle less our
                 // libraries wouldn't be in the same order.
-                add_step(mut r, .Tuck { what, top: false })
+                add_step(mut r, .Tuck { what, from_top: 0 })
                 r.only = .Done
                 return .Shuffle(.You)
             } }
@@ -289,6 +304,30 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         _ => {}
     }
     fail Unsupported { what: "ChangeZone $from to $to" }
+}
+/// Some records mark a single choice only with the singular object in the instruction.
+/// A missing count for a plural choice can't be inferred from the move.
+priv fn single_move(to: str, said: str) -> Option<bool> {
+    let verbs: [str] = match to {
+        "Exile" => ["exile", "exiles"],
+        "Hand" | "Battlefield" | "Graveyard" | "Library" => ["put", "puts", "return", "returns"],
+        _ => return .None,
+    }
+    let where_ = match to { "Hand" => " hand", "Battlefield" => " battlefield", "Graveyard" => " graveyard", "Library" => " library", _ => "" }
+    let words = std.text.ascii_lower_str(said)
+    let only: Option<bool> = .None
+    for clause in words.split(".") {
+        if !clause.contains(where_) { continue }
+        let parts = clause.split(" ")
+        for i in 0..parts.len() {
+            if !(for verb in verbs { if verb == parts[i] { break true } } else { false }) { continue }
+            if only.is_some() || i + 1 == parts.len() || clause.contains("at random") || clause.contains("for each") || clause.contains("for every") { return .None }
+            let up_to_one = i + 3 < parts.len() && parts[i + 1] == "up" && parts[i + 2] == "to" && parts[i + 3] == "one"
+            if !up_to_one && parts[i + 1] != "a" && parts[i + 1] != "an" && parts[i + 1] != "one" { return .None }
+            only = .Some(up_to_one || (i > 0 && parts[i - 1] == "may"))
+        }
+    }
+    only
 }
 /// "Look at the top three cards. Put one into your hand and the rest into your graveyard."
 priv fn dig(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
