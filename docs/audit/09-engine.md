@@ -201,7 +201,16 @@ Eight seeds from the unrestricted storm were rerun individually. The table ranks
 
 Ordinary play was compared across the rule merges with Blood 0.0.26 and the same 53,508 answers per run. In 75 shuffled rounds the median paired ratio to `ba3b098` was 1.143 for `43813b6`, 1.171 with J and E, 1.217 after A4, D, F and the second J merge, and 1.223 for `291b748d`.
 
-Legal play discovery skips the permission, preparation and flash checks when their inputs are empty. The best thread CPU time in 20 shuffled rounds fell from 1,503 ns per answer at `291b748d` to 1,414 ns. The median paired ratio was 0.961. The earlier landing `43813b6` had a ratio of 0.959 in the same rounds.
+Legal play discovery skips the permission, preparation and flash checks when their inputs are empty. Over 150 shuffled pairs, median thread CPU time fell from 1,678 to 1,605 ns per answer against `291b748d`, with a median paired ratio of 0.958. Both builds allocated 68,032 times and copied buffers 1,909 times over the 15,749 answers in `play-work`.
+
+Battlefield, graveyard and exile scans decode the filter once for the whole scan. With Blood 0.0.26, three alternating pairs of known storms over seeds 16000 through 16511 gave the following changes in thread CPU time. The answer counts and game summaries agreed in every pair.
+
+| Players | Answers per run | Change in average | Change in median | Change in 99th percentile | Change in longest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 333,461 | −4.7% | −2.7% | −5.8% | −19.4% |
+| 4 | 1,316,350 | −4.3% | +2.1% | −4.0% | −3.8% |
+
+Each change is the median of the paired ratios. The two-player runs stayed below 2 ms of thread CPU time per answer. The four-player runs still had answers over 2 ms. In 24 paired rounds of ordinary play, the median ratio was 0.973.
 
 ## The performance reviews
 
