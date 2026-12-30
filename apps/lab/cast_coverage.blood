@@ -1,0 +1,172 @@
+/// Records completed casts from the same history the rules use (CR 601.2i).
+namespace lab
+
+priv fn record_casts(g: game.Game, mut names: Map<str, bool>) {
+    for row in g.state().happened() {
+        if row.did is .Cast && !cards.is_blank_card(row.card) { names.insert(g.cards().name(row.card), true) }
+    }
+}
+
+/// The first face is the physical card used to build the position. Some other faces need special setup.
+@derive(Copy, Eq) priv enum CastSetup { Hand, OtherFace, Prepared, Transformed, Land, BattlefieldOnly }
+
+priv fn cast_setup(p: cards.Printed) -> CastSetup {
+    if p.is(.Land) { return .Land }
+    if !p.is_back { return .Hand }
+    if p.shape.can_play_other() { return .OtherFace }
+    if p.shape is .Prepare { return .Prepared }
+    if p.shape is .Turns { return .Transformed }
+    .BattlefieldOnly
+}
+
+priv struct CoverageCard {
+    name: str
+    json: str
+}
+
+priv fn cover(cards_path: str, names_path: str, from: u64, to: u64) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let names = try { std.sys.Fs.read_text(names_path)? } catch {
+        std.Malformed { .. } => fail std.sys.IoError { path: names_path.clone(), kind: .Invalid },
+        _ => ?
+    }
+    let order = [name.clone() for name in names.lines() if name != ""]
+    if from > to || from > order.len() { line("coverage range is outside the face list"); return false }
+    let wanted: Map<str, u64> = Map.new()
+    let end = std.num.min(to, order.len())
+    for i in std.num.min(from, end)..end { wanted.insert(order[i].clone(), i) }
+    let written = accepted_written()?
+    let bytes = std.sys.Fs.read(cards_path)?
+    let backs = import.Backs.read(bytes)?
+    let input = std.json.Cursor.new(bytes)
+    let doc = std.json.Doc.new()
+    let batch: Map<u64, CoverageCard> = Map.new()
+    while input.next_field()? is .Some(record) {
+        if import.is_back(record.value)? { continue }
+        import.read_record(mut doc, backs.whole(record.value)?, .Some(written))?
+        if doc.root().get("name") is .Some(field) {
+            let name = field.as_str() ?? ""
+            if wanted.lookup(name) is .Some(i) { batch.insert(i, CoverageCard { name: name.clone(), json: std.text.from_utf8_lossy(doc.raw()) }) }
+        }
+        if doc.root().get(import.OTHER) is .Some(other) && other.get("name") is .Some(field) {
+            let name = field.as_str() ?? ""
+            if wanted.lookup(name) is .Some(i) { batch.insert(i, CoverageCard { name: name.clone(), json: std.text.from_utf8_lossy(doc.raw()) }) }
+        }
+    }
+    let (cast, skipped, gaps, anomalies): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for i in std.num.min(from, end)..end {
+        let result = if batch.lookup(i) is .Some(card) { cover_card(card, i)? } else { "missing" }
+        if result == "cast" { cast += 1 }
+        else if result == "land is played" || result == "battlefield face" { skipped += 1 }
+        else if result.starts_with("WRONG") { anomalies += 1 }
+        else { gaps += 1 }
+        std.sys.Stdio.write_out(std.bytes.of_str("$i\t${order[i]}\t$result\n"))?
+    }
+    line("$cast faces cast, $skipped faces without a cast, $gaps still missing, $anomalies anomalies")
+    gaps == 0 && anomalies == 0
+}
+
+priv fn cover_card(card: CoverageCard, rank: u64) -> str fails { std.json.Bad } {
+    let b = cards.Book.new()
+    let doc = std.json.Doc.parse(card.json.clone())?
+    let front = import.card(doc.root(), mut b) catch { import.Unsupported { .. } => return "unsupported" }
+    let is_front = b.name(front) == card.name
+    let face = if is_front { front } else { b.card(front).other }
+    if face == cards.NO_CARD { return "missing face" }
+    let setup = cast_setup(b.card(face))
+    if setup is .Land { return "land is played" }
+    if setup is .BattlefieldOnly { return "battlefield face" }
+    let support = coverage_cards(mut b, setup is .Transformed)
+    for attempt in 0..7u64 {
+        let grave = attempt >= 5
+        if grave && setup is .Prepared { break }
+        let free = attempt % 2 == 1 || setup is .Transformed || grave
+        let response = attempt == 2 || attempt == 3 || attempt == 4 || attempt == 6
+        let reply = if attempt == 4 { support.flash } else { support.spell }
+        let placed = if setup is .Prepared { bots.field(front) } else if grave { bots.grave(front) } else { bots.hand(front) }
+        let first: Vec<bots.Placed> = [placed, bots.hand(if grave { support.raise } else { support.offer }), bots.hand(support.spell)]
+        let other: Vec<bots.Placed> = [bots.hand(reply)]
+        for id in support.permanents {
+            first.push(bots.field(id))
+            other.push(bots.field(id))
+            first.push(bots.grave(id))
+            other.push(bots.grave(id))
+        }
+        for _ in 0..10 {
+            first.push(bots.library(support.spell))
+            other.push(bots.library(support.spell))
+            first.push(bots.hand(support.spell))
+        }
+        let decks_ = [[p.card for p in first], [p.card for p in other]]
+        for deck in mut decks_ { deck.sort() }
+        let s = bots.position(first, other)
+        for colour in [cards.Colour.White, .Blue, .Black, .Red, .Green, .Colourless] {
+            for _ in 0..20 { state.commit(mut s, .AddMana { seat: bots.FIRST, colour }) }
+        }
+        if setup is .Prepared { state.commit(mut s, .Prepare { object: bots.obj(0), card: face }) }
+        let g = game.Game.at(b.clone(), move s)
+        if response {
+            if !(bots.pass(mut g) && bots.cast(mut g, first.len().to_u32()) && bots.pass(mut g)) { continue }
+        }
+        if free && !(bots.cast(mut g, 1) && bots.resolve(mut g)) { continue }
+        let result = cast_game(mut g, decks_, face, setup, rank * 7 + attempt)
+        if result != "" { return result }
+    }
+    "no completed cast in the starting positions"
+}
+
+priv struct CoverageSupport { offer: u16, raise: u16, spell: u16, flash: u16, permanents: Vec<u16> }
+
+priv fn coverage_cards(mut b: cards.Book, transformed: bool) -> CoverageSupport {
+    let spell = b.add(bots.instant_card(mut b, "Coverage Signal", [], []))
+    let offer = cards.always(b.offer_cast(cards.CastOffer { from: .Hand, free: true, up_to: true, transformed }))
+    let broker = b.add(bots.instant_card(mut b, "Coverage Broker", [], [offer]))
+    let recover = cards.always(b.offer_cast(cards.CastOffer { from: .Graveyard, free: true, up_to: true, transformed }))
+    let raise = b.add(bots.instant_card(mut b, "Coverage Return", [], [recover]))
+    let troop = bots.creature_card(mut b, "Coverage Guard", 3, 4)
+    let ward = b.add(cards.Printed { name: b.add_name("Coverage Machine"), kinds: cards.Kinds.of([.Artifact, .Creature]), cost: .Some(cards.Cost { generic: 6, ..cards.FREE }), ..troop })
+    let seal = b.add(cards.Printed { name: b.add_name("Coverage Seal"), kinds: cards.Kinds.of([.Enchantment]), ..troop })
+    let flash = b.add(bots.creature_card(mut b, "Coverage Visitor", 1, 1, [.Flash]))
+    let ranks: Vec<u16> = [ward, seal]
+    for c in 0..5u8 {
+        ranks.push(b.add(cards.Printed { name: b.add_name("Coverage Guard $c"), colours: 1u8 << c, cost: .Some(cards.Cost { generic: c + 1, ..cards.FREE }), legendary: c == 4, ..troop }))
+        ranks.push(b.add(cards.Printed { name: b.add_name("Coverage Land $c"), kinds: cards.Kinds.of([.Land]), basic: true, subtypes: b.subtypes([b.basic_land(c.to_u64())]), taps_for: 1u8 << c, cost: .None, ..troop }))
+    }
+    CoverageSupport { offer: broker, raise, spell, flash, permanents: ranks }
+}
+
+priv fn cast_game(mut g: game.Game, decks_: [Vec<u16>], face: u16, setup: CastSetup, seed: u64) -> str {
+    let random = std.tape.fresh(seed)
+    let started = false
+    let cast = false
+    for n in 0..96 {
+        let why = board_problem(g, decks_)
+        if why != "" { return "WRONG at answer $n: $why" }
+        if g.state().happened().any({ row => row.did is .Cast && row.card == face }) { cast = true }
+        let .Some(q) = g.asking() else { break }
+        let empty = impossible(q)
+        if empty != "" { return "WRONG at answer $n: $empty" }
+        if g.state().battlefield().len() + g.state().stack().len() >= CHECKED_WIDTH { break }
+        let answer = if q is .Act { seat, plays, during } {
+            let wanted: Option<rules.Play> = if !started && seat == bots.FIRST {
+                for p in plays {
+                    if p is .Cast(o) {
+                        if (setup is .Prepared && g.state().card_of(o) == face) || (setup is .Hand && o == bots.obj(0)) { break Option.Some(p) }
+                    } else if p is .As { object, way } && object == bots.obj(0) {
+                        if (setup is .OtherFace || setup is .Transformed) && (way == rules.OTHER_FACE || way == rules.OTHER_FACE_WITHOUT_MANA)
+                            || setup is .Hand && way == rules.WITHOUT_MANA { break Option.Some(p) }
+                    }
+                } else { .None }
+            } else { .None }
+            if wanted is .Some(p) { started = true; rules.Answer.Play(p) }
+            else {
+                if !started || cast && !during && g.state().stack().is_empty() { break }
+                if plays.contains(.Pass) { rules.Answer.Play(.Pass) } else { bots.pick(q, mut random) }
+            }
+        } else { bots.pick(q, mut random) }
+        let back = q is .Pay { .. } && !rules.fits(q, answer)
+        let question = q.clone()
+        let taken = storm_answer(mut g, question.seat(), answer, back)
+        if !taken { return "WRONG at answer $n: refused $answer to $question" }
+    }
+    if cast { "cast" } else { "" }
+}
