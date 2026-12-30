@@ -483,3 +483,22 @@ Goblin Welder requires both targets to remain legal. Entry replacements see
 the old battlefield, and graveyard arrival triggers see the final battlefield
 (CR 608.2b, 614.12, 701.21a). Detection Tower lets only the ability controller
 ignore opposing hexproof for that turn (CR 611.2a, 702.11b, 702.11c).
+
+Akiri groups the equipped attackers by the player they attack. The activated
+ability remembers the former host and grants indestructible even if that host
+was already tapped (CR 508.3, 608.2c, 701.3d). Delina gives each token a copiable
+end-of-combat trigger and offers another roll only after making the copy on a
+qualifying result (CR 706.2, 707.9a).
+
+Bounding Felidar counts the creatures selected by its counter instruction
+even when they cannot receive counters (CR 608.2c, 614.1e). Vengeful Pharaoh
+groups simultaneous combat damage by recipient and rechecks the source's
+graveyard incarnation before resolving (CR 400.7, 510.2, 603.4).
+
+Hope of Ghirapur checks the ability source's original incarnation when
+announcing the target and again on resolution (CR 113.7a, 115.1c, 608.2b).
+Nelly Borca and Norn's Decree group creatures' combat damage by their
+controller. Norn's attack trigger checks the players being attacked for
+poison (CR 122.1, 508.3, 510.2, 603.2c, 603.4). Papalymo uses the turn's
+life-loss total, then collects each opponent's choice before moving any of
+the chosen creatures (CR 101.4, 608.2h, 701.21a).
