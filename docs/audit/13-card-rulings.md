@@ -266,4 +266,4 @@ Tested groups link to a scenario for the general rule. Partial groups record the
 | 258 | 36 | Role tokens have the Aura and Role subtypes and enchant creatures. | Illustration. This group describes the token definitions. The Role-specific state-based action is unavailable. |
 | 259 | 36 | A targeted spell that fails all targets creates no Food tokens. | Partial. Target failure is tested with other effects and the Food subtype has tests. The combined case is open. [test file](../../engine/rulebook/rulings_tests.blood) |
 
-Explore currently reveals the examined card to each player and uses the permanent's last controller when it leaves (CR 701.44a, 701.44c). The engine still lacks the event for abilities that trigger when a permanent explores and the APNAP choices for several permanents exploring together (CR 701.44b, 701.44d).
+Explore reveals the examined card to each player and uses the permanent's last controller when it leaves (CR 701.44a, 701.44c). Players order their simultaneous explorers in turn order starting with the active player. Each completed explore can trigger abilities, even when the library was empty (CR 701.44b, 701.44d).
