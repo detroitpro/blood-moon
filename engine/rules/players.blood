@@ -1,5 +1,88 @@
 namespace rules
 
+/// Separate a public set without moving anything, then let the other player select a pile (CR 700.3).
+priv fn separate_piles(t: cards.Book, plan: cards.PilePlan, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let spell = r.eye.spell
+    let from_library = plan.library_top > 0
+    let (other, all) = if from_library {
+        let all = top_of(s, you, plan.library_top)
+        if all.is_empty() { return }
+        for o in all { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+        let .Some(opponent) = choose_opponent(s, you, spell)? else { return }
+        (state.Seat { n: opponent.what.to_u8() }, all)
+    } else {
+        let seats = players(plan.subject, r, s)
+        if seats.len() != 1 { return }
+        let other = seats[0]
+        let eye = Eye { their: other, ..r.eye }
+        (other, [o for o in every(t, s, plan.what, eye) if s.object(o).controller == other])
+    }
+    if all.is_empty() { return }
+    let separator = if from_library { other } else { you }
+    let chooser = if from_library { you } else { other }
+    let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Arrange { seat: separator, cards: all, to_graveyard: false, partition: true } } else { return }
+    let piles = PilePair { first: top.clone(), second: rest.clone() }
+    let .Number(n) = Ask.next() ?? fail Paused { question: .Number { seat: chooser, spell, most: 2, only: [1, 2], purpose: .Pile(piles) } } else { return }
+    let (chosen, unchosen) = if n == 1 { (top, rest) } else { (rest, top) }
+    act_on_pile(t, plan.chosen, chosen, mut r, mut s)?
+    act_on_pile(t, plan.other, unchosen, mut r, mut s)?
+}
+
+priv fn act_on_pile(t: cards.Book, action: cards.PileAction, all: [state.Obj], mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    match action {
+        .Leave => {},
+        .Sacrifice => move_all(t, all, .Graveyard, mut s, true)?,
+        .Destroy | .DestroyWithoutRegeneration => destroy(t, 0, all, action is .DestroyWithoutRegeneration, mut r, mut s)?,
+        .Exile => move_all(t, all, .Exile, mut s)?,
+        .Hand => move_all(t, all, .Hand, mut s)?,
+        .Graveyard => move_all(t, all, .Graveyard, mut s)?,
+    }
+}
+
+/// Both groups are fixed before either player gains control (CR 611.2c).
+priv fn exchange_control_groups(t: cards.Book, who: cards.Ref, what: cards.FilterId, untap_before: bool, untap_after: bool, mut r: Resolving, mut s: state.State) {
+    let seats = players(who, r, s)
+    r.moved = []
+    let you = r.eye.you
+    if seats.len() != 1 || seats[0] == you { return }
+    let other = seats[0]
+    let changes = [(o, if s.object(o).controller == you { other } else { you })
+        for o in every(t, s, what, r.eye) if s.object(o).controller == you || s.object(o).controller == other]
+    if untap_before { untap_swapped(t, [o for (o, _) in changes], mut s) }
+    for (object, seat) in changes {
+        if can_change_control(s, object) { state.commit(mut s, .GiveTo { object, seat, until_end_of_turn: true }) }
+        r.moved.push(s.thing(object))
+    }
+    after_event(t, mut s)
+    if untap_after { untap_swapped(t, [o for (o, _) in changes], mut s) }
+}
+
+priv fn untap_swapped(t: cards.Book, all: [state.Obj], mut s: state.State) {
+    let news: Vec<News> = []
+    for o in all {
+        if s.object(o).tapped { news.push(untap_or_remove_stun(o, mut s)) }
+    }
+    if !news.is_empty() { tell_all(t, news, mut s); after_event(t, mut s) }
+}
+
+/// Each player completes as many different categories as possible before they sacrifice together (CR 101.4, 609.3).
+priv fn sacrifice_distinct(t: cards.Book, who: cards.Ref, first: cards.FilterId, second: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let chosen: Vec<state.Obj> = []
+    for seat in players(who, r, s) {
+        let e = Eye { their: seat, ..r.eye }
+        let left = [o for o in every(t, s, first, e) if s.object(o).controller == seat]
+        let right = [o for o in every(t, s, second, e) if s.object(o).controller == seat]
+        // With one candidate for the second category, reserve it if a different first choice exists.
+        if right.len() == 1 && left.any({ o => o != right[0] }) { left.retain { o => o != right[0] } }
+        let a = choose_kept(s, seat, r.eye.spell, left, 1, 1, chosen)?
+        for o in a { chosen.push(o) }
+        if !a.is_empty() { right.retain { o => o != a[0] } }
+        for o in choose_kept(s, seat, r.eye.spell, right, 1, 1, chosen)? { chosen.push(o) }
+    }
+    move_all(t, chosen, .Graveyard, mut s, true)?
+}
+
 priv fn choose_opponent(s: state.State, seat: state.Seat, source: state.Obj, memo: cards.Memo = .Opponent) -> Option<state.Remembered> needs { Ask } fails { Paused } {
     let able: Vec<state.Thing> = []
     let who = s.after(seat)
@@ -145,24 +228,34 @@ priv fn host_goads(t: cards.Book, s: state.State) -> Vec<state.Goaded> {
             }
         }
     }
+    if t.has_combat_rules() { combat_goads(t, s, mut out) }
     out
 }
 
 /// Goad adds one attack requirement plus one requirement per distinct goading player (CR 701.15).
-priv fn required_attack_targets(t: cards.Book, s: state.State, attacker: state.Obj, able: [state.Thing], check_tax: bool, attached: [state.Goaded] = [], away: [state.Standing] = []) -> Vec<state.Thing> {
+priv fn required_attack_targets(t: cards.Book, s: state.State, attacker: state.Obj, able: [state.Thing], check_tax: bool, attached: [state.Goaded] = [], away: [state.Standing] = [], extra_orders: [state.AttackOrder] = []) -> Vec<state.Thing> {
     let by = [g.by for g in s.goaded() if g.object == attacker]
     for g in attached { if g.object == attacker && !by.contains(g.by) { by.push(g.by) } }
     for rule in away {
         if fits_filter(t, s, rule.what, attacker, Eye { you: rule.seat, source: rule.source, spell: rule.source }) { by.push(rule.seat) }
     }
-    let ordered = [a.seat for a in s.attack_orders() if a.object == attacker]
-    if by.is_empty() && ordered.is_empty() { return [aim for aim in able] }
+    let orders = [a for a in s.attack_orders() if a.object == attacker && (a.until != cards.Until.NextTurnEnd || s.turn().number > a.since)]
+    for a in extra_orders { if a.object == attacker { orders.push(a) } }
+    if by.is_empty() && orders.is_empty() { return [aim for aim in able] }
     let need: u64 = 0
-    let scores = [if aim is .Player(seat) {
-        let score = if ordered.contains(seat) { 1u64 } else { 0u64 }
-        for required in by { if required != seat { score += 1 } }
-        score
-    } else { 0u64 } for aim in able]
+    let scores: Vec<u64> = []
+    for aim in able {
+        let sc: u64 = 0
+        if aim is .Player(seat) {
+            sc += by.len() - (if by.contains(seat) { 1u64 } else { 0u64 })
+            for a in orders {
+                if a.any_player || (a.at == state.NOTHING && a.seat == seat) { sc += 1 }
+            }
+        } else if aim is .Object { object, .. } {
+            for a in orders { if a.at == object { sc += 1 } }
+        }
+        scores.push(sc)
+    }
     for i in 0..able.len() {
         if (!check_tax || tax_at(t, s, attacker, able[i]) == cards.FREE) && scores[i] > need { need = scores[i] }
     }
