@@ -17,7 +17,10 @@ Use `last` for the inclusive end of a block, such as an ability with modal choic
 The reader supplies `description` from the numbered lines. Omit descriptions,
 mode descriptions, prompts copied from the printed text, and all other printed wording.
 
-A known phase part or a grammar repair takes priority over a written slot edit.
+A known phase part or a grammar repair takes priority over an ordinary written slot edit.
+Use `correct: true` on a slot edit when Phase read the line but recorded the wrong rule.
+The slot and printed line still have to match. Mark every replacement for that slot the same way.
+Keep these drafts in `written/corrected.json` pending independent review.
 Use `all: true` when an unread face needs to be rebuilt, such as when phase dropped
 an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
 the wrong lists even if phase reports it as complete. The replacement supplies all
@@ -45,6 +48,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 
 ## Reusable rule records
 
+- Use `CreateDelayedTrigger.capture_amount` for a quantity fixed when the instruction resolves and `CapturedAmount` to read it in the delayed effect. Use `Main` for the next main phase, or `gate: "AfterCreationTurn"` to restrict a delayed phase to a later turn. A delayed effect can use `ParentTargetController` or `ParentTargetOwner` to refer to the player when the trigger was created.
 - For `SetLifeTotal`, give the player filter as `target` and the new total as `amount`. Use `AllPlayers` when each player sets a total.
 - When resolving a trigger that names its event object as the damage dealer, use `DealDamage` with `damage_source: "TriggeringSource"`.
 - To announce the source for `PreventDamage`, use an `And` filter with a `ParentTargetSlot` for the new target's index and the source filter. For a shield in both directions, use two prevention steps that refer to the same announced target.
@@ -68,3 +72,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `PropertyAggregate` with `source: {"type": "TrackedSet"}` for a sum or maximum over the cards actually moved by the immediately preceding instruction. It uses each object's characteristics before the move. `ParentTargetSlot.index` still refers to the announced target by its zero-based position after the tracked group changes.
 - Use `DuringPlayersTurn` with `Controller`, `Opponent`, or `TriggeringPlayer` to compare the named player with the active player.
 - Use `ToggleTapState` with the battlefield filter as `target` when everything in the group switches tapped state together. The group is determined before any changes and a stun counter can replace untapping.
+
+- To choose one permanent from earlier targets as a spell resolves, use `ChooseFromZone` with `zone: "Battlefield"`, `candidate_source: "ParentTargets"`, and `count: 1`. The following instruction uses `ParentTarget` for the selection. Repeat the choice when the instructions allow the same permanent to receive two different counters.
+- For a choice from permanents that just entered, use `candidate_source: "Tracked"`. The choice uses the actual arrivals and excludes objects that have since left.
+- When a private look offers one card onto the battlefield tapped or, if declined, requires a card into hand, put the random bottom order on the first `Dig`. Follow it with a `Dig` that uses `source: "prior_look"` and negates `OptionalEffectPerformed`. The second step uses the same cards.

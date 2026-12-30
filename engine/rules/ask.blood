@@ -70,7 +70,7 @@ pub enum Question {
     Bottom { seat: state.Seat, hand: Vec<state.Obj>, count: u32 }
     /// Which sources to tap for what is left of a cost after the pool is used.
     Pay { seat: state.Seat, cost: cards.Cost, sources: Vec<Tap>, life: i32, any_colour: bool = false }
-    Attack { seat: state.Seat, able: Vec<state.Obj>, must: Vec<state.Obj>, taxes: Vec<u8> = [], budget: u32 = 0 }
+    Attack { seat: state.Seat, able: Vec<state.Obj>, must: Vec<state.Obj>, taxes: Vec<u8> = [], budget: u32 = 0, extra: ExtraAttacking = ExtraAttacking {} }
     /// Choose from these. They aren't targets.
     Pick { seat: state.Seat, spell: state.Obj, able: Vec<state.Thing>, least: u32, most: u32, kept: Vec<state.Obj> = [], category: Option<cards.Kind> = .None, announcing: bool = false, merge_top: bool = false }
     /// Whom does each of these attack: the player, or a planeswalker? Only asked when there is one.
@@ -79,9 +79,9 @@ pub enum Question {
     Block { seat: state.Seat, able: Vec<state.Block>, pairs_only: Vec<state.Obj>, extra: ExtraBlocking = ExtraBlocking {}, need: u32 = 0 }
     /// Split combat damage among creatures. For trample, the remainder goes to the attack's destination.
     Assign { seat: state.Seat, splits: Vec<DamageSplit> }
-    /// Divide this much damage, or so many counters, among the targets that were chosen. Each gets at least one.
-    Divide { seat: state.Seat, spell: state.Obj, among: Vec<state.Thing>, total: u32 }
-    Discard { seat: state.Seat, hand: Vec<state.Obj>, count: u32 }
+    /// Each target gets at least one. A prevention split instead supplies the maximum for each damage source.
+    Divide { seat: state.Seat, spell: state.Obj, among: Vec<state.Thing>, total: u32, limits: Vec<u32> = [] }
+    Discard { seat: state.Seat, hand: Vec<state.Obj>, count: u32, unless_one: Vec<state.Obj> = [] }
     /// Which of these does the spell or ability aim at? `slot` counts its targets. "Up to" can be `Nothing`.
     Target { seat: state.Seat, spell: state.Obj, slot: u32, able: Vec<state.Thing>, optional: bool, opponent: Option<state.Seat> = .None }
     /// Scry and surveil: put these cards on top of the library in any order, and the rest on the bottom or
@@ -136,12 +136,33 @@ pub struct ReplacementChoice {
     pub protection: bool = false
     pub guarded: state.Obj = state.NOTHING
     pub umbra_armor: bool = false
+    pub library: Option<cards.LibraryPlacement> = .None
+    pub exiles: bool = false
 }
 @derive(Copy, Eq, Show, bind.Pack) pub struct Strong { pub object: state.Obj, pub power: i32 }
 /// A blocker that can block more than one creature (`max == 255` means any number, CR 509.1a).
 @derive(Copy, Eq, Show, bind.Pack) pub struct BlockLimit { pub blocker: state.Obj, pub max: u8 }
 /// An attacker that can't be blocked except by at least `min` creatures (CR 509.1b).
 @derive(Copy, Eq, Show, bind.Pack) pub struct MinBlock { pub attacker: state.Obj, pub min: u8 }
+
+/// Restrictions on declaring attackers, kept out of line when unused (CR 508.1c).
+@derive(Eq, Show, bind.Pack) pub struct ExtraAttacking { priv row: Vec<AttackRules> = [] }
+@derive(Eq, Show, bind.Pack)
+pub struct AttackRules {
+    pub max_attackers: u8 = 0
+    pub needs_partner: Vec<state.Obj> = []
+    pub only_alone: Vec<state.Obj> = []
+    pub need: u32 = 0
+}
+pub fn ExtraAttacking.empty() -> ExtraAttacking { ExtraAttacking {} }
+pub fn ExtraAttacking.new(move x: AttackRules) -> ExtraAttacking {
+    if x.max_attackers == 0 && x.needs_partner.len() == 0 && x.only_alone.len() == 0 {
+        ExtraAttacking {}
+    } else { ExtraAttacking { row: [move x] } }
+}
+pub fn ExtraAttacking.rules(x: ExtraAttacking) -> Option<view AttackRules> from { x } {
+    if x.row.len() == 0 { .None } else { .Some(x.row[0]) }
+}
 
 /// The less common restrictions and requirements occupy at most one row, out of line.
 @derive(Eq, Show, bind.Pack) pub struct ExtraBlocking { priv row: Vec<BlockRules> = [] }
@@ -151,6 +172,11 @@ pub struct BlockRules {
     pub solo: Vec<state.Obj> = []
     pub limits: Vec<BlockLimit> = []
     pub min_blockers: Vec<MinBlock> = []
+    /// Maximum total distinct creatures that can block this combat (0 = unlimited, CR 509.1b).
+    pub max_blockers: u8 = 0
+    /// Blockers that can't block alone or can only block alone (CR 509.1b).
+    pub block_needs_partner: Vec<state.Obj> = []
+    pub block_only_alone: Vec<state.Obj> = []
     /// CR 509.1c requirements.
     pub must_block: Vec<state.Obj> = []
     pub must_be_blocked: Vec<state.Obj> = []
@@ -159,7 +185,7 @@ pub struct BlockRules {
 }
 pub fn ExtraBlocking.empty() -> ExtraBlocking { ExtraBlocking {} }
 pub fn ExtraBlocking.new(move x: BlockRules) -> ExtraBlocking {
-    if x.solo.len() == 0 && x.limits.len() == 0 && x.min_blockers.len() == 0 && x.must_block.len() == 0 && x.must_be_blocked.len() == 0 && x.lured.len() == 0 && x.exact.len() == 0 {
+    if x.solo.len() == 0 && x.limits.len() == 0 && x.min_blockers.len() == 0 && x.max_blockers == 0 && x.block_needs_partner.len() == 0 && x.block_only_alone.len() == 0 && x.must_block.len() == 0 && x.must_be_blocked.len() == 0 && x.lured.len() == 0 && x.exact.len() == 0 {
         ExtraBlocking {}
     } else { ExtraBlocking { row: [move x] } }
 }
@@ -280,8 +306,60 @@ priv fn blocker_limit(blocker: state.Obj, limits: [BlockLimit]) -> u8 {
     for x in limits { if x.blocker == blocker { return x.max } }
     1
 }
+/// Whether `cards` obeys attacking restrictions (max attackers and combat-alone, CR 508.1c).
+pub fn obeys_attack_restrictions(cards: [state.Obj], max_attackers: u8, needs_partner: [state.Obj], only_alone: [state.Obj]) -> bool {
+    if max_attackers > 0 && cards.len() > max_attackers.to_u64() { return false }
+    if cards.len() == 1 && has_obj(needs_partner, cards[0]) { return false }
+    if cards.len() > 1 {
+        for o in cards { if has_obj(only_alone, o) { return false } }
+    }
+    true
+}
+/// A legal attack declaration that satisfies as many `must` requirements as possible (CR 508.1d).
+pub fn best_attacks(able: [state.Obj], must: [state.Obj], max_attackers: u8, needs_partner: [state.Obj], only_alone: [state.Obj]) -> Vec<state.Obj> {
+    let best: Vec<state.Obj> = []
+    let best_s: u32 = 0
+    // Option A: one solo-only attacker (satisfies 1 if in must).
+    for o in only_alone {
+        if has_obj(able, o) && !has_obj(needs_partner, o) && (max_attackers == 0 || max_attackers >= 1) {
+            let s: u32 = if has_obj(must, o) { 1 } else { 0 }
+            if s > best_s { best_s = s; best = [o] }
+        }
+    }
+    // Option B: group of attackers excluding `only_alone`.
+    let group: Vec<state.Obj> = []
+    let cap: u64 = if max_attackers == 0 { able.len() } else { max_attackers.to_u64() }
+    for o in must {
+        if group.len() >= cap { break }
+        if has_obj(able, o) && !has_obj(only_alone, o) && !group.contains(o) { group.push(o) }
+    }
+    if group.len() == 1 && has_obj(needs_partner, group[0]) {
+        if cap >= 2 {
+            for o in able {
+                if !group.contains(o) && !has_obj(only_alone, o) { group.push(o); break }
+            }
+        }
+        if group.len() == 1 { group.clear() }
+    }
+    if obeys_attack_restrictions(group, max_attackers, needs_partner, only_alone) {
+        let s: u32 = 0
+        for o in must { if group.contains(o) { s += 1 } }
+        if s >= best_s { best = group }
+    }
+    best
+}
+
 /// Whether `blocks` obeys all blocking restrictions (CR 509.1b).
-priv fn obeys_block_restrictions(blocks: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], min_blockers: [MinBlock] = []) -> bool {
+priv fn obeys_block_restrictions(blocks: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], min_blockers: [MinBlock] = [], max_blockers: u8 = 0, block_needs_partner: [state.Obj] = [], block_only_alone: [state.Obj] = []) -> bool {
+    if max_blockers > 0 || block_needs_partner.len() > 0 || block_only_alone.len() > 0 {
+        let distinct: Vec<state.Obj> = []
+        for b in blocks { if !distinct.contains(b.blocker) { distinct.push(b.blocker) } }
+        if max_blockers > 0 && distinct.len() > max_blockers.to_u64() { return false }
+        if distinct.len() == 1 && has_obj(block_needs_partner, distinct[0]) { return false }
+        if distinct.len() > 1 {
+            for o in distinct { if has_obj(block_only_alone, o) { return false } }
+        }
+    }
     for attacker in pairs_only {
         let n: u32 = 0
         for b in blocks { if b.attacker == attacker { n += 1 } }
@@ -313,7 +391,7 @@ pub fn block_score(blocks: [state.Block], must_block: [state.Obj], must_be_block
 /// A legal blocking declaration that satisfies as many CR 509.1c requirements as possible without violating CR 509.1b.
 ///
 /// shortcut: on huge boards where exact search exceeds 4096 nodes, falls back to greedy assignment.
-pub fn best_blocks(able: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], limits: [BlockLimit], must_block: [state.Obj], must_be_blocked: [state.Obj], lured: [state.Obj], exact: [state.Block], min_blockers: [MinBlock] = []) -> Vec<state.Block> {
+pub fn best_blocks(able: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], limits: [BlockLimit], must_block: [state.Obj], must_be_blocked: [state.Obj], lured: [state.Obj], exact: [state.Block], min_blockers: [MinBlock] = [], max_blockers: u8 = 0, block_needs_partner: [state.Obj] = [], block_only_alone: [state.Obj] = []) -> Vec<state.Block> {
     if must_block.len() == 0 && must_be_blocked.len() == 0 && lured.len() == 0 && exact.len() == 0 { return [] }
     let blockers: Vec<state.Obj> = []
     for x in able { if !blockers.contains(x.blocker) { blockers.push(x.blocker) } }
@@ -321,18 +399,18 @@ pub fn best_blocks(able: [state.Block], pairs_only: [state.Obj], solo: [state.Ob
     let best_s: u32 = 0
     let cur: Vec<state.Block> = []
     let nodes: u32 = 0
-    search_blocks(0, blockers, able, pairs_only, solo, limits, min_blockers, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
+    search_blocks(0, blockers, able, pairs_only, solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
     best
 }
 priv fn search_blocks(
-    at: u64, blockers: [state.Obj], able: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], limits: [BlockLimit], min_blockers: [MinBlock],
+    at: u64, blockers: [state.Obj], able: [state.Block], pairs_only: [state.Obj], solo: [state.Obj], limits: [BlockLimit], min_blockers: [MinBlock], max_blockers: u8, block_needs_partner: [state.Obj], block_only_alone: [state.Obj],
     must_block: [state.Obj], must_be_blocked: [state.Obj], lured: [state.Obj], exact: [state.Block],
     mut cur: Vec<state.Block>, mut best: Vec<state.Block>, mut best_s: u32, mut nodes: u32,
 ) {
     if nodes >= 4096 { return }
     nodes += 1
     if at == blockers.len() {
-        if obeys_block_restrictions(cur, pairs_only, solo, min_blockers) {
+        if obeys_block_restrictions(cur, pairs_only, solo, min_blockers, max_blockers, block_needs_partner, block_only_alone) {
             let s = block_score(cur, must_block, must_be_blocked, lured, exact)
             if s > best_s { best_s = s; best = cur.clone() }
         }
@@ -348,10 +426,10 @@ priv fn search_blocks(
         for x in ordered {
             if has_obj(solo, x.attacker) && cur.any({ c => c.attacker == x.attacker }) { continue }
             cur.push(x)
-            search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
+            search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
             cur.truncate(cur.len() - 1)
         }
-        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
+        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
     } else {
         // Multi-blocker: greedily pick up to `max` requirement-bearing attackers, then also try leaving it unblocking.
         let picked: Vec<state.Block> = []
@@ -365,9 +443,9 @@ priv fn search_blocks(
         }
         let before = cur.len()
         for x in picked { cur.push(x) }
-        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
+        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
         cur.truncate(before)
-        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
+        search_blocks(at + 1, blockers, able, pairs_only, solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact, mut cur, mut best, mut best_s, mut nodes)
     }
 }
 
@@ -376,8 +454,14 @@ pub fn fits(q: Question, a: Answer) -> bool {
     match q {
         .Act { plays, .. } => { if a is .Play(play) { plays.contains(play) } else { false } }
         .KeepHand(_) => a is .Keep || a is .Mulligan,
-        .Bottom { hand, count, .. } | .Discard { hand, count, .. } | .Sacrifice { able: hand, count, .. } | .GiveUp { able: hand, count, .. } => {
+        .Bottom { hand, count, .. } | .Sacrifice { able: hand, count, .. } | .GiveUp { able: hand, count, .. } => {
             if a is .Cards(cards) { cards.len() == count.to_u64() && each_once(cards, hand) } else { false }
+        }
+        .Discard { hand, count, unless_one, .. } => {
+            if a is .Cards(cards) {
+                (cards.len() == count.to_u64() && each_once(cards, hand))
+                    || (unless_one.len() > 0 && cards.len() == 1 && unless_one.contains(cards[0]))
+            } else { false }
         }
         .Crew { able, power, .. } => {
             let .Cards(cards) = a else { return false }
@@ -388,10 +472,17 @@ pub fn fits(q: Question, a: Answer) -> bool {
         .KeepOne { among, .. } => { if a is .Cards(cards) { cards.len() == 1 && among.contains(cards[0]) } else { false } }
         .Replace { choices, .. } => a is .Number(n) && n.to_u64() < choices.len(),
         .DamageSource { choices, .. } => a is .Number(n) && n.to_u64() < choices.len(),
-        .Attack { able, must, taxes, budget, .. } => {
+        .Attack { able, must, taxes, budget, extra, .. } => {
             let .Cards(cards) = a else { return false }
-            for o in must { if !cards.contains(o) { return false } }
             if !each_once(cards, able) { return false }
+            if extra.rules() is .Some(x) {
+                if !obeys_attack_restrictions(cards, x.max_attackers, x.needs_partner, x.only_alone) { return false }
+                let got: u32 = 0
+                for o in must { if cards.contains(o) { got += 1 } }
+                if got < x.need { return false }
+            } else {
+                for o in must { if !cards.contains(o) { return false } }
+            }
             if taxes.len() == able.len() && taxes.len() > 0 {
                 let sum: u32 = 0
                 for o in cards {
@@ -468,13 +559,17 @@ pub fn fits(q: Question, a: Answer) -> bool {
         .Block { able, pairs_only, extra, need, .. } => {
             let .Blocks(blocks) = a else { return false }
             let .Some(x) = extra.rules() else { return all_able(blocks, able, []) && obeys_block_restrictions(blocks, pairs_only, []) }
-            all_able(blocks, able, x.limits) && obeys_block_restrictions(blocks, pairs_only, x.solo, x.min_blockers) && (need == 0 || block_score(blocks, x.must_block, x.must_be_blocked, x.lured, x.exact) >= need)
+            all_able(blocks, able, x.limits) && obeys_block_restrictions(blocks, pairs_only, x.solo, x.min_blockers, x.max_blockers, x.block_needs_partner, x.block_only_alone) && (need == 0 || block_score(blocks, x.must_block, x.must_be_blocked, x.lured, x.exact) >= need)
         }
-        .Divide { among, total, .. } => {
+        .Divide { among, total, limits, .. } => {
             let .Amounts(amounts) = a else { return false }
             if amounts.len() != among.len() { return false }
             let left = total
-            for n in amounts { if n == 0 || n > left { return false }; left -= n }
+            for i in 0..amounts.len() {
+                let n = amounts[i]
+                if n > left || (if limits.is_empty() { n == 0 } else { n > limits[i] }) { return false }
+                left -= n
+            }
             left == 0
         }
         .Assign { splits, .. } => {
@@ -482,6 +577,19 @@ pub fn fits(q: Question, a: Answer) -> bool {
             legal_damage_assignment(splits, amounts)
         }
     }
+}
+
+/// A legal starting distribution for the table and the simple player.
+pub fn suggest_division(total: u32, count: u64, limits: [u32]) -> Vec<u32> {
+    if limits.is_empty() {
+        let parts = Vec.filled<u32>(count, 1)
+        if count > 0 { parts[0] = total - (count - 1).to_u32() }
+        return parts
+    }
+    let left = total
+    let parts: Vec<u32> = []
+    for limit in limits { let n = std.num.min(limit, left); parts.push(n); left -= n }
+    parts
 }
 
 /// An answer as bytes, to send it. `fits` still has to check it.

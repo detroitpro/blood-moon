@@ -29,6 +29,17 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
         }
     }
     if able.len() == 0 { return }
+    let max_attackers: u8 = 0
+    if check_tax {
+        let (global_max, per_def_max) = max_attackers_combat(t, s)
+        max_attackers = global_max
+        if targets.len() == 1 && targets[0] is .Player(d) {
+            for (seat_d, cap) in per_def_max {
+                if seat_d == d && (max_attackers == 0 || cap < max_attackers) { max_attackers = cap }
+            }
+        }
+    }
+    let has_alone = able.any({ o => look(t, s, o).combat_alone != 0 })
     let must: Vec<state.Obj> = []
     let attached_goads = host_goads(t, s)
     for i in 0..able.len() {
@@ -40,17 +51,32 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
         if ordered || ((has(t, s, o, .AttacksAnyway) || s.goaded().any({ g => g.object == o }) ||
             attached_goads.any({ g => g.object == o })) && (!has_tax || taxes[i] == 0)) { must.push(o) }
     }
+    let extra_atk = if max_attackers > 0 || has_alone {
+        let needs_partner: Vec<state.Obj> = []
+        let only_alone: Vec<state.Obj> = []
+        if has_alone {
+            for o in able {
+                let ca = look(t, s, o).combat_alone
+                if ca & 1 != 0 { needs_partner.push(o) }
+                if ca & 2 != 0 { only_alone.push(o) }
+            }
+        }
+        let best = best_attacks(able, must, max_attackers, needs_partner, only_alone)
+        let need: u32 = 0
+        for o in must { if best.contains(o) { need += 1 } }
+        ExtraAttacking.new(AttackRules { max_attackers, needs_partner, only_alone, need })
+    } else { ExtraAttacking {} }
     let ask_taxes: Vec<u8> = if has_tax { taxes } else { [] }
     let budget: u32 = if has_tax { tax_budget(t, s, seat, has_phyrexian_tax) } else { 0 }
-    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Attack { seat, must, able, taxes: ask_taxes, budget } } else { return }
+    let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Attack { seat, must, able, taxes: ask_taxes, budget, extra: extra_atk } } else { return }
     if chosen.is_empty() { return }
     if !check_tax { targets = attack_targets(t, s, seat) }
-    let aims = if restrictions.is_empty() && s.goaded().is_empty() && attached_goads.is_empty() && s.attack_orders().is_empty() {
+    let aims = if !check_tax && restrictions.is_empty() && s.goaded().is_empty() && attached_goads.is_empty() && s.attack_orders().is_empty() {
         choose_attack_targets(seat, chosen, targets)?
     } else {
         let aims: Vec<state.Thing> = []
         for attacker in chosen {
-            let legal = [aim for aim in targets if can_attack_at(t, s, attacker, aim, restrictions)]
+            let legal = [aim for aim in targets if can_attack_at(t, s, attacker, aim, restrictions) && (!check_tax || !cant_attack_target(t, s, attacker, aim))]
             let able = required_attack_targets(t, s, attacker, legal, check_tax, attached_goads)
             let one = choose_attack_targets(seat, [attacker], able)?
             if one.len() == 0 { return }
@@ -95,14 +121,16 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
         }
     }
     let exerted: Vec<(state.Obj, u32)> = []
+    let tired: Vec<state.Obj> = Vec.with_capacity(chosen.len())
     for object in chosen {
-        if !has(t, s, object, .CanExert) { continue }
+        let words = look(t, s, object).keywords
+        if !words.has(.Vigilance) { tired.push(object) }
+        if !words.has(.CanExert) { continue }
         for link in attack_exertions(t, s, object) {
             if (Ask.next() ?? fail Paused { question: .May { seat, spell: object } }) is .Yes { exerted.push((object, link)) }
         }
     }
-    let tired = [o for o in chosen if !has(t, s, o, .Vigilance)]
-    let declared = [s.thing(o) for o in chosen]
+    let declared = if total_tax != cards.FREE { [s.thing(o) for o in chosen] } else { [] }
     tap_all(t, tired, mut s)
     if total_tax != cards.FREE {
         let _ = pay(t, seat, total_tax, state.NOTHING, mut s)?
@@ -115,19 +143,26 @@ priv fn declare_attackers(t: cards.Book, mut s: state.State) needs { Ask } fails
     for i in 0..chosen.len() { attack_at(t, chosen[i], aims[i], mut s) }
     for (object, link) in exerted { if chosen.contains(object) { exert_permanent(t, object, seat, mut s, link) } }
     // Look at all of them before anything is written: each change makes the whole board be worked out again.
-    let kinds = [look(t, s, object).kinds for object in chosen]
-    let decayed = [look(t, s, object).decayed for object in chosen]
-    for i in 0..chosen.len() { state.commit(mut s, .Note { did: .Attacked, object: chosen[i], seat, kinds: kinds[i] }) }
+    let attackers = [attack_look(t, s, object) for object in chosen]
+    for i in 0..chosen.len() { state.commit(mut s, .Note { did: .Attacked, object: chosen[i], seat, kinds: attackers[i].0 }) }
     for i in 0..chosen.len() {
         let object = chosen[i]
-        for _ in 0..decayed[i] {
+        for _ in 0..attackers[i].1 {
             wait_for(t, state.Ability { object: state.NOTHING, controller: seat, source: object, incarnation: s.object(object).incarnation, triggered: true, text: cards.DECAYED_ATTACK, about: s.thing(object), who: seat }, mut s)
         }
     }
-    let news = [attack_news(s, a, seat, .Attacks) for a in s.attackers() if chosen.contains(a.object)]
-    if chosen.len() > 0 { news.push(News { on: .AttacksWith, object: state.NOTHING, who: seat, amount: chosen.len().to_u32() }) }
-    tell_all(t, news, mut s)
+    if anyone_hears(t, s, cards.When.Attacks.bit() | cards.When.AttacksWith.bit()) {
+        let news: Vec<News> = Vec.with_capacity(chosen.len() + 1)
+        for a in s.attackers() { if chosen.contains(a.object) { news.push(attack_news(s, a, seat, .Attacks)) } }
+        news.push(News { on: .AttacksWith, object: state.NOTHING, who: seat, amount: chosen.len().to_u32() })
+        tell_all(t, news, mut s)
+    }
     for object in chosen { ring_event(object, seat, RING_LOOT, 2, s.thing(object), mut s) }
+}
+
+@inline priv fn attack_look(t: cards.Book, s: state.State, object: state.Obj) -> (cards.Kinds, u32) {
+    let l = look(t, s, object)
+    (l.kinds, l.decayed)
 }
 
 /// Each printed offer is linked to its own payoff (CR 701.43d, 607.2h).
@@ -275,12 +310,26 @@ priv fn choose_blocks(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<st
         let must_be_blocked = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .MustBeBlocked)]
         let lured = [a.object for a in s.attackers() if a.defender == seat && has(t, s, a.object, .MustBeBlockedByAll)]
         let min_blockers: Vec<MinBlock> = []
+        let def_creatures: Option<u32> = .None
         for a in s.attackers() {
             if a.defender == seat {
-                let min = look(t, s, a.object).min_blockers
+                let l = look(t, s, a.object)
+                let min = l.min_blockers
+                if (l.extra_flags & state.LOOK_ALL_BLOCK) != 0 {
+                    let dc = def_creatures ?? {
+                        let n: u32 = 0
+                        for o in s.battlefield() { if s.object(o).controller == seat && is(t, s, o, .Creature) { n += 1 } }
+                        def_creatures = .Some(n)
+                        n
+                    }
+                    if dc > min.to_u32() { min = std.num.min(dc, 255u32).to_u8() }
+                }
                 if min >= 2 { min_blockers.push(MinBlock { attacker: a.object, min }) }
             }
         }
+        let max_blockers = max_blockers_combat(t, s)
+        let block_needs_partner: Vec<state.Obj> = []
+        let block_only_alone: Vec<state.Obj> = []
         let limits: Vec<BlockLimit> = []
         let must_block: Vec<state.Obj> = []
         let last = state.NOTHING
@@ -289,6 +338,8 @@ priv fn choose_blocks(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<st
             if blocker == last { continue }
             last = blocker
             let l = look(t, s, blocker)
+            if l.combat_alone & 4 != 0 { block_needs_partner.push(blocker) }
+            if l.combat_alone & 8 != 0 { block_only_alone.push(blocker) }
             let extra = l.extra_blocks
             if extra > 0 {
                 let max = if extra == 255 { 255u8 } else { std.num.min(extra.to_u32() + 1, 254u32).to_u8() }
@@ -303,9 +354,10 @@ priv fn choose_blocks(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<st
                 if able.contains(p) && !exact.contains(p) { exact.push(p) }
             }
         }
-        let best = best_blocks(able, pairs_only, solo, limits, must_block, must_be_blocked, lured, exact, min_blockers)
+        for p in filter_lure_pairs(t, s, able) { if !exact.contains(p) { exact.push(p) } }
+        let best = best_blocks(able, pairs_only, solo, limits, must_block, must_be_blocked, lured, exact, min_blockers, max_blockers, block_needs_partner, block_only_alone)
         let need = block_score(best, must_block, must_be_blocked, lured, exact)
-        let extra = ExtraBlocking.new(BlockRules { solo, limits, min_blockers, must_block, must_be_blocked, lured, exact })
+        let extra = ExtraBlocking.new(BlockRules { solo, limits, min_blockers, max_blockers, block_needs_partner, block_only_alone, must_block, must_be_blocked, lured, exact })
         fail Paused { question: .Block { seat, able, pairs_only, extra, need } }
     }
     if a is .Blocks(blocks) { blocks } else { [] }
