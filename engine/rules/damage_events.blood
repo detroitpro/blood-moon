@@ -33,6 +33,14 @@ priv fn damage_back(t: cards.Book, returning: [state.Thing], target: state.Thing
     count_wounds(t, s, wounds, track, mut r)
 }
 
+@inline priv fn live_damage(t: cards.Book, s: state.State, hit: DamageEvent) -> bool {
+    hit.amount > 0 && match hit.on {
+        .Object { object, .. } => !is_protected(t, s, object, hit.source.object),
+        .Player(seat) => !s.player(seat).out,
+        .Nothing => false,
+    }
+}
+
 /// Choose replacements before applying any damage result (CR 120.4, 616.1).
 priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, combat: bool = false, announce: bool = true) -> Vec<Wound> needs { Ask } fails { Paused } {
     let wounds: Vec<Wound> = []
@@ -40,11 +48,8 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
     let bit = cards.Proposed.Damage.bit()
     let changes = t.replaces() & bit != 0 && (s.replacement_count() != 0 || t.grave_replaces() & bit != 0)
     if !shared && !changes {
-        let live = [hit for hit in all if hit.amount > 0 && match hit.on {
-            .Object { object, .. } => !is_protected(t, s, object, hit.source.object),
-            .Player(seat) => !s.player(seat).out,
-            .Nothing => false,
-        }]
+        let live: [DamageEvent] = if all.all({ hit => live_damage(t, s, hit) }) { all }
+            else { [hit for hit in all if live_damage(t, s, hit)] }
         for hit in live {
             match hit.on {
                 .Player(seat) => record_player_damage(t, hit.source, hit.amount, seat, combat, mut wounds, mut s)?,
@@ -70,15 +75,19 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
         }
         dealers.push(hit.source)
         events.push(Proposal { on: .Damage, object, seat, source: hit.source.object, source_colours: .Some(hit.source.colours),
-            source_controller: hit.source.controller, source_incarnation: .Some(hit.source.incarnation), source_kinds: hit.source.kinds, amount: hit.amount, combat })
+            source_controller: hit.source.controller, source_incarnation: .Some(hit.source.incarnation), source_kinds: hit.source.kinds, amount: hit.amount, combat,
+            unpreventable: shared && unpreventable_damage(s, hit.source.object, hit.source.incarnation) })
     }
     if events.is_empty() { return wounds }
     let spent: Vec<SpentShield> = []
-    let results = if shared { damage_with_shared_shields(t, events, mut spent, mut s)? }
+    let followups: Vec<DamageFollowup> = []
+    let results = if shared { damage_with_shared_shields(t, events, mut spent, mut followups, mut s)? }
         else {
             let rewritten = rewrite_together(t, s, events)?
+            for hit in rewritten { for x in hit.damage_followups { followups.push(x.clone()) } }
             [DamageResult { amount: rewritten[i].amount, seat: rewritten[i].seat, object: rewritten[i].object, original: i } for i in 0..rewritten.len()]
         }
+    if !followups.is_empty() { apply_damage_followups(t, followups, false, mut s)? }
     let echoes: Vec<DamageEvent> = []
     for i in 0..spent.len() {
         let hit = spent[i]
@@ -125,12 +134,13 @@ priv fn damage_together(t: cards.Book, all: [DamageEvent], mut s: state.State, c
         else { record_damage(t, source, result.amount, result.object, combat, mut wounds, mut s)? }
     }
     if announce { after_damage(t, wounds, mut s)? }
+    if !followups.is_empty() { apply_damage_followups(t, followups, true, mut s)? }
     for e in echoes { let _ = damage_together(t, [e], mut s)? }
     wounds
 }
 
 /// Plan prevention and redirection together while retaining each hit's used effects (CR 615.7, 616.1f).
-priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent: Vec<SpentShield>, mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
+priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent: Vec<SpentShield>, mut followups: Vec<DamageFollowup>, mut s: state.State) -> Vec<DamageResult> needs { Ask } fails { Paused } {
     let projection = s.twin()
     let hits = [event for event in events]
     let used = [Vec.new<Instead>() for _event in events]
@@ -144,7 +154,7 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent:
         let guard_demand: Map<u32, u64> = Map.new()
         for i in pending {
             let hit = hits[i]
-            if shielded.contains(hit.object) { hits[i].amount = 0; continue }
+            if !hit.unpreventable && shielded.contains(hit.object) { hits[i].amount = 0; continue }
             if hit.amount == 0 { continue }
             let options = [a for a in replacements_for(t, projection, hit, []) if
                 !used[i].any({ previous => same_replacement(a, previous) }) && applies(t, projection, hit, a)]
@@ -199,10 +209,13 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent:
             }
             state.commit(mut projection, .Guarded { place: next.text, by: consumed })
         } else if next.change is .ShieldCounter {
-            let _ = shielded.insert(hit.object)
-            hits[i].amount = 0
-            removed.push(hit.object)
-            let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
+            // One shield counters the preventable hits in this batch, even if another hit cannot be prevented.
+            if !hit.unpreventable {
+                let _ = shielded.insert(hit.object)
+                hits[i].amount = 0
+                let _ = take_counter_event(hit.object, cards.SHIELD, 1, mut projection)
+            }
+            if !removed.contains(hit.object) { removed.push(hit.object) }
         } else if next.change is .Redirect {
             let sent = if guard is .Some(g) { std.num.min(g.left, hit.amount) } else { hit.amount }
             let destination = redirected(t, projection, Proposal { amount: sent, ..hit }, next)
@@ -222,12 +235,12 @@ priv fn damage_with_shared_shields(t: cards.Book, events: [Proposal], mut spent:
                 state.commit(mut projection, .Guarded { place: next.text, by: sent })
             }
         } else {
-            hits[i].amount = adjusted(hit.amount, next.how)
+            hits[i].amount = damage_amount_after(t, hit, next)
             if guard is .Some(g) && (g.once || g.report != cards.PreventionReport.None) {
                 let consumed = hit.amount - hits[i].amount
                 spent.push(SpentShield { place: next.text, amount: consumed, dealer: hit.source_controller })
                 state.commit(mut projection, .Guarded { place: next.text, by: consumed })
-            }
+            } else { keep_damage_followup(t, projection, hit, next, hits[i].amount, mut followups) }
         }
     }
     for g in spent { state.commit(mut s, .Guarded { place: g.place, by: g.amount }) }

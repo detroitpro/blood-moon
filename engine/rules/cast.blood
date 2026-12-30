@@ -34,7 +34,7 @@ pub fn legal_plays(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Play>
             if (from is .Graveyard || from is .FieldOrGraveyard) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
         }
         if p.flashback is .Some(cost) {
-            if (slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
+            if flashback_available(t, s, object, p) && (slow || p.is(.Instant) || p.keywords.has(.Flash) || cast_with_flash(t, s, seat, object)) && can_cast(t, s, seat, object, p, cost, p.extra, sources, has_restricted, pool) {
                 out.push(if has_paid_permit(grants, object) { .As { object, way: FLASHBACK_WAY } } else { .Cast(object) })
             }
         }
@@ -180,7 +180,7 @@ priv fn both(a: cards.Extra, b: cards.Extra) -> cards.Extra {
     let x = a
     x.life += b.life
     x.energy += b.energy
-    for i in 0..b.count.to_u64() { let _ = x.add(b.gives[i]) }
+    for i in 0..b.count.to_u64() { let _ = x.add(b.gives[i], b.links_exile(i)) }
     x
 }
 /// The other half of the card, or its back. It's looked at in a copy of the game where it is that.
@@ -674,7 +674,7 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
         let free = way == WITHOUT_MANA || way == OTHER_FACE_WITHOUT_MANA
         let turn = s.turn()
         let slow = turn.active == seat && s.stack().is_empty() && (turn.step is .Main1 || turn.step is .Main2)
-        let flashback = way == FLASHBACK_WAY || (way == NO_WAY && s.object(object).zone == state.Zone.Graveyard && p.flashback.is_some() && !has_paid_permit(available_grants(t, s, seat, slow), object))
+        let flashback = way == FLASHBACK_WAY || (way == NO_WAY && s.object(object).zone == state.Zone.Graveyard && flashback_available(t, s, object, p) && !has_paid_permit(available_grants(t, s, seat, slow), object))
         CastPrice { mana: if free { cards.FREE } else { (if flashback { p.flashback } else { p.cost }) ?? cards.FREE }, extra: p.extra, flashback, any_mana }
     }
     announce(t, object, seat, p, price, mut s)?
@@ -746,14 +746,15 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         cost = picked.mana
         extra = picked.extra
     } else { choose_modes(t, mut s, p.modes, e, mut c)? }
-    if t.has_splice() {
-        let more = choose_splices(t, p, cards.Price { mana: cost, extra }, e, from, any_mana, harmony, mut s)?
-        if more.mana != cost || more.extra != extra {
+    let splice_gains: Vec<u8> = if t.has_splice() {
+        let (more, gains) = choose_splices(t, p, cards.Price { mana: cost, extra }, e, from, any_mana, harmony, mut s)?
+        if more.mana != cost || more.extra != extra || !gains.is_empty() {
             cost = more.mana
             extra = more.extra
             by = cost_change(t, s, seat, object, true, .Some(from)) - discount
         }
-    }
+        move gains
+    } else { [] }
     if p.cast_costs.choice != cards.CostChoice.None {
         let picked = choose_cast_cost(t, s, p, cards.Price { mana: cost, extra }, e, from, any_mana, mut c)?
         cost = picked.mana
@@ -866,6 +867,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     if harmony != state.NOTHING { tap_down(t, harmony, mut s) }
     if preparation != state.NOTHING { state.commit(mut s, .Unprepare { object: preparation }) }
     give_up(t, extra, given, seat, object, mut s, object, s.object(object).incarnation)?
+    if !splice_gains.is_empty() { pay_with_opponent_gain(t, seat, object, splice_gains, mut s)? }
     let cast = without_size(t, s, object)
     state.commit(mut s, .Note { did: .Cast, object, seat, kinds: cast.kinds, colours: cast.colours })
     tell(t, News { on: .Casts, object, who: seat, origin: from }, mut s)
@@ -1126,10 +1128,10 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
         }
     }
     if a.is_loyalty {
-        if a.loyalty > 0 { add_counters(t, source, cards.LOYALTY, a.loyalty.to_u32(), mut s, false)? }
+        if a.loyalty > 0 { add_counters(t, source, cards.LOYALTY, a.loyalty.to_u32(), mut s, false, .Some(seat))? }
         else if a.loyalty < 0 { let _ = remove_counters(t, source, cards.LOYALTY, (0 - a.loyalty.to_i32()).to_u32(), mut s) }
     }
-    if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false)? }
+    if a.put_counters > 0 { add_counters(t, source, a.put_kind, a.put_counters.to_u32(), mut s, false, .Some(seat))? }
     after_event(t, mut s)
     if a.tap { tap_down(t, source, mut s) }
     if a.exerts { exert_permanent(t, source, seat, false, mut s) }
@@ -1177,6 +1179,7 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
             for o in able { sum += std.num.max(crew_power(t, s, o, crew_kind), 0) }
             if sum < g.power.to_i32() { return false }
         } else if able.len() < g.count.to_u64() { return false }
+        if g.how is .RevealSharedColour && reveal_colour_groups(t, s, able, g.count.to_u32()).is_empty() { return false }
         // One card can't be given up twice: together they have to be enough.
         if i > 0 && same_place(x.gives[i - 1].how, g.how) {
             let first = to_give_up(t, s, x.gives[i - 1], e, taps_itself, for_play, crew_kind)
@@ -1187,7 +1190,7 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
 }
 priv fn to_give_up(t: cards.Book, s: state.State, g: cards.Give, e: Eye, taps_itself: bool, for_play: bool = false, crew_kind: u8 = 0) -> Vec<state.Obj> {
     if g.how is .Mill { return top_of(s, e.you, g.count.to_u32()) }
-    let from: [state.Obj] = match g.how { .Discard | .DiscardRandom | .ExileFromHand | .Reveal => s.own(e.you, .Hand), .ExileFromGraveyard => s.own(e.you, .Graveyard), .Process => s.exile(), _ => s.battlefield() }
+    let from: [state.Obj] = match g.how { .Discard | .DiscardRandom | .ExileFromHand | .Reveal | .RevealSharedColour => s.own(e.you, .Hand), .ExileFromGraveyard => s.own(e.you, .Graveyard), .Process => s.exile(), _ => s.battlefield() }
     // The card itself is still in the hand when we look.
     let itself = if e.spell != state.NOTHING { e.spell } else if g.how is .Discard || g.how is .DiscardRandom || g.how is .ExileFromHand || (g.how is .Tap && taps_itself) { e.source } else { state.NOTHING }
     let check_sac = for_play && g.how is .Sacrifice && traits(t, s).forbids
@@ -1204,6 +1207,8 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
         if g.how is .Mill { given.push([]); continue }
         let able = [o for o in to_give_up(t, s, g, e, taps_itself, for_play, crew_kind) if !given.any({ xs => xs.contains(o) })]
         let count = g.count.to_u32()
+        let groups: Vec<Vec<state.Obj>> = if g.how is .RevealSharedColour { reveal_colour_groups(t, s, able, count) } else { [] }
+        if g.how is .RevealSharedColour { able.retain { o => groups.any({ group => group.contains(o) }) } }
         // Something has to be left for the next one.
         if i + 1 < x.count.to_u64() && same_place(g.how, x.gives[i + 1].how) {
             let rest = to_give_up(t, s, x.gives[i + 1], e, taps_itself, for_play, crew_kind)
@@ -1216,7 +1221,7 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
             .Mill => [],
             .Sacrifice => choose_to_sacrifice(e.you, able, count, true)?,
             _ => {
-                let a = Ask.next() ?? fail Paused { question: if g.power > 0 { .Crew { seat: e.you, able: [Strong { object: o, power: crew_power(t, s, o, crew_kind) } for o in able], power: g.power.to_u32() } } else { .GiveUp { seat: e.you, how: g.how, able, count } } }
+                let a = Ask.next() ?? fail Paused { question: if g.power > 0 { .Crew { seat: e.you, able: [Strong { object: o, power: crew_power(t, s, o, crew_kind) } for o in able], power: g.power.to_u32() } } else { .GiveUp { seat: e.you, how: g.how, able, count, groups } } }
                 if a is .Cards(chosen) { chosen } else { [] }
             }
         }
@@ -1224,15 +1229,25 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
     }
     given
 }
+/// A common colour must be shared by the whole group. Colourless isn't a colour (CR 105.2c).
+priv fn reveal_colour_groups(t: cards.Book, s: state.State, able: [state.Obj], count: u32) -> Vec<Vec<state.Obj>> {
+    let colours = [without_size(t, s, o).colours for o in able]
+    let groups: Vec<Vec<state.Obj>> = []
+    for c in 0..5u8 {
+        let group = [able[i] for i in 0..able.len() if colours[i] & (1u8 << c) != 0]
+        if group.len() >= count.to_u64() { groups.push(group) }
+    }
+    groups
+}
 /// A mana ability or mana payment method can't spend something already promised to the spell.
 fn promised_costs(x: cards.Extra, given: Vec<Vec<state.Obj>>) -> Vec<(state.Obj, cards.How)> {
     let out: Vec<(state.Obj, cards.How)> = []
-    for i in 0..given.len() { if !(x.gives[i].how is .Reveal) { for object in given[i] { out.push((object, x.gives[i].how)) } } }
+    for i in 0..given.len() { if !x.gives[i].how.reveals() { for object in given[i] { out.push((object, x.gives[i].how)) } } }
     out
 }
 priv fn reveal_costs(t: cards.Book, x: cards.Extra, given: [Vec<state.Obj>], spell: state.Obj, mut s: state.State) {
     for i in 0..given.len() {
-        if !(x.gives[i].how is .Reveal) { continue }
+        if !x.gives[i].how.reveals() { continue }
         for card in given[i] { state.commit(mut s, .ShowFor { card, spell }) }
         if !given[i].is_empty() { remember_paid(t, spell, given[i][0], mut s) }
     }
@@ -1272,11 +1287,19 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 if snap is .Some(p) { save_paid(spell, p, mut s) }
                 if host != state.NOTHING {
                     let h = state.Thing.Object { object: host, incarnation: host_inc }
-                    for o in given[i] { if s.object(o).zone == state.Zone.Exile { state.commit(mut s, .ExileBy { held: state.Held { card: s.thing(o), host: h } }) } }
+                    for o in given[i] {
+                        if s.object(o).zone == state.Zone.Exile { state.record_exile(mut s, s.thing(o), h) }
+                    }
+                }
+                if x.links_exile(i) && spell != state.NOTHING {
+                    let source = s.thing(spell)
+                    for card in moved_cards(s, given[i], .Some(.Exile)) {
+                        state.commit(mut s, .LinkExile { link: state.LinkedExile { card, source, stamp: 0, grants_look: false } })
+                    }
                 }
             }
             .Return => move_all(t, given[i], .Hand, mut s)?,
-            .Reveal => { if spell == state.NOTHING { for o in given[i] { state.commit(mut s, .RevealCard { card: s.card_of(o) }) } } }
+            .Reveal | .RevealSharedColour => { if spell == state.NOTHING { for o in given[i] { state.commit(mut s, .RevealCard { card: s.card_of(o) }) } } }
             .Tap => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; tap_all(t, given[i], mut s) }
             .Blight => {
                 if given[i].len() != 0 {
