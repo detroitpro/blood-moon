@@ -152,3 +152,32 @@ The remaining Conduit of Storms comparison differs on when the mana trigger expi
 | Mad Dog | The intervening condition needs both attack history and control history for the same incarnation. |
 | Predatory Advantage | As confirmed by the May 2009 ruling, count the triggering opponent's creature casts at the end step and again as the ability resolves. |
 | Alex Wilder, Runaway | Keep the trigger for the source or another creature you control. Test who originally cast that permanent before checking its casting zone. |
+
+## Third paired review
+
+| Cards | Decision |
+| --- | --- |
+| Dovin, Hand of Control, Kiora, the Crashing Wave, and Soratami Cloud Chariot | Use the second draft's expressly announced target for both directions of protection. The filters apply when choosing the target, and the shield refers to that object after resolution (CR 115.1, 608.2b, 615.1). |
+| Well of Knowledge, Breaking Wave, Morgue Burst, and Heretic's Punishment | Both drafts compile to the same rules. |
+| Foul Renewal | Keep the condition that a card actually returned to hand. A legal battlefield target does not make an illegal graveyard target supply a toughness (CR 608.2b, 608.2h). |
+| Prowl, Stoic Strategist | A Vehicle need not currently have the artifact card type. Keep the subtype alone with the tap and distinctness restrictions (CR 205.3g, 613.1d). The linked-play trigger still needs importer support. |
+| Sands of Time | Both drafts toggle the same permanents in the same event. The static step skip still needs importer support (CR 500.11, 608.2f). |
+| Aurora Champion, Bull-Rush Bruiser, Khorvath Brightflame, and Sickle Dancer | Match the specified subtype across the team, including noncreature permanents with that subtype. The three attack triggers check the condition at trigger time and again at resolution (CR 102.3, 205.3m, 603.4). |
+| Regna, the Redeemer | Count any teammate's life gain during the turn, with the intervening check at both trigger and resolution (CR 102.3, 603.4). |
+| Azra Bladeseeker | Each teammate makes a separate discard choice. Draw after that round only for players who actually discarded (CR 101.4, 608.2c). |
+
+## Combat drafts
+
+An independent pass drafted all 34 names before comparing records. Initially, 21 pairs compiled the same, five differed, seven were blocked on at least one side, and one had a mismatched anchor.
+
+| Cards | Decision |
+| --- | --- |
+| Decorated Champion, Rushblade Commander, Sylvia Brightspear, and Thrasher Brute | Keep the subtype and team scope. A teammate's qualifying permanent counts (CR 102.3, 205.3m). |
+| Dragon Hunter and Kemba's Legion | Use the explicit creature filter for blocking Dragons and the Attachment-to-Source filter for counting Equipment (CR 509.1a, 509.1b, 702.17c). |
+| Ever-Watching Threshold | Group relevant attacks by the declaring opponent. One opponent attacking two qualifying destinations triggers once. Two opponents trigger separately (CR 508.3, 603.2c). |
+| Kytheon, Hero of Akros | Count the other creatures actually declared as attackers in that combat, including those that have left combat. Keep the back-face opponent target and its deadline (CR 508.3a, 511.2, 603.4). |
+| Melee | Rebuild the spell from both printed instructions and retain its casting restrictions. The delayed event includes a creature that entered attacking and identifies that same creature for untapping and removal from combat (CR 506.4, 509.5g, 603.7). |
+| Nahiri, the Unforgiving | The first loyalty ability compels an attack on a player if able through the beginning of the controller's next turn. Compleated still needs importer support (CR 508.1d, 611.2a). |
+| Rhoda, Geist Avenger | Use the existing +1/+1 counter kind. A tap caused by declaration is excluded (CR 122.1a, 508.1f). |
+| Sting, the Glinting Dagger, and Trailblazer's Torch | Use current blocking relations. The Torch's trigger refers to the creature from its event, even if the Equipment was moved to a different host (CR 506.4, 509.1h, 113.7a). |
+| Brutal Hordechief | Both drafts set a global chooser for blocks. Keep the record out until the chooser can be limited to creatures the controller's opponents control, including during a shared team turn (CR 508.1a, 509.1a, 102.3). |
