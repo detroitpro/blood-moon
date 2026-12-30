@@ -157,6 +157,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         if r.may { add_step(mut r, .Decide) }
         return
     }
+    if kind == "TargetSlots" {
+        target_slots(e, mut r, mut b)?
+        return
+    }
     if kind != "Explore" { r.explore_subject = .None }
     if kind == "GenericEffect" {
         if suspend_grant(e, group, mut r, duration, mut b)? { return }
@@ -244,6 +248,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, rule)
         return
     }
+    if kind == "GrantReplacement" && text_in(e.get("replacement") ?? e, "event") == "Moved" &&
+        text_in(e.get("replacement") ?? e, "destination_zone") == "Graveyard" {
+        let rule = grant_death_replacement(e, duration, mut r, mut b)?
+        add_step(mut r, rule)
+        return
+    }
+    if kind == "GrantReplacement" && text_in(e.get("replacement") ?? e, "event") == "GainLife" {
+        let rule = grant_no_life(e, duration, r)?
+        add_step(mut r, rule)
+        return
+    }
     if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) == "None" &&
         text_in(e.get("replacement") ?? e, "event") == "DamageDone" {
         only(e, kind, "|type|target|replacement|description|")?
@@ -279,7 +294,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .GameResult { who, wins: kind == "WinTheGame", when: r.scope_filter }
         }
         "DealDamage" => {
-            only(e, kind, "|type|amount|target|damage_source|")?
+            only(e, kind, "|type|amount|target|damage_source|damage_cant_be_prevented|")?
             let quantity = at(e, "amount")?
             let target = at(e, "target")?
             let measured = quantity.get("qty") ?? quantity
@@ -297,6 +312,12 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let speaks_of_it = r.last is .Some(_)
             let before = if host_damage { b.add_amount(.PowerOf(.Host)) } else if from is .Itself && !speaks_of_it { cards.NO_AMOUNT } else { amount(quantity, r, mut b)? }
             let to = about(target, group, mut r, mut b, true, false, false, false, from is .Host)?
+            if yes(e, "damage_cant_be_prevented") {
+                if from != cards.Ref.Itself || r.may || r.scope.is_some() {
+                    fail Unsupported { what: "unpreventable damage from another source or scope" }
+                }
+                add_step(mut r, .ForbidPrevention { from_source: true })
+            }
             .Damage { amount: if before == cards.NO_AMOUNT { amount(quantity, r, mut b)? } else { before }, to, from }
         }
         "DamageAll" => {
@@ -430,7 +451,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "HideawayConceal" => conceal_exiled(e, group, mut r, mut b)?,
         "RevealTop" => {
-            only(e, kind, "|type|player|count|")?
+            only(e, kind, "|type|player|count|save_as|")?
+            if has_field(e, "save_as") && at(e, "save_as")?.as_u64() != .Some(0) {
+                fail Unsupported { what: "revealing into a named tracked set" }
+            }
             let player = at(e, "player")?
             let who = if tag(player) == "ScopedPlayer" && !r.effects.is_empty() &&
                 r.effects[r.effects.len() - 1].what is .ShuffleIn { what: .Target(n), .. } {
@@ -441,10 +465,23 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             } else { library_player(player, group, mut r, mut b)? }
             .Reveal { who, count: amount(at(e, "count")?, r, mut b)? }
         }
+        "LookAtLibraryTop" => {
+            only(e, kind, "|type|player|target|count|viewer|save_as|")?
+            let viewer = at(e, "viewer")?
+            only(viewer, "the player looking at the library", "|type|")?
+            if tag(viewer) != "Controller" || r.scope.is_some() || (has_field(e, "player") && has_field(e, "target")) ||
+                (has_field(e, "save_as") && at(e, "save_as")?.as_u64() != .Some(0)) {
+                fail Unsupported { what: "looking at a library with a separate viewer, target, or tracked set" }
+            }
+            let subject = e.get("player") ?? at(e, "target")?
+            let who = library_player(subject, group, mut r, mut b)?
+            .LookAtTop { who, count: amount(at(e, "count")?, r, mut b)? }
+        }
         "RevealUntil" => reveal_until(e, group, mut r, mut b)?,
         "ExileFromTopUntil" => exile_until(e, group, mut r, mut b)?,
         "ChooseFromZone" => choose_from_group(e, mut r, mut b)?,
         "ChooseObjectsIntoTrackedSet" => choose_tracked_objects(e, mut r, mut b)?,
+        "ChooseRandomObject" => choose_random_object(e, mut r, mut b)?,
         "Choose" => {
             let chooser = text_in(e, "chooser")
             let who: cards.Ref = match chooser {
@@ -643,8 +680,13 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .Surveil { who, count: amount(at(e, "count")?, r, mut b)? }
         }
         "GainLife" => {
-            only(e, kind, "|type|amount|player|")?
-            let who: cards.Ref = if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { you(r) }
+            only(e, kind, "|type|amount|player|target|")?
+            let who: cards.Ref = if e.get("target") is .Some(p) && !p.is_null() {
+                if has_field(e, "player") { fail Unsupported { what: "a life gain with two recipients" } }
+                only(p, "the life gain recipient", "|type|")?
+                if tag(p) != "Controller" { fail Unsupported { what: "life gain for an unclear player" } }
+                you(r)
+            } else if e.get("player") is .Some(p) { about(p, group, mut r, mut b)? } else { you(r) }
             .GainLife { who, amount: amount(at(e, "amount")?, recipient_numbers(who, r), mut b)? }
         }
         "LoseLife" => {
@@ -861,9 +903,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
         }
         "Sacrifice" => {
-            only(e, kind, "|type|target|count|")?
+            only(e, kind, "|type|target|count|player|")?
             let what = at(e, "target")?
-            if tag(what) == "SelfRef" {
+            if has_field(e, "player") {
+                let who = at(e, "player")?
+                only(who, "the player who sacrifices", "|type|")?
+                if tag(who) != "LegalTargetController" || tag(what) != "TrackedSet" || fixed(e, "count")? != 1 ||
+                    picked_by_target_controller(r, b, false).is_none() || tracked_ref(what, r)? != cards.Ref.Picked {
+                    fail Unsupported { what: "a sacrifice by a different player or of a different object" }
+                }
+                .TheirSacrifice(.Picked)
+            } else if tag(what) == "SelfRef" {
                 if e.get("count") is .Some(_) && fixed(e, "count")? != 1 { fail Unsupported { what: "Sacrifice of itself more than once" } }
                 .Sacrifice(about(what, group, mut r, mut b)?)
             } else if tag(what) == "ParentTarget" && !r.delayed && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Damage { from: .Target(src), .. } {
@@ -977,6 +1027,15 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             let from = text_in(e, "origin")
             let dest = text_in(e, "destination")
+            if tag(t_) == "OtherLegalParentTargets" {
+                if dest != "Hand" || from != "Battlefield" || act.is_some() || r.scope.is_some() ||
+                    has_field(e, "enter_tapped") || has_field(e, "face_down") || has_field(e, "enters_under") {
+                    fail Unsupported { what: "moving the other legal targets to a different destination" }
+                }
+                let what = about(t_, group, mut r, mut b)?
+                add_step(mut r, .Bounce(what))
+                return
+            }
             let under_caster = false
             if has_field(e, "enters_under") && !(tag(t_) == "TrackedSet" || tag(t_) == "LastCreated") {
                 if dest != "Battlefield" || from != "Graveyard" || text_in(e, "enters_under") != "You" ||
@@ -1185,11 +1244,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 add_step(mut r, .Tuck { what: .Picked, from_top: 0 })
                 return
             }
-            if tag(target) == "TrackedSet" && !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .LookAtTop { count, .. } &&
-                b.amount(count) != cards.Amount.Fixed(1) {
-                fail Unsupported { what: "one card to the library from a looked-at pile without an identified choice and remainder" }
+            let looked_at_one = false
+            if tag(target) == "TrackedSet" && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .LookAtTop { count, .. } {
+                if b.amount(count) != cards.Amount.Fixed(1) {
+                    fail Unsupported { what: "one card to the library from a looked-at pile without an identified choice and remainder" }
+                }
+                looked_at_one = true
             }
-            if tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1 { fail Unsupported { what: "several cards at a place in a library" } }
+            if (has_field(e, "count") || !looked_at_one) && (tag(at(e, "count")?) != "Fixed" || fixed(e, "count")? != 1) {
+                fail Unsupported { what: "several cards at a place in a library" }
+            }
             let beneath = cards.NO_AMOUNT
             let from_top = match tag(position) {
                 "Top" | "Bottom" => { only(position, "a place in a library", "|type|")?; if tag(position) == "Top" { 1u32 } else { 0u32 } }
@@ -1319,7 +1383,8 @@ priv fn recipient_numbers(who: cards.Ref, r: Reading) -> Reading {
 }
 priv fn is_ref_target(n: std.json.DocNode) -> bool {
     let k = tag(n)
-    k == "TrackedSet" || k == "TrackedSetFiltered" || k == "ParentTarget" || k == "LastCreated"
+    k == "TrackedSet" || k == "TrackedSetFiltered" || k == "ParentTarget" || k == "LastCreated" ||
+        k == "ChosenObject" || k == "OtherLegalParentTargets"
 }
 priv fn parent_player(is_ctrl: bool, r: Reading) -> cards.Ref fails { Unsupported } {
     if r.last is .Some(k) && k.1 == 1 { return if is_ctrl { .TargetController(k.0) } else { .TargetOwner(k.0) } }
