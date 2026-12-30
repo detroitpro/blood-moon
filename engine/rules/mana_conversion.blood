@@ -1,0 +1,113 @@
+/// Activated mana abilities that spend one mana to make more of the same colour (CR 605.3).
+namespace rules
+
+priv struct ConversionPayment {
+    seat: state.Seat
+    cost: cards.Cost
+    by: i32
+    ctx: PayFor
+    reserve: i32
+    any_mana: u8
+    blocked: Vec<state.Obj>
+    promised: Vec<(state.Obj, cards.How)> = []
+}
+
+priv layer NoConversionAnswers(): Ask {
+    fn next() -> Option<Answer> { .None }
+}
+
+priv fn paying_conversion(t: cards.Book, ctx: PayFor) -> bool {
+    if ctx is .Ability { ability, .. } {
+        let adds = t.ability(ability).adds
+        adds.at != 0 && t.adds(adds).mana_conversion
+    } else { false }
+}
+
+priv fn free_for_conversion(p: ConversionPayment, o: state.Obj, gone: bool) -> bool {
+    !p.blocked.contains(o) && !p.promised.any({ k => k.0 == o && (k.1 is .Tap || gone) })
+}
+
+priv fn can_convert_now(t: cards.Book, s: state.State, p: ConversionPayment, source: state.Obj, ability: u32) -> bool {
+    let o = s.object_view(source)
+    if o.zone != state.Zone.Battlefield || o.controller != p.seat || o.tapped || !free_for_conversion(p, source, false) { return false }
+    let a = t.ability(ability)
+    if a.adds.at == 0 || !t.adds(a.adds).mana_conversion || !is_ready(t, s, source) { return false }
+    let tr = traits(t, s)
+    if tr.silences && s.seen(source).silent { return false }
+    if tr.forbids && activate_forbidden(t, s, p.seat, source, true, false) { return false }
+    if (a.once && s.has_used(source, ability)) || (a.once_ever && s.has_used_ever(source, ability)) { return false }
+    a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, source, s.object(source)))
+}
+
+priv fn after_conversion(t: cards.Book, s: state.State, p: ConversionPayment, earlier: [Tap], source: state.Obj, ability: u32, seed: Option<Tap>) -> bool {
+    let next = s.twin()
+    // shortcut: the payment preview can follow mana abilities whose costs and mana triggers do not ask for another choice.
+    let completed = try {
+        provide { NoConversionAnswers() } {
+            if seed is .Some(x) { tap_for_mana(t, x, mut next)? }
+            if !can_convert_now(t, next, p, source, ability) { false }
+            else { use_mana_ability(t, source, ability, p.seat, mut next)?; true }
+        }
+    } catch { Paused { .. } => false }
+    if !completed { return false }
+    let options = [x for x in mana_sources(t, next, p.seat) if free_for_conversion(p, x.source, x.is_gone()) && tap_allows(t, next, p.seat, x, p.ctx)]
+    for x in earlier {
+        if x.ability == HELPS && next.object(x.source).zone == state.Zone.Battlefield && !next.object(x.source).tapped { options.push(x) }
+        if x.ability == DELVED && next.object(x.source).zone == state.Zone.Graveyard { options.push(x) }
+    }
+    if options.len() > 1 { options.sort_by { a, b => std.Ord.cmp(a.source.n, b.source.n) } }
+    can_afford_directly(t, next, p.seat, p.cost, p.by, options, life_to_pay(next, p.seat, p.reserve), p.ctx, p.any_mana) ||
+        conversion_plays(t, next, p, options, true).len() > 0
+}
+
+/// Find an activation, or a source that can fund it, which leaves a way to finish the payment.
+priv fn conversion_plays(t: cards.Book, s: state.State, p: ConversionPayment, sources: [Tap], one: bool) -> Vec<Play> {
+    let found: Vec<Play> = []
+    let seeds: Vec<Tap> = mana_sources(t, s, p.seat)
+    for source in s.battlefield() {
+        let printed = t.card_view(s.card_of(source))
+        if !t.rare(printed.rare).mana_conversion && !s.extra_ability_cards(source).any({ c => t.rare(t.card_view(c).rare).mana_conversion }) { continue }
+        let all = card_abilities(t, s, source, .Activated)
+        while next_card_ability(mut all) is .Some(ability) {
+            if !can_convert_now(t, s, p, source, ability) { continue }
+            let a = t.ability(ability)
+            let ctx = PayFor.Ability { source, ability, x_cost: false }
+            if use_pool_for(t, s, p.seat, a.mana, ctx).0 == cards.FREE {
+                if after_conversion(t, s, p, sources, source, ability, .None) {
+                    found.push(.Activate { source, ability })
+                    if one { return found }
+                }
+                continue
+            }
+            for seed in seeds {
+                if seed.source == source || !free_for_conversion(p, seed.source, seed.is_gone()) || !tap_allows(t, s, p.seat, seed, ctx) { continue }
+                if seed.is_pays() && seed.hurts.to_i32() > life_to_pay(s, p.seat, p.reserve) { continue }
+                let colour = std.EnumTag.tag(seed.colour)
+                let makes = seed.also
+                makes.of[colour] = seed.makes
+                if use_pool(a.mana, makes).0 != cards.FREE { continue }
+                let play = Play.Mana(seed)
+                if !found.contains(play) && after_conversion(t, s, p, sources, source, ability, .Some(seed)) {
+                    found.push(play)
+                    if one { return found }
+                }
+            }
+        }
+    }
+    found
+}
+
+priv fn offer_mana_conversions(t: cards.Book, p: ConversionPayment, helping: Option<cards.Keywords>, mut s: state.State) needs { Ask } fails { Paused } {
+    loop {
+        let sources = [x for x in payment_sources(t, s, p.seat, p.blocked[0], helping, p.promised) if tap_allows(t, s, p.seat, x, p.ctx)]
+        let plays = conversion_plays(t, s, p, sources, false)
+        if plays.is_empty() { return }
+        if can_afford_directly(t, s, p.seat, p.cost, p.by, sources, life_to_pay(s, p.seat, p.reserve), p.ctx, p.any_mana) { plays.insert(0, .Pass) ?? () }
+        let answer = Ask.next() ?? fail Paused { question: .Act { seat: p.seat, plays, during: true, paying: true } }
+        match answer {
+            .Play(.Mana(tap)) => tap_for_mana(t, tap, mut s)?,
+            .Play(.Activate { source, ability }) => use_mana_ability(t, source, ability, p.seat, mut s)?,
+            _ => return,
+        }
+    }
+}
