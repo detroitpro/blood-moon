@@ -84,6 +84,8 @@ pub struct Walk {
     priv gone: Vec<state.Obj>
     /// Cards they give up one by one, where we ask for all of them.
     priv partly: Vec<state.Obj>
+    /// Phase records optional discards first, then the rest of the simultaneous choices.
+    priv alternative_discards: Option<Vec<(state.Seat, Vec<state.Obj>)>> = .None
     /// What they tapped for a cost. It isn't tapped for mana.
     priv tapped: Vec<state.Obj>
     /// The maximum life to use for the recorded choice of Phyrexian symbols.
@@ -95,9 +97,13 @@ pub struct Walk {
     priv activation_costs_offered: u64 = 0
     /// Ordinary mana left in the recording after the previous action.
     priv recorded_mana: Vec<(state.Seat, cards.Mana)> = []
+    priv returned_by_trigger: Vec<(u64, state.Obj)> = []
 }
 
-@derive(Copy) priv struct RecordedReplacement { source: u64, redirect_to: u64 = 0, damage_from: Option<u64> = .None }
+@derive(Copy) priv struct RecordedReplacement {
+    source: u64, redirect_to: u64 = 0, damage_from: Option<u64> = .None, to_command: bool = false,
+    unnamed_prevention: bool = false
+}
 
 /// The place that the importer writes for abilities that one thing gives another.
 const GIVEN: u8 = 250
@@ -183,7 +189,8 @@ priv fn supplemental_order(deck: std.json.DocNode, names: Vec<str>, name_of: Map
 }
 
 /// Plays one recorded step. Our engine may ask more than theirs on the way, or less.
-pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Differs } {
+pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] = []) -> u64 fails { Differs } {
+    w.returned_by_trigger.clear()
     let action = field(line, "do")
     let kind = text(field(action, "type"))
     if std.mem.replace(mut w.unavailable, .None) is .Some(start) {
@@ -210,6 +217,13 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     let who = state.Seat { n: number(field(line, "who")).to_u8() }
     let after = field(line, "view")
     let asks = field(line, "asks")
+    if kind != "PassPriority" || w.g.asking() is .Some(.Order { .. }) {
+        let first = if kind == "OrderTriggers" {
+            let depth = size(field(after, "stack"))
+            depth - std.num.min(depth, size(field(data, "order")))
+        } else { w.g.state().stack().len() }
+        w.returned_by_trigger = returned_by_repeated_triggers(w, after, following, first)
+    }
     let commander = std.mem.replace(mut w.asked_commander, object(w.ours, field(field(asks, "data"), "commander_id")))
     let categories = std.mem.replace(mut w.categories, if text(field(asks, "type")) == "CategoryChoice" {
         let all = field(field(asks, "data"), "categories")
@@ -552,12 +566,18 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         w.unavailable = .Some(at)
         return 0
     }
-    // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 730.1).
-    if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" &&
-        w.g.asking() is .Some(.Target { spell, .. }) && w.g.state().ability(spell).is_none() && !w.is_on_their_stack(spell, after) {
-        try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unaffordable target is $why" } }
-        w.prune_tokens()
-        return 0
+    // Phase can silently cancel an announcement when a chosen target makes its dynamic cost unaffordable (CR 734.1).
+    if kind == "ChooseTarget" && asked_before == "TargetSelection" && next == "Priority" && w.g.asking() is .Some(.Target { spell, able, checks_payment, .. }) {
+        let s = w.g.state()
+        let canceled = if s.ability(spell) is .Some(a) {
+            !a.triggered && checks_payment && size(field(after, "stack")) + 1 == s.stack().len() &&
+                !able.contains(thing(w, field(data, "target")))
+        } else { !w.is_on_their_stack(spell, after) }
+        if canceled {
+            try { w.g.take_back(who)? } catch { why => fail Differs { step: at, what: "taking back an unaffordable target is $why" } }
+            w.prune_tokens()
+            return 0
+        }
     }
     // The rules have X and additional costs before targets (CR 601.2b and c). Phase asks for them later.
     if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { purpose: .Casting, .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. }) || w.g.asking() is .Some(.Pick { announcing: true, .. })) {
@@ -791,14 +811,17 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         if !s.stack().is_empty() { w.search_choices.push((s.stack()[s.stack().len() - 1], who, field(data, "accept").as_bool() ?? false)) }
         return w.catch_up(line, at)?
     }
-    // An optional return from one graveyard is a yes/no choice in Phase.
+    // Phase may decline all of the optional returns in one answer.
     if kind == "DecideOptionalEffect" && asked_before == "OptionalEffectChoice" && next != "OptionalEffectChoice" &&
-        w.g.asking() is .Some(.Pick { seat, spell, able, least: 0, most: 1, announcing: false }) && seat == who &&
-        able.len() == 1 && able[0] is .Object { object: target, .. } && w.g.state().object(target).zone == state.Zone.Graveyard &&
+        w.g.asking() is .Some(.Pick { seat, spell, able, least: 0, most, announcing: false }) && seat == who &&
+        able.all({ target => target is .Object { object, .. } && w.g.state().object(object).zone == state.Zone.Graveyard }) &&
         opponent_targets(w.g.cards(), w.g.state(), spell) {
-        give(mut w.g, seat, .Things(if field(data, "accept").as_bool() ?? false { [able[0]] } else { [] }), at)?
-        w.remember_order(line)
-        return answers + 1 + w.catch_up(line, at)?
+        let accept = field(data, "accept").as_bool() ?? false
+        if (!accept && next == "Priority") || (most == 1 && able.len() == 1) {
+            give(mut w.g, seat, .Things(if accept { [able[0]] } else { [] }), at)?
+            w.remember_order(line)
+            return answers + 1 + w.catch_up(line, at)?
+        }
     }
     if kind == "DecideOptionalEffect" && next == "Priority" &&
         w.g.asking() is .Some(.Choose { seat, spell, of: .Number { from: 0, to } }) && seat == who && asks_to_draw_some(w.g, spell) {
@@ -876,6 +899,16 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
     }
     // Their choices for simultaneous portions can arrive in a different order, and they can ask about
     // effects that commute. Keep the chosen source until the rule actually comes to that choice.
+    if kind == "ChooseReplacement" && !ordering_replacements && asked_before == "ReplacementChoice" &&
+        replacements.len() == 2 && replacements[0].source == replacements[1].source &&
+        replacements[0].to_command != replacements[1].to_command {
+        let card = w.ours.lookup(replacements[0].source) ?? state.NOTHING
+        let index = number(field(data, "index"))
+        if card != state.NOTHING && w.g.state().is_commander(card) && index < replacements.len() {
+            w.commander_returns.push((card, replacements[index].to_command))
+            return w.catch_up(line, at)?
+        }
+    }
     if kind == "ChooseReplacement" && !ordering_replacements && asked_before == "ReplacementChoice"
        && replacements.len() > 0 && discard_source(w, replacements[0].source) {
         w.discard_replacements.push((who, number(field(data, "index")) == 0))
@@ -925,6 +958,24 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         return 1 + w.catch_up(line, at)?
     }
     if kind == "ChooseReplacement" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
+    if kind == "PayUnlessCost" && asked_before == "UnlessPayment" && w.g.asking() is .Some(.Discard { unless_one, .. }) &&
+        (w.alternative_discards.is_some() || !unless_one.is_empty()) {
+        if w.alternative_discards.is_none() { w.alternative_discards = .Some([]) }
+        return 0
+    }
+    if kind == "SelectCards" && (asked_before == "WardDiscardChoice" || asked_before == "DiscardChoice") &&
+        std.mem.replace(mut w.alternative_discards, .None) is .Some(waiting) {
+        waiting.push((who, objects(w.ours, field(data, "cards"), false)))
+        while w.g.asking() is .Some(.Discard { seat, .. }) {
+            let i = for k in 0..waiting.len() { if waiting[k].0 == seat { break k } } else { waiting.len() }
+            if i == waiting.len() { break }
+            let (_, cards) = waiting.swap_remove(i) catch { NotFound {} => break }
+            give(mut w.g, seat, .Cards(cards), at)?
+            answers += 1
+        }
+        if next != "Priority" { w.alternative_discards = .Some(waiting) }
+        return answers + w.catch_up(line, at)?
+    }
     // We don't ask who can't pay.
     if kind == "PayUnlessCost" && !(w.g.asking() is .Some(.May { .. })) { return w.catch_up(line, at)? }
     if kind == "ChooseUnlessCostBranch" && !(w.g.asking() is .Some(.Modes { .. })) { return w.catch_up(line, at)? }
@@ -1132,7 +1183,7 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         "PlayFaceDown" => {
             let o = object(w.ours, field(data, "object_id"))
             let found: Option<rules.Play> = .None
-            if q is .Act { plays, .. } { for p in plays { if p is .As { object: x, way } && x == o && way < rules.SUSPEND { let k = w.g.cards().way(rules.printed(w.g.cards(), w.g.state(), o).ways.first + rules.way_index(way)).kind; if k is .Morph || k is .Disguise { found = .Some(p); break } } } }
+            if q is .Act { plays, .. } { for p in plays { if p is .As { object: x, way } && x == o && way < rules.SUSPEND { if playing_way(w.g.cards(), w.g.state(), o, way) is .Some(k) && (k is .Morph || k is .Disguise) { found = .Some(p); break } } } }
             .Play(found ?? fail Differs { step: at, what: "a card we can't play face down" })
         }
         "TurnFaceUp" => .Play(.TurnFaceUp(object(w.ours, field(data, "object_id")))),
@@ -1345,8 +1396,9 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
             if merged_order(mut w, abilities, field(after, "stack")) is .Some(places) {
                 .Order(places)
             } else {
-                let places: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) { .None } else { their_order(mut w, abilities, order) }
-                .Order(places ?? as_on_stack(mut w, abilities, field(after, "stack"), field(after, "next")))
+                let translated: Option<Vec<u32>> = if abilities.any({ a => a.group != 0 }) { .None } else { their_order(mut w, abilities, order) }
+                let places = translated ?? as_on_stack(mut w, abilities, field(after, "stack"), field(after, "next"))
+                .Order(order_repeated_wards(w, abilities, places, field(after, "stack"), following))
             }
         }
         "ChooseTarget" => {
@@ -1509,7 +1561,8 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails { Di
         }
         other => fail Differs { step: at, what: "no translation for $other" },
     }
-    let submitter = if team_combat && (q is .Attack { .. } || q is .Block { .. }) && w.g.state().teammates(who, q.seat()) { q.seat() } else { who }
+    let combat_team = team_combat && (q is .Attack { .. } || q is .Block { .. }) && w.g.state().teammates(who, q.seat())
+    let submitter = if who == q.seat() || combat_team { w.g.state().decision_maker(q.seat()) } else { who }
     try { w.g.answer(submitter, a)? } catch { why => fail Differs { step: at, what: if doubtful && kind == "ChooseTarget" { "phase itself aims at something that it says isn't legal" } else { "$kind by seat ${who.n} is $why: we ask $asked" } } }
     answers += 1
     w.remember_order(line)
@@ -1596,17 +1649,21 @@ priv fn pass_without_attackers(mut g: game.Game, at: u64) -> u64 fails { Differs
 }
 
 priv fn give(mut g: game.Game, seat: state.Seat, move a: rules.Answer, at: u64) fails { Differs } {
-    try { g.answer(seat, a)? } catch { why => fail Differs { step: at, what: "our own answer is $why" } }
+    let chooser = g.state().decision_maker(seat)
+    try { g.answer(chooser, a)? } catch { why => fail Differs { step: at, what: "our own answer is $why" } }
 }
 
 priv fn colour_place(name: str) -> Option<u64> { match name { "White" => .Some(0), "Blue" => .Some(1), "Black" => .Some(2), "Red" => .Some(3), "Green" => .Some(4), "Colorless" => .Some(5), _ => .None } }
 
-priv fn ordinary_mana(pool: std.json.DocNode) -> Option<cards.Mana> {
-    if size(pool) == 0 { return .None }
+priv fn ordinary_mana(pool: std.json.DocNode, skip_special: bool = false) -> Option<cards.Mana> {
+    if pool.is_null() || (size(pool) == 0 && !skip_special) { return .None }
     let recorded = cards.NO_MANA
     for i in 0..size(pool) {
         let pip = item(pool, i)
-        if size(field(pip, "restrictions")) != 0 || (field(pip, "snow").as_bool() ?? false) { return .None }
+        if size(field(pip, "restrictions")) != 0 || (field(pip, "snow").as_bool() ?? false) {
+            if skip_special { continue }
+            return .None
+        }
         let .Some(colour) = colour_place(text(field(pip, "color"))) else { return .None }
         if recorded.of[colour] == std.u8.MAX { return .None }
         recorded.of[colour] += 1
@@ -1622,6 +1679,107 @@ priv fn recorded_mana(view: std.json.DocNode) -> Vec<(state.Seat, cards.Mana)> {
         if ordinary_mana(pool) is .Some(mana) { out.push((state.Seat { n: i.to_u8() }, mana)) }
     }
     out
+}
+
+/// The ordinary mana left after a recorded payment says which types paid its generic part.
+priv fn recorded_spend(q: rules.Question, seat: state.Seat, after: std.json.DocNode, choices: rules.ManaSpending) -> cards.Mana {
+    let pool = field(field(item(field(after, "players"), seat.n.to_u64()), "mana"), "mana")
+    let .Some(left) = ordinary_mana(pool, true) else { return choices.suggested }
+    let used = cards.NO_MANA
+    for c in 0..cards.COLOURS {
+        if choices.available.of[c] < left.of[c] { return choices.suggested }
+        used.of[c] = choices.available.of[c] - left.of[c]
+    }
+    if rules.fits(q, .Mana(used)) { used } else { choices.suggested }
+}
+
+/// Restricted and snow mana in Phase's remaining pool identify their producer, colour and count.
+priv fn recorded_special_spend(w: Walk, seat: state.Seat, viewed: std.json.DocNode, index: u32, preferred: u32, only: [u32]) -> u32 {
+    let s = w.g.state()
+    let units = s.special_mana()
+    if index.to_u64() >= units.len() { return preferred }
+    let unit = units[index.to_u64()]
+    let restricted = unit.limit != cards.NO_LIMIT
+    if unit.source == state.NOTHING || (!restricted && !unit.snow) { return preferred }
+    let matching = [x for x in units if x.seat == seat && x.source == unit.source && x.colour == unit.colour &&
+        x.snow == unit.snow && (x.limit != cards.NO_LIMIT) == restricted]
+    if matching.len() != 1 { return preferred }
+    let pool = field(field(item(field(viewed, "players"), seat.n.to_u64()), "mana"), "mana")
+    if pool.is_null() { return preferred }
+    let left: u32 = 0
+    for i in 0..size(pool) {
+        let pip = item(pool, i)
+        if object(w.ours, field(pip, "source_id")) == unit.source &&
+            colour_place(text(field(pip, "color"))) == .Some(std.EnumTag.tag(unit.colour)) &&
+            (field(pip, "snow").as_bool() ?? false) == unit.snow &&
+            (size(field(pip, "restrictions")) != 0) == restricted { left += 1 }
+    }
+    if left > unit.count.to_u32() { return preferred }
+    let spent = unit.count.to_u32() - left
+    if only.any({ n => n == spent }) { spent } else { preferred }
+}
+
+/// A recorded source with restricted mana left can have paid using only a triggered ability.
+priv fn recorded_trigger_mana(ours: Map<u64, state.Obj>, pool: std.json.DocNode, tap: rules.Tap) -> bool {
+    if !tap.is_bonus_only() { return false }
+    for i in 0..size(pool) {
+        let pip = item(pool, i)
+        if size(field(pip, "restrictions")) != 0 && object(ours, field(pip, "source_id")) == tap.source &&
+            colour_place(text(field(pip, "color"))) == .Some(std.EnumTag.tag(tap.colour)) { return true }
+    }
+    false
+}
+
+/// Undo the ambiguity in automatic payments when several observed sources have choices.
+/// An exact solution must produce both the recorded remainder and a legal payment.
+priv fn taps_for_recorded_pool(observed: [rules.Tap], cost: cards.Cost, life: i32, chosen_life: Option<i32>, left: cards.Mana, suggested: [rules.Tap] = []) -> Option<Vec<rules.Tap>> {
+    // Keep the previous order when it already explains the payment. Even taps
+    // producing identical mana can create different triggers (CR 603.3b).
+    let preferred = [tap for tap in suggested if observed.any({ other => tap == other })]
+    for tap in observed { if !preferred.contains(tap) { preferred.push(tap) } }
+    let groups: Vec<Vec<rules.Tap>> = []
+    for tap in preferred {
+        if tap.is_restricted() || tap.is_snow() || tap.is_grants() || tap.ability == rules.HELPS || tap.ability == rules.DELVED { return .None }
+        let group = for i in 0..groups.len() { if groups[i][0].payment_group() == tap.payment_group() { break i } } else { groups.len() }
+        if group == groups.len() { groups.push([tap]) } else { groups[group].push(tap) }
+    }
+    if !groups.any({ choices => choices.len() > 1 }) || groups.len() > 32 { return .None }
+    let routes = [(c, l) for (c, l) in rules.expand_cost(cost, 0, (life / 2).to_u32()) if chosen_life.is_none() || chosen_life == .Some(l.to_i32())]
+    let most = 0u32
+    for (route, _) in routes { most = std.num.max(most, route.value() + left.total()) }
+    let taps: Vec<rules.Tap> = []
+    let work: u32 = 512
+    if find_recorded_taps(groups, 0, left, routes, most, life, cards.NO_MANA, mut work, mut taps) { .Some(taps) } else { .None }
+}
+
+priv fn find_recorded_taps(groups: [Vec<rules.Tap>], at: u64, left: cards.Mana, routes: [(cards.Cost, u32)], most: u32, life: i32, made: cards.Mana, mut work: u32, mut taps: Vec<rules.Tap>) -> bool {
+    if work == 0 || made.total() > most || life < 0 { return false }
+    work -= 1
+    if at == groups.len() {
+        let paid = cards.NO_MANA
+        for c in 0..cards.COLOURS {
+            if made.of[c] < left.of[c] { return false }
+            paid.of[c] = made.of[c] - left.of[c]
+        }
+        for (cost, cost_life) in routes {
+            if cost_life.to_i32() <= life && paid.total() == cost.value() && rules.use_pool(cost, paid).0 == cards.FREE { return true }
+        }
+        return false
+    }
+    for tap in groups[at] {
+        let more = made
+        let primary = std.EnumTag.tag(tap.colour)
+        let fits = for c in 0..cards.COLOURS {
+            let sum = made.of[c].to_u32() + tap.also.of[c].to_u32() + (if c == primary { tap.makes.to_u32() } else { 0 })
+            if sum > 255 { break false }
+            more.of[c] = sum.to_u8()
+        } else { true }
+        if !fits { continue }
+        taps.push(tap)
+        if find_recorded_taps(groups, at + 1, left, routes, most, life - tap.hurts.to_i32(), more, mut work, mut taps) { return true }
+        taps.truncate(at)
+    }
+    false
 }
 
 /// Automatic payments can leave different colors after spending generic mana.
@@ -1673,7 +1831,7 @@ priv fn play_names(g: game.Game, plays: Vec<rules.Play>) -> str {
 priv fn name_of_question(q: rules.Question) -> str {
     match q {
         .Act { .. } => "an action", .KeepHand(_) => "keep or mulligan", .Bottom { .. } => "cards to put back", .Pay { .. } => "a payment", .Attack { .. } => "attackers", .Whom { .. } => "whom to attack", .Pick { .. } => "a choice",
-        .Block { .. } => "blockers", .Divide { .. } => "how to divide", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
+        .Block { .. } => "blockers", .Band { .. } => "an attacking band", .Divide { .. } => "how to divide", .Assign { .. } => "a damage split", .Discard { .. } => "a discard", .KeepOne { .. } => "which legend to keep",
         .Target { slot, .. } => "target $slot", .Arrange { .. } => "a scry or surveil",
         .May { .. } => "whether to do it", .Modes { .. } => "modes", .Choose { .. } => "a choice", .Number { .. } => "X", .Kick { .. } => "a kicker", .Sacrifice { .. } => "a sacrifice", .GiveUp { .. } => "something to give up", .Crew { .. } => "creatures to tap", .Colour { .. } => "a colour of mana", .Search { .. } => "a card from the library", .Take { .. } => "which of the top cards to take", .Order { .. } => "the order of triggers", .Replace { .. } => "the order of replacement effects", .DamageSource { .. } => "a damage source", .RemoveCounter { .. } => "a counter payment",
     }
@@ -1701,7 +1859,79 @@ priv fn their_order(mut w: Walk, ours: Vec<state.Ability>, order: TriggerOrder) 
             if !w.trigger_aliases.contains(alias) { w.trigger_aliases.push(alias) }
         }
     }
+    let first = w.g.state().stack().len()
+    for (position, _) in w.returned_by_trigger {
+        if position < first || position >= first + out.len() { continue }
+        let index = position - first
+        let current = ours[out[index].to_u64()]
+        for j in 0..out.len() {
+            let candidate = ours[out[j].to_u64()]
+            if candidate.source == current.source && candidate.text == current.text && returns_about(w, candidate, position) {
+                let other = out[j]
+                out[j] = out[index]
+                out[index] = other
+                break
+            }
+        }
+    }
     .Some(out)
+}
+
+/// Phase records different grants of ward under the same source and ordinal.
+/// The first payment distinguishes two such triggers when their costs differ.
+priv fn order_repeated_wards(w: Walk, ours: [state.Ability], move places: Vec<u32>, stack: std.json.DocNode, following: [str]) -> Vec<u32> {
+    let depth = size(stack)
+    if places.len() < 2 || depth < places.len() { return places }
+    let top = places.len() - 1
+    let current = ours[places[top].to_u64()]
+    let .Some(current_price) = generic_ward(w.g.cards(), current) else { return places }
+    let row = item(stack, depth - 1)
+    if size(row) < 4 || w.ours.lookup(number_at(row, 0)) != .Some(current.source) { return places }
+    let candidates: Vec<(u64, u32)> = []
+    for i in 0..top {
+        let other = item(stack, depth - places.len() + i)
+        if size(other) < 4 || number_at(other, 0) != number_at(row, 0) || number_at(other, 3) != number_at(row, 3) { continue }
+        let a = ours[places[i].to_u64()]
+        if a.source != current.source || a.other != current.other { continue }
+        if generic_ward(w.g.cards(), a) is .Some(price) { candidates.push((i, price)) }
+    }
+    if candidates.len() != 1 || candidates[0].1 == current_price { return places }
+    for record in following {
+        let parsed = std.json.Doc.parse(record) catch { std.json.Bad { .. } => break }
+        let step = parsed.root()
+        if text(field(field(step, "do"), "type")) != "PassPriority" { break }
+        let remain = size(field(field(step, "view"), "stack"))
+        if remain == depth { continue }
+        if remain + 1 != depth { break }
+        let asks = field(step, "asks")
+        let data = field(asks, "data")
+        let effect = field(data, "pending_effect")
+        let cost = field(data, "cost")
+        let mana = field(cost, "cost")
+        if text(field(asks, "type")) == "UnlessPayment" && text(field(effect, "payment_kind")) == "ward" &&
+            number_in(effect, "source_id") == number_at(row, 0) && text(field(cost, "type")) == "Mana" &&
+            text(field(mana, "type")) == "Cost" && size(field(mana, "shards")) == 0 && number_in(mana, "generic") == candidates[0].1.to_u64() {
+            let other = candidates[0].0
+            let was = places[top]
+            places[top] = places[other]
+            places[other] = was
+        }
+        break
+    }
+    places
+}
+
+priv fn generic_ward(b: cards.Book, ability: state.Ability) -> Option<u32> {
+    if ability.text == rules.WARD2_TRIGGER { return .Some(2) }
+    if rules.is_builtin_trigger(ability.text) { return .None }
+    let trigger = b.trigger(ability.text)
+    if !(trigger.on is .Targeted) || trigger.others_side != cards.Side.Opponent { return .None }
+    let steps = b.spell(trigger.does).effects
+    if steps.count != 2 || !(b.effect(steps, 1).what is .Counter(.Other)) { return .None }
+    let .AskToPay { who: .ThatPlayer, price } = b.effect(steps, 0).what else { return .None }
+    let cost = b.price(price)
+    if cost.extra != cards.NO_EXTRA || cost.mana.value() != cost.mana.generic.to_u32() || cost.mana.xs != 0 { return .None }
+    .Some(cost.mana.generic.to_u32())
 }
 priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
 
@@ -1896,6 +2126,98 @@ priv fn keeps(w: Walk, a: state.Ability, targets: std.json.DocNode) -> bool {
     if a.group != 0 && a.about is .Object { object, .. } && recorded is .Object { object: target, .. } { return object == target }
     false
 }
+
+/// Older recordings identify repeated triggers only by their source and ordinal. A
+/// later pass can show which public permanent a particular trigger returned.
+priv fn returned_by_repeated_triggers(w: Walk, after: std.json.DocNode, following: [str], first: u64 = 0) -> Vec<(u64, state.Obj)> {
+    if following.is_empty() { return [] }
+    let stack = field(after, "stack")
+    let prior: Vec<(u64, u64)> = []
+    let repeats: Vec<(u64, u64)> = []
+    for i in first..size(stack) {
+        let row = item(stack, i)
+        if size(row) < 4 || size(item(row, 2)) != 0 { continue }
+        let key = (number_at(row, 0), number_at(row, 3))
+        if prior.contains(key) && !repeats.contains(key) { repeats.push(key) }
+        prior.push(key)
+    }
+    if repeats.is_empty() { return [] }
+    let board = field(after, "board")
+    let public = [number_in(item(board, i), "id") for i in 0..size(board)]
+    let returned: Vec<u64> = []
+    let out: Vec<(u64, state.Obj)> = []
+    let depth = size(stack)
+    let removed_below = 0u64
+    for next in following {
+        let parsed = std.json.Doc.parse(next) catch { std.json.Bad { .. } => break }
+        let row = parsed.root()
+        if depth <= first { break }
+        let view = field(row, "view")
+        let remains = field(view, "stack")
+        let action = text(field(field(row, "do"), "type"))
+        // Declining a cost for a counter effect can remove a spell underneath
+        // the batch while leaving all the triggers in it untouched.
+        if action == "PayUnlessCost" && removed_below < first && size(remains) + removed_below + 1 == depth &&
+            same_stack_rows(stack, remains, first, depth, removed_below + 1) { removed_below += 1 }
+        let kept = std.num.min(depth, size(remains) + removed_below)
+        // Responses may add to the stack while this batch is still waiting.
+        // Keep following it only while its remaining entries stay in place.
+        if !same_stack_rows(stack, remains, first, kept, removed_below) { break }
+        let players = field(view, "players")
+        let moved: Vec<u64> = []
+        for seat in 0..size(players) {
+            let hand = field(item(players, seat), "hand")
+            for i in 0..size(hand) {
+                let n = number(item(hand, i))
+                if public.contains(n) && !returned.contains(n) { moved.push(n); returned.push(n) }
+            }
+        }
+        if kept == depth { continue }
+        if kept + 1 != depth || action != "PassPriority" { break }
+        depth = kept
+        let original = item(stack, depth)
+        let key = (number_at(original, 0), number_at(original, 3))
+        if size(original) >= 4 && repeats.contains(key) {
+            if moved.len() == 1 && w.ours.lookup(moved[0]) is .Some(o) { out.push((depth, o)) }
+            if moved.is_empty() { out.push((depth, state.NOTHING)) }
+        }
+    }
+    // Wait for every trigger of this source in this batch. A trigger that did
+    // nothing still counts as observed, with no object to match.
+    [entry for entry in out if entry.1 != state.NOTHING && all_returns_observed(stack, out, first, entry.0)]
+}
+
+priv fn same_stack_rows(original: std.json.DocNode, remains: std.json.DocNode, first: u64, end: u64, removed_below: u64) -> bool {
+    for i in first..end {
+        let old = item(original, i)
+        let now = item(remains, i - removed_below)
+        if size(old) != size(now) || number_at(old, 0) != number_at(now, 0) ||
+            number_at(old, 1) != number_at(now, 1) || number_at(old, 3) != number_at(now, 3) { return false }
+    }
+    true
+}
+
+priv fn all_returns_observed(stack: std.json.DocNode, seen: [(u64, state.Obj)], first: u64, position: u64) -> bool {
+    let row = item(stack, position)
+    let source = number_at(row, 0)
+    let place = number_at(row, 3)
+    for i in first..size(stack) {
+        let other = item(stack, i)
+        if size(other) >= 4 && number_at(other, 0) == source && number_at(other, 3) == place &&
+            !seen.any({ entry => entry.0 == i }) { return false }
+    }
+    true
+}
+
+priv fn returns_about(w: Walk, a: state.Ability, position: u64) -> bool {
+    let .Object { object, .. } = a.about else { return false }
+    if rules.is_builtin_trigger(a.text) || !w.returned_by_trigger.contains((position, object)) { return false }
+    let t = w.g.cards()
+    let text = t.spell(t.trigger(a.text).does)
+    text.targets.count == 0 && text.effects.count == 1 &&
+        (t.effect(text.effects, 0).what is .Bounce(.It) || t.effect(text.effects, 0).what is .ToHand(.It))
+}
+
 /// Our triggers in the order in which theirs went on the stack, and those that `next` says will.
 priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNode, next: std.json.DocNode) -> Vec<u32> {
     let first = w.g.state().stack().len()
@@ -1907,7 +2229,7 @@ priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNo
         let x = item(stack, i)
         let id = (number_at(x, 0), if size(x) > 3 { number_at(x, 3) } else { 99 })
         for k in 0..ours.len() {
-            if available_trigger(w, ours, k, id, used) && keeps(w, ours[k], item(x, 2)) {
+            if available_trigger(w, ours, k, id, used) && (keeps(w, ours[k], item(x, 2)) || returns_about(w, ours[k], i)) {
                 matched[i - first] = .Some(k.to_u32())
                 used.push(k.to_u32())
                 break
@@ -1957,6 +2279,16 @@ priv fn as_on_stack(mut w: Walk, ours: Vec<state.Ability>, stack: std.json.DocNo
 priv fn is_there(w: Walk, o: state.Obj, board: std.json.DocNode) -> bool {
     for i in 0..size(board) { if object(w.ours, field(item(board, i), "id")) == o { return true } }
     false
+}
+
+/// A hand source paid only if Phase recorded it in exile. A battlefield source can be sacrificed.
+priv fn paid_from_zone(w: Walk, source: state.Obj, after: std.json.DocNode) -> bool {
+    if w.g.state().object(source).zone is .Hand {
+        let exile = field(after, "exile")
+        for i in 0..size(exile) { if object(w.ours, item(exile, i)) == source { return true } }
+        return false
+    }
+    !is_there(w, source, field(after, "board"))
 }
 
 /// Phase pays assistance automatically. Infer which of the assistant's mana abilities it used.
@@ -2021,6 +2353,7 @@ priv fn playing_way(t: cards.Book, s: state.State, o: state.Obj, way: u32) -> Op
         return if rules.granted_bottom_form(way) > 1 { .Some(.Prototype) } else { .None }
     }
     if way >= rules.SUSPEND { return .None }
+    if rules.is_granted_way(way) { return .Some(t.way(rules.granted_way_index(way)).kind) }
     let ways = rules.printed(t, s, o).ways
     let index = rules.way_index(way)
     if index < ways.count { .Some(t.way(ways.first + index).kind) } else { .None }
@@ -2174,6 +2507,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 .Things([chosen])
             }
             .Choose { of: .SearchZones, .. } if theirs == "Priority" => .Number(1),
+            .Number { purpose: .SpendSpecial { pool, preferred, .. }, only, .. } => .Number(recorded_special_spend(w, seat, after, pool, preferred, only)),
+            .Colour { spending: .Some(p), .. } => .Mana(recorded_spend(q, seat, after, p)),
             // They can skip a defending seat when its only pair is an illegal block.
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
@@ -2318,7 +2653,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
             .Pay { sources, cost, life: available_life, any_colour, .. } => {
                 if theirs == "TargetSelection" && paying_strive(w.g) { break }
-                let life = if cost.has_phyrexian() { std.mem.replace(mut w.phyrexian_life, .None) ?? available_life } else { available_life }
+                let life = if cost.has_phyrexian() { w.phyrexian_life ?? available_life } else { available_life }
                 let tapped: Vec<rules.Tap> = []
                 let board = field(after, "board")
                 for i in 0..size(board) {
@@ -2331,8 +2666,11 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 // What was exiled for it is in exile.
                 let hers = field(item(field(after, "players"), seat.n.to_u64()), "gy")
                 for one in sources { if one.ability == rules.DELVED { let there = false; for i in 0..size(hers) { if object(w.ours, item(hers, i)) == one.source { there = true } }; if !there { tapped.push(one) } } }
-                // What was sacrificed for mana isn't there any more.
-                for one in sources { if one.is_gone() && one.ability != rules.DELVED && !w.gone.contains(one.source) && !is_there(w, one.source, board) { tapped.push(one) } }
+                for one in sources {
+                    if one.ability != rules.DELVED && one.is_gone() && !w.gone.contains(one.source) && paid_from_zone(w, one.source, after) {
+                        tapped.push(one)
+                    }
+                }
                 let observed = tapped.clone()
                 // It takes damage for mana only when it has to.
                 let taps = rules.suggest_with_life(cost, [x for x in tapped if x.hurts == 0], life, any_colour)
@@ -2344,7 +2682,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     let source = source_of(s, top)
                     let aimed = [a.at for a in s.aims() if a.spell == top]
                     for one in sources { if w.gone.contains(one.source) { tapped.push(one) } }
-                    if !rules.can_pay_with_life(if any_colour { rules.relax_cost(cost, 1) } else { cost }, if any_colour { rules.relax_taps(tapped) } else { tapped.clone() }, life) { for one in sources { if one.source == source || aimed.contains(s.thing(one.source)) { tapped.push(one) } } }
+                    if !rules.can_pay_with_life(if any_colour { rules.relax_cost(cost, 1) } else { cost }, if any_colour { rules.relax_taps(tapped, cost) } else { tapped.clone() }, life) { for one in sources { if one.source == source || aimed.contains(s.thing(one.source)) { tapped.push(one) } } }
                     taps = rules.suggest_with_life(cost, tapped, life, any_colour)
                 }
                 // It sometimes taps more than it needs, or chooses a 2-mana ability over a 1-mana one on the same source.
@@ -2396,25 +2734,20 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                         }
                     }
                 }
-                // A triggered mana ability can make several colours from one land tap.
-                // When this is the only source, its exact leftover mana identifies the choice.
-                if taps.len() == 1 && !any_colour && !cost.has_flexible() && cost.snow == 0 &&
-                    w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 &&
-                    ordinary_mana(pool_after) is .Some(left) {
-                    let chosen = taps[0]
-                    for x in observed {
-                        if x.source != chosen.source || x.hurts != chosen.hurts || x.is_restricted() || x.is_snow() ||
-                            x.ability == rules.HELPS || x.ability == rules.DELVED { continue }
-                        let made = x.also
-                        made.of[std.EnumTag.tag(x.colour)] += x.makes
-                        let (owed, spent) = rules.use_pool(cost, made)
-                        let matches = for c in 0..cards.COLOURS {
-                            if made.of[c] - spent.of[c] != left.of[c] { break false }
-                        } else { true }
-                        if owed == cards.FREE && matches {
-                            taps[0] = x
-                            break
-                        }
+                if !any_colour && cost.snow == 0 && !pool_after.is_null() &&
+                    w.g.state().player(seat).mana == cards.NO_MANA && w.g.state().special_mana().len() == 0 {
+                    let left = if left_after == 0 { Option.Some(cards.NO_MANA) } else { ordinary_mana(pool_after) }
+                    let paid_life: Option<i32> = if cost.has_phyrexian() { w.phyrexian_life } else { .None }
+                    if left is .Some(left) && taps_for_recorded_pool(observed, cost, life, paid_life, left, taps) is .Some(exact) { taps = exact }
+                }
+                for x in observed {
+                    if !recorded_trigger_mana(w.ours, pool_after, x) { continue }
+                    for i in 0..taps.len() {
+                        let old = taps[i]
+                        if old.payment_group() != x.payment_group() || old == x { continue }
+                        taps[i] = x
+                        if !rules.pays_with_life(cost, taps, sources, life, any_colour).0 { taps[i] = old }
+                        break
                     }
                 }
                 .Taps(taps)
@@ -2455,6 +2788,14 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 }
                 if out.len() != attackers.len() { break }
                 .Things(out)
+            }
+            .Band { able, .. } => {
+                let bands = field(field(field(line, "do"), "data"), "bands")
+                let band = for i in 0..size(bands) {
+                    let members = objects(w.ours, item(bands, i), false)
+                    if members.any({ o => able.any({ x => x.object == o }) }) { break members }
+                } else { [] }
+                .Cards(band)
             }
             .Pick { able, category: .Some(_), .. } => {
                 let retained = if theirs == "CategoryChoice" && number(field(their_choice, "player")) != seat.n.to_u64() {
@@ -2504,6 +2845,9 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     .Play(seen[0])
                 }
             }
+            // Phase moves every matching card to hand without a question when all are required.
+            .Take { cards, able, least, most, to: .Hand, .. } if theirs == "Priority" &&
+                least == most && able.len() == most.to_u64() => .Piles { top: able.clone(), rest: [o for o in cards if !able.contains(o)] },
             .Act { during: true, plays, .. } => {
                 // The offer still needs an answer. A cycling ability already on the
                 // stack can have the same source ID as the card offered for madness.
@@ -2843,8 +3187,12 @@ priv fn recorded_replacements(data: std.json.DocNode) -> Vec<RecordedReplacement
         let candidate = item(choices, i)
         let rows = field(field(candidate, "damage"), "rows")
         let damage_from: Option<u64> = if size(rows) == 1 { field(item(rows, 0), "source").as_u64() } else { .None }
-        out.push(RecordedReplacement { source: number_in(candidate, "source_id"),
-            redirect_to: number_in(field(def, "redirect_destination"), "object_id"), damage_from })
+        let source = number_in(candidate, "source_id")
+        let description = text(field(candidate, "description"))
+        out.push(RecordedReplacement { source,
+            redirect_to: number_in(field(def, "redirect_destination"), "object_id"), damage_from,
+            to_command: description == "Move to command zone",
+            unnamed_prevention: source == 0 && text(field(candidate, "source_name")) == "" && description.starts_with("Prevent damage ") })
     }
     out
 }
@@ -2857,13 +3205,16 @@ priv fn next_replacement(mut w: Walk, seat: state.Seat, choices: [rules.Replacem
         let id = picked.source
         let protection = id >= std.u64.MAX - 16 && id <= std.u64.MAX - 6
         let source = w.ours.lookup(id) ?? state.NOTHING
-        let matches = [k for k in 0..choices.len() if if protection { choices[k].protection } else { !choices[k].protection && choices[k].source == source }]
+        let matches = [k for k in 0..choices.len() if
+            if protection { choices[k].protection }
+            else if picked.unnamed_prevention { !choices[k].protection && choices[k].shield > 0 }
+            else { !choices[k].protection && choices[k].source == source }]
         // Phase can label a resolved shield by the permanent it protects.
-        if !protection && matches.is_empty() && source != state.NOTHING {
+        if !protection && !picked.unnamed_prevention && matches.is_empty() && source != state.NOTHING {
             for k in 0..choices.len() { if !choices[k].protection && choices[k].guarded == source { matches.push(k) } }
         }
         // Among equivalent copies the engines may have applied a different copy first.
-        if matches.len() == 0 && source != state.NOTHING {
+        if matches.len() == 0 && !picked.unnamed_prevention && source != state.NOTHING {
             let s = w.g.state()
             let recorded = s.object(source)
             for k in 0..choices.len() {
