@@ -61,6 +61,8 @@ priv struct Resolving {
     /// Post-modifier die results from the latest die roll in this resolution (CR 706.2).
     rolls: Vec<u32> = []
     searched: u8 = 0
+    /// Libraries already searched without an intervening shuffle (CR 701.23h).
+    searching: u8 = 0
 }
 priv fn resolving_static(s: state.State, source: state.Obj, x: state.Object) -> Resolving {
     Resolving { eye: Eye { you: x.controller, source, source_inc: std.num.min(x.incarnation, 65534u32).to_u16(), spell: source }, incarnation: x.incarnation, about: .Player(x.controller), who: x.controller, chosen: s.chosen(source), aimed: [] }
@@ -114,7 +116,9 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
             let paid = if can_pay_now(t, s, payer, ward_cost) {
                 if (Ask.next() ?? fail Paused { question: .May { seat: payer, spell: object } }) is .Yes { let _ = pay(t, payer, ward_cost, state.NOTHING, mut s)?; true } else { false }
             } else { false }
-            if !paid { if a.other is .Object { object: spell, .. } { if s.thing(spell) == a.other && !has(t, s, spell, .CantBeCountered) { move_group(t, [spell], off_the_stack(s, spell), mut s) } } }
+            if !paid && a.other is .Object { object: spell, .. } && s.thing(spell) == a.other && !cant_be_countered(t, s, spell) {
+                counter_objects(t, [spell], object, you, mut s)
+            }
             state.commit(mut s, .FinishAbility { object })
             return
         }
@@ -189,6 +193,10 @@ priv fn resolve_top(t: cards.Book, mut s: state.State) needs { Ask } fails { Pau
             let ability = state.Ability { object: state.NOTHING, controller: you, source: object, incarnation: s.object(object).incarnation, triggered: true, text: p.rebound - 1, about: s.thing(object), who: you }
             state.commit(mut s, .Delay { delayed: state.Delayed { at: .Step { step: std.EnumTag.tag(state.Step.Upkeep).to_u32(), yours: true }, ability } })
         }
+        return
+    }
+    if r.chosen.way > 0 && t.way(r.chosen.way - 1).kind is .Mutate {
+        resolves_mutation(t, object, p, mut r, mut s)?
         return
     }
     let host = state.NOTHING
@@ -453,7 +461,7 @@ priv fn objects(what: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Obj>
         .Targets { first, count } => { for n in first..first + count { let a = r.aimed[n.to_u64()]; if a.legal { found(a.at, s, mut out) } } }
         .Itself => {
             let source: state.Thing = .Object { object: r.eye.source, incarnation: r.incarnation }
-            if s.split_from(r.about) is .Some((first, _)) && first == source { found_melded(r.about, s, mut out) }
+            if (s.split_from(r.about) is .Some((first, _)) && first == source) || s.unmerged_from(r.about).any({ part => part == source }) { found_melded(r.about, s, mut out) }
             else { found(source, s, mut out) }
         }
         .It => found_melded(r.about, s, mut out),
@@ -646,6 +654,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
         }
         .GainedBy(who) => { let n: u32 = 0; for seat in players(who, r, s) { n += s.player(seat).gained }; n.to_i32() }
         .LostBy(who) => { let n: u32 = 0; for seat in players(who, r, s) { n += s.player(seat).lost }; n.to_i32() }
+        .LostLastTurnBy(who) => { let n: u32 = 0; for seat in players(who, r, s) { n += s.lost_last_turn(seat) }; n.to_i32() }
         .DrawnBy(who) => { let n: u32 = 0; for seat in players(who, r, s) { n += s.player(seat).drawn.to_u32() }; n.to_i32() }
         .LinkedExileSize => {
             let source = link_source(r)
@@ -922,6 +931,7 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
     match t.condition(id) {
         .Compare { left, than, right } => compare(amount(t, s, left, r), than, amount(t, s, right, r)),
         .DiscoveredCard => r.discovered.is_some(),
+        .CounterThreshold { kind, minimum } => counter_threshold(s, r.eye.source, kind, minimum),
         .Evolve => {
             let .Some(host) = still_there(s, .Object { object: r.eye.source, incarnation: r.incarnation }) else { return false }
             let own = look(t, s, host)
@@ -1125,6 +1135,8 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
 priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let e = step.what
     match e {
+        .Exploit => exploit(t, r, mut s)?,
+        .Unearth { loan, later } => unearth(t, loan, later, r, mut s)?,
         .ChooseDefender => { r.eye.defender = choose_defender(s, r)? ?? NOBODY }
         .MeasureCommander => {
             let commanders = [c.object for c in s.commanders() if c.owner == r.eye.you && c.object != state.NOTHING &&
@@ -1451,8 +1463,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .Flip(what) => {
             for object in objects(what, r, s) {
                 if s.object(object).zone != .Battlefield || s.is_flipped(object) { continue }
-                let physical = t.card(s.card_for_turning_up(object) ?? s.face_for_transforming(object))
-                state.commit(mut s, .Flip { object, physical: if physical.shape is .Flip && !physical.is_back { physical.other } else { cards.NO_CARD } })
+                flip_permanent(t, object, mut s)
             }
         }
         .PhaseOut(what) => {
@@ -1471,8 +1482,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             } else { .None }
             let going = [o for o in spells if s.object(o).zone == state.Zone.Stack && !cant_be_countered(t, s, o)]
             let kept = before_moves(t, s, step.count_moves, going, r.eye)
-            let destinations = [if exile && !s.object(o).token { state.Zone.Exile } else { off_the_stack(s, o) } for o in going]
-            if !going.is_empty() { move_group(t, going, .Graveyard, mut s, false, destinations) }
+            counter_objects(t, going, r.eye.spell, r.eye.you, mut s, exile)
             after_moves(t, s, step.count_moves, kept, mut r)
             r.moved = if exile { [s.thing(o) for o in going if s.object(o).zone == state.Zone.Exile] }
                 else { [s.thing(o) for o in going if s.object(o).zone != state.Zone.Stack] }
@@ -1550,6 +1560,8 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .Mill { who, count } => {
             let counts = player_counts_for(t, s, who, count, mut r)
+            let report = anyone_hears(t, s, cards.When.Milled.bit())
+            let milled: Vec<News> = []
             r.moved = []
             r.done = false
             for (seat, n) in counts {
@@ -1558,6 +1570,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 let before = [s.thing(o) for o in all]
                 let kept = before_moves(t, s, step.count_moves, all, r.eye)
                 move_all(t, all, .Graveyard, mut s)?
+                if report { mill_news(s, seat, before, mut milled) }
                 for i in 0..all.len() {
                     let o = all[i]
                     if s.thing(o) == before[i] { continue }
@@ -1566,9 +1579,17 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 }
                 after_moves(t, s, step.count_moves, kept, mut r)
             }
+            if report { tell_all(t, milled, mut s) }
         }
         .Scry { who, count } => { for (seat, n) in player_counts_for(t, s, who, count, mut r) { scry(t, seat, n, mut s)? } }
-        .Surveil { who, count } => { for (seat, n) in player_counts_for(t, s, who, count, mut r) { arrange(t, seat, n, true, mut s)? } }
+        .Surveil { who, count } => {
+            for (seat, n) in player_counts_for(t, s, who, count, mut r) {
+                if n == 0 { continue }
+                let seen = std.num.min(n.to_u64(), s.own(seat, .Library).len()).to_u32()
+                arrange(t, seat, n, true, mut s)?
+                tell(t, News { on: .Surveils, object: state.NOTHING, who: seat, amount: seen }, mut s)
+            }
+        }
         .GainLife { who, amount } => {
             let all = player_counts_for(t, s, who, amount, mut r)
             if all.len() == 1 { gain_life(t, all[0].0, all[0].1, mut s, false)? }
@@ -1884,7 +1905,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             }
             let grave_match = !fits.is_empty()
             if zones & 1 != 0 {
-                r.searched |= 1u8 << seat.n
+                searching_library(t, seat, library, mut r, mut s)
                 let found = library_matches(t, s, seat, library, what, eye)
                 if fits.is_empty() { fits = move found }
                 else { for o in found { fits.push(o) } }
@@ -1923,7 +1944,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .SearchTwice { what, count, many, to } => {
             let seat = r.eye.you
             if search_forbidden(t, s, seat, r.eye.you) { amount_done(mut r, 0); return }
-            r.searched |= 1u8 << seat.n
+            searching_library(t, seat, seat, mut r, mut s)
             let fits = library_matches(t, s, seat, seat, what, r.eye)
             let most = std.num.min(count_of(t, s, count, r), fits.len().to_u32())
             amount_done(mut r, 0)
@@ -1947,7 +1968,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             if searchers.len() == 0 { return }
             let seat = searchers[0]
             if search_forbidden(t, s, seat, r.eye.you) { return }
-            r.searched |= 1u8 << seat.n
+            searching_library(t, seat, seat, mut r, mut s)
             let fits = library_matches(t, s, seat, seat, what, r.eye)
             let most = std.num.min(count_of(t, s, count, r), fits.len().to_u32())
             if most == 0 { return }
@@ -2056,7 +2077,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .Shuffle(who) => {
             // A shuffle makes every card in the library look new. We still know which one was found.
             let known = objects(.Picked, r, s)
-            for seat in players(who, r, s) { state.commit(mut s, .Shuffle { seat }) }
+            for seat in players(who, r, s) { shuffled_library(seat, mut r, mut s) }
             r.picked = [s.thing(o) for o in known]
         }
         .ShuffleIn { what, from_graveyard } => shuffle_in(t, what, from_graveyard, mut r, mut s)?,
@@ -2637,8 +2658,10 @@ priv fn can_fabricate_counters(t: cards.Book, s: state.State, o: state.Obj, opti
 priv fn can_turn(t: cards.Book, s: state.State, o: state.Obj, r: Resolving) -> bool {
     let x = s.object(o)
     let p = t.card(s.face_for_transforming(o))
-    if x.zone != state.Zone.Battlefield || s.is_face_down(o) || !p.shape.double_faced() || p.other == cards.NO_CARD { return false }
+    if x.zone != state.Zone.Battlefield || s.is_face_down(o) { return false }
     if o == r.eye.source && r.eye.spell != state.NOTHING && x.stamp > s.object(r.eye.spell).stamp { return false }
+    if s.has_mutation(o) { return s.mutation_parts(o).any({ part => can_turn_part(t, part) }) && !marked(t, s, o, .Daybound) && !marked(t, s, o, .Nightbound) }
+    if !p.shape.double_faced() || p.other == cards.NO_CARD { return false }
     t.card(p.other).is_permanent() && !marked(t, s, o, .Daybound) && !marked(t, s, o, .Nightbound)
 }
 /// Puts tokens into the attack that is going on (CR 508.4).
@@ -2959,7 +2982,11 @@ priv fn record_player_damage(t: cards.Book, from: Dealer, amount: u32, seat: sta
     state.commit(mut s, .PlayerDamage { seat, amount, combat: in_combat })
     let infect = from.keywords.has(.Infect)
     if !infect { lose_life(t, seat, amount, mut s, false)? }
-    let toxic = if in_combat && !look(t, s, from.object).silent { t.rare(printed(t, s, from.object).rare).toxic.to_u32() } else { 0 }
+    let toxic: u32 = 0
+    if in_combat && !look(t, s, from.object).silent {
+        toxic = t.rare(printed(t, s, from.object).rare).toxic.to_u32()
+        for card in s.extra_ability_cards(from.object) { toxic += t.rare(t.card(card).rare).toxic.to_u32() }
+    }
     if toxic > 0 || infect { add_player_counters(t, seat, cards.POISON, toxic + (if infect { amount } else { 0 }), mut s, false, .Some(from.controller))? }
     if in_combat {
         if s.is_commander(from.object) { state.commit(mut s, .CommanderDamage { object: from.object, seat, amount }) }
