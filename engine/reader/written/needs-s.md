@@ -30,7 +30,7 @@ says on 2026-12-30. No other draft of these cards was read before writing.
 - **`CopyKeywordVariantsFromMatchingCards`** (`keyword`, `filter`): it has that keyword in each form that a card of the group has it, such as
   hexproof from white (ruling of 2020-01-24). The word is the one of the draft of Cairn Wanderer in batch 28: Wretched Bonemass, Soulflayer, Animus of Predation.
 - **A trigger that hears an ability trigger**, phase's mode `AbilityTriggered` (CR 603.2, 603.3b): Strict Proctor, Aboleth Spawn, Firebender Ascension. Phase's records are right.
-- **`AttachmentRestriction`** (CR 301.5c, 704.5n): the equip ability can target any creature, but the Equipment isn't attached to one that doesn't fit, and comes off one that no longer fits. Gate Smasher, Konda's Banner, O-Naginata. Phase's records are right.
+- **`AttachmentRestriction`** (CR 701.3b, 704.5n): the equip ability can target any creature, but the Equipment isn't attached to one that doesn't fit, and comes off one that no longer fits. Gate Smasher, Konda's Banner, O-Naginata. Phase's records are right.
 - **`GrantReplacement` in a static ability or on a token, and `LoseReplacement`** (`replacement`): a permanent has, or loses, "prevent all damage that would be dealt to it" (CR 113.10, 613.1f). Caduceus, The Girl in the Fireplace (has), Glittering Lion, Glittering Lynx (loses). Phase gives the last two the ability instead of taking it away.
 - **`ExileCastPermission` with `frequency: "OncePerTurn"`**: one spell each turn from the linked cards, and lands without that limit: Hedonist's Trove. Once in each own turn, a land or a spell, with `cost: "WithoutPayingManaCost"`: Hauken's Insight.
 - **`AlternativeKeywordCost` for `Echo` and `PowerUp`**: Thick-Skinned Goblin, Advancing the Spirit. `OncePerTurn` means the first ability of the turn: after one that was paid for in full, the next isn't free.
@@ -59,7 +59,7 @@ says on 2026-12-30. No other draft of these cards was read before writing.
 - Misty Salon: the quantity `UnlockedDoorCount`. Smoky Lounge: mana for Rooms and doors only.
 - Nacatl War-Pride: `MustBeBlockedByExactly`. If that is impossible, any number may block it, or none (ruling of 2007-05-01).
 - Qasali Ambusher: `timing_permission: "AsThoughHadFlash"` next to `CastWithoutManaCost` in the casting options.
-- Quantum Reduction: `Teamwork` as the origin of `AdditionalCostPaid` in a casting option. The cost is paid after the spell is announced, so the permission has to bind the payment (CR 601.2b, 601.3e).
+- Quantum Reduction: `Teamwork` as the origin of `AdditionalCostPaid` in a casting option. The cost is paid after the spell is announced, so the permission has to bind the payment (CR 601.3c).
 - Rootwater Shaman: the property `EnchantsExactly`: an Aura spell with "enchant creature".
 - Sasaya: `RevealHand` as a cost. Sasaya's Essence: a `count` for `TriggerEventManaType`, and each of these mana can have another type that the land made (ruling of 2005-06-01).
 - Serum Powder: an action in the mulligan. Phase's record is right (CR 103.5b).
