@@ -1544,6 +1544,18 @@ My own versions are in [second-r-m.json](second-r-m.json), written before I open
 
 The instructions of single cards in `listed_deeds.blood` follow the texts and rulings. One small thing: in Mist of Stagnation a player may untap fewer permanents than they have cards in the graveyard, also when every permanent is tapped and they would have to choose them.
 
+## Part R: part X's 26 records from the older list (old-x.json at 19a6bc13)
+
+My own versions of the 18 new ones are in [second-r-x.json](second-r-x.json), written before I opened part X's; 8 of them compile with up-lab-d936442c. The other 8 are older records of one writer, read against text and rulings.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Swindler's Scheme | Wrong in both versions. After the counter, `TrackedSet` is the countered spell's card (`.Counter` sets `r.moved`), so the opponent is offered that card out of the graveyard and not the revealed one. It needs a word for "the revealed card" after another instruction. | CR 608.2c |
+| Tourach's Chant, Thelon's Chant, Nature's Wrath | Part X, with one difference that the engine can't tell yet: "that player" is who puts the permanent onto the battlefield, and the trigger only knows who controls it afterwards. No card hears a blight today, so `Blight` 1 does no harm. | ruling of Thelon's Chant and Nature's Wrath |
+| Rite of Ruin | The same in both. A choice between actions must not leave out an order whose first type nobody has. Part R's rule for impossible choices was too strict for that and is changed. | CR 608.2d |
+| Holistic Wisdom, Bound, Death-Mask Duplicant, Imaginary Threats, Jace, Mirror Mage, Living Lore, Soldevi Digger | Part X. Mine used words that the importer doesn't have. | |
+| all others, and the eight older ones | The same rules. | |
+
 ## Part X: part T's round b55b6254
 
 48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.

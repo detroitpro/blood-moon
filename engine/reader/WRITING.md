@@ -294,6 +294,7 @@ Part R's words for the open list:
 - A row of a `RollDie` table can use `source: "prior_look"` for cards that a `SearchLibrary` with `reveal` found, or that were looked at, before the roll. As a permanent enters, a `RollDie` without a table and then `PutCounter` with `EventContextAmount` puts that many counters on it.
 - `Deed` names for exiled and revealed cards: `BottomOthers` puts the cards that an `ExileFromTopUntil` with `keep_all` exiled on the way on the bottom in a random order. `TokensForPairs` with a `filter`, a `count` and a `token` shows up to that many cards from your hand and makes a token for each that has the mana value of another one.
 - `Choose` an `Opponent` with `highest_number: true`, after secret numbers, is "an opponent with the highest number". `optional_player` with `ChosenPlayer` on a `CastFromZone` lets that player cast it.
+- `CastFromZone` with the target `LastRevealed` is the card that was revealed before, also when an instruction in between moved something else.
 - After `Bolster` the chosen creature is `TrackedSet` 0. After a `Discard` of one card, that card is `TrackedSet` 0.
 
 ## Words for Unfinity
