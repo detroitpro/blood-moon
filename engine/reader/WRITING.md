@@ -475,6 +475,29 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `DraftNote` with a `note` (`Name`, `Player`, `Colors`, `CreatureType`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. A game here has no draft, so it is 0 or nothing.
 - `min_choices` on `ConditionalMaxChoices` is the least number of modes when the condition is true. "Choose any number instead" is 0.
 
+Part R's words for the open list:
+
+- `multi_target.max` can be `EventContextAmount` in a trigger, with a `min` of 0: "up to that many target creatures".
+- `repeat_while` can stand on a later instruction. Everything from there on repeats, and the targets before it are chosen once. For "any number of times" end with a `NoOp` that is `optional`, and use `EffectOutcome`. What is counted as "this way" starts again each time.
+- `ObjectsShareQuality` with the `subject` `TrackedSet` and the `quality` `Color` asks, right after a `Mill`, whether two of these cards have a color in common.
+- `distribute` works in a mode, and for the targets after another target. The amount can be an `IfThenElse`.
+- `Sacrifice` of `AttachedTo` is "enchanted permanent's controller sacrifices it".
+- `Choose` with `{"CreatureType": {"options": [...]}}` takes the eight types from Elemental to Treefolk, in that order.
+- The mana restriction `{"ChosenTypeOrAbility": {"creature": true}}` is for a creature spell of the chosen type and for abilities of creature sources of that type. With `false` it is any spell and any source of that type.
+- `PowerParity` is `ManaValueParity` for power.
+- Names for `Deed`: `PayLifeEntering` in a `Moved` replacement pays any amount of life, and `LifeLostEntering` is that amount. `DestroyAttached` has the object `to` and a `filter` for what is attached to it. `MoreOrLessOfEachKind` with `to`, and `CounterForEachKind` and `OneMoreOnEach` with a `filter`, ask about each kind of counter.
+- `Dig` with a `chooser`: the player whose library it is looks at their own cards and chooses. After a public `Dig` that leaves the rest in the library, a `Dig` with `source: "prior_look"` can have another player as `chooser`, and `library_position` `Bottom` puts the chosen card there.
+- `Dig` with `source: "prior_look"`, `keep_count: 0` and a `rest_destination` moves every card of the last look or reveal that is still in the library: "then put the rest into your hand".
+- `for_each_object: {"type":"TrackedSet"}` right after a reveal or a look is "for each of those cards". `after_loop: true` on a later instruction ends a loop: that instruction is followed once, after all of them.
+- `RevealUntil` with both destinations `Library`, and later a `ChangeZoneAll` of `LastRevealed` into the `Graveyard`: the cards are counted first and then put away.
+- `unless_pay` with `PayLife` and the payer `AllPlayers`, or `AnyOpponentPays` with `PayLife`: the players are asked in turn order until one of them pays.
+- An `optional` `PayCost` with a `Composite` of `Mana` and a `Sacrifice` of `SelfRef` is one price: "you may pay {3} and sacrifice it".
+- A row of a `RollDie` table can use `source: "prior_look"` for cards that a `SearchLibrary` with `reveal` found, or that were looked at, before the roll. As a permanent enters, a `RollDie` without a table and then `PutCounter` with `EventContextAmount` puts that many counters on it.
+- `Deed` names for exiled and revealed cards: `BottomOthers` puts the cards that an `ExileFromTopUntil` with `keep_all` exiled on the way on the bottom in a random order. The cards that were looked for stay in exile when nobody takes them. `TokensForPairs` with a `filter`, a `count` and a `token` shows up to that many cards from your hand and makes a token for each that has the mana value of another one.
+- `Choose` an `Opponent` with `highest_number: true`, after secret numbers, is "an opponent with the highest number". `optional_player` with `ChosenPlayer` on a `CastFromZone` lets that player cast it.
+- `CastFromZone` with the target `LastRevealed` is the card that was revealed before, also when an instruction in between moved something else.
+- After `Bolster` the chosen creature is `TrackedSet` 0. After a `Discard` of one card, that card is `TrackedSet` 0.
+
 ## Groups, "this way" and numbers
 
 Words of phase that the importer reads now. A record of ours can use them too:
@@ -587,3 +610,18 @@ Triggers and conditions:
 - `type_choice: "CreatureType"` on a `Behold` cost with a `count` of two or more: all of them share one creature type, which the spell remembers (`IsChosenCreatureType`).
 - `AsThoughHadFlash` with a `QuantityCheck` of `CostXPaid` that is at most a number: flash only for that X or less.
 - `CollectEvidence` with the amount `ManaValueOfTargets` goes with `WorthTheEvidence` among the `target_constraints` of each target.
+
+Words for a few cards each:
+
+- `RemoveCounter` with the scope `Among` and an `UpTo` count takes counters from several permanents together, and `max` -1 is any number. With `counter_type: "Any"` its one target can be an `Or` of permanents and `Opponent`.
+- After `ChooseCounterKind`, `TakeChosenCounter` removes one counter of that kind from where it was chosen. `PutChosenCounter` also puts one on a suspended card.
+- `RemoveSupertype` takes `Snow` too. `BlockedOrWasBlockedThisTurn` is a property.
+- `from_zone: "Hand"` with `CantPlayLand` closes the hand for lands only. For spells write `CantCastFrom` next to it.
+- `min_x_value: 1` on a spell without targets that depend on X: X can't be 0.
+- On an Aura, `ParentTargetOwner` without a target is the owner of the enchanted permanent, and `damage_source: "AttachedTo"` is that permanent.
+- `PutAtLibraryPosition` with `Top` takes a `count` after `RevealHand`. After `ChooseFromZone` in the graveyard it needs an `arranger`, and the player chooses the order.
+- `KeywordAbilityActivated` takes `Exhaust`, and with `trigger_zones: ["Graveyard"]` a card there hears it. `Amass` takes `ParentTargetController` as `player`.
+- `PhaseOut` with the duration `UntilHostLeavesPlay`, and `tapped: true` when it phases in tapped.
+- `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one.
+- `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
+- `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
