@@ -134,7 +134,8 @@ With the fuller print of the lab (prices, added mana, permissions, ways to cast,
 | Properties in filters, creature and land types, colors, "isn't legendary" | about 430 | 0 |
 | How long an effect lasts | 67 | 0 |
 | Printed simple keywords, both ways | 2 | 0 |
+| The order of two instructions in one line, 3683 pairs in 2960 cards | 1 (Gideon, Martial Paragon, where it makes no difference) | 0 |
 
 A card stands in the row of the search that found it first.
 
-**Not covered.** The order of the steps, two mistakes that cancel each other out in a count, a word that is in the form but in the wrong place, and the options of `Take`, which the lab doesn't print.
+**Not covered.** The order of instructions that a line names twice, two mistakes that cancel each other out in a count, a word that is in the form but in the wrong place, and the options of `Take`, which the lab doesn't print.
