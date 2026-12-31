@@ -436,6 +436,9 @@ Moving cards:
 - `CastThisTurn` with the `caster` `You` is a property: a permanent that you cast this turn.
 - `ChooseAndSacrificeRest` also takes the five basic land types as `categories`.
 - `ProhibitActivity` with the activity `ActivateAbilities` bans a player from activating, with the `exemption` `ManaAbilities` only what makes no mana.
+- `PickFromNeighbors`: each player chooses among the permanents of the player next to them. It has a `filter` or also `categories` for one of each card type, a `direction` (`Left`, `Right`, or `ChosenLabel`), a `chooser` (`EachPlayer`, or `Controller` when you choose for all), and `gain: true` when everybody gets what was chosen for them. `TrackedSet` after it is what was chosen.
+- `starting_with: "NextOpponentAfterController"` on a `ChooseFromZone` with the `chooser` `{"Each": {"scope": "Opponents", "repetition": "Distinct"}}`: the opponents choose cards in your graveyard, each another one.
+- `RemoveReplacement` takes away "prevent all damage that would be dealt to this creature".
 - `UntilSecondUntap` is a duration: for the next two untap steps of whoever controls it then. `UntilEvent` also takes `SpellCast` with a `Creature` as `valid_card`: until any player casts a creature spell.
 - `ForAsLongAs` with the condition `IsTapped` of the `Target` lasts while the permanent that it is about stays tapped.
 - Counters on entry for each thing of the opponent chosen on entry: the `controller` `SourceChosenPlayer`. Several `PutCounter` in a row are several kinds of counters.
