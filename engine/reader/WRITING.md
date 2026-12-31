@@ -312,6 +312,8 @@ Moving cards:
 - `TopmostInGraveyard` and `BottommostInGraveyard` are properties. `ReorderGraveyard` puts a graveyard in another order.
 - `SeparateIntoPiles` with the `partition_subject` `EachPlayer` lets every player make piles of their own things. `pile_count` is for three piles, and `selection` `Random` for one by chance. `chosen_pile_effect` and `unchosen_pile_effect` are the only names for what happens to a pile, and `ParentTarget` in them is that pile.
 - `scope_timing: "SimultaneousInstances"` with a `player_scope`: each player chooses in turn order, then everything moves at once (CR 101.4).
+- "Whenever a spell or ability an opponent controls causes ..." is the `constraint` `EventSourceControlledBy` with a `controller`: `Opponent`, `You`, or `TriggeringPlayer` when it causes something for its own controller. It works for discards, for permanents put into a graveyard, for what is put into exile, and for a shuffle.
+- `ChangesZone` and `ChangesZoneAll` with the `destination` `Exile` hear what is exiled from the `origin`, or from anywhere. Without an `origin`, or from a hand or a library, that is only cards. `EventObjects` in a batched one are all of them.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:

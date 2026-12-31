@@ -911,7 +911,8 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
                 ("Exile", "Battlefield") | ("Stack", "Battlefield") | ("Command", "Battlefield") => [.Enters],
                 ("Battlefield", "Graveyard") => [.Dies],
                 ("Graveyard", "") => [.LeavesGraveyard],
-                ("Battlefield", "Exile") => [.ExiledFromField], ("Battlefield", "Hand") => [.ReturnedFromField],
+                ("Battlefield", "Exile") if tag(n.get("constraint") ?? n) != "EventSourceControlledBy" => [.ExiledFromField], ("Battlefield", "Hand") => [.ReturnedFromField],
+                (_, "Exile") => [.PutInExile],
                 ("", "Graveyard") | ("Stack", "Graveyard") => [.PutInGraveyard], ("Library", "Graveyard") => [.LibraryToGraveyard],
                 (from, to) => fail Unsupported { what: "trigger from $from to $to" },
             }
@@ -924,6 +925,7 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
             ("Battlefield", "Graveyard") => [.Dies],
             ("Graveyard", "") => [.LeavesGraveyard],
             ("", "Graveyard") => [.PutInGraveyard], ("Library", "Graveyard") => [.LibraryToGraveyard],
+            (_, "Exile") => [.PutInExile],
             (from, to) => fail Unsupported { what: "trigger from $from to $to, all at once" },
         },
         "BlocksOrBecomesBlocked" => if meets(n) { [.Blocks, .BlockedBy] } else { [.Blocks, .BecomesBlocked] },
@@ -1129,8 +1131,11 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
     let card_move = kinds[0] is .LeavesGraveyard || kinds[0] is .PutInGraveyard || kinds[0] is .LibraryToGraveyard || kinds[0] is .Milled
     let revealed_draw = (mode == "Drawn" && in_command) || mode == "RevealsFirstDraw"
     let attacks_itself = mode == "Attacks" && attack == cards.AttackTarget.Any && !has_filter(n, "valid_card") && !has_filter(n, "valid_source") && !has_filter(n, "valid_target")
-    let whose: cards.Whose = if attacks_itself || (mode == "UnlockDoor" && !has_filter(n, "valid_card")) || (mode == "SetInMotion" && !has_filter(n, source_field)) { .Itself } else if !bound && source_filter is .Some(x) { if is_nothing(x) { .Anything } else { whose_it_is(x, nobody, spell_event || mode == "Cycled" || discard_event || card_move || mode == "Countered" || revealed_draw, mut b, hits)? } } else { .Anything }
+    let exiled_card = kinds[0] is .PutInExile && origin != "Battlefield"
+    let whose: cards.Whose = if attacks_itself || (mode == "UnlockDoor" && !has_filter(n, "valid_card")) || (mode == "SetInMotion" && !has_filter(n, source_field)) { .Itself } else if !bound && source_filter is .Some(x) { if is_nothing(x) { .Anything } else { whose_it_is(x, nobody, spell_event || mode == "Cycled" || discard_event || card_move || exiled_card || mode == "Countered" || revealed_draw, mut b, hits)? } } else { .Anything }
     let itself = whose == cards.Whose.Itself
+    // A token is no card, wherever it is exiled from (CR 111.1, 108.2b).
+    if exiled_card && whose is .Fits(what) { whose = .Fits(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Fits(what), .NotToken]) })) }
     // The step happens to a player. A self reference here identifies the listener.
     if mode == "Phase" && itself { whose = .Anything }
     let does = execution ?? at(n, "execute")?
@@ -1254,11 +1259,15 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
                 }
                 "AtClassLevel" => { only(x, "trigger only", "|type|level|")?; reach = byte_in(x, "level")? }
                 "EventSourceControlledBy" => {
-                    only(x, "cause of a discard", "|type|controller|")?
-                    if mode != "Discarded" || !itself || text_in(x, "controller") != "Opponent" {
-                        fail Unsupported { what: "an event with another source controller constraint" }
+                    // "Whenever a spell or ability an opponent controls causes ...": who is behind it (CR 603.2).
+                    only(x, "the cause of an event", "|type|controller|")?
+                    let known = kinds.len() == 1 && (kinds[0] is .Discards || kinds[0] is .Dies || kinds[0] is .PutInExile || kinds[0] is .Shuffles)
+                    others_side = match text_in(x, "controller") {
+                        "Opponent" if known => .Opponent, "You" if known => .You,
+                        // "Causes its controller to shuffle."
+                        "TriggeringPlayer" if known && kinds[0] is .Shuffles => .ThatPlayer,
+                        _ => fail Unsupported { what: "an event with another source controller constraint" },
                     }
-                    others_side = .Opponent
                 }
                 other => fail Unsupported { what: "trigger $mode only $other" },
             }
@@ -1304,8 +1313,10 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
         (mode == "DamageDoneOnceByController" && first_target == "TrackedSet")
     // "For each of them": the trigger keeps everything that entered at that moment (CR 603.2c).
     let keeps_entered = mode == "ChangesZoneAll" && destination == "Battlefield" && yes(n, "batched") && !itself && does.get("effect") is .Some(first) && tag(first.get("target") ?? first) == "EventObjects"
-    let keeps_attackers = keeps_dealers || keeps_fitting || keeps_entered || (mode == "Attacks" && yes(n, "batched") && mentions(does, "ParentTarget"))
-    if keeps_attackers && !keeps_dealers && !keeps_fitting && !keeps_entered && (itself || !(kinds[0] is .Attacks)) {
+    // "You may play those cards": the same for what was exiled or discarded.
+    let keeps_moved = (kinds[0] is .PutInExile || mode == "DiscardedAll") && yes(n, "batched") && !itself && first_target == "EventObjects"
+    let keeps_attackers = keeps_dealers || keeps_fitting || keeps_entered || keeps_moved || (mode == "Attacks" && yes(n, "batched") && mentions(does, "ParentTarget"))
+    if keeps_attackers && !keeps_dealers && !keeps_fitting && !keeps_entered && !keeps_moved && (itself || !(kinds[0] is .Attacks)) {
         fail Unsupported { what: "batched attack trigger without individual attackers" }
     }
     if mode == "LandPlayed" && mentions(does, "TriggeringSource") && mentions(does, "AddType") {
@@ -1334,6 +1345,12 @@ priv fn one_trigger(n: std.json.DocNode, place: u64, attaches: u8, mut out: Vec<
             let paid = b.add_condition(.Chose { memo: .Tribute, what: 1 })
             condition_at_trigger = b.add_condition(.Not(paid))
             only_once = true
+        } else if tag(x) == "Not" && tag(x.get("condition") ?? x) == "ZoneChangeCausedBySacrifice" {
+            only(x, "a move that is no sacrifice", "|type|condition|")?
+            only(at(x, "condition")?, "a move that is no sacrifice", "|type|")?
+            if kinds.len() != 1 || !(kinds[0] is .Dies) || reach != 0 { fail Unsupported { what: "another event that is no sacrifice" } }
+            // It stays true, so asking it again as it resolves changes nothing (CR 603.4).
+            reach = 1
         } else if tag(x) == "Not" && tag(x.get("condition") ?? x) == "AddedManaWithThisAbilityThisTurn" {
             only(x, "mana from this ability", "|type|condition|")?
             only(at(x, "condition")?, "mana from this ability", "|type|")?
