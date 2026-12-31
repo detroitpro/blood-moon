@@ -1941,3 +1941,12 @@ Of the 33 cards that play from phase's record 30 are right. Part R found three w
 ## Part R: seven of part Q's cards again, after their repair
 
 Read in part Q's lab of 7e84a50a, with their rulings. Colossal Grave-Reaver, Deadly Cover-Up, Myrkul's Edict, Gluntch, Bold Plagiarist, Hordewing Skaab and Fiery Annihilation are right now. Fork in the Road and Jarad's Orders show what they find. Orvar isn't in that lab.
+
+## Part R: the evening of 2026-12-31
+
+Read from text, rulings, compiled form and the rules behind it. For most of these cards I had written down what the form has to say before I opened the record.
+
+| Round | Cards | Result |
+| --- | --- | --- |
+| Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
+| Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
