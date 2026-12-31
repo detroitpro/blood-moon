@@ -1381,3 +1381,9 @@ Part K's records are in open-k.json (93ed5788), my independent ones in [second-r
 | all others | The same rules. | |
 
 Of the 39 other cards that newly play one is wrong, and reported: Harvest Mage makes one mana, whatever the land would have made. The importer accepts `"amount": 1` with `ControllerChoosesColor` and then forgets it (`engine/import/changes.blood`), so two mana of the chosen color come from a land that makes two.
+
+## Part R: part M's 34 records for its next round
+
+Part M's records are in open-m.json (50729fdd), my independent ones in [second-r-m2.json](second-r-m2.json), committed before I saw theirs (3bebce0d). Mine use many words that the importer doesn't take, so I compared the meaning: my reading of the text against part M's compiled form.
+
+33 of 34 stay as part M wrote them. The Raven's Warning needs a record for its second chapter too: phase's own words make it trigger once for each creature and not once for each player (number 99 in the list of engine faults). Mine has `DamageDoneOnceByController` there (CR 603.2c).
