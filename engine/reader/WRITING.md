@@ -66,7 +66,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `Team` for the controller and their teammates. It can be a typed object filter's `controller`, the player for a turn total, or the player scope of a repeated instruction. In individual games it selects just the controller.
 - Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
-- For a card that is put onto the battlefield attached to something, give the `ChangeZone` the field `enters_attached_to`: `SelfRef`, `AttachedTo` or `TriggeringSource`. Phase's own record often leaves this out.
+- For a card that is put onto the battlefield attached to something, give the `ChangeZone` the field `attach_to`: `SelfRef`, `AttachedTo`, `TriggeringSource`, or a described permanent, which its player chooses then. `CopyTokenOf` and `RevealUntil` have it too, also with `LastCreated`. Phase's own record often leaves this out. `enters_attached_to` is the older word.
 - For an ability from a certain source ("an ability from an artifact source"), give the `StackAbility` the field `source_filter`, with a filter for that source. The importer reads the common words itself.
 - "Pay {R} any number of times" is a `Mana` cost with `"repeat": "AnyNumber"`, and what follows counts it as `RepeatedPaymentCount`.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
@@ -196,6 +196,25 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `PreventDamage.amount` can be `{"Half":"Down"}` or `{"AllBut":1}` with the lifetime `OneOpportunity`. `PlayerOrPermanentsControlledBy.permanent_type` can be a `Subtype`.
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
 - `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
+- `MatchEachFilter` with `filters` takes at most one card for each description: as `selection_constraint` on `SearchLibrary` and on a `ChangeZone` from the hand, and as `constraint` on `ChooseFromZone`.
+- A second `Dig` with `source: "prior_look"` chooses among the cards of the look before it. Only one of the two says where the rest goes. The rest can also go to `Exile`, and with `rest_split_top_count` equal to `count` it goes back on top. `keep_count_expr` is a number from the game.
+- `CreatedBySource` finds the tokens that this permanent made, as a property and as a filter, also after it left.
+- `CantBeActivated.cost_contains: "Tap"` forbids abilities with the tap symbol only. On a trigger for `AbilityActivated`, `without_cost: "Tap"` hears those without it, mana abilities too.
+- `CantBeTargeted.by` is `StackSpell`, a source like `{"type":"Typed","properties":[...]}`, or `{"type":"CanTargetOnly","filter":...}`.
+- Copies: `KeepColor`, `RetainThisAbility`, more than one `RetainPrintedTriggerFromSource`, `SetStartingLoyalty` with `CostXPaid` for casualty, a `condition` `WasEmbalmed` on an exception, a `condition` `CopiedObjectMatchesFilter` on `AddCounterOnEnter`, and `with_its_counters` on `BecomeCopy`.
+- `ConditionalMaxChoices.min_choices` makes "choose both instead". `NoRepeatThisTurn` with `shared: true` is one list for two triggers of the same ability.
+- `ProhibitActivity` with `only_during_next_turn: true` and the duration `{"UntilEndOfNextTurnOf":{"player":{"type":"AffectedPlayer"}}}` forbids spells during the next turn of each player it is about. `PlayLand` is an activity too. A `Cmc` equal to an `ObjectManaValue` in `spell_filter` is measured at once.
+- `CreateDelayedTrigger.end_cost` with `end_payer`: that player can pay at any time, and it never triggers. `AtNextPhaseForPlayer` takes `TriggeringPlayer`.
+- `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid` are triggers. `ManaSpentOnPayment` with `colors` counts the mana that was spent for it.
+- `GiveControlAll` gives a group to one player. `EachPlayerGainsControl` with `from: Neighbor` and `direction: "ChosenLabel"` moves it around the table, after a `Choose` of `Left` and `Right` in this order.
+- `Landwalk` can also be `Artifact`, `Snow Swamp` and `Snow Forest`. `CanBlockAsThoughWithoutLandwalk` is for one creature.
+- `ExileTopAnyNumber` exiles as often as the player wants. `ExileAsItResolves` in a spell trigger exiles the spell with the source once it resolved, and a `CastFromZone` of `ExiledBySource` casts from there. `CastCopyOfCard` takes `ExiledBySource`.
+- Everybody at once: `RevealAsMany`, `ShuffleThenReveal`, `ShuffleEverything`, `DraftFromExile`, `RewriteHistory`, `RemoveCounterAll` and `PutCounterEverywhere` with a `field` and an `exile` filter.
+- In secret: `SecretlyChoose`, `SecretDilemma` with two `choices`, `VoteToDestroy`.
+- The trigger mode `CardsExiled` with `which`: `FromYourHandOrByYou`, `FromOpponentsLibraryByYou` or `YourCreatures`. `EventObjects` are the cards and `EventContextAmount` is their number.
+- `PlayerActionsThisTurn.action` can be `TurnFaceUp`, `EnterFaceDown`, `ActivateFromGraveyard` or `PlayLandFromExile`. `TurnedFaceUpThisTurn` is a property.
+- `CopySpellForOtherTargets.picks` is `OneOfAnotherOpponent`, or `Paid` with a `price` for each copy.
+- `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
 
 ## Words that the engine still lacks
 
