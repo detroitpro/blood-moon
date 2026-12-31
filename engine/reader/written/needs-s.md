@@ -1,6 +1,6 @@
 # Part S: what the first drafts still need
 
-The drafts are in [part-s-first.json](part-s-first.json): 72 records for 84 names. "Accepted" and "refused" are what `lab written`
+The drafts are in [part-s-first.json](part-s-first.json): 73 records for 84 names. "Accepted" and "refused" are what `lab written`
 says on 2026-12-30. No other draft of these cards was read before writing.
 
 - Accepted (15): Arlinn, Ballista Watcher, Ballot Broker, Brago's Representative, Deanna Troi, Dragon Grip, Drowner of Truth,
@@ -8,9 +8,10 @@ says on 2026-12-30. No other draft of these cards was read before writing.
   Ultra Magnus.
 - 31 of the names are back faces whose card has a first draft under the name of its front face already, in batches 13 to 43.
   This file has a second, independent reading of both faces of each of them.
-- No record, because phase's own is complete and right and only the engine misses a rule (9): see below.
-- No record, because there is nothing to write (3): Boltwave (the paper card plays today. The entry with a second face is a
-  digital card), Summoner's Bond (a Conspiracy, which we leave out), Crescendo Conductor (the digital front of Boltwave).
+- No record, because phase's own is complete and right and only the engine misses a rule (9): Aboleth Spawn, Fear of Sleep
+  Paralysis, Firebender Ascension, Galactus, Gate Smasher, Konda's Banner, O-Naginata, Serum Powder, Strict Proctor.
+- No record, because there is nothing to write (2): Boltwave (the paper card plays today, and the entry with a second face is a
+  digital card), Summoner's Bond (a Conspiracy, which we leave out).
 
 ## Mechanisms for several cards
 
@@ -66,7 +67,7 @@ says on 2026-12-30. No other draft of these cards was read before writing.
 - Shadow the Hedgehog: the property `ManaSpentToCastFrom`: at least that much mana from such a source was spent on the spell.
 - The City on the Edge of Forever: `PhaseOut` with `scope: "All"`, and the static mode `CantPhaseIn`. The Girl in the Fireplace also needs a token with vanishing.
 - The Great Work: a permission from an effect for all graveyards.
-- The Master, Multiplied: `CantCauseSacrificeOrExile`. Phase's record is right if the word is only about triggered abilities: a spell or an activated ability can still make you sacrifice the tokens (CR 101.2).
+- The Master, Multiplied: `CantCauseSacrificeOrExile` with `by: "TriggeredAbility"`. Phase leaves out that only triggered abilities can't do it: a spell or an activated ability can still make you sacrifice the tokens (CR 101.2).
 - Toralf: the property `OtherThanTriggerObject` on a target that can be anything.
 - Wall of Shadows: `CantBeTargetedByWhatTargetsOnly`. A spell with one mode for other targets can still target it (ruling of 2004-10-04).
 
@@ -81,6 +82,7 @@ line of Arcane Savant, Caller of the Untamed and Volatile Chimera happens before
 - Hedonist's Trove: phase exiles the graveyards of all opponents, and its limit of one spell is for all spells of that player.
 - The Grim Captain: phase lets you put any creature card in exile onto the battlefield.
 - Torrent Sculptor: phase puts the counters on the exiled card.
+- The Master, Multiplied: phase's rule isn't limited to triggered abilities.
 - Wretched Bonemass: phase counts only cards that you own. A creature that you controlled can belong to somebody else.
 
 ## For the importer
