@@ -1688,7 +1688,7 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
 | the other 29 | Both the same. | |
 
-Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+Enduring Renewal and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Gathering Stone compiles since part L's round, and it is settled. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
 
 ## Part X: 25 older records of old-x.json
 
