@@ -94,7 +94,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
     if opens_graves(s, seat) { borrowed_grave_plays(t, s, seat, slow, flash, play_rules, sources, has_restricted, pool, mut out) }
     for rule in play_rules {
         if rule.rule.access is .Alternative {
-            granted_alternative_plays(t, s, seat, slow, rule, sources, has_restricted, pool, mut out)
+            granted_alternative_plays(t, s, seat, slow, rule, sources, has_restricted, pool, grants, mut out)
             continue
         }
         if !(rule.rule.access is .GraveyardActivation) { continue }
@@ -911,6 +911,7 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
         return can_activate(t, s, seat, source, ability, slow, [x for x in all if !is_reused(t, s, x)], has_restricted, pool, giver, granted_cost)
     }
     if granted_cost is .Some(mana) { a.mana = mana }
+    else if a.buys != cards.NO_FILTER { return can_buy(t, s, seat, source, ability, slow, all, has_restricted, pool) }
     if a.needs_giver && giver == state.NOTHING { return false }
     let controller = s.object(source).controller
     let allowed = match a.activator {
@@ -1081,7 +1082,7 @@ priv fn price_now(t: cards.Book, s: state.State, seat: state.Seat, source: state
             cost.generic = 0
         }
     }
-    ability_cost_change(t, s, seat, source, a, mut cost)
+    ability_cost_change(t, s, seat, source, a, mut cost, hopeful, spell, target)
     cost
 }
 priv fn amount_uses_target(t: cards.Book, id: cards.AmountId) -> bool {
@@ -1135,13 +1136,18 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
     let p = if s.object(object).zone is .Exile { t.card(s.card_for_view(seat, object)) } else { printed(t, s, object) }
     if is_granted_way(way) {
         let index = granted_way_index(way) + 1
-        if s.object(object).zone is .Exile {
+        if s.object(object).zone is .Exile && t.way(index - 1).kind is .Foretell {
             cast_foretold(t, object, seat, p, index, is_free_granted_way(way), mut s)?
             return
         }
-        for grant in active_play_rules(t, s, seat) {
+        let rules = active_play_rules(t, s, seat)
+        let grants = if s.object(object).zone is .Hand { [] } else { available_grants(t, s, seat, sorcery_timing(s, seat), rules) }
+        for grant in rules {
             if grant.rule.way != index { continue }
-            if granted_alternative_price(t, s, object, grant) is .Some(price) {
+            let found = if s.is_face_down(object) { price_elsewhere(t, turned_up(s, object), seat, object, grant, grants) } else { price_elsewhere(t, s, seat, object, grant, grants) }
+            if found is .Some(offered) {
+                let price = offered
+                price.mana.generic += permit_raise(s, seat, object)
                 if grant.rule.once { state.commit(mut s, .Use { used: state.Used { source: grant.source, text: PLAY_RULE_USE + grant.index } }) }
                 announce(t, object, seat, p, price, mut s)?
                 return
@@ -1887,12 +1893,12 @@ priv fn choose_counter_count(a: cards.Ability, s: state.State, e: Eye) -> u32 ne
     let answer = Ask.next() ?? fail Paused { question: .Number { seat: e.you, spell: e.spell, most, only: [] } }
     if answer is .Number(n) { n } else { 0 }
 }
-priv fn pay_counters(t: cards.Book, a: cards.Ability, source: state.Obj, x: u32, chosen: u32, mut s: state.State) -> u32 {
+priv fn pay_counters(t: cards.Book, a: cards.Ability, source: state.Obj, x: u32, chosen: u32, e: Eye, mut s: state.State) -> u32 needs { Ask } fails { Paused } {
     let n = match a.counters {
         .None | .FromPermanents(_) => 0, .Fixed(n) => n, .X => x, .AnyNumber => chosen, .All => s.counters(source, a.kind),
     }
     if n == 0 { return 0 }
-    if a.any_counter { return remove_any_counters(t, source, n, mut s) }
+    if a.any_counter { return give_any_counters(t, source, n, e, mut s)? }
     remove_counters(t, source, a.kind, n, mut s)
 }
 
@@ -1945,6 +1951,12 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
         let .Object { object: from, .. } = first_personal_choice(seat, able, source, true)? else { return }
         giver = from
     }
+    if a.buys != cards.NO_FILTER {
+        let .Some((card, cost)) = choose_bought(t, s, seat, source, text)? else { return }
+        giver = card
+        a.mana = cost
+        a.giver_cost = .Some(.Exile)
+    }
     let extra = if !a.cycles && traits(t, s).changes_costs && pays_nothing(t, s, seat, a) { cards.NO_EXTRA } else { a.extra }
     if a.commander_life {
         let .Some(life) = commander_life(s, seat) else { return }
@@ -1992,7 +2004,8 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     }
     if a.once || a.max_per_turn > 0 || (t.borrows_abilities() && borrowed_once(t, s, source, text)) { state.commit(mut s, .Use { used: state.Used { source, text: a.does.at } }) }
     if a.once_ever { begin_exhaust(t, a.does, seat, mut s); state.commit(mut s, .UseEver { used: state.Used { source, text: a.does.at } }) }
-    let target_price = a.less != cards.NO_AMOUNT && amount_uses_target(t, a.less)
+    // Its own text can make the price depend on the target, or something else that is there (CR 601.2f).
+    let target_price = (a.less != cards.NO_AMOUNT && amount_uses_target(t, a.less)) || (t.has_aimed_costs() && traits(t, s).changes_costs)
     let first_payment: Option<TargetPayment> = .None
     if target_price && a.does.at != 0 && t.spell(a.does).targets.count == 1 {
         let slot = t.target(t.spell(a.does).targets, 0)
@@ -2044,7 +2057,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let spent = pay(t, seat, cost, but, mut s, helping, ctx, 0, if forbid_life { s.player(seat).life } else { extra.life.to_i32() }, 0, promised)?
     if !(a.counters is .None) {
         c.counters_paid = if a.counters is .FromPermanents(_) { pay_counters_from(t, payments, mut s) }
-            else { pay_counters(t, a, source, c.x, counter_count, mut s) }
+            else { pay_counters(t, a, source, c.x, counter_count, e, mut s)? }
         state.commit(mut s, .Choose { chosen: c })
         after_event(t, mut s)
     }
@@ -2112,7 +2125,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     }
     if crime { let committed = crime_news(t, seat, mut s); tell(t, committed, mut s) }
 }
-/// shortcut: when a permanent has several kinds of counters, removing "a counter" takes +1/+1 first, then the first kind present.
+/// Up to this many counters of every kind, +1/+1 counters first. Where there is a choice, `pick_counters` asks.
 priv fn remove_any_counters(t: cards.Book, o: state.Obj, count: u32, mut s: state.State) -> u32 {
     let left = count
     let news: Vec<News> = []

@@ -103,6 +103,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `PropertyAggregate` with `source: {"type": "TrackedSet"}` for a sum or maximum over the cards actually moved by the immediately preceding instruction. It uses each object's characteristics before the move. `ParentTargetSlot.index` still refers to the announced target by its zero-based position after the tracked group changes.
 - Use `DuringPlayersTurn` with `Controller`, `Opponent`, or `TriggeringPlayer` to compare the named player with the active player.
 - Use `ToggleTapState` with the battlefield filter as `target` when everything in the group switches tapped state together. The group is determined before any changes and a stun counter can replace untapping.
+- `SetTapState` and `ToggleTapState` take `player` when the text says that another player taps ("they tap all lands"). Triggers on "whenever you tap" ask for it. A choice with `target_chooser` needs no `player`: who chooses is who taps.
 
 - To choose one permanent from earlier targets as a spell resolves, use `ChooseFromZone` with `zone: "Battlefield"`, `candidate_source: "ParentTargets"`, and `count: 1`. The following instruction uses `ParentTarget` for the selection. Repeat the choice when the instructions allow the same permanent to receive two different counters.
 - For a choice from permanents that just entered, use `candidate_source: "Tracked"`. The choice uses the actual arrivals and excludes objects that have since left.
@@ -134,7 +135,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - An Aura with `Enchant` and a player attaches to that player. `AttachedTo` as `valid_target` and `EnchantedPlayer` as `controller` are the enchanted player.
 - When another player chooses something of theirs on resolution, give the filter `controller: "ScopedPlayer"` and `target_choice_timing: "Resolution"`. With `TriggeringPlayer` as the controller, the controller of the ability would choose.
 - `ControlsMost` is also true for a tie. `strictly: true` asks for more than each other player.
-- `Difference` is the distance between two numbers and never negative. For "more than", use `PositiveDifference`.
+- `Difference` is the distance between two numbers: 3 and 5 give 2, and so do 5 and 3. For "how much more", use `PositiveDifference`, which is 0 when there is no more. For "A minus B", which can be negative, use `Add` with `Negate` around B.
 - `WasMonarchAtTurnStart`, `UntappedLandsAtTurnStart`, and `LifeTotalAtTurnStart` look back to the beginning of the turn. A `LosesGame` trigger hears that a player lost, and `TriggeringPlayer` is that player.
 - `PermanentSacrificedToActivate` after `ActivatedAbilityIsNonMana` in an `And` limits an activation trigger to abilities that a permanent was sacrificed for.
 - `multi_target.max` can be `RepeatedPaymentCount` with a `min` of 0: "up to that many targets".
