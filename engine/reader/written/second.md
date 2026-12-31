@@ -1893,3 +1893,7 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 | Canoptek Wraith | Part X's form. In my first version whoever didn't pay still searched and shuffled. | text |
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
+
+## Part M: 27 cards that play from phase's own record
+
+They began to play with the rules of part M's third round, without a record of ours, so nobody had read them. Part R read all 27 with the lab of 4d7c0b72 and found 26 right. Twilight Diviner copied the first creature that fitted, although you choose one of them. It was repaired in the importer in 4d7c0b72, and part R read it again. One gap stays: a creature of the group that has died since can't be chosen (row 152 of the fault list).
