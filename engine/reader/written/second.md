@@ -1594,6 +1594,10 @@ Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own be
 
 Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
 
+## Part X: Monument to Perfection finds only the lands that it names
+
+The settled record corrected the second ability only. For the first one phase's record was used, and its search had no condition, so it found any card. Part X and part M wrote that ability independently and in the same words: a basic, Sphere, or Locus land card. The player may fail to find one (CR 701.23b). No other card that plays has an empty search from phase's record.
+
 ## Part M: the 30 records of open-m2.json are settled
 
 Part R wrote its own versions first (93c4976e on `t3/part-r-open`) and then read the compiled forms with the lab of 8d780db5. 28 records stayed as part M wrote them. Two changed after part R's reading: Maddening Imp keeps the group that was there, and ends before the combat phase, and Impact Resonance has at most X targets. All 30 are in `accepted.json`.
