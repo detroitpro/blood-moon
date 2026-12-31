@@ -158,6 +158,8 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, @Traced(life) inca
 }
 @derive(Copy, Eq, Show, bind.Pack, Traced)
 pub enum GuardChange { None, To(Thing), DealerController, Amount(cards.Quantity), ToKinds { to: Thing, kinds: u32 }, Shield(cards.Quantity)
+    /// Only damage that isn't combat damage.
+    Aside(cards.Quantity)
     /// No damage, and what it would hit is destroyed.
     Destroy
     /// It isn't destroyed, and all damage on it goes away.
@@ -196,6 +198,8 @@ pub struct Guard {
     pub not_from: Thing = .Nothing
     /// Its controller is asked each time.
     pub optional: bool = false
+    /// The target that its report is about.
+    pub aim: Thing = .Nothing
 }
 pub const ALL_OF_IT: u32 = 4294967295
 /// Something on the battlefield is bigger or smaller, or is otherwise different, for a while.
@@ -219,6 +223,7 @@ pub struct Boost {
     pub chosen: u32 = cards.NOT_CHOSEN
     pub source: Obj = NOTHING
     /// Incarnation the source will have after it moves from exile to the stack, or has while it can't be blocked by `on`.
+    /// For `NextTurnEnd` the number of the turn in which it began.
     pub cast_incarnation: u32 = 0
     pub activations_from: u16 = cards.NO_CARD
 }
@@ -956,7 +961,7 @@ pub enum Change {
     TakeAttraction { seat: Seat }
     ReturnAttraction { object: Obj }
     /// These two never meet on this Attraction again.
-    Ride { who: Obj, with: Thing }
+    Ride { who: Obj, with: Thing, convoked: bool = false }
     AddExtraDie(ExtraDie)
     UseExtraDie(ExtraDie)
     StoreRoll(StoredRoll)
@@ -1295,6 +1300,11 @@ pub fn State.remembered(s: State, on: Obj, memo: cards.Memo) -> u32 {
     let copy_stamp = if memo is .Protector { 0 } else { choice_copy(s, on) }
     for r in s.remembered { if r.on == on && r.memo == memo && r.copy_stamp == copy_stamp { return r.what } }
     cards.NOT_CHOSEN
+}
+/// The creature types that the players chose for this.
+pub fn State.chosen_tribes(s: State, on: Obj) -> Vec<u32> {
+    let stamp = if on == NOTHING { 0 } else { choice_copy(s, on) }
+    [r.what for r in s.remembered if r.on == on && r.memo is .Tribes && r.copy_stamp == stamp]
 }
 pub fn State.choice_is_current(s: State, r: Remembered) -> bool {
     !s.is_face_down(r.on) && (r.memo is .Protector || r.copy_stamp == choice_copy(s, r.on))
@@ -1918,7 +1928,9 @@ pub fn commit(mut s: State, change: Change) {
                 s.objects[o].deathtouched = false
                 s.objects[o].flags = s.objects[o].flags & ~(SADDLED | EXERTED)
             }
-            s.boosts.retain { b => b.until != cards.Until.EndOfTurn && b.until != cards.Until.EndOfCombat && b.until != cards.Until.NextCombat && b.until != cards.Until.RollOfOne }
+            // "Until the end of your next turn" doesn't end in the turn in which it began.
+            s.boosts.retain { b => b.until != cards.Until.EndOfTurn && b.until != cards.Until.EndOfCombat && b.until != cards.Until.NextCombat && b.until != cards.Until.RollOfOne &&
+                !(b.until == cards.Until.NextTurnEnd && b.cast_incarnation < now.to_u32() && same_team(format, b.seat, active)) }
             if !s.extra_dice.is_empty() { s.extra_dice.clear() }
             s.sectors_apart = false
             if s.looks.activation_grants { refresh_activation_grants(mut s) }
@@ -1950,7 +1962,8 @@ pub fn commit(mut s: State, change: Change) {
             }
             if boost.until.ends_untapped() { s.looks.rare_lists = true }
             if boost.activations_from != cards.NO_CARD { s.looks.activation_grants = true }
-            s.boosts.push(Boost { stamp: now, ..boost })
+            let since = if boost.until is .NextTurnEnd { s.turn.number.to_u32() } else { boost.cast_incarnation }
+            s.boosts.push(Boost { stamp: now, cast_incarnation: since, ..boost })
         }
         .ExpireBoost { on, stamp } => {
             s.boosts.retain { b => b.on != on || b.stamp != stamp }
@@ -2279,7 +2292,7 @@ pub fn commit(mut s: State, change: Change) {
             }
             // The effective text at the time of the choice determines its link (CR 607.5a).
             let copy_stamp = if remembered.memo is .Protector { 0 } else if remembered.memo is .LostOnEntry || remembered.memo is .SecondPlayer { s.object(remembered.on).incarnation } else { choice_copy(s, remembered.on) }
-            s.remembered.retain { r => r.on != remembered.on || r.memo != remembered.memo || r.copy_stamp != copy_stamp }
+            s.remembered.retain { r => r.on != remembered.on || r.memo != remembered.memo || r.copy_stamp != copy_stamp || (r.memo is .Tribes && r.what != remembered.what) }
             s.remembered.push(Remembered { copy_stamp, ..remembered })
         }
         .NoteDevour { object, card } => note_devour(mut s, object, card),
@@ -2296,7 +2309,7 @@ pub fn commit(mut s: State, change: Change) {
         .ForgetSectors => s.sectors.clear(),
         .SectorsApart => { s.looks.rare_lists = true; s.sectors_apart = true }
         .ForgetRoll(x) => forget_one(mut s.stored_rolls, x),
-        .Ride { who, with } => { s.looks.rare_lists = true; s.ridden.push(Ridden { who: s.thing(who), with }) }
+        .Ride { who, with, convoked } => { s.looks.rare_lists = true; s.ridden.push(Ridden { who: s.thing(who), with, convoked }) }
         .CastWith { object, from, mana } => {
             let i = object.n.to_u64()
             // `Nowhere` says that something wasn't cast. A card from outside the game was, so it has another word.
@@ -2500,6 +2513,7 @@ pub fn commit(mut s: State, change: Change) {
                 s.attacked_this_turn = 0
                 s.attacked_objs.clear()
                 s.crewed_turn.clear()
+                if !s.ridden.is_empty() { s.ridden.retain { x => !x.convoked } }
                 s.blocked_turn.clear()
                 let format = s.format
                 let active = turn.active
@@ -2620,10 +2634,10 @@ priv fn unhurt(mut s: State, object: Obj) {
         .MakeCardCopy { .. } | .Damage { .. } | .DrewFromEmpty { .. } | .Forget { .. } | .CommanderDamage { .. } => .Settlement,
         .Energy { .. } | .Experience { .. } | .Tickets { .. } | .AddMana { .. } | .AddSpecialMana { .. } | .SpendMana { .. }
             | .SpendSpecialMana { .. } | .EmptyPools | .EmptyPoolFor { .. } | .NoteMaker { .. } | .HandSize { .. }
-            // "As long as it hasn't dealt damage yet" reads this.
-            | .UseEver { .. } => .UnstableBoard,
+            // "As long as the top card of your library is black", and "as long as it hasn't dealt damage yet".
+            | .Shuffle { .. } | .ShuffleThenTop { .. } | .UseEver { .. } => .UnstableBoard,
         .AddRider { .. }
-            | .ClearRiders { .. } | .CastWith { .. } | .PlayedLand { .. } | .Mulligan { .. } | .Shuffle { .. } | .ShuffleThenTop { .. }
+            | .ClearRiders { .. } | .CastWith { .. } | .PlayedLand { .. } | .Mulligan { .. }
             | .CheckedCommander { .. } | .Tie { .. } | .KeepPower { .. } | .Delay { .. } | .Undelay { .. } | .ForgetHandovers | .Replacing { .. } | .StopReplacing { .. } | .ForgetLeftOut | .TakeEntry { .. } | .ForgetEntries | .Aim { .. }
             | .Retarget { .. } | .MakeSpell { .. } | .Encode { .. } | .RevealFaceDown { .. } | .RevealCard { .. }
             | .NoteCrew { .. } | .Haunt { .. } | .ShowFor { .. } | .SpliceText { .. } | .Announcing { .. } | .DrewWhileAnnouncing { .. }
@@ -2815,7 +2829,7 @@ priv fn insert_card(mut s: State, into: u64, object: Obj, from_top: u32) {
     for copied in copies { s.gone_copies.push(GoneCopy { from, copied }) }
 }
 @cold priv fn forget_rides(mut s: State, object: Obj) {
-    s.ridden.retain { x => !(x.who is .Object { object: who, .. } && who == object) && !(x.with is .Object { object: wheel, .. } && wheel == object) }
+    s.ridden.retain { x => x.convoked || !(x.who is .Object { object: who, .. } && who == object) && !(x.with is .Object { object: wheel, .. } && wheel == object) }
 }
 @cold priv fn forget_copies(mut s: State) {
     let delayed = s.delayed
