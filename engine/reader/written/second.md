@@ -1508,6 +1508,20 @@ The next 13 (5a112e83) stay too. Ten compile to the same rules: Infernal Harvest
 - **Kheru Mind-Eater:** part X is right. Mine left out that its controller may look at the cards.
 - **Synthetic Destiny:** the same number, counted in two ways.
 
+## Part R: part X's next 34 records from the open lists (22547a61)
+
+23 from the tables of parts L and W, ten counters on entering, and the first line of Sothera, the Supervoid. My own versions of the 24 are in [second-r-x.json](second-r-x.json), written before I opened part X's. For the ten counters I only looked at the condition, the kind and the number.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sevinne, the Chronoclasm | Part X, with one more word. "From your graveyard" needs `Owned` by you in both filters. Without it a spell that you cast from an opponent's graveyard counts too. | text |
+| Guidelight Pathmaker | Part X. Mine didn't shuffle after a card went to the hand. | CR 701.23 |
+| Campfire | Part X. Mine had no word for all commanders of the command zone. A player has at most two, so two picks are enough. | CR 903.3 |
+| Rashmi and Ragavan | Part X. Mine isn't taken by the importer. The Treasure comes first there and the exile after it, which is one instruction in the text. | CR 608.2c |
+| Krang & Shredder | Part X. "You may" is asked twice: once for the ability, and once more because the window takes up to one spell. Without `optional` it is asked once. | |
+| Gathering Stone, The Deck of Many Things, Enduring Renewal | Part X. The importer refuses both versions. Read against the text: they say the same. | |
+| all others | The same rules. | |
+
 ## Part X: part T's round b55b6254
 
 48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
