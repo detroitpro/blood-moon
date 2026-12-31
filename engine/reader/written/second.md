@@ -1745,3 +1745,19 @@ Written before I opened part M's records. Most of them have a word of their own,
 | Ramses, Assassin Lord | The Assassin was declared as an attacker against that player this turn, and was an Assassin and yours at that time. |
 | Emblazoned Golem | Only colored mana for X, and one of each color at the most, so X is five at the most. |
 | Sanity Grinding | As many cards as there are blue symbols, hybrid ones too. The revealed cards go to the bottom in an order that you choose, after the milling. |
+
+The ten of them that compile are right and go into part M's accepted.json. Two small things stay open: Cyclopean Tomb also counts lands of a Tomb that left and came back, and bushido that another card gives isn't counted for Takeno.
+
+## Part R: 49 more records of open-R.json, read by part X
+
+Part X wrote all 49 before it opened mine. 48 are in accepted.json, 35 of them with the same compiled form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Parnesse, the Subtle Brush | Part X's. When a player is the target, `TriggeringPlayer` is that player, so mine asked the wrong one to pay. `ParentTargetController` is the player whose spell or ability it is. | text |
+| Simic Guildmage | Part X's. "Another" is about the first target and not about the Guildmage, which can get the counter. | text |
+| Brudiclad, Telchor Engineer | Mine. "Each other token" is about the chosen token. | text |
+| Pact Weapon | Mine. The creature that attacked gets the bonus, also when the Equipment has moved since. | text |
+| the other 44 | Mine. Part X's do the same. | |
+
+Aspiring Champion is open: its damage has to be the power that the creature has on the battlefield, and both versions took another one. Part X writes the word for it.
