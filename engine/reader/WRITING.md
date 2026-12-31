@@ -758,3 +758,6 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `life_amount: ["EQ", 1]` on a `LifeLost` trigger: exactly so much, in one event. With the constraint `EventSourceControlledBy` it is only what a spell or ability takes, and no damage.
+- `same_ability: true` on a trigger: it is the second event of the ability right before it, with the same `execute`. `AbilityUseCountThisTurn` counts both together.
+- `Deed` with the name `TakeFromPile` belongs in a `CreateDrawReplacement`.
