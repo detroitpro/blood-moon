@@ -891,6 +891,7 @@ other parts, which differ only in their words).
 | Deadpool, Trading Card | The other creature is chosen as he enters and is no target (CR 612.5, 614.12). |
 | Rescuer Sphinx, Overlaid Terrain, Sheltered Valley | What is entering can't be returned or sacrificed for its own entry (CR 614.12). |
 | Monstrous War-Leech, Pharika's Spawn, Scaleguard Sentinels | How it was cast is known as it enters (CR 614.12). |
+| Smuggler Captain | Part U's record, and part R read it again and agrees. The library can be searched and is shuffled, and no card is found (CR 701.23b). |
 | Regicide, Paliano, and the other cards of a draft | A game here has no draft, so nothing was noted: Regicide has no legal target, and Paliano adds no mana (official rulings). |
 
 ## Batch 21 independent review
