@@ -720,6 +720,7 @@ was also checked against the official rulings for the card.
 | Card | Review decision |
 | --- | --- |
 | Kodama of the Center Tree | X is the number of Spirits right before it died, so it counts itself (CR 603.10a, 702.46a). |
+| Cabal Therapist | The name is chosen and the player targeted only once a creature was sacrificed. All cards with that name are discarded together (CR 201.4, 603.12). |
 | Become Brutes | One Role for each creature that is still a legal target (CR 608.2b, 608.2c). |
 | Kami of Jealous Thirst | The reduction is the whole cost, the black mana included (CR 118.7). |
 | Nick Fury, Spymaster | The creature is put onto the battlefield attacking, so it was never declared as an attacker (CR 508.4). |
@@ -741,6 +742,7 @@ was also checked against the official rulings for the card.
 | Ninja's Kunai | The Equipment deals the damage as it last was. Only its own controller can sacrifice it (CR 608.2h, 701.21a). |
 | Treacherous Link | The damage goes to the creature's controller at that moment (CR 614.9). |
 | Serene Sleuth | One Clue after the other, then every creature stops being goaded by anybody (CR 701.15, 701.16a). |
+| Tyrannical Pitlord | The choice is made as it enters and holds for that creature only, also if the Pitlord has left (CR 400.7, 607.2d, 608.2h). |
 | Rowen | The card is revealed as it is drawn, and the trigger waits until the whole draw is done (CR 603.3, 701.20a). |
 
 ## Batch 21 independent review
