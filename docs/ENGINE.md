@@ -140,6 +140,17 @@ card legalities empty for these variants, so the importer checks printing sets
 to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
 and seven-card starting values use the signed modifiers on those printings.
 
+Sticker sheets and Attraction decks belong to every format, also Commander. Give
+them to `Setup` as `sheets` and `attractions`, one list per seat, and set
+`limited` for a limited game. `Setup.extras_problem` says whose lists break the
+deck rules: ten or more different ones, or in limited play up to three sheets
+and at least three Attractions. The engine picks three of each player's sheets
+at random and shuffles the Attractions. A player without them can play the same
+cards, and the parts about stickers and Attractions do nothing. The lights of an
+Attraction differ between its printings, and the card data has none. The importer
+knows one printing of each, and `Book.with_lights` makes another one. Add
+`unfinity` to a storm to give everybody both.
+
 ## One group of cards, from start to end
 
 1. **Pick words** from `top`: the most played cards first. Then from `map` and `reasons`: what unlocks many cards. Late in a part a card is refused for one of hundreds of small reasons. Then take 20 to 60 of them together, with one round of checks. Read a few cards that use them, with their rulings.
