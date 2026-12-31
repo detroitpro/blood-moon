@@ -186,6 +186,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - An `additional_cost` can be `EffectCost` `Choose` with `CreatureType` or a `NumberRange` from 0. The permanent still knows the type.
 - `play_window` of a permission can ask about `SelfRef`, which is what gave the permission. `to_its_target: true` on a `DamageDone` trigger is "deals damage to that creature", the target of the spell.
 - `Choose` `Player` before a `Mana` whose recipient is `ChosenPlayer` is a mana ability for a player of your choice, and `player_scope: All` on a mana ability is mana for every player.
+- `redirect_amount: {"Next": amount}` can be an amount such as X.
 - `still_dealt: true` on a `PreventDamage` whose result is damage to the source's controller: nothing is prevented, and as much is dealt to that player.
 - The restriction `NeverGeneric` is mana that can't be spent on generic costs. A mana ability can cost X ("tap X untapped tokens"), and then its count is the X.
 - A `Total` of mana values in `target_constraints` can be `CostXPaid` for a trigger. An `AtNextPhase` with `gate: "ThisTurn"` is "the next combat phase this turn".
