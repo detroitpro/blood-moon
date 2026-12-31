@@ -71,6 +71,7 @@ priv struct Rewritten {
     turn_skip: Option<u32> = .None
     instead: Option<DoInstead> = .None
     gained_instead: bool = false
+    joins_attack: bool = false
 }
 
 priv fn same_replacement(a: Instead, b: Instead) -> bool {
@@ -88,11 +89,12 @@ priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> b
     if x.from_radiation && !event.radiation { return false }
     if x.to_zero && s.player(event.seat).life > event.amount.to_i32() { return false }
     if x.caused_by != .Anyone && !(causing_seat(s) != NOBODY && on_side(s, causing_seat(s), x.caused_by, Eye { you: s.object(a.source).controller, source: a.source, spell: a.source })) { return false }
+    if x.by_their_own && event.actor != .Some(event.seat) { return false }
     if x.life_floor_from_damage.is_some() && !(a.how is .AtMost(limit) && event.amount > limit) { return false }
     if (x.change is .DiscardIntoExile || x.change is .DiscardOntoField) && (a.source != event.object || s.object(a.source).zone != state.Zone.Hand) { return false }
     if (x.only_combat && !event.combat) || (x.only_noncombat && event.combat) { return false }
     if (x.recipient is .Object && event.object == state.NOTHING) || (x.recipient is .Player && event.object != state.NOTHING) { return false }
-    if x.change is .ReplaceGraveyard && event.destination != state.Zone.Graveyard { return false }
+    if (x.change is .ReplaceGraveyard || x.change is .HandInstead) && event.destination != state.Zone.Graveyard { return false }
     if x.change is .ReplaceGraveyard(.RevealedShuffle) && a.source != event.object { return false }
     if x.on is .Move && !x.for_any_zone && (x.change is .ExileInstead || x.change is .ExileWithCounter { .. }) && event.destination != state.Zone.Graveyard { return false }
     if x.leaves_field && ((if x.for_any_zone { event.destination is .Exile || event.destination is .Nowhere } else { event.destination != state.Zone.Graveyard }) || s.object(event.object).zone != state.Zone.Battlefield) { return false }
@@ -109,7 +111,7 @@ priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> b
     if !on_side(s, affected, x.side, r.eye) { return false }
     if x.subject != cards.NO_FILTER && event.object != state.NOTHING && !fits_filter(t, s, x.subject, event.object, r.eye) { return false }
     if x.source_on_stack && s.object(event.source).zone != state.Zone.Stack || x.source_on_field && s.object(event.source).zone != state.Zone.Battlefield { return false }
-    if x.source != cards.NO_FILTER && (event.source == state.NOTHING || !fits_filter(t, s, x.source, event.source, Eye { on: event.object, ..r.eye })) { return false }
+    if x.source != cards.NO_FILTER && (event.source == state.NOTHING || !(if event.on is .Damage { fits_as_source(t, s, x.source, event.source, Eye { on: event.object, ..r.eye }) } else { fits_filter(t, s, x.source, event.source, Eye { on: event.object, ..r.eye }) })) { return false }
     r.event = std.num.min(event.amount, 1000000u32).to_i32()
     r.who = event.seat
     r.eye.who = event.seat
@@ -171,7 +173,8 @@ priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: 
         let tap: Option<bool> = .None
         for a in options {
             if a.optional || a.change is .EnterAsSource || a.change is .EnterAsHost || a.change is .EnterAsRemembered { return false }
-            if a.change is .EnterTapped(now) {
+            let says: Option<bool> = match a.change { .EnterTapped(now) => .Some(now), .EnterAttacking => .Some(true), _ => .None }
+            if says is .Some(now) {
                 if tap is .Some(was) && was != now { return false }
                 tap = .Some(now)
             }
@@ -212,11 +215,13 @@ priv fn same_order(t: cards.Book, s: state.State, options: Vec<Instead>, event: 
     true
 }
 
+/// How much a used shield speaks of: what it prevented, or all of the damage when it prevents nothing.
+priv fn told_by_shield(g: state.Guard, before: u32, after: u32) -> u32 { if g.report is .ReflectToo { before } else { before - after } }
 priv fn equivalent_guard(s: state.State, a: Instead, b: Instead) -> bool {
     if b.source != state.NOTHING { return false }
     let first = s.guards()[a.text.to_u64()]
     let second = s.guards()[b.text.to_u64()]
-    if first.report is .Reflect { first == second }
+    if first.report is .Reflect || first.report is .ReflectToo { first == second }
     else { first == (state.Guard { issuer: first.issuer, ..second }) }
 }
 
@@ -278,7 +283,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
             if !sources.any({ x => same_replacement(x, one) }) { sources.push(one) }
         }
     }
-    if t.grave_replaces() & event.on.bit() != 0 {
+    if t.grave_replaces() & event.on.bit() != 0 && !graves_are_silent(t, s) {
         for o in s.own(event.seat, .Graveyard) {
             let xs = t.replacements_of(s.card_of(o))
             for k in xs.first..xs.first + xs.count {
@@ -287,12 +292,9 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
             }
         }
     }
+    if t.gives_dredge() && event.on is .Draw { given_dredges(t, s, event.seat, mut sources) }
     if event.on is .Damage && !event.unpreventable && event.object == state.NOTHING && event.source != state.NOTHING && traits(t, s).forbids {
-        if s.object(event.source).controller != event.seat {
-            if player_protected_from_opponent(t, s, event.seat) is .Some(prot_src) {
-                sources.push(Instead { source: prot_src, text: 0, intrinsic: true, how: .Prevent })
-            }
-        }
+        if player_protected_by(t, s, event.seat, event.source) is .Some(prot_src) { sources.push(Instead { source: prot_src, text: 0, intrinsic: true, how: .Prevent }) }
     }
     if event.on is .Damage && s.guards().len() != 0 {
         let on: state.Thing = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
@@ -311,7 +313,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
                 let left = event.source_incarnation is .Some(incarnation) && s.object(event.source).incarnation != incarnation
                 let fits = if left {
                     source_snapshot_fits(t, s, g.source, event.source_kinds, event.source_colours ?? 0, event.source_controller, eye, g.colour)
-                } else { fits_filter(t, s, g.source, event.source, eye, .Some(g.colour)) }
+                } else { fits_as_source(t, s, g.source, event.source, eye, .Some(g.colour)) }
                 if !fits { continue }
             }
             if g.keyword is .ProtectionFrom(mask) {
@@ -325,7 +327,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
                 .Aside(_) if event.combat => continue,
                 .Amount(change) | .Shield(change) | .Aside(change) => change,
                 .To(_) | .ToKinds { .. } | .DealerController => .Times(1),
-                .Destroy | .KeepWhole => .Set(0),
+                .Destroy | .Instead | .KeepWhole => .Set(0),
                 .None => if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) },
             }
             sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how, optional: g.optional, change: if redirects { .Redirect } else { .Amount } })
@@ -356,7 +358,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
         let standing = s.standing()
         for i in 0..standing.len() {
             let a = standing[i]
-            if a.exile_deaths && fits_filter(t, s, a.what, event.object, Eye { you: a.seat, source: a.source, spell: a.source }) {
+            if a.exile_deaths && fits_filter(t, s, a.what, event.object, standing_eye(a)) {
                 sources.push(Instead { source: a.source, text: i.to_u32(), intrinsic: true, change: .ExileInstead })
             }
         }
@@ -368,7 +370,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
     if (event.on is .Damage || (event.on is .Destroy && event.by_effect)) && event.object != state.NOTHING && s.counters(event.object, cards.SHIELD) > 0 {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ShieldCounter, how: .Prevent })
     }
-    if event.on is .Damage && !event.unpreventable && event.object != state.NOTHING && is_protected(t, s, event.object, event.source) {
+    if event.on is .Damage && !event.unpreventable && event.object != state.NOTHING && is_protected(t, s, event.object, event.source, false, is_pale(t, s, event.source)) {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .Protection, how: .Prevent })
     }
     if event.on is .Destroy && event.can_regenerate {
@@ -397,7 +399,7 @@ priv fn choose_replacement(t: cards.Book, s: state.State, event: Proposal, optio
             choices.push(ReplacementChoice { source: g.issuer, after, shield: g.left, combat: g.combat, redirect, guarded,
                 protection: g.keyword is .Protection || g.keyword is .ProtectionFrom(_) || g.keyword is .ProtectionFromPlayer(_) })
         } else {
-            let tap: Option<bool> = if a.change is .EnterTapped(tapped) { .Some(tapped) } else { .None }
+            let tap: Option<bool> = if a.change is .EnterTapped(tapped) { .Some(tapped) } else if a.change is .EnterAttacking { .Some(true) } else { .None }
             let library: Option<cards.LibraryPlacement> = if a.change is .ReplaceGraveyard(where_) { .Some(where_) } else { .None }
             choices.push(ReplacementChoice { source: a.source, after, tap, redirect, library, exiles: a.change is .ExileInstead || a.change is .ExileWithCounter { .. }, spends_counter: a.change is .ShieldCounter,
                 regenerates: a.change is .Regenerate, protection: a.change is .Protection, umbra_armor: a.change is .UmbraArmor })
@@ -446,6 +448,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
     let turn_skip: Option<u32> = .None
     let instead: Option<DoInstead> = .None
     let gained_instead = false
+    let joins_attack = false
     while event.amount > 0 {
         if event.on is .Move && event.destination == state.Zone.Exile { break }
         if event.on is .Discard && event.destination != state.Zone.Graveyard { break }
@@ -464,15 +467,17 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
                 if next.source == state.NOTHING {
                     let guard = s.guards()[next.text.to_u64()]
                     if next.how is .Minus || guard.once || guard.report != cards.PreventionReport.None {
-                        spent.push(SpentShield { place: next.text, amount: event.amount - after, dealer: event.source_controller, by: damage_source_of(s, event) })
+                        spent.push(SpentShield { place: next.text, amount: told_by_shield(guard, event.amount, after), dealer: event.source_controller, by: damage_source_of(s, event) })
                     }
                 } else if event.on is .Damage { keep_damage_followup(t, s, event, next, after, mut damage_followups) }
                 event.amount = after
             }
             .EnterTapped(tapped) => event.tapped = tapped,
+            .EnterAttacking => { event.tapped = true; joins_attack = true }
             .EnterWith { kind, amount, loan } => {
                 // "For each mana from an artifact spent to cast it": what enters.
                 let r = Resolving { about: s.thing(event.object), ..resolving_static(s, next.source, s.object(next.source)) }
+                r.eye.about = r.about
                 let memo: Option<cards.Memo> = if next.intrinsic { .None } else { t.replacement(next.text).entry_memo }
                 let actor: Option<state.Seat> = if chooser == NOBODY || !t.replacement(next.text).opponent_decides { .None } else { .Some(chooser) }
                 include_entry_count(mut counters, kind, next.entering_count ?? count_of(t, s, amount, r), true, actor, memo)
@@ -507,6 +512,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
             }
             .ExileInstead => { event.destination = .Exile; if !next.intrinsic && (t.asks_exilers() || t.links_play(s.card_of(next.source))) { exiled_by = s.thing(next.source) }; if !next.intrinsic && t.replacement(next.text).damage_effects.count > 0 { exiled_with = .Some(next) } }
             .ExileWithCounter { kind, count } => { event.destination = .Exile; exile_counter = .Some((kind, count)) }
+            .HandInstead => { event.destination = .Hand }
             .ReplaceGraveyard(where_) => { event.destination = .Library; library = .Some(where_) }
             .DrawCards(n) => { event.amount = n; break }
             .DrawForController(n) => { event.amount = n; event.seat = s.object(next.source).controller; break }
@@ -543,7 +549,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
             .EnterAsSource | .EnterAsHost | .EnterAsRemembered | .KeptOut { .. } | .Devour(_) | .Amplify { .. } | .ExileGraveyardOnEntry(_) | .ExileToEnter(_) | .EnterAct(_) => {} // The entry planner applies these.
         }
     }
-    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, library, draw_used, dredge, shield_counter, regenerate, seat: event.seat, object: event.object, armor, winner, damage_followups, loans, turn_skip, instead, gained_instead, exile_counter, exiled_by, exiled_with }
+    Rewritten { amount: event.amount, spent, tapped: event.tapped, counters, destination: event.destination, library, draw_used, dredge, shield_counter, regenerate, seat: event.seat, object: event.object, armor, winner, damage_followups, loans, turn_skip, instead, gained_instead, joins_attack, exile_counter, exiled_by, exiled_with }
 }
 
 priv fn damage_amount_after(t: cards.Book, event: Proposal, a: Instead) -> u32 {
@@ -613,7 +619,7 @@ priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: In
     let kinds = cards.Kinds.of([.Creature, .Planeswalker, .Battle]).bits
     let result: state.Thing = if a.source == state.NOTHING {
         match s.guards()[a.text.to_u64()].change {
-            .None | .Amount(_) | .Aside(_) | .Shield(_) | .Destroy | .KeepWhole => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
+            .None | .Amount(_) | .Aside(_) | .Shield(_) | .Destroy | .Instead | .KeepWhole => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
             .ToKinds { to, kinds: wanted } => { kinds &= wanted; to },
         }
     } else {
@@ -661,7 +667,7 @@ priv fn unpreventable_damage(t: cards.Book, s: state.State, source: state.Obj, i
 @inline priv fn damage_with_shield(t: cards.Book, source: state.Obj, whole: u32, seat: state.Seat, object: state.Obj, combat: bool, mut s: state.State, source_colours: Option<u8> = .None, source_controller: state.Seat = NOBODY, source_incarnation: Option<u32> = .None, source_kinds: cards.Kinds = cards.Kinds { bits: 0 }) -> DamageResult needs { Ask } fails { Paused } {
     if whole == 0 { return DamageResult { amount: 0, seat, object } }
     if t.replaces() & cards.Proposed.Damage.bit() == 0 && s.guards().len() == 0 && (object == state.NOTHING || s.counters(object, cards.SHIELD) == 0) {
-        let stopped = object != state.NOTHING && is_protected(t, s, object, source) &&
+        let stopped = object != state.NOTHING && is_protected(t, s, object, source, false, is_pale(t, s, source)) &&
             !unpreventable_damage(t, s, source, source_incarnation ?? s.object(source).incarnation, combat)
         return DamageResult { amount: if stopped { 0 } else { whole }, seat, object }
     }
@@ -674,4 +680,34 @@ priv fn unpreventable_damage(t: cards.Book, s: state.State, source: state.Obj, i
         apply_damage_followups(t, result.damage_followups, true, mut s)?
     }
     DamageResult { amount: result.amount, seat: result.seat, object: result.object, shield: result.shield_counter }
+}
+
+/// How many loyalty counters this damage takes: all but one where a permanent spares the last one. The damage itself is dealt in full, so
+/// lifelink and the like count all of it (ruling on Deification).
+@cold priv fn spared_loyalty(t: cards.Book, s: state.State, on: state.Obj, amount: u32) -> u32 {
+    let loyalty = s.counters(on, cards.LOYALTY)
+    if loyalty == 0 || amount < loyalty { return amount }
+    let silenced = traits(t, s).silences
+    for object in s.battlefield() {
+        if silenced && look(t, s, object).silent { continue }
+        let rules = card_abilities(t, s, object, .Static)
+        while next_card_ability(mut rules) is .Some(i) {
+            let rule = t.static_of(i)
+            if rule.change is .SparesLoyalty && is_affected(t, s, rule, object, s.object(object), on, false) { return loyalty - 1 }
+        }
+    }
+    amount
+}
+
+/// Cards in the graveyard to which a permanent gives dredge (CR 702.52a).
+@cold priv fn given_dredges(t: cards.Book, s: state.State, seat: state.Seat, mut sources: Vec<Instead>) {
+    for grant in active_play_rules(t, s, seat) {
+        if !(grant.rule.access is .Dredge) { continue }
+        let text = grant.rule.given - 1
+        let a = t.replacement(text)
+        let eye = resolving_static(s, grant.source, s.object(grant.source)).eye
+        for o in s.own(seat, .Graveyard) {
+            if fits_filter(t, s, grant.rule.what, o, eye) && !lost_from(t, s, grant.source, o) { sources.push(Instead { source: o, text, how: a.how, optional: a.optional, change: a.change }) }
+        }
+    }
 }

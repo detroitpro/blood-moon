@@ -212,15 +212,27 @@ priv fn other_copy_targets(t: cards.Book, s: state.State, probe: state.Obj, aims
     able ?? []
 }
 
-/// shortcut: "if another opponent controls such a permanent" is asked when the ability resolves, and not as it triggers (CR 603.4).
-///
+/// What another opponent controls: neither you nor the player whose permanent the original is aimed at.
+priv fn of_another(s: state.State, you: state.Seat, aims: [(state.Thing, u32, Option<state.Seat>)], able: [state.Thing]) -> Vec<state.Thing> {
+    let hit = [s.object(object).controller for a in aims if a.0 is .Object { object, .. }]
+    [x for x in able if x is .Object { object, .. } && !hit.contains(s.object(object).controller) && !s.teammates(you, s.object(object).controller)]
+}
+/// "If another opponent controls such a permanent that the spell could target" is asked as the ability triggers and again as it
+/// resolves (CR 603.4). When the spell has left the stack by then, the instruction to copy it finds out by itself.
+@cold priv fn could_aim_elsewhere(t: cards.Book, s: state.State, only: cards.FilterId, r: Resolving) -> bool {
+    let .Object { object, .. } = r.about else { return false }
+    if s.thing(object) != r.about || !(s.object(object).zone is .Stack) { return true }
+    let aims = [(a.at, a.share, a.controller) for a in s.aims() if a.spell == object]
+    let plan = DifferentCopies { original: r.about, asking_from: state.NOTHING, only, eye: r.eye, caster: s.object(object).controller, picks: .OneOfAnother }
+    !of_another(s, r.eye.you, aims, other_copy_targets(t, s, object, aims, plan)).is_empty()
+}
+
 /// "Choose one of those permanents", or "choose any number of them and pay for each" (CR 707.10e).
 priv fn picked_copy_targets(t: cards.Book, seat: state.Seat, aims: [(state.Thing, u32, Option<state.Seat>)], plan: DifferentCopies, move able: Vec<state.Thing>, mut s: state.State) -> Vec<state.Thing> needs { Ask } fails { Paused } {
     match plan.picks {
         .Every => able,
         .OneOfAnother => {
-            let hit = [s.object(object).controller for a in aims if a.0 is .Object { object, .. }]
-            let others = [x for x in able if x is .Object { object, .. } && !hit.contains(s.object(object).controller) && !s.teammates(plan.eye.you, s.object(object).controller)]
+            let others = of_another(s, plan.eye.you, aims, able)
             if others.is_empty() { [] } else { choose_things(plan.eye.you, plan.asking_from, others, 1, 1, [])? }
         }
         .OneForEachOpponent => {
@@ -325,7 +337,7 @@ priv fn change_targets(t: cards.Book, what: cards.Ref, scope: cards.RetargetScop
 }
 
 /// Retargets a spell or ability on the stack (CR 115.7, 707.10c).
-priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, forced: Option<state.Thing>, is_new_copy: bool, mut s: state.State, onto: Option<(cards.Target, Eye)> = .None, at_random: cards.Reselect = .No) needs { Ask } fails { Paused } {
+priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, forced: Option<state.Thing>, is_new_copy: bool, mut s: state.State, onto: Option<(cards.Target, Eye)> = .None, at_random: cards.Reselect = .No, quiet: bool = false) needs { Ask } fails { Paused } {
     let orig_aims = [a.at for a in s.aims() if a.spell == target_spell]
     // A legal target for a redirection effect can itself have no targets, including built-in triggers.
     if orig_aims.is_empty() { return }
@@ -388,6 +400,8 @@ priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Se
         }
         first += count
     }
+    // A choice that chance made isn't a player's.
+    if !quiet && at_random is .No && t.events() & cards.When.ChoosesTargets.bit() != 0 && anyone_hears(t, s, cards.When.ChoosesTargets.bit()) && aims_of(s, target_spell) != orig_aims { tell_target_choice(t, target_spell, chooser, mut s) }
     if is_new_copy { notify_targeted(t, target_spell, [], mut s) } else { notify_targeted(t, target_spell, orig_aims, mut s) }
 }
 
@@ -708,6 +722,10 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
         if ec.extra_loan != cards.NO_LOAN && (ec.extra_loan_if_kind == 0 || (kinds & ec.extra_loan_if_kind) != 0) {
             copies.push(state.Copied { on: object, card: cards.NO_CARD, loan: ec.extra_loan, until: ec.until, seat, source: object })
         }
+        if ec.vanishing > 0 && copied != state.NOTHING && !has_vanishing(t, s, copied) {
+            include_entry_count(mut counters, cards.TIME, ec.vanishing.to_u32(), false)
+            for loan in [ec.vanishes, cards.LoanId { at: ec.vanishes.at + 1 }] { copies.push(state.Copied { on: object, card: cards.NO_CARD, loan, until: ec.until, seat, source: object }) }
+        }
     }
     EntryCopyPlan { copies, counters, tapped, mirrors }
 }
@@ -720,6 +738,18 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
     if !gone.is_empty() { return [state.Copied { on, until: .Always, seat, source: if c.source != state.NOTHING { c.source } else { rule }, ..c } for c in gone] }
     let .Object { object, .. } = thing else { return [] }
     [copy_flip_faces(t, state.Copied { on, card: s.card_of(object), seat, source: rule })]
+}
+
+/// Vanishing is known by its second ability: it is sacrificed as its last time counter goes (CR 702.63a).
+/// shortcut: a copy of a permanent that got vanishing this way has the abilities and enters without the counters.
+@cold priv fn has_vanishing(t: cards.Book, s: state.State, object: state.Obj) -> bool {
+    let all = card_abilities(t, s, object, .Triggered)
+    while next_card_ability(mut all) is .Some(k) { if ends_vanishing(t, k) { return true } }
+    s.copy_effects(object).any({ c => c.loan != cards.NO_LOAN && t.loan(c.loan).trigger != 0 && ends_vanishing(t, t.loan(c.loan).trigger - 1) })
+}
+priv fn ends_vanishing(t: cards.Book, trigger: u32) -> bool {
+    let g = t.trigger(trigger)
+    g.on is .LosesCounters && g.counter == cards.TIME && g.reach == 1
 }
 
 /// Applies `BecomeCopy`: each recipient becomes a copy of `what` in layer 1 (CR 707.2, 613.2).
