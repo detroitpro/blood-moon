@@ -444,6 +444,10 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             }
             match (text_in(q, "from"), text_in(q, "to")) {
                 ("Battlefield", "Graveyard") if mentions(q, "Modified") => modified_deaths(q, r, mut b)?,
+                // "Put into your graveyard from the battlefield": a permanent goes to its owner's graveyard, whoever controlled it (CR 400.3).
+                // Phase writes the same record for "died under your control".
+                ("Battlefield", "Graveyard") if !mentions(q, "Owned") && std.text.ascii_lower_str(r.instruction).contains("put into your graveyard from the battlefield") =>
+                    owned_deaths(this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?, mut b)?,
                 ("Battlefield", "Graveyard") if !mentions(q, "Owned") => this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?,
                 // Only cards whose types it had there: a permanent is what it was on the battlefield (CR 603.10).
                 ("Battlefield", "Graveyard") if q.get("filter") is .Some(f) && tag(f) == "Typed" && names_a_type(f) && !mentions(q, "NonToken") => this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?,
@@ -504,9 +508,9 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if how is .Some(how) { .AcrossPlayers { who, value: b.add_amount(.LandPlays { who: .Their }), how } }
             else { .LandPlays { who } }
         }
-        // How many creatures dealt damage is another count, and so is the most that one source dealt. `damage_history_amount` knows both.
+        // How many creatures dealt damage is another count, and so are the most that one source dealt and combat damage alone. `damage_history_amount` knows them.
         "DamageDealtThisTurn" if text_in(q, "aggregate") != "Count" && text_in(q, "aggregate") != "Max" && !has_field(q, "damage_kind") && q.get("source") is .Some(x) && (tag(x) == "Typed" || tag(x) == "Or" || tag(x) == "And") => damage_by_kind(q, r, mut b)?,
-        "DamageDealtThisTurn" => damage_history_amount(q, r)?,
+        "DamageDealtThisTurn" => damage_history_amount(q, r, mut b)?,
         "GreatestExiledManaValueThisTurn" if r.on_permanent => { only(q, kind, "|type|")?; .GreatestExiled }
         "DescendedThisTurn" => { only(q, "DescendedThisTurn", "|type|")?; .Descended },
         "CrimesCommittedThisTurn" => {
@@ -988,7 +992,7 @@ priv fn context_amount(r: Reading, b: cards.Book) -> cards.Amount fails { Unsupp
     if !r.is_trigger { return .Before }
     // Paying fixed mana does not replace the trigger's amount, and neither does giving a keyword.
     if r.effects.is_empty() || before_result(r) is .Some(.Pay { .. }) || before_result(r) is .Some(.Lend { .. }) {
-        // A spell that is cast says no number. A mana ability says how much mana it made.
+        // A cast says no number. Mana that is made does: how much of it (CR 106.12).
         if r.heard is .Some(.Casts) { fail Unsupported { what: "that much, about a spell that is cast" } }
         return .Event
     }
@@ -1019,6 +1023,9 @@ priv fn previous_amount(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> c
     let channel = text_in(n, "channel")
     let by = text_in(n, "aggregate")
     let step = before_result(r)
+    // "Create a token, then put a counter on it for each card put into your graveyard this way": the cards of a pile, before the token.
+    let last = r.effects.len()
+    if last >= 2 && (r.effects[last - 1].what is .Token { .. } || r.effects[last - 1].what is .SizedToken(_)) && r.effects[last - 2].what is .SeparatePiles(_) { step = .Some(r.effects[last - 2].what) }
     if channel == "Excess" && by == "" && r.reflex && r.passes_excess { return .Event }
     if channel == "Excess" && by == "" && (step is .Some(.Damage { .. }) || step is .Some(.DamageOver { .. })) { return .Excess }
     if channel != "" && channel != "Total" { fail Unsupported { what: "PreviousEffectAmount on channel $channel" } }
@@ -1180,6 +1187,14 @@ priv fn this_turn(did: cards.Did, who: cards.Side, filter_: Option<std.json.DocN
     }
     .Happened { did, who, what: b.add_filter(what), before_event, origins: origins.to_u32() }
 }
+/// The same deaths, of what this player owned instead of what they controlled.
+priv fn owned_deaths(count: cards.Amount, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    let .Happened { did, who, what, before_event, origins } = count else { fail Unsupported { what: "deaths of what a player owned" } }
+    let .Is { all_of, none_of, side: .You, tests } = b.filter(what) else { fail Unsupported { what: "deaths of what somebody else owned" } }
+    let checks: Vec<cards.Test> = [.Owned(.You)]
+    for i in 0..tests.count { checks.push(b.test(tests, i)) }
+    .Happened { did, who, what: b.add_filter(.Is { all_of, none_of, side: .Anyone, tests: b.tests(checks) }), before_event, origins }
+}
 /// "If a modified creature died under your control this turn": what it was as it died, and not what its card is.
 priv fn modified_deaths(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
     let .Happened { who, what, .. } = this_turn(.Died, .Anyone, q.get("filter"), r, mut b)? else { fail Unsupported { what: "deaths of modified creatures" } }
@@ -1334,7 +1349,17 @@ priv fn hitters(q: std.json.DocNode, source: std.json.DocNode) -> cards.Amount f
     .CombatHitters
 }
 
-priv fn damage_history_amount(q: std.json.DocNode, r: Reading) -> cards.Amount fails { Unsupported } {
+/// "If an opponent was dealt combat damage by a legendary creature this turn": what the source was then counts.
+priv fn combat_damage_from(q: std.json.DocNode, source: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    for word in ["channel", "window", "aggregate", "group_by"] { if has_field(q, word) { fail Unsupported { what: "earlier damage by some sources with $word" } } }
+    if text_in(q, "damage_kind") != "CombatOnly" || text_in(source, "controller") != "" { fail Unsupported { what: "an earlier damage source with type_filters" } }
+    let to = at(q, "target")?
+    let side: cards.Side = if tag(to) == "Player" { only(to, "who was dealt damage earlier", "|type|")?; .Anyone }
+        else { match historical_damage_target(to, r)? { .Some(.EachOpponent) => .Opponent, .Some(.You) => .You, _ => fail Unsupported { what: "earlier damage by some sources to another player" } } }
+    .CombatDamageBy { what: on_board(source, Reading { on_permanent: true }, mut b)?, side }
+}
+
+priv fn damage_history_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
     only(q, "DamageDealtThisTurn", "|type|source|target|aggregate|group_by|damage_kind|channel|window|")?
     let src = at(q, "source")?
     if text_in(q, "aggregate") == "Max" && text_in(q, "group_by") == "SourceId" {
@@ -1356,6 +1381,7 @@ priv fn damage_history_amount(q: std.json.DocNode, r: Reading) -> cards.Amount f
         let your_colours = std.EnumTag.tag(colour(text_in(quality, "color"))?).to_u32()
         return .DamageByColours { colours: 1u32 << your_colours, combat: historical_combat(text_in(q, "damage_kind"))? }
     }
+    if tag(src) == "Typed" { return combat_damage_from(q, src, r, mut b)? }
     only(src, "an earlier damage source", "|type|")?
     let from_source = match tag(src) {
         "Any" => false,
@@ -1574,6 +1600,7 @@ priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<c
     only(p, kind, if kind == "DeclaredPlayer" { "|type|group|" } else if kind == "ChosenPlayer" { "|type|index|" } else { "|type|" })?
     let who: cards.Ref = match kind {
         "Controller" => .You,
+        "SourceOwner" if r.on_permanent && r.about_itself => .SourceOwner,
         "ScopedPlayer" if means_each(r) => .Their,
         "ScopedPlayer" | "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
         // "Target opponent discards a card. Then if that player has no cards in hand": the only player there is.
@@ -1714,7 +1741,7 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if (kind == "Anaphoric" || kind == "Demonstrative" || kind == "Target") && r.last.is_none() && r.parent_host && !r.delayed && !r.reflex && r.effects.len() > r.branch_start { return .Host }
     if kind == "CostPaidObject" && !r.reflex && !r.delayed && shown_at_random(r, b) { return .Moved }
     // "That spell's mana value", whatever it aims at.
-    if (kind == "Anaphoric" || kind == "Demonstrative") && tag(q) == "ObjectManaValue" && r.event == "spell" && r.effects.len() == 0 && !r.reflex && !r.delayed { return .It }
+    if (kind == "Anaphoric" || kind == "Demonstrative") && tag(q) == "ObjectManaValue" && r.event == "spell" && r.effects.len() == 0 && (!r.reflex || r.about_spell) && !r.delayed { return .It }
     if (kind == "Source" || kind == "SelfRef") && r.on_permanent { return if r.moved_itself { .Moved } else { .Itself } }
     if (kind == "GrantingObject" || kind == "Creator") && r.of_token && !r.is_trigger {
         only(at(q, "scope")?, "the token's maker", "|type|")?
@@ -1727,6 +1754,7 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     // The creature that the trigger is about, also when there is a second one.
     if kind == "EventObject" && r.event == "object" && !r.reflex && !r.delayed { return .It }
     if kind == "EventSource" && (r.other == "source" || r.other == "partner" || r.other == "aim") { return .Other }
+    if r.about_subject && (kind == "Demonstrative" || kind == "Anaphoric") { return .It }
     if kind == "EventSource" && (r.event == "object" || r.event == "spell" || r.event == "source") && !r.reflex && !r.delayed { return .It }
     if kind == "EventTarget" && (r.other == "target" || r.other == "attack_target" || (r.other == "partner" && !r.reflex && !r.delayed)) { return .Other }
     // "Whenever it blocks a creature, destroy that creature. You gain life equal to that creature's toughness."
