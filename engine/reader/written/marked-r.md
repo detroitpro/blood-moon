@@ -34,7 +34,7 @@ Read against text, rulings and rules on 189b243b with the compiled forms, and in
 
 | Card | Records | What it waits for |
 | --- | --- | --- |
-| Penumbra Umbra | U and T, the same | Part N's copy of a creature that left (`last_host`, on t3/part-n-wip). It is a test card of Mystery Booster 2 that no format allows. |
+| Penumbra Umbra | U and T, the same | Part N's copy of a creature that left (`last_host`, on t3/part-n-wip). It is a test card of Mystery Booster 2 that no format allows, so nobody works on it. |
 | Aphetto Dredging, Selective Snare | U and W, settled for U's form | Part N's `one_creature_type` on t3/part-n-wip. In `lead/merge4` the targets are still compared two by two (CR 205.3e). |
 | Mind Swords | U | All cards are chosen first, unseen, and then exiled together (CR 101.4a). I agree with it. |
 | Smuggler Captain | U | `DraftNote`. I agree with it. |
@@ -45,11 +45,22 @@ Read against text, rulings and rules on 189b243b with the compiled forms, and in
 | Card | When it goes wrong | Where | Rule |
 | --- | --- | --- | --- |
 | Locket of Yesterdays | Always. It counts cards in the graveyard that are named like the Locket, not like the spell. | `which.blood`: `CastingSpell` becomes `SharedWith.Source`, and in `cost_change` (`cast.blood`) the source is the Locket. The count needs the spell in `eye.on` and `SharedWith.On` | CR 601.2f |
-| Surge of Salvation | A creature comes under your control later in the turn. It isn't protected from the damage, and a ruling says it is. | `.Prevent` with `each` (`resolve.blood`), the shortcut "each creature is each that is there now". The same in 12 more: Blinding Fog, Crystal Fragments, Divine Light, Ethersworn Shieldmage, Forfend, Fylgja, Kitsune Palliator, Loyal Unicorn, Pack Leader, Samite Censer-Bearer, Sivvi's Ruse, Wojek Apothecary. Those that name creatures by what they are have to ask again | CR 611.2c |
-| Boonweaver Giant, Runed Crown | You want a card from your hand or graveyard and keep your library as it is. Our search always takes all three zones and shuffles. | `.Search` with `include_hand_and_graveyard` (`resolve.blood`) has no question for the zones, as `or_graveyard` has. The same words are on Dark Supplicant, Gate to the Afterlife and Mishra, Artificer Prodigy, which play | CR 608.2d, 701.23b |
+| Surge of Salvation | A creature comes under your control later in the turn. It isn't protected from the damage, and a ruling says it is. A creature that another player takes stays protected. | `.Prevent` with `each` (`resolve.blood`), the shortcut "each creature is each that is there now" | CR 611.2c |
+| Boonweaver Giant, Runed Crown | You want a card from your hand or graveyard and keep your library as it is. Our search always takes all three zones and shuffles. | `.Search` with `include_hand_and_graveyard` (`resolve.blood`) has no question for the zones, as `or_graveyard` has. The same in Dark Supplicant, Gate to the Afterlife and Mishra, Artificer Prodigy, which play | CR 608.2d, 701.23b |
 | Skyseer's Chariot | The chosen name is that of a creature or artifact with a plain mana ability. That ability is free and has to cost two more. | `sources` and `simple_taps` in `mana.blood` never ask `ability_cost_change` | CR 113.6, 605.1a |
+
+They are numbers 78 to 81 of the fault list on the workbench, and the two words for part K are 82 and 83.
+
+### Other cards that play with the same two shortcuts
+
+| Card | Verdict | Why |
+| --- | --- | --- |
+| Blinding Fog, Ethersworn Shieldmage, Loyal Unicorn | wrong | A ruling on each says that later creatures count (CR 611.2c) |
+| Crystal Fragments (its back Summon: Alexander), Divine Light, Forfend, Pack Leader, Sivvi's Ruse | wrong | The same words, "all damage" for a group (CR 611.2c) |
+| Fylgja, Kitsune Palliator, Samite Censer-Bearer, Wojek Apothecary | right | The next 1 damage: a shield for each creature that is there as it resolves (CR 615.7, rulings on two of them) |
+| Dark Supplicant, Gate to the Afterlife, Mishra, Artificer Prodigy | wrong | You choose which of the three zones you search, and shuffle only after the library (CR 608.2d, rulings on Dark Supplicant) |
 
 ## Stays out
 
 - Digital only: Sanguine Brushstroke, because it conjures a card.
-- Not digital, but no format allows them, so they are outside our scope: Kindly Cognician (Unstable), Clear, Fair Magic and Kevin, Questing Dragon (both from a test event). All three play wrongly from phase's record too: Clear, Fair Magic leaves most of its targets out, Kevin has no devour, and Kindly Cognician makes every spell cheaper.
+- Not digital, but no format allows them, so they are outside our scope (the lead's decision, also for Penumbra Umbra): Kindly Cognician (Unstable), Clear, Fair Magic and Kevin, Questing Dragon (both from a test event). All three play wrongly from phase's record too: Clear, Fair Magic leaves most of its targets out, Kevin has no devour, and Kindly Cognician makes every spell cheaper.
