@@ -724,4 +724,5 @@ Words for a few cards each:
 - `LifeGained` can have a `valid_source`, the spell that made that player gain life. `DamageDone` can have an `Or` as its source.
 - A `Moved` replacement can put cards on the `Bottom` of a library with `reveal: true`. With the condition `Not` `WasCycled` it leaves out a card that is discarded for cycling.
 - `DungeonsCompleted` is a number. `SnowOfSpellColorSpent` is a condition in a trigger for a spell that is cast. `RemoveKeyword` of `Soulbond` among the `additional_modifications` of a `CopyTokenOf` is a copy that loses soulbond.
+- `HoldWithPaid` after a target, and later `ReturnHeld` with `TrackedSet`: that card and the one given up as a cost come back together.
 - Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
