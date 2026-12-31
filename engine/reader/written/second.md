@@ -771,6 +771,30 @@ card in this list, and the rulings were read as well.
 | Guinan, Ancient Advisor | The counters that were really put on creatures count, two on one creature too (CR 122.6, 608.2h). |
 | Overgrown Pest | A card with two faces, transforming or modal (CR 712.1). |
 
+## Batch 38
+
+The second writer drafted 38 records from the printed text before reading the first drafts. The other cards need a
+mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Psychic Pickpocket | The target is chosen when it has connived (CR 603.12, 701.50b). |
+| Advice from the Fae | The number of cards depends on a strict majority of creatures (CR 107.1). |
+| Bone Dancer | The top creature card is the one that was put into that graveyard last (CR 404.2). |
+| Clay Champion | Each full pair of mana of a colour counts, as it was paid for the spell (CR 106.6, 608.2h). |
+| Goblin Flectomancer | All targets are changed or none (CR 115.7a). |
+| Flame Wave | One damage event for the target and the creatures of that player, or of the planeswalker's controller (CR 120.4). |
+| Krovikan Sorcerer, Casting of Bones | The discarded card is one of those that were just drawn (CR 608.2c). |
+| Cerebral Eruption | It goes from the stack straight to its owner's hand, so it is never in the graveyard (CR 608.2n). |
+| Coralhelm Chronicler | A card has a kicker ability if it has kicker or multikicker (CR 702.33a, 702.33c). |
+| Leonin Bola | The creature's ability unattaches the Equipment that grants it (CR 201.5, 701.3d). |
+| Blow Your House Down | Only Walls among the targets that are still legal are destroyed (CR 608.2b). |
+| Trophy Hunter | Flying is looked at as the creature last was on the battlefield (CR 603.10a). |
+| Primitive Etchings | The card is revealed as it is drawn (CR 701.20a). |
+| March of Burgeoning Life | The mana value of the target is compared with X, however much was paid (CR 107.3a, 601.2f). |
+| Goblin Lyre | The creatures of the planeswalker's controller count if a planeswalker is the target (CR 705.2). |
+| Brothers Yamazaki | Three or more of them follow the legend rule again (CR 704.5j). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
