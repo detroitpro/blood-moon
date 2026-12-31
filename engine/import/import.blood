@@ -152,6 +152,10 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     let licid = kinds.has(.Creature) && mentions_licid(n)
     if licid { attaches = 1 }
+    // What is enchanted is a player, so there is no permanent to speak of (CR 303.4e).
+    if attaches == 1 && !bestows && !licid { for i in 0..words_on_it.len() {
+        if item(words_on_it, i).get("Enchant") is .Some(what) && (tag(what) == "Player" || is_player(what)) { attaches = ENCHANTS_PLAYER }
+    } }
     let does_more = Text { abilities: [], triggers: [], statics: [], keywords: 0, attaches, hideaway, name_rule: name_choice(wording) }
     let opening: Option<cards.Opening> = .None
     let link_cost_exile = false
@@ -465,6 +469,13 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     let ways: Vec<cards.Way> = []
     try {
         ways = other_ways(n, words_on_it, price, extra, does, mut b)?
+        if does_more.warp_from_graveyard {
+            let .Some(warp) = (for way in ways { if way.kind is .Warp { break Option.Some(way) } } else { .None }) else {
+                fail Unsupported { what: "graveyard warp without a warp cost" }
+            }
+            ways.push(cards.Way { from: .Graveyard, ..warp })
+        }
+        if does_more.flash_sacrifice { sacrificed_at_cleanup(mut ways, mut b)? }
     } catch { Unsupported { what } => g.leave(what)? }
     if does_more.mutate_from_graveyard {
         let original: Option<cards.Way> = for way in ways { if way.kind is .Mutate { break .Some(way) } } else { .None }
@@ -579,6 +590,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         try { sizes[i] = fixed(n, key)? } catch { Unsupported { what } => { g.leave(what)?; sizes[i] = 2 } }
     }
     let commander = try { commander_card(n, words_on_it, mut b)? } catch { Unsupported { what } => { g.leave(what)?; cards.CommanderCard {} } }
+    commander.allowed = commander.allowed || does_more.can_be_commander
     if does_more.colours_outside_identity && commander.identity.is_none() {
         let identity = has | (price ?? cards.FREE).colours()
         for a in does_more.abilities { identity |= a.mana.colours() }
@@ -599,6 +611,15 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         if missing == "missing_effect" && does_more.play_rules.any({ x => x.linked }) { g.leave("linked exile with an effect missing from the export")? }
         if missing == "dropped_qualifier" && does_more.play_rules.any({ x => x.casting_trigger != 0 }) { g.leave("a cascade grant without an exported qualifier")? }
     }
+    if mentions(n, "ControllerControlledMatchingAsCast") {
+        try { does_more.play_rules.push(cards.PlayRule { access: .NotedAsCast, source_zones: 0, only: cast_note(n, mut b)? }) } catch { Unsupported { what } => g.leave(what)? }
+    }
+    if n.get("replacements") is .Some(all) && mentions(all, "GameLoss") {
+        for i in 0..all.len() {
+            if text_in(item(all, i), "event") != "GameLoss" { continue }
+            try { does_more.play_rules.push(cards.PlayRule { access: .InsteadOfLosing, source_zones: 0, activation: loss_replacement(item(all, i), mut b)?.at }) } catch { Unsupported { what } => g.leave(what)? }
+        }
+    }
     does_more.rare.play_rules = b.add_play_rules(does_more.play_rules)
     if !does_more.grave_statics.is_empty() || does_more.flashback_only != cards.ALWAYS {
         let statics = b.statics(does_more.grave_statics)
@@ -609,6 +630,17 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
         flashback = .Some(cost)
     }
     if does_more.cant_be_copied { marks.push(.CantBeCopied) }
+    if does_more.all_nonbasic_land_types {
+        // A characteristic-defining ability applies in every zone (CR 604.3, 613.1d).
+        if !kinds.has(.Land) { g.leave("nonbasic land subtypes on a card without the land type")? }
+        else {
+            for word in cards.LAND_SUBTYPES {
+                if basic_land_bit(word) != 0 { continue }
+                let subtype = b.add_name(word)
+                if !words.contains(subtype) { words.push(subtype) }
+            }
+        }
+    }
     for m in does_more.marks { marks.push(m) }
     let printed = b.add(cards.Printed {
         name, kinds, keywords: cards.Keywords { bits: words_known.bits | does_more.keywords }, marks: cards.Marks.of(marks), cost: price,
@@ -644,11 +676,14 @@ priv fn find_labels(n: std.json.DocNode, mut out: Vec<str>) {
     // The same vote in two triggers of a card has the same words.
     let voted = tag(n) == "Vote" && n.get("choices") is .Some(all) && all.len() == out.len() && same_words(out, all)
     if tag(n) == "Vote" && !voted && n.get("choices") is .Some(all) { for i in 0..all.len() { out.push(text(item(all, i)).clone()) } }
+    land_choice_words(n, mut out)
     let fields = n.fields()
     while fields.next(n) is .Some(f) { if f.key_str() != OTHER { find_labels(f.value, mut out) } }
 }
 
 priv fn text(n: std.json.DocNode) -> str { n.as_str() ?? "" }
+/// `attaches` is 1 for an Aura, 2 for Equipment, and this for an Aura on a player.
+priv const ENCHANTS_PLAYER: u8 = 3
 priv fn item(n: std.json.DocNode, i: u64) -> std.json.DocNode from { n } { n.at(i) ?? n }
 /// Empty when it isn't there. Something that isn't a text reads as "?", which no reader knows, so the card
 /// is refused.
@@ -719,7 +754,7 @@ priv fn keyword_named(word: str) -> Option<cards.Keyword> {
 /// A word that is only ever printed.
 priv fn mark_named(word: str) -> Option<cards.Mark> {
     match word {
-        "Ascend" => .Some(.Ascend), "StartYourEngines" => .Some(.StartYourEngines), "Daybound" => .Some(.Daybound), "Nightbound" => .Some(.Nightbound),
+        "Ascend" => .Some(.Ascend), "ReadAhead" => .Some(.ReadAhead), "StartYourEngines" => .Some(.StartYourEngines), "Daybound" => .Some(.Daybound), "Nightbound" => .Some(.Nightbound),
         "Assist" => .Some(.Assist), "SplitSecond" => .Some(.SplitSecond), "Reconfigure" => .Some(.Reconfigure), "Cipher" => .Some(.Cipher),
         "TrampleOverPlaneswalkers" => .Some(.TrampleOverPlaneswalkers), _ => .None,
     }
@@ -810,7 +845,9 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
             out.push(cards.Way { kind: .Prowl, cost: mana_of(c)?, only: b.add_condition(.CanProwl) })
         }
         if x.get("Freerunning") is .Some(c) {
-            out.push(cards.Way { kind: .Freerunning, cost: mana_of(c)?, only: b.add_condition(.CanFreerun) })
+            // The cost can be something other than mana (CR 702.173a).
+            let paid = keyword_price(c, mut b)?
+            out.push(cards.Way { kind: .Freerunning, cost: paid.mana, extra: paid.extra, only: b.add_condition(.CanFreerun) })
         }
         if x.get("Emerge") is .Some(c) {
             only(c, "Emerge", "|mana_cost|sacrifice_filter|")?

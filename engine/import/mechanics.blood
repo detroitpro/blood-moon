@@ -36,9 +36,10 @@ priv fn repeat_chain(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fai
 }
 
 /// Reads an effect of this part. False when it isn't one.
-priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+priv fn mechanic_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     let kind = tag(e)
     match kind {
+        "NoOp" => { only(e, kind, "|type|")?; add_step(mut r, .Decide); true }
         "RepeatByAmount" => {
             only(e, kind, "|type|count|effect|")?
             if how_long != "" || r.scope.is_some() || r.in_repeat || r.may {
@@ -79,14 +80,16 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                 let targets_before = r.targets.len()
                 for i in 0..all.len() {
                     let row = item(all, i)
-                    only(row, "RollDie row", "|min|max|effect|")?
+                    only(row, "RollDie row", "|min|max|effect|may_roll_again|")?
                     let low = number_in(row, "min")
                     let last = at(row, "max")?
                     let high = if last.is_null() { std.i32.MAX.to_u64() } else { last.as_u64() ?? fail Unsupported { what: "a die result range with an invalid upper bound" } }
                     if low > high || high > std.i32.MAX.to_u64() { fail Unsupported { what: "RollDie row $low..$high" } }
                     let does = sub_branch(at(row, "effect")?, mut r, mut b, true, can_keep)?
                     if r.targets.len() > targets_before { fail Unsupported { what: "RollDie row with a target" } }
-                    rows.push(cards.RollRow { low: low.to_u32(), high: high.to_u32(), does })
+                    let may_roll_again = yes(row, "may_roll_again")
+                    if may_roll_again && (!can_keep || r.scope.is_some()) { fail Unsupported { what: "repeating multiple dice or player rolls" } }
+                    rows.push(cards.RollRow { low: low.to_u32(), high: high.to_u32(), does, may_roll_again })
                 }
             }
             let list = if rows.len() == 0 { cards.NO_ROWS } else { b.roll_rows(rows) }
@@ -137,8 +140,9 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                     }
                 }
                 "UntilLoss" | "UntilLossOrStop" => {
-                    only(flips, "FlipCoins", "|type|")?
-                    count = b.add_amount(.Fixed(0))
+                    only(flips, "FlipCoins", "|type|most|")?
+                    if has_field(flips, "most") && tag(flips) == "UntilLossOrStop" { fail Unsupported { what: "FlipCoins with most and a choice to stop" } }
+                    count = if has_field(flips, "most") { amount(at(flips, "most")?, r, mut b)? } else { cards.NO_AMOUNT }
                     until_loss = true
                     may_stop = tag(flips) == "UntilLossOrStop"
                 }
@@ -218,8 +222,15 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                     return true
                 }
             }
-            if how_long != "" && how_long != "Permanent" { fail Unsupported { what: "CreateEmblem with duration $how_long" } }
-            only(e, kind, "|type|statics|triggers|abilities|replacements|")?
+            let until: cards.Until = match how_long {
+                "" | "Permanent" => .Always, "UntilEndOfTurn" => .EndOfTurn, "UntilYourTurn" => .YourTurn,
+                "UntilEndOfNextTurnOfTarget" if e.get("recipient") is .Some(x) && tag(x) == "Player" => .NextTurnEnd,
+                _ => fail Unsupported { what: "CreateEmblem with duration $how_long" },
+            }
+            let brief = until != cards.Until.Always
+            if brief { rules_for_a_while(e)? }
+            only(e, kind, "|type|statics|triggers|abilities|replacements|recipient|")?
+            let who = if e.get("recipient") is .Some(x) && !x.is_null() { if tag(x) == "Player" || is_player(x) { about(x, group, mut r, mut b)? } else { somebody(x, r)? } } else { you(r) }
             let more = Text { abilities: [], triggers: [], statics: [], keywords: 0 }
             if e.get("triggers") is .Some(all) && !all.is_null() {
                 for i in 0..all.len() { trigger(item(all, i), i, 0, mut more.triggers, mut b, true)? }
@@ -257,11 +268,11 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             let hears: u64 = 0
             for x in more.triggers { hears = hears | x.on.bit() }
             let emblem = cards.Printed {
-                name: b.add_name("Emblem"), kinds: cards.Kinds { bits: 0 }, keywords: cards.Keywords { bits: more.keywords }, cost: .None, token: true,
+                name: b.add_name(if brief { "Lasting Effect" } else { "Emblem" }), kinds: cards.Kinds { bits: 0 }, keywords: cards.Keywords { bits: more.keywords }, cost: .None, token: true,
                 rare: b.add_rare(more.rare), statics: b.statics(more.statics), triggers: b.triggers(more.triggers), abilities: b.abilities(more.abilities), hears,
                 gives: more.gives, changes_types: more.changes_types, silences: more.silences, changes_costs: more.changes_costs, forbids: more.forbids,
             }
-            add_step(mut r, .Emblem { who: you(r), card: b.add(emblem).to_u32() })
+            add_step(mut r, .Emblem { who, card: b.add(emblem).to_u32(), until })
             true
         }
         "Monstrosity" => {
@@ -276,6 +287,16 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             add_step(mut r, .Adapt(amount(at(e, "count")?, r, mut b)?))
             true
         }
+        "IgnoreExistingAdaptCountersOnce" => {
+            only(e, kind, "|type|target|duration|")?
+            if (how_long != "" && how_long != "UntilEndOfTurn") || text_in(e, "duration") != "UntilEndOfTurn" {
+                fail Unsupported { what: "ignoring adapt counters outside this turn" }
+            }
+            let what = about(at(e, "target")?, group, mut r, mut b)?
+            let loan = b.add_loan(cards.Loan { flags: cards.LOAN_NEXT_ADAPT })
+            add_step(mut r, .Lend { what, loan, until: .EndOfTurn })
+            true
+        }
         "Renown" => {
             if how_long != "" { fail Unsupported { what: "Renown with duration $how_long" } }
             only(e, kind, "|type|count|")?
@@ -287,7 +308,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             let dur = if text_in(e, "duration") != "" { text_in(e, "duration") } else { how_long }
             let until = until_when(if dur == "" { "UntilEndOfTurn" } else { dur })?
             let tgt = at(e, "target")?
-            let blocker = about(tgt, _group, mut r, mut b)?
+            let blocker = about(tgt, group, mut r, mut b)?
             if e.get("attacker") is .Some(a) && !a.is_null() {
                 let atk: cards.Ref = match tag(a) {
                     "Source" => .Itself,
@@ -315,7 +336,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
                 "Unlock" => (true, false), "Lock" => (false, true), "LockOrUnlock" => (true, true),
                 other => fail Unsupported { what: "SetRoomDoorLock $other" },
             }
-            let what = about(at(e, "target")?, _group, mut r, mut b)?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
             add_step(mut r, .RoomDoor { what, unlock, lock })
             true
         }
@@ -341,7 +362,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
         "BecomeSaddled" => {
             if how_long != "" && how_long != "UntilEndOfTurn" { fail Unsupported { what: "BecomeSaddled with duration $how_long" } }
             only(e, kind, "|type|target|")?
-            add_step(mut r, .Saddle(about(at(e, "target")?, _group, mut r, mut b)?))
+            add_step(mut r, .Saddle(about(at(e, "target")?, group, mut r, mut b)?))
             true
         }
         "Manifest" | "Cloak" => {
@@ -365,13 +386,13 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             only(e, kind, "|type|target|")?
             let target = at(e, "target")?
             if tag(target) == "ExiledBySource" { fail Unsupported { what: "turning a linked exiled card face up" } }
-            add_step(mut r, .TurnFaceUp(about(target, _group, mut r, mut b)?))
+            add_step(mut r, .TurnFaceUp(about(target, group, mut r, mut b)?))
             true
         }
         "RemoveFromCombat" => {
             if how_long != "" { fail Unsupported { what: "RemoveFromCombat with duration $how_long" } }
             only(e, kind, "|type|target|")?
-            let what = about(at(e, "target")?, _group, mut r, mut b)?
+            let what = about(at(e, "target")?, group, mut r, mut b)?
             if what is .Moved && shows(r) { fail Unsupported { what: "RemoveFromCombat with a reference to the card just shown" } }
             add_step(mut r, .RemoveFromCombat(what))
             true
@@ -384,7 +405,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             if scope == "All" {
                 add_step(mut r, .Suspect { what: .Itself, all: on_board(at(e, "target")?, r, mut b)?, on })
             } else if scope == "Single" {
-                add_step(mut r, .Suspect { what: about(at(e, "target")?, _group, mut r, mut b)?, all: cards.NO_FILTER, on })
+                add_step(mut r, .Suspect { what: about(at(e, "target")?, group, mut r, mut b)?, all: cards.NO_FILTER, on })
             } else { fail Unsupported { what: "$kind scope $scope" } }
             true
         }
@@ -393,7 +414,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             only(e, kind, "|type|amount|subject|")?
             let subj = at(e, "subject")?
             // Phase writes TriggeringSource when a proper-noun trigger makes its own source endure (CR 701.63a).
-            let what = if tag(subj) == "TriggeringSource" && r.on_permanent { cards.Ref.Itself } else { about(subj, _group, mut r, mut b)? }
+            let what = if tag(subj) == "TriggeringSource" && r.on_permanent { cards.Ref.Itself } else { about(subj, group, mut r, mut b)? }
             let count = amount(at(e, "amount")?, r, mut b)?
             let spirit = cards.Printed {
                 name: b.add_name("Spirit"), kinds: cards.Kinds.of([.Creature]), keywords: cards.Keywords.of([]), cost: .None,
@@ -425,7 +446,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
             if tag(tgt) == "Typed" && r.several.is_none() && r.later {
                 add_step(mut r, .TurnFaceDown { what: .Itself, all: on_board(tgt, r, mut b)?, card })
             } else {
-                add_step(mut r, .TurnFaceDown { what: about(tgt, _group, mut r, mut b)?, all: cards.NO_FILTER, card })
+                add_step(mut r, .TurnFaceDown { what: about(tgt, group, mut r, mut b)?, all: cards.NO_FILTER, card })
             }
             true
         }
@@ -440,7 +461,7 @@ priv fn mechanic_effect(e: std.json.DocNode, how_long: str, _group: u64, mut r: 
         "ExileHaunting" => {
             if how_long != "" { fail Unsupported { what: "ExileHaunting with duration $how_long" } }
             only(e, kind, "|type|target|")?
-            add_step(mut r, .ExileHaunting { what: about(at(e, "target")?, _group, mut r, mut b)? })
+            add_step(mut r, .ExileHaunting { what: about(at(e, "target")?, group, mut r, mut b)? })
             true
         }
         _ => false,
@@ -560,4 +581,15 @@ priv fn sub_branch(n: std.json.DocNode, mut r: Reading, mut b: cards.Book, die: 
     r.branch_start = branch_start
     r.tracked_pick = tracked_pick
     b.add_spell(cards.Spell { targets: b.targets([]), effects })
+}
+
+/// A rule that a spell or ability makes for a while. An effect that changes characteristics only applies to what was
+/// there when it began (CR 611.2c), so those have their own instructions.
+priv fn rules_for_a_while(e: std.json.DocNode) -> () fails { Unsupported } {
+    for key in ["triggers", "abilities"] {
+        if size_in(e, key) > 0 { fail Unsupported { what: "$key that last for a while" } }
+    }
+    for i in 0..size_in(e, "statics") {
+        if text_in(item(at(e, "statics")?, i), "mode") == "Continuous" { fail Unsupported { what: "a change of characteristics that lasts for a while" } }
+    }
 }
