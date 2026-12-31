@@ -1337,3 +1337,18 @@ Part V's records are in [open-v.json](open-v.json) (4661759d), my independent on
 | March from Velis Vel | Part V. Haste is no part of the copy, so nothing that copies such a land gets it. It has to come first, because the lands lose the chosen type as they become copies. | CR 707.2, 707.9b, 611.2c |
 
 Read against text, rulings and engine as well, and right: Brine Hag, Callous Giant, Curse of Bloodletting, Eerie Interference, Endure, Fear, Fire, Foes!, Feint, Garruk, Veiled Butcher, Kill-Suit Cultist, Lulu, Vengeful Hollyphant, Phyrexian Vindicator, Pyramids, Safe Passage, Sewers of Estark, Shadowbane, Shimmer, Souls of the Faultless, Take the Bait, Terrifying Presence, The Fallen. Thirteen of them play from records that were accepted before.
+
+## Part R: part L's round of 172e4abf
+
+127 new records and 8 rewritten ones. My independent versions are in [second-r-l.json](second-r-l.json): 102 that compile. For the other 32 I wrote a version too, but with words that the importer doesn't take, so there I compared part L's compiled form with my reading of the text. Ob Nixilis, the Adversary has no version of mine; I only read part L's form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Autumn's Veil | Mine. `Card` in a filter for spells leaves out copied spells, and a copied blue spell is a blue spell. | CR 707.10, 700.1 |
+| Arni Brokenbrow | Mine, the same rule in the word that all other boast abilities use. | CR 702.142a |
+| Alaundo the Seer; Bloodthirsty Adversary; Chancellor of the Annex; Cultural Exchange; Damping Engine; Elfhame Sanctuary; Feather, Radiant Arbiter; Hibernation's End; Invasion of Tarkir; Lost in Thought; Seasons Past; Venture Forth; Zevlor, Elturel Exile | Part L. Mine missed something: the second target player has to be another one, the damage goes to any other target, the shuffle only follows a search, or phase's record stayed in place. | text of the card |
+| Tevesh Szat, Doom of Fools | Part L. My form asks whether what was sacrificed was a commander, and that question is always answered with no (number 97 in the list of engine faults). | CR 608.2h |
+| Fiery Encore; Skyway Robber | Part L. Both ways work. | CR 603.12, 702.138 |
+| all others | The same rules. | |
+
+What an instruction for one card does is only in the engine code, so I read those functions against the rulings. Wrong there, and reported to part L: Boreas Charger, Sphinx Ambassador, Signal the Clans and Auratouched Mage (no shuffle when nothing is searched), Queen Kayla bin-Kroog (cards that went to exile instead), Vortex Elemental (when it is gone already), Stick Together (a player who can't be made to sacrifice), Bell Borca, Spectral Sergeant (after a change of control), Thieves' Auction (an Aura that can't enter can be chosen again later).
