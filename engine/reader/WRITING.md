@@ -272,6 +272,23 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `DraftNote` with a `note` (`Name`, `Player`, `Colors`, `CreatureType`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. A game here has no draft, so it is 0 or nothing.
 - `min_choices` on `ConditionalMaxChoices` is the least number of modes when the condition is true. "Choose any number instead" is 0.
 
+## Groups, "this way" and numbers
+
+Words of phase that the importer reads now. A record of ours can use them too:
+
+- `AllExcept` with an `exclude` and no `relation` is every other player, also a teammate: `Controller`, `TriggeringPlayer`, `TargetPlayer`, `ParentObjectTargetController` or `ParentObjectTargetOwner`. With the `relation` `Opponent` only opponents are left.
+- `ControllerAndControlledPermanents` as the `target` of `PreventDamage` is one shield for you and your permanents, or only for those of a `permanent_type`.
+- `MatchEachFilter` as the `selection_constraint` of `SearchLibrary` finds one card for each description. The cards go to the hand, the battlefield, the graveyard or exile. After a search and a `Shuffle`, `PutAtLibraryPosition` takes `NthFromTop`, and a `count` of 0 is "those cards on top in any order".
+- `arranger` on `PutAtLibraryPosition`: you say the order of cards that belong to somebody else.
+- `FilteredTrackedSetSize` and `TrackedSetSize` find their step by `caused_by`, or by the words "revealed", "discarded", "exiled", "goaded" or "sacrificed this way" when the text has only one of them. `scope: "ScopedPlayer"` counts for each player alone. After a draw, a loss of life or a payment of life or energy they are that number.
+- `EventContextAmount` is still "that many" after steps that name no number, or that said "that many" themselves.
+- `CurrentScopeSucceeded` in a `Not`, after a discard or a sacrifice of each opponent, is "each opponent who can't". Whether they or you get what follows is read from the text.
+- `announced_x` counts {X} while the spell is cast or the ability is activated. Every step repeats the same amount.
+- `SearchOutsideGame` with `Any` and no `reveal` brings a card that nobody else sees. `destination: "LibraryTop"` puts it on top of the library.
+- `StackAbility` with the `kind` `Loyalty` is a loyalty ability. `GrantCastingPermission` with `PlayFromGraveyard` and `SelfRef` is for a trigger that works in the graveyard.
+- An ability of the `kind` `BeginGame` with the effect `Reveal` shows the card from the opening hand and sets up a later event.
+- `BecomeCopy` as it enters takes a card in a graveyard or in exile, with `InZone` in the `target`. `IsPresent` can ask about a card in a graveyard, and `ReduceAbilityCost` can be for cards there.
+
 ## Words that the engine still lacks
 
 The records already use these words, and the importer refuses them until somebody builds the rule. [needs.md](written/needs.md) lists the cards for each. There is one word for one thing: look here and there before you make a new one, and change this list when a builder chooses another word.

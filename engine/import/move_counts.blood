@@ -7,6 +7,12 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
     if r.delayed { return .Kept }
     if chose { return .Picked }
     if known_batch(r) is .Some(what) && (what != cards.Ref.Created || r.local_delayed_results) { return what }
+    if cards_in_view(r) { return .Moved }
+    if r.is_trigger && !r.reflex && r.effects.is_empty() && r.targets.is_empty() {
+        let said = std.text.ascii_lower_str(r.instruction)
+        if said.contains("both creatures") && (r.other == "partner" || r.other == "target") { return .ItAndOther }
+        if said.contains("those permanents") && r.event == "spell" { return .TriggerSpellTargets }
+    }
     let end = r.effects.len()
     if r.only != cards.If.NotDone {
         // A shuffle leaves the identities of cards put onto the battlefield by the search intact.
@@ -24,6 +30,21 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
     if r.targets.len() == 1 { return .Target(0) }
     if r.targets.len() > 1 { return .Targets { first: 0, count: r.targets.len().to_u32() } }
     fail Unsupported { what: "TrackedSet without a known batch" }
+}
+
+/// "Exile the top card of your library. It deals damage to you equal to that card's mana value. You may play that card this turn":
+/// neither the damage nor a token changes which card was exiled (CR 608.2c).
+priv fn cards_in_view(r: Reading) -> bool {
+    let said = std.text.ascii_lower_str(r.instruction)
+    if r.only is .NotDone || !(said.contains("that card") || said.contains("those cards") || said.contains(" it this turn")) { return false }
+    for i in 0..r.effects.len() - r.branch_start {
+        match r.effects[r.effects.len() - 1 - i].what {
+            .Damage { .. } | .Token { .. } | .GainLife { .. } | .LoseLife { .. } | .Pump { what: .Itself, .. } | .PutCounters { what: .Itself, .. } => {}
+            .ExileTop { .. } | .Mill { .. } => return true,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The cards chosen during resolution form a batch of their own (CR 115.10a, 608.2d).
@@ -132,7 +153,7 @@ priv fn supported_move(e: cards.Effect) -> str {
         .Discard { .. } | .DiscardAll { .. } | .FromHand { to: .Graveyard, .. } => "Discarded",
         .Mill { .. } => "Milled",
         .Sacrifice(_) | .TheirSacrifice(_) | .SacrificeSome { .. } => "Sacrificed",
-        .MoveAll { to: .Graveyard, .. } | .MoveTracked { to: .Graveyard, .. } => "PutIntoGraveyard",
+        .MoveAll { to: .Graveyard, .. } | .MoveTracked { to: .Graveyard, .. } | .MoveLinkedExile(.Graveyard) => "PutIntoGraveyard",
         .PutOntoField { .. } | .EnterAttached { .. } | .MoveAll { to: .Field | .FieldTapped, .. } | .MoveTracked { to: .Field | .FieldTapped, .. } => "Returned",
         .RevealUntil { to: .Field, .. } | .RevealUntil { to: .FieldTapped, .. } => "Entered",
         .Take { to: .Field | .FieldTapped, options, .. } if options != cards.TAKE_FALLBACK => "Entered",
@@ -147,9 +168,27 @@ priv fn tracked_action(e: cards.Effect) -> str {
         .Reveal { .. } | .ShowHand { reveal: true, .. } => "Revealed",
         .Tap(_) | .TapAll { tapped: true, .. } => "Tapped",
         .Untap(_) | .TapAll { tapped: false, .. } => "Untapped",
-        .Goad { .. } => "Goaded",
+        .Goad { .. } | .GoadAll { .. } => "Goaded",
         _ => supported_move(e),
     }
+}
+
+/// What happened to them: the record says it, or the text does with the words "this way", if it is only one thing.
+priv fn cause_of(q: std.json.DocNode, r: Reading) -> str {
+    let named = text_in(q, "caused_by")
+    if named != "" { return named }
+    let said = std.text.ascii_lower_str(r.instruction)
+    let out = ""
+    for (words, cause) in [("revealed this way", "Revealed"), ("discarded this way", "Discarded"), ("exiled this way", "Exiled"), ("goaded this way", "Goaded"), ("sacrificed this way", "Sacrificed")] {
+        if !said.contains(words) { continue }
+        if out != "" { return "" }
+        out = cause.clone()
+    }
+    out
+}
+/// "Put any number of them into your hand and the rest into your graveyard": the rest were put there by the same step.
+priv fn caused(e: cards.Effect, cause: str) -> bool {
+    tracked_action(e) == cause || (cause == "PutIntoGraveyard" && e is .Take { rest: .Some(.Graveyard), .. })
 }
 
 /// Install a counter on the earlier instruction named in this quantity.
@@ -161,11 +200,11 @@ priv fn prepare_move_counts(n: std.json.DocNode, mut r: Reading, mut b: cards.Bo
     if n.kind() != std.json.Kind.Object { return }
     let kind = tag(n)
     if kind == "TrackedSetSize" || kind == "FilteredTrackedSetSize" {
-        let cause = text_in(n, "caused_by")
+        let cause = cause_of(n, r)
         if cause == "" { return }
         for i in 0..r.effects.len() - r.branch_start {
             let at = r.effects.len() - 1 - i
-            if tracked_action(r.effects[at].what) != cause { continue }
+            if !caused(r.effects[at].what, cause) { continue }
             if r.effects[at].count_moves == 0 { r.effects[at].count_moves = b.track_moves() }
             break
         }
@@ -189,13 +228,17 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
     if has_field(q, "scope") && (text_in(q, "scope") != "ScopedPlayer" || r.scope.is_none()) {
         fail Unsupported { what: "$kind for a player outside its scope" }
     }
-    let cause = text_in(q, "caused_by")
+    // "For each card they revealed this way".
+    let cause = cause_of(q, r)
+    // The words can be about a step that has another name for it, such as "reveal cards until ...": then it's the step just before.
+    if text_in(q, "caused_by") == "" && cause != "" && !r.effects[r.branch_start..].any({ e => e.count_moves != 0 && caused(e.what, cause) }) && !(r.sacrificed_any && cause == "Sacrificed") { cause = "" }
+    let by_player = by_player || ((r.scope is .Some(.EachPlayer) || r.scope is .Some(.EachOpponent) || r.scope is .Some(.Their)) && std.text.ascii_lower_str(r.instruction).contains(" they revealed this way"))
     let idx = r.effects.len()
     let found: Option<cards.Do> = .None
     while idx > r.branch_start {
         idx -= 1
         let step = r.effects[idx]
-        if step.count_moves != 0 && (cause == "" || cause == tracked_action(step.what)) {
+        if step.count_moves != 0 && (cause == "" || caused(step.what, cause)) {
             found = .Some(step)
             break
         }
@@ -203,6 +246,8 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
         if cause == "" && !(step.what is .Counter(_)) { break }
     }
     let .Some(step) = found else {
+        // "For each Spirit sacrificed this way", as an additional cost of any number of them (CR 601.2b).
+        if r.sacrificed_any && cause == "Sacrificed" && !by_player && !has_field(q, "destination") && r.effects.all({ e => !(e.what is .SacrificeSome { .. } || e.what is .Sacrifice(_)) }) { return .KickerCount }
         if r.delayed && r.effects.is_empty() && !by_player && cause == "" && !has_field(q, "destination") && is_any_card_in_exile(q) { return .KeptInExile }
         if r.effects.is_empty() && !by_player && !has_field(q, "destination") && r.counted_event != "" &&
             (cause == r.counted_event || cause == "" && r.counted_event == "LookedAt") {
@@ -217,6 +262,7 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
     }
     let what = if kind == "TrackedSetSize" { b.add_filter(nothing_special(mut b)) } else { moved_filter(at(q, "filter")?, r, mut b, theirs)? }
     let to = move_destination(text_in(q, "destination"))?
+    if to.is_none() && cause == "PutIntoGraveyard" && step.what is .Take { .. } { to = .Some(.Graveyard) }
     if to.is_none() && step.what is .Take { to: primary, options, .. } && options != cards.TAKE_FALLBACK { to = .Some(primary) }
     if to.is_none() && cause == "Exiled" { to = .Some(.Exile) }
     if to.is_some() && supported_move(step.what) == "" { fail Unsupported { what: "$kind with a destination but no zone change" } }
@@ -282,7 +328,7 @@ priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> ca
         if e.count_moves != 0 && supported_move(e.what) != "" {
             on_arrival = !(e.what is .Destroy { .. } || e.what is .DestroyAll { .. })
             per_seat = match e.what {
-                .Discard { who, .. } | .SacrificeSome { who, .. } => (who is .EachPlayer || who is .EachOpponent) && r.scope == .Some(who),
+                .Discard { who, .. } | .SacrificeSome { who, .. } => (who is .EachPlayer || who is .EachOpponent || who is .AllButYou) && r.scope == .Some(who),
                 _ => false,
             }
             break e.count_moves
