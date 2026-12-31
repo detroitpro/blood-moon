@@ -590,3 +590,18 @@ Triggers and conditions:
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
 - `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
 - `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
+
+Words for a few cards each:
+
+- `RemoveCounter` with the scope `Among` and an `UpTo` count takes counters from several permanents together, and `max` -1 is any number. With `counter_type: "Any"` its one target can be an `Or` of permanents and `Opponent`.
+- After `ChooseCounterKind`, `TakeChosenCounter` removes one counter of that kind from where it was chosen. `PutChosenCounter` also puts one on a suspended card.
+- `RemoveSupertype` takes `Snow` too. `BlockedOrWasBlockedThisTurn` is a property.
+- `from_zone: "Hand"` with `CantPlayLand` closes the hand for lands only. For spells write `CantCastFrom` next to it.
+- `min_x_value: 1` on a spell without targets that depend on X: X can't be 0.
+- On an Aura, `ParentTargetOwner` without a target is the owner of the enchanted permanent, and `damage_source: "AttachedTo"` is that permanent.
+- `PutAtLibraryPosition` with `Top` takes a `count` after `RevealHand`. After `ChooseFromZone` in the graveyard it needs an `arranger`, and the player chooses the order.
+- `KeywordAbilityActivated` takes `Exhaust`, and with `trigger_zones: ["Graveyard"]` a card there hears it. `Amass` takes `ParentTargetController` as `player`.
+- `PhaseOut` with the duration `UntilHostLeavesPlay`, and `tapped: true` when it phases in tapped.
+- `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one.
+- `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
+- `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
