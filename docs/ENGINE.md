@@ -59,6 +59,10 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 
 After a landing, get the supported face names with `lab cards dist/cards.json`. Remove names already seen in recordings or checked storms and names with a completed `lab cover` result. Pass the remaining list to `lab cover` from index zero through its length. Keep the result rows with the evidence for the next landing. `cast` confirms a completed announcement. `land is played` and `battlefield face` identify entries that have no cast to verify.
 
+## What we check against
+
+The printed text, the Comprehensive Rules and the official rulings. Phase isn't the reference any more ([ADR 0009](adr/0009-what-we-check-against.md)): its recorded games stay as a check that nothing gets worse, and new recordings aren't needed for a new card.
+
 ## Cards that phase reads wrongly
 
 Phase marks a card whose text it reads wrongly with `metadata.confirmed_misparse`, and doesn't count it as supported. Its list with the sentence for each card is `crates/phase-ast/data/confirmed-misparses.toml` in the reference clone. The list comes from a check by models and is right about five times in six. Nothing on our side shows such a mistake: a recorded game agrees, because phase makes the same one.
