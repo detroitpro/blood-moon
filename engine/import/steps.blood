@@ -165,6 +165,8 @@ priv struct Reading {
     scheme: bool = false
     /// A printed stack ability, reading a condition on its effects.
     counts_uses: bool = false
+    /// The first instruction follows mana that a mana ability just added (CR 605.3b).
+    after_mana: bool = false
     scoped_condition: bool = false
     /// What a trigger was about when that isn't the permanent itself: an "object", the "source" of damage, or
     /// nothing.
@@ -605,6 +607,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
                 .Target(slot)
             }
             "Opponent" if !r.later => .PickedOpponent,
+            "ParentTargetController" if !r.later && r.last is .Some(k) && k.1 == 1 && !(r.targets[k.0.to_u64()].what is .Player(_)) => .TargetController((r.last ?? (0u32, 1u32)).0),
             // "Its controller chooses target permanent": they aim, also when the ability is somebody else's (CR 603.3d).
             "TriggeringPlayer" if !r.later && has_that_player(r) && r.event != "object" => .ThatPlayer,
             "EventObjectController" if !r.later && r.is_trigger && r.event == "object" => .ItsController,
@@ -1571,6 +1574,16 @@ priv fn counted_group(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) ->
 /// "When you do, target creature gets -1/-1": another trigger, with its own targets (CR 603.12).
 priv fn when_you_do(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     if (r.prevented || r.exiled_instead) && r.effects.is_empty() { when_replaced(a, mut r, mut b)?; return }
+    if r.effects.len() == 0 && r.after_mana {
+        let when = at(a, "condition")?
+        only(when, "when you add mana", "|type|")?
+        if mentions(a, "EventContextAmount") || mentions(a, "PreviousEffectAmount") || mentions(a, "CostPaidObject") { fail Unsupported { what: "when you add mana, about how much" } }
+        let then = Reading { on_permanent: true, about_itself: r.about_itself, attaches: r.attaches, is_trigger: true, reflex: true, instruction: r.instruction.clone() }
+        chain(a, false, mut then, mut b)?
+        let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided })
+        add_step(mut r, .Trigger(b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does }]).first))
+        return
+    }
     if r.effects.len() == 0 { fail Unsupported { what: "when you do, and nothing to do" } }
     if a.get("condition") is .Some(when) && tag(when) == "WhenYouDo" && !is_nothing(when.get("signal") ?? when) && when.get("signal").is_some() &&
         !(text_in(when, "signal") == "ControlChanged" && r.effects[r.effects.len() - 1].what is .GiveControl { .. }) { fail Unsupported { what: "when you do, for ${text_in(when, "signal")}" } }
@@ -1869,7 +1882,7 @@ priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { U
     if r.effects.is_empty() { fail Unsupported { what: "a payment without a consequence" } }
     let last = r.effects.len() - 1
     let step = r.effects[last]
-    if (step.only == cards.If.Done || step.only is .When(_)) && !step.may {
+    if (step.only is .Done || step.only is .When(_) || step.only is .AsBefore) && !step.may {
         // "You may counter target spell unless its controller pays {1}": your question first, then theirs (CR 118.12a).
         r.effects[last].only = .Always
         unless(x, mut r, mut b)?
@@ -1878,7 +1891,7 @@ priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { U
         r.effects.push(cards.always(.Branch { when: step.only, yes: b.effects(both), no: b.effects([]) }))
         return
     }
-    if step.only != cards.If.Always { fail Unsupported { what: "unless, with a condition" } }
+    if step.only != cards.If.Always { fail Unsupported { what: "unless, with a condition, ${if step.may { "after a choice" } else if step.only is .AsBefore { "as before" } else { "otherwise" }}" } }
     if tag(x) != "" {
         r.effects.truncate(last)
         compact_payment(x, mut r, mut b)?
@@ -2403,7 +2416,7 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     let next_step = kind == "WhenNextEvent" && !has_field(when, "or_trigger") && text_in(when.get("trigger") ?? when, "mode") == "Phase" && mentions(at(e, "effect")?, "AnaphoricTarget")
     if (kind == "WheneverEvent" || kind == "WhenNextEvent") && !next_step {
         if kind == "WhenNextEvent" && text_in(when.get("trigger") ?? when, "mode") == "Regenerated" { regeneration_watch(e, when, mut r, mut b)?; return }
-        if has_field(e, "capture_amount") { fail Unsupported { what: "a saved quantity in an event watch" } }
+        if has_field(e, "capture_amount") && text_in(when, "event") != "" { fail Unsupported { what: "a saved quantity in an event watch" } }
         later_event(e, when, group, mut r, mut b)?
         return
     }
@@ -2499,6 +2512,8 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             only(when, "later", "|type|filter|lifetime|")?
             let lifetime = text_in(when, "lifetime")
             if lifetime != "" && lifetime != "ThisTurn" { fail Unsupported { what: "a dies trigger with lifetime $lifetime" } }
+            // This moment keeps nothing about the creature. `WhenNextEvent` with `ChangesZone` does (CR 603.10a).
+            if mentions(what, "MoveCounters") { fail Unsupported { what: "the counters of a creature that dies later" } }
             .Dies
         }
         "WhenLeavesPlayFiltered" => {
@@ -2732,7 +2747,10 @@ priv fn later_event(e: std.json.DocNode, when: std.json.DocNode, group: u64, mut
     let clears = repeat && yes(e, "uses_tracked_set") && mentions(at(e, "effect")?, "ClearOneKept")
     if yes(e, "uses_tracked_set") && !((while_exiled || clears) && known_batch(r) is .Some(.Moved)) { fail Unsupported { what: "a delayed event with a tracked set" } }
     let until: cards.Until = if repeat {
-        if when.get("expiry") is .Some(expiry) && expiry.get("UntilControllersNextTurn") is .Some(next) {
+        // "For as long as this remains tapped, at the beginning of each of your draw steps ..."
+        if when.get("expiry") is .Some(expiry) && r.on_permanent && while_host_tapped(expiry) {
+            if mentions(expiry, "IsPresent") { .WhileControllingTappedHost } else { .WhileHostTapped }
+        } else if when.get("expiry") is .Some(expiry) && expiry.get("UntilControllersNextTurn") is .Some(next) {
             only(expiry, "delayed event expiry", "|UntilControllersNextTurn|")?
             only(next, "delayed event until next turn", "|after|ends|")?
             if text_in(next, "after") != "AfterCreationTurn" || (text_in(next, "ends") != "" && text_in(next, "ends") != "Start") { fail Unsupported { what: "a delayed event with another turn boundary" } }
@@ -2771,8 +2789,12 @@ priv fn later_event(e: std.json.DocNode, when: std.json.DocNode, group: u64, mut
     // and "whenever that creature attacks ..., it gains ..." is about the creature that attacks.
     let its_own = has_own_target(what) || (mode == "Attacks" && (if watched is .You { yes(event, "batched") } else { !yes(event, "batched") }))
     if mentions(what, "ParentTarget") && mode != "AbilityActivated" && !its_own && (watched is .You || (mode != "ChangesZone" && !handover)) { fail Unsupported { what: "a delayed event about another target" } }
+    let capture = if has_field(e, "capture_amount") {
+        if mentions(what, "EventContextAmount") { fail Unsupported { what: "a later event with two numbers" } }
+        amount(at(e, "capture_amount")?, r, mut b)?
+    } else { cards.NO_AMOUNT }
     let all: Vec<cards.Trigger> = []
-    trigger(event, 99, r.attaches, mut all, mut b, false, .Some(what), watched != cards.Ref.You, false, .None, false, .None, r.changes_this_turn)?
+    trigger(event, 99, r.attaches, mut all, mut b, false, .Some(what), watched != cards.Ref.You, false, .None, false, .None, r.changes_this_turn, capture != cards.NO_AMOUNT)?
     // You lose control of the source when another player gets it, and also when it leaves the battlefield.
     let two_events = handover && watched is .Itself && !repeat && all.len() == 2
     if when.get("or_trigger") is .Some(second) && !second.is_null() {
@@ -2781,7 +2803,7 @@ priv fn later_event(e: std.json.DocNode, when: std.json.DocNode, group: u64, mut
         if repeat || (all.len() != 1 && !two_events) || tag(named) == "ParentTarget" || (watched is .Itself) != (tag(named) == "SelfRef") || !(watched is .You || watched is .Itself) {
             fail Unsupported { what: "a delayed trigger for two events about different things" }
         }
-        trigger(second, 99, r.attaches, mut all, mut b, false, .Some(what), watched != cards.Ref.You)?
+        trigger(second, 99, r.attaches, mut all, mut b, false, .Some(what), watched != cards.Ref.You, false, .None, false, .None, capture != cards.NO_AMOUNT)?
         let lost = (second.get("mode") ?? second).get("ChangesController").is_some() && watched is .Itself
         if (all.len() > 2 && !lost && !two_events) || all.len() > 3 || all.any({ g => g.on is .TapsForMana }) { fail Unsupported { what: "a delayed trigger for more than two events" } }
         two_events = true
@@ -2831,7 +2853,7 @@ priv fn later_event(e: std.json.DocNode, when: std.json.DocNode, group: u64, mut
     for i in 0..heard.len() {
         for j in 0..group_size {
             let watch = if watched is .Target(slot) { cards.Ref.Target(slot + j) } else { watched }
-            waits.push(cards.always(b.delay(cards.Delay { trigger: first + i.to_u32(), at: .Event { listens: heard[i], repeat }, keep, watch, until,
+            waits.push(cards.always(b.delay(cards.Delay { trigger: first + i.to_u32(), at: .Event { listens: heard[i], repeat }, keep, watch, until, capture,
                 subject: if whose_turns { .Some(.Defending) } else { .None }, after_creation: whose_turns, joins: two_events && i > 0 })))
         }
     }
@@ -2882,7 +2904,8 @@ priv fn step_objects(e: cards.Effect) -> StepObjects {
         .Damage { to: .EachOpponent, .. } | .Damage { to: .EachPlayer, .. } | .Damage { to: .You, .. } | .Damage { to: .PickedOpponent, .. } |
         .SecretNumbers { .. } | .ChoosePlayer { .. } => .Continue,
         .Lend { what: .Moved, .. } | .Pump { what: .Moved, .. } | .ScaleSize { what: .Moved, .. } | .PutCounters { what: .Moved, .. } |
-        .ConcealExiled { .. } | .GainControl { what: .Moved, .. } | .Tap(.Moved) | .Untap(.Moved) | .Goad { what: .Moved } |
+        // "You may behold an Elf. If you do, untap that land": a payment moves nothing that the text could mean.
+        .AskToPay { .. } | .ConcealExiled { .. } | .GainControl { what: .Moved, .. } | .Tap(.Moved) | .Untap(.Moved) | .Goad { what: .Moved } |
         .BecomeCopy { what: .Moved, .. } | .Later(_) => .KeepMoved,
         .Token { .. } | .SizedToken(_) | .TokenGroup { .. } | .Copy { .. } | .CopyAttackerForOtherOpponents { .. } |
         // "Put X +1/+1 counters on each of those creatures": all that were made face down one after the other.
@@ -2910,7 +2933,7 @@ priv fn step_objects(e: cards.Effect) -> StepObjects {
         .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } | .DamageAll { .. } | .DoubleAll { .. } => .AffectedGroup,
         .Pick { .. } | .ChooseCouple { .. } | .SecretPicks { .. } => .Picked,
         .PayForEach { each, .. } => if each != cards.NO_FILTER { .Picked } else { .Announced },
-        .OneCard(.LendRandomCard) => .Moved,
+        .OneCard(.LendRandomCard) | .OneCard(.ExileFromRandomGrave { .. }) | .NameExiled { .. } => .Moved,
         .OneCard(.MillAside { .. }) => .Continue,
         // "The chosen creature gains trample."
         .Bolster(_) => .Moved,

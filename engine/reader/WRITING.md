@@ -242,7 +242,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `AdditionalCostPaymentCountFor` with `origin: "Sacrifice"` counts how often an additional sacrifice was paid. With `origin: "Squad"` and an `additional_cost` that is `repeatable`, given through `fields`, a squad can cost something else than mana.
 - `Ward` takes `CollectEvidence` as its price.
 - An `Attach` `selection` `at_resolution` with `count: "one_each"` lets you attach up to one of the group to each permanent of `target`, all at once.
-- A trigger for `AbilityActivated` takes an `And` of `ActivatedAbilityIsNonMana` and one of `PermanentSacrificedToActivate`, `ActivatedAbilityIsExhaust`, `LifePaidToActivate` or `ManaSpentToActivateAtLeast` with `minimum: 4`. `LifePaidToActivate` is also the amount. `CopySpell` of `ParentTarget` copies that ability, also in a `WhenNextEvent`.
+- A trigger for `AbilityActivated` takes an `And` of `ActivatedAbilityIsNonMana` and one of `PermanentSacrificedToActivate`, `ActivatedAbilityIsExhaust`, `LifePaidToActivate`, `HasXInActivationCost` or `ManaSpentToActivateAtLeast` with `minimum: 4`. `LifePaidToActivate` is also the amount. `CopySpell` of `ParentTarget` copies that ability, also in a `WhenNextEvent`.
 - `StackAbility` with `single_target: true` as the `valid_source` of `BecomesTarget` is an ability that targets only it.
 - `PreventDamage.amount` can be `{"Half":"Down"}` or `{"AllBut":1}` with the lifetime `OneOpportunity`. `PlayerOrPermanentsControlledBy.permanent_type` can be a `Subtype`.
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
@@ -276,7 +276,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `ExileTopAnyNumber` exiles as often as the player wants. `ExileAsItResolves` in a spell trigger exiles the spell with the source once it resolved, and a `CastFromZone` of `ExiledBySource` casts from there. `CastCopyOfCard` takes `ExiledBySource`. Its `on_exile` says what follows: `BecomePlotted`, or `ReturnTo` with the `destination` `Hand` at the next end step. Then only a card for your own graveyard is exiled.
 - Everybody at once: `RevealAsMany`, `ShuffleThenReveal`, `ShuffleEverything`, `DraftFromExile`, `RewriteHistory`, `RemoveCounterAll` and `PutCounterEverywhere` with a `field` and an `exile` filter.
 - In secret: `SecretlyChoose`, `SecretDilemma` with two `choices`, `VoteToDestroy`.
-- The trigger mode `CardsExiled` with `which`: `FromYourHandOrByYou`, `FromOpponentsLibraryByYou` or `YourCreatures`. `EventObjects` are the cards and `EventContextAmount` is their number.
+- The trigger mode `CardsExiled` with `which`: `FromYourHandOrByYou`, `FromOpponentsLibraryByYou`, `YourCreatures`, or `OtherCards` for every card but this one, from anywhere. `EventObjects` are the cards and `EventContextAmount` is their number.
 - `PlayerActionsThisTurn.action` can be `TurnFaceUp`, `EnterFaceDown`, `ActivateFromGraveyard` or `PlayLandFromExile`. `TurnedFaceUpThisTurn` is a property.
 - `CopySpellForOtherTargets.picks` is `OneOfAnotherOpponent`, or `Paid` with a `price` for each copy.
 - `GrantAllActivatedAbilitiesOf` takes `kind: "Loyalty"`, `except_kind: "Loyalty"` or `except_mana: true`. Its `source` can be `SelfRef` and `SourceChosenObject`. `SpendManaAsAnyColor` with `only_granted: true` is for a card without abilities of its own.
@@ -357,6 +357,19 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `DivideRoundDown` with a `value` and a `divisor` that is a number of the game divides evenly. Without a divisor there is nothing.
 - `WinsClash` is a clash that you win. A trigger can work in the command zone when its condition has `SourceInZone` of `Command`.
 - `ZoneCardCount` with the scope `Owner` counts cards that you own, in exile too. `CardsExiledBySource` takes `card_types`.
+- `face_down_profile` on `ChangeZoneAll`, and `profile` with the cause `Cyberman` on `Manifest`, let a group enter face down looking like that. Nothing is manifested then.
+- `CastCopyOfCard` with the cost `SelfManaCost`: each copy is paid for. A `Typed` target is every exiled card like that, and `CostPaidObject` is what was exiled to pay for the ability.
+- `CardsCycled` counts for `ThisTurn`, or with a `name` for `ThisGame`. The name is written as on the card.
+- The cost `ExileWithAggregate` with `ManaSymbolCount` exiles any number of cards from your graveyard with so many symbols of a color.
+- `ChangeZone` to the battlefield with `remembered: true`: the source keeps that permanent in mind, and `IsSourceChosenObject` finds it. That ends when the source leaves.
+- `CreateDelayedTrigger` for an event takes a `capture_amount`, and `CapturedAmount` in its effect is that number.
+- `BecomeCopy` for an `Untargeted` group: `DistinctFrom` `ParentTarget` leaves out the creature that was chosen on resolution.
+- `unless_pay` works on a step that itself depends on "if you do", and with `SelfManaCostReduced` for the creature that is sacrificed.
+- `SearchLibrary` with the constraint `TotalManaValue` takes any number of cards up to that total.
+- `UnlockedDoors` with the `quality` `Name` counts different names. `Attacking` with the `defender` `Owner` attacks its own owner or something of theirs. `FoughtThisTurn`, `Prime` as the `quality` of `QuantityQuality`, and `CrewedThisTurn` with `CrewedBySource` are there too.
+- `CastViaKicker` as the condition of `SplitSecond` on the card itself, `DamageNotRemovedDuringCleanup` for the card itself, and `once_per_turn` on `Crew`.
+- A shuffle that belongs to a move into the library has no `sub_link`. With `SequentialSibling` the move is refused.
+- `Deed` has 13 new names in `last_deed` of `import/all_at_once.blood`: `RuinAtRandom`, `TradeForKin`, `SpareOneColour`, `TemptWithCounters`, `TradeOfGraves`, `ExileFromRandomGrave`, `FindNamesakesOf`, `TakeFromHand`, `HandToll`, `MillAlike`, `BottomOrDraw`, `SortTheTop` and `ExileToPlay`.
 
 ## Words for ordinary cards
 
@@ -645,6 +658,12 @@ Triggers and conditions:
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
 - `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
 - `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
+- {X} can be in a cost of morph or disguise. In a `TurnFaceUp` trigger of the same card, `Variable` X is the number that was paid.
+- `HexproofFrom` a `CardType` takes "activated and triggered abilities" too.
+- In a lasting effect about a creature, `AddStaticMode` `Goaded`, the `attack_defended` `PlayerOrPermanents`, and a `BlockRestriction` of `Not` creatures with the controller `You` are about the player who made the effect.
+- `WheneverEvent` with an `expiry` `ForAsLongAs` `SourceIsTapped` is a delayed trigger that ends as the source untaps or leaves. Use `OriginalParentTarget` for the target in what it does.
+- `NotOwnedByController` is the property of a spell or permanent whose player doesn't own it.
+- The deed `RaidTheTop`, in a trigger for a creature that damages a player: its controller exiles the top card of that player's library face down, and may play it with mana of any type.
 
 Words for a few cards each:
 
