@@ -103,6 +103,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `PropertyAggregate` with `source: {"type": "TrackedSet"}` for a sum or maximum over the cards actually moved by the immediately preceding instruction. It uses each object's characteristics before the move. `ParentTargetSlot.index` still refers to the announced target by its zero-based position after the tracked group changes.
 - Use `DuringPlayersTurn` with `Controller`, `Opponent`, or `TriggeringPlayer` to compare the named player with the active player.
 - Use `ToggleTapState` with the battlefield filter as `target` when everything in the group switches tapped state together. The group is determined before any changes and a stun counter can replace untapping.
+- `SetTapState` and `ToggleTapState` take `player` when the text says that another player taps ("they tap all lands"). Triggers on "whenever you tap" ask for it. A choice with `target_chooser` needs no `player`: who chooses is who taps.
 
 - To choose one permanent from earlier targets as a spell resolves, use `ChooseFromZone` with `zone: "Battlefield"`, `candidate_source: "ParentTargets"`, and `count: 1`. The following instruction uses `ParentTarget` for the selection. Repeat the choice when the instructions allow the same permanent to receive two different counters.
 - For a choice from permanents that just entered, use `candidate_source: "Tracked"`. The choice uses the actual arrivals and excludes objects that have since left.
@@ -134,7 +135,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - An Aura with `Enchant` and a player attaches to that player. `AttachedTo` as `valid_target` and `EnchantedPlayer` as `controller` are the enchanted player.
 - When another player chooses something of theirs on resolution, give the filter `controller: "ScopedPlayer"` and `target_choice_timing: "Resolution"`. With `TriggeringPlayer` as the controller, the controller of the ability would choose.
 - `ControlsMost` is also true for a tie. `strictly: true` asks for more than each other player.
-- `Difference` is the distance between two numbers and never negative. For "more than", use `PositiveDifference`.
+- `Difference` is the distance between two numbers: 3 and 5 give 2, and so do 5 and 3. For "how much more", use `PositiveDifference`, which is 0 when there is no more. For "A minus B", which can be negative, use `Add` with `Negate` around B.
 - `WasMonarchAtTurnStart`, `UntappedLandsAtTurnStart`, and `LifeTotalAtTurnStart` look back to the beginning of the turn. A `LosesGame` trigger hears that a player lost, and `TriggeringPlayer` is that player.
 - `PermanentSacrificedToActivate` after `ActivatedAbilityIsNonMana` in an `And` limits an activation trigger to abilities that a permanent was sacrificed for.
 - `multi_target.max` can be `RepeatedPaymentCount` with a `min` of 0: "up to that many targets".
@@ -175,6 +176,20 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - More costs: `Exile` with `zone: "Library"` is the top card. `EffectCost` takes `SetTapState` to `Tap` with the `EnchantedBy` creature, and `GainLife` for each other player (`PlayerMatching`, `AllExcept`, `Controller`).
 - `ModifyCost.cast_variant` (or the property `CastWithVariant`) changes what one way to cast costs: "dash costs you pay". `active_zones: ["Stack"]` with `Targets` `SelfRef` is a spell that makes those that target it cost more. `ReduceAbilityCost.frequency: "OncePerTurn"` is the first ability of an artifact each turn. In `cost_reduction` the condition `TargetsAmongYours` with a `count` asks how many targets are yours.
 - `PlayFromExile.spell_keyword` gives the spell `Undaunted` or `{"Affinity": filter}`, and `enters_tapped: true` lets what enters with it enter tapped. `CastFromZone` with a duration takes `enters_tapped` too.
+- `PlayFromExile.duration` and the duration of a lasting `CastFromZone` also take `WhileControllingHost` and `{"UntilNextTurnOf": ...}`. `invalidation: {"type": "UntilNextGrantFromSameSource"}` is "until you exile another card with this", and `graveyard_replacement: {"type": "Exile"}` the same as `graveyard_destination_replacement: "Exile"`, which a lasting `CastFromZone` takes too. `mana_spend_permission` works on every `CastFromZone`.
+- `GraveyardCastPermission.required_cast_keyword` is "using its blitz ability", for `Blitz` and `Bestow`. Those keywords also take a cost with more than mana.
+- `ProhibitActivity` with the duration `UntilNextTurnOf` its controller: `CastOnlyFromZones`, `ProhibitPlayFromZone` (spells and lands), `PlayLands` with `HasChosenName`, and `CastSpells` with only `SameNameAsParentTarget`.
+- A price in colored mana: `ModifyCost.amount` with colored `shards`, for spells of a player or for the spell itself, also with a `dynamic_count`. With `reach: "ColoredManaOnly"` it comes off colored mana only.
+- Costs: `Exile` from the `Graveyard` with `from_top: true` (the top card like that) or with `total_mana_value`, `Exile` from the `Stack` (a spell of yours), `EffectCost` `PutAtLibraryPosition` from the `Hand` to the `Top` or from the `Graveyard` to the `Bottom`, and `RemoveCounter` from other permanents with the count of X. `min_x_value: 1` makes that "one or more". An `additional_cost` can be a `Composite`, also of parts that all have `count: "all"`, next to a `Discard` whose count is `HandSize`.
+- `CastWithKeyword` also takes `Evoke`, `Prowl`, `Freerunning` (each with its cost) and `Ripple`. A static with only `AddKeyword` `SplitSecond` for spells you cast is split second for all of them.
+- After `CopySpell`, `LastCreated` is the copy: "the copy gains haste". `TriggeringSource` is still the spell itself.
+- `play_window` of a permission can ask about `SelfRef`, which is what gave the permission. `to_its_target: true` on a `DamageDone` trigger is "deals damage to that creature", the target of the spell.
+- `Choose` `Player` before a `Mana` whose recipient is `ChosenPlayer` is a mana ability for a player of your choice, and `player_scope: All` on a mana ability is mana for every player.
+- A `Total` of mana values in `target_constraints` can be `CostXPaid` for a trigger. An `AtNextPhase` with `gate: "ThisTurn"` is "the next combat phase this turn".
+- `Companion` takes `EvenManaValues`, `OddManaValues`, `MinManaValue`, `MaxPermanentManaValue`, `PermanentsHaveActivatedAbilities`, `CreatureTypeRestriction`, `Singleton` and `MinDeckSizeOver`. The starting deck decides once, as the game begins.
+- Mana for others: the recipient `ScopedPlayer` is "that player" of a step, and `Player` is a target. `ChoiceAmongCombinations` of all pairs of colors is "two mana of different colors". `SpellProperty` `Commander` is mana for your commander only.
+- `BecomesTarget` with a `valid_source` of `StackSpell` and a filter is "becomes the target of an Aura spell". For a trigger on a cast spell, `TriggeringSpellTarget` is the one thing that the spell targets, and `TriggeringSpellCreatures` all the creatures that it targets.
+- "Unless they have it deal 3 damage to them" is an `unless_pay` with the cost `EffectCost` `DealDamage`. "Unless target opponent pays" is the payer `Typed` with the controller `Opponent`, and the words have to be in the text.
 - `GraveyardCastPermission.enters_with_counters`: `[["P1P1", number]]`. `MadnessCast.cost` can be a `Composite` with life.
 - `AlternativeKeywordCost` takes `Echo` and `PowerUp` too. `ReduceActionCost` with the action `Morph` and `mode: "Raise"` makes everybody's morph costs dearer.
 - `GrantNextSpellAbility`: `WithoutPayingManaCost` is an offer, and `PayLifeInsteadOfManaCost` is life equal to the mana value. `CastWithKeyword` takes `Emerge` with `mana_cost` and `sacrifice_filter`.
@@ -306,6 +321,25 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `ChooseFromZone` with the `zone` `Hand` and `{"Each":"Opponents"}` as `zone_owner` and `chooser`: each of them chooses from their own hand. `count` on `TopmostInGraveyard` with `among: ["Card"]` is "one of the top two cards".
 - `GainControlAll` takes the `recipient` `ChosenPlayer` after a choice of an opponent.
 
+### Words that came with the open cards
+
+- `RemoveCounter` with `counter_type: "Any"` takes counters of any kind off one target. Its player chooses which.
+- `ChooseObjectsIntoTrackedSet` with the `chooser` `AnOpponent`: you say which opponent, and that player chooses on resolution.
+- `ChooseFromZone` with `zone: "Battlefield"`, a `chooser`, `up_to` and `starting_with` lets players choose in turn order.
+- `Choose` `OddOrEven` with `persist: true` goes with `ManaValueParity` of `SourceChosen`. `CardName` with `allowed: "Any"` is any name, for a face whose words can't be read.
+- `{"Protection": {"FromPlayer": "Chosen"}}` is protection from the player that the source remembers.
+- `PtComparison` of `TotalPowerToughness` can compare with a number that has to be worked out.
+- The constraint `OncePerGame` on a trigger lasts as long as the object exists.
+- `FirstTimeObjectCountersAddedThisTurn` as the condition of `CounterAdded` without a `counter_filter` counts all kinds together.
+- `CostPaidObject` as the target of a `CreateDelayedTrigger` of an activated ability is what was given up for it.
+- `ObjectManaValue` of `Demonstrative` after one card that a target player discarded, or after one found card that was exiled, measures that card.
+- `ManaSpentToCast` with the scope `AbilityTarget` is about the spell that is the target, also in a condition on the instruction that names it.
+- `entry_onset: "WithEntry"` with `Permanent` changes what enters, also after `ChangeZoneAll`. It takes `SetCardTypes` and `GrantAbility` too.
+- `ObjectPower` with the `object` `Enchanted` measures the enchanted creature from a trigger of the Aura.
+- `DivideRoundDown` with a `value` and a `divisor` that is a number of the game divides evenly. Without a divisor there is nothing.
+- `WinsClash` is a clash that you win. A trigger can work in the command zone when its condition has `SourceInZone` of `Command`.
+- `ZoneCardCount` with the scope `Owner` counts cards that you own, in exile too. `CardsExiledBySource` takes `card_types`.
+
 ## Words for Unfinity
 
 Phase has some of these words and the importer added the rest. Phase often leaves out a part of a text here, such as "with a name sticker on it", and calls the record complete. Compare every line with the printed text, and write such a slot again with `correct: true`. The importer refuses a record whose text speaks of a stickered object when no filter in it says so.
@@ -420,7 +454,7 @@ Moving cards:
 - `RemainingTracked` is what the last choice left of a group.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
-- `TopmostInGraveyard` is a property.
+- `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:
@@ -444,7 +478,7 @@ Triggers and conditions:
 - `batched_across: "AllObjects"` with `batched` triggers once for counters on several permanents.
 - `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid`, with `ManaSpentOnPayment` and its `colors`. `EnergyGained`, `LoseControl`, `TargetsChosen`, and `RandomEvent` are triggers too.
 - `Regenerated` with `regenerated_this_way: true` in a delayed trigger hears only the shield of this ability.
-- `RevealedCardMatches` with a `filter` asks about the card just revealed. `PlayerIsPoisoned` asks what it says. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
+- `RevealedCardMatches` with a `filter` asks about the card just revealed. `ChosenColorIs`, `PlayerIsPoisoned` and `DuringExtraTurn` ask what they say. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
 - `CastWithVariant` finds spells cast in one way, such as `Flashback` or `Teamwork`. `TappedForCost` asks whether this creature was tapped to pay it.
 - `NoRepeatThisTurn` with `shared: true` keeps one list for several triggers of a card.
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
