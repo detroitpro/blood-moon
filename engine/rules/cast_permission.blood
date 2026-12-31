@@ -104,14 +104,22 @@ priv fn granted_activation_cost(t: cards.Book, s: state.State, object: state.Obj
     printed(t, s, object).cost
 }
 
-priv fn granted_alternative_price(t: cards.Book, s: state.State, object: state.Obj, grant: ActivePlayRule) -> Option<CastPrice> {
+/// "Creature spells you cast have blitz" is about a commander too, unless the text says "from your hand" (CR 903.8).
+priv fn spell_from_anywhere(way: cards.Way, rule: cards.PlayRule) -> bool {
+    way.kind is .Instead || (rule.from == 0 && (way.kind is .Blitz | .Evoke | .Prowl | .Freerunning | .Emerge))
+}
+/// The price that a rule offers for this card. Whether the card can be cast from where it is was asked before.
+priv fn granted_alternative_price(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, grant: ActivePlayRule) -> Option<CastPrice> {
     let way = t.way(grant.rule.way - 1)
     let origin: state.Zone = if way.from is .Graveyard { .Graveyard } else { .Hand }
-    // shortcut: from the hand and the command zone. Another alternative cost could also go with leave to cast from elsewhere.
-    let as_commander = way.kind is .Instead && s.object(object).zone is .Command && s.is_commander(object)
-    if (s.object(object).zone != origin && !as_commander) || s.is_face_down(object) { return .None }
+    if (s.object(object).zone != origin && !spell_from_anywhere(way, grant.rule)) || s.is_face_down(object) { return .None }
     let eye = resolving_static(s, grant.source, s.object(grant.source)).eye
-    if (grant.rule.itself && object != grant.source) || (grant.rule.what != cards.NO_FILTER && !fits_filter(t, s, grant.rule.what, object, eye)) { return .None }
+    if grant.rule.itself && object != grant.source { return .None }
+    // A card of somebody else becomes a spell of the player who casts it (CR 601.3e).
+    let fits = grant.rule.what == cards.NO_FILTER || (if s.object(object).owner == seat { fits_filter(t, s, grant.rule.what, object, eye) }
+        else { fits_play_rule(t, s, object, seat, grant.rule.what, eye, s.card_of(object)) })
+    if !fits { return .None }
+    if way.only != cards.ALWAYS && !holds(t, s, way.only, resolving_static(s, object, s.object(object))) { return .None }
     let p = printed(t, s, object)
     if p.is(.Land) || p.extra.count.to_u64() + way.extra.count.to_u64() > p.extra.gives.len() { return .None }
     let paid = if grant.rule.cost == 0 {
@@ -122,7 +130,27 @@ priv fn granted_alternative_price(t: cards.Book, s: state.State, object: state.O
     if grant.rule.life_cost { life_cast_price(p, price) } else { .Some(price) }
 }
 
-priv fn granted_alternative_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, grant: ActivePlayRule, all: [Tap], restricted: bool, pool: cards.Mana, mut out: Vec<Play>) {
+/// Leave to cast a card for what it costs goes with another price for it. Leave that names a price doesn't: only one can be
+/// paid instead of the mana cost (CR 118.9a).
+///
+/// shortcut: leave with terms of its own, such as once each turn, doesn't offer the other price.
+priv fn takes_other_price(g: PlayGrant) -> bool { g.front && !needs_separate_play(g) && pays_as_usual(g.permit) && !g.life_cost && !g.permit.flashback }
+
+/// The price for a card that lies somewhere else than in the hand, with what the leave to cast it says about its mana.
+priv fn price_elsewhere(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, grant: ActivePlayRule, grants: [PlayGrant]) -> Option<CastPrice> {
+    let price = granted_alternative_price(t, s, seat, object, grant) ?? return .None
+    for g in grants { if g.permit.card == s.thing(object) && takes_other_price(g) { price.any_mana = std.num.max(price.any_mana, g.permit.any_mana) } }
+    .Some(price)
+}
+
+/// The same game with this card of the exile zone face up, as its caster sees it.
+priv fn turned_up(s: state.State, object: state.Obj) -> state.State {
+    let shown = s.twin()
+    state.commit(mut shown, .TurnUp { object })
+    shown
+}
+
+priv fn granted_alternative_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, grant: ActivePlayRule, all: [Tap], restricted: bool, pool: cards.Mana, grants: [PlayGrant], mut out: Vec<Play>) {
     let way = t.way(grant.rule.way - 1)
     if way.kind is .Foretell {
         if !s.is_active(seat) && !t.has_foretell_terms() { return }
@@ -135,14 +163,21 @@ priv fn granted_alternative_plays(t: cards.Book, s: state.State, seat: state.Sea
     }
     let origin: state.Zone = if way.from is .Graveyard { .Graveyard } else { .Hand }
     let cards_ = s.own(seat, origin).to_vec()
-    if way.kind is .Instead { for o in s.command() { if s.is_commander(o) && s.object(o).owner == seat { cards_.push(o) } } }
-    for object in cards_ {
-        let p = printed(t, s, object)
-        if !slow && !way.quick && !p.is(.Instant) && !p.keywords.has(.Flash) && !cast_with_flash(t, s, seat, object, grant.rule.way) { continue }
-        let .Some(price) = granted_alternative_price(t, s, object, grant) else { continue }
-        let play = Play.As { object, way: GRANTED_WAY_BASE + grant.rule.way - 1 }
-        if !out.contains(play) && can_announce(t, s, seat, object, p, price, all, pool, restricted) { out.push(play) }
+    if spell_from_anywhere(way, grant.rule) {
+        for o in s.command() { if s.is_commander(o) && s.object(o).owner == seat { cards_.push(o) } }
+        for g in grants { if takes_other_price(g) && g.permit.card is .Object { object, .. } && !cards_.contains(object) { cards_.push(object) } }
     }
+    for object in cards_ {
+        if s.is_face_down(object) { granted_alternative_play(t, turned_up(s, object), seat, slow, grant, object, all, restricted, pool, grants, mut out) }
+        else { granted_alternative_play(t, s, seat, slow, grant, object, all, restricted, pool, grants, mut out) }
+    }
+}
+priv fn granted_alternative_play(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, grant: ActivePlayRule, object: state.Obj, all: [Tap], restricted: bool, pool: cards.Mana, grants: [PlayGrant], mut out: Vec<Play>) {
+    let p = printed(t, s, object)
+    if !slow && !t.way(grant.rule.way - 1).quick && !p.is(.Instant) && !p.keywords.has(.Flash) && !cast_with_flash(t, s, seat, object, grant.rule.way) { return }
+    let .Some(price) = price_elsewhere(t, s, seat, object, grant, grants) else { return }
+    let play = Play.As { object, way: GRANTED_WAY_BASE + grant.rule.way - 1 }
+    if !out.contains(play) && can_announce(t, s, seat, object, p, price, all, pool, restricted) { out.push(play) }
 }
 
 /// A mark on a spell that an effect gave rebound. It goes when the spell leaves the stack.
@@ -195,8 +230,17 @@ priv fn permit_available(t: cards.Book, s: state.State, p: state.Permit, object:
     let turn = s.turn()
     if p.while_source && !(p.source is .Object { object: source, .. } && s.object(source).zone is .Battlefield && s.thing(source) == p.source) { return false }
     if p.later_turn && (turn.number <= p.since || (p.until is .NextTurnEnd && !s.is_active(p.seat))) { return false }
-    if p.only == cards.ALWAYS { return true }
+    p.only == cards.ALWAYS || permit_condition(t, s, p, object)
+}
+/// Kept apart, because hardly any permission has a condition.
+@inline(never) priv fn permit_condition(t: cards.Book, s: state.State, p: state.Permit, object: state.Obj) -> bool {
     let r = resolving_static(s, object, s.object(object))
+    if p.asks_source && p.source is .Object { object: source, incarnation } {
+        // What it did this turn counts, also when it has left since then (CR 608.2h).
+        r = resolving_static(s, source, s.object(source))
+        r.incarnation = incarnation
+        r.eye.source_inc = std.num.min(incarnation, 65534u32).to_u16()
+    }
     r.eye.you = p.seat
     holds(t, s, p.only, r)
 }
@@ -238,7 +282,7 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
             out.push(PlayGrant { permit: state.Permit { free: true, ..permit }, front: true, back: false })
         }
         if (permit.slow && !slow) || !permit_available(t, s, permit, object) { continue }
-        let front = permit.spell_kinds == 0 || permits_kind(permit.spell_kinds, printed(t, s, object).kinds)
+        let front = !permit.back_only && (permit.spell_kinds == 0 || permits_kind(permit.spell_kinds, printed(t, s, object).kinds))
         let back = !permit.front_only
         if permit.what != cards.NO_FILTER || permit.per_type {
             let p = printed(t, s, object)
