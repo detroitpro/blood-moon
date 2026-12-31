@@ -33,7 +33,11 @@ priv struct Instead {
     by: Option<state.Seat> = .None
 }
 @derive(Copy)
-priv struct SpentShield { place: u32, amount: u32, dealer: state.Seat = NOBODY }
+/// `by` is the source of the damage.
+priv struct SpentShield { place: u32, amount: u32, dealer: state.Seat = NOBODY, by: state.Thing = .Nothing }
+priv fn damage_source_of(s: state.State, hit: Proposal) -> state.Thing {
+    if hit.source == state.NOTHING { .Nothing } else { .Object { object: hit.source, incarnation: hit.source_incarnation ?? s.object(hit.source).incarnation } }
+}
 priv struct SplitDamage {
     remaining: Proposal
     redirected: Proposal
@@ -98,7 +102,7 @@ priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> b
     if !on_side(s, affected, x.side, r.eye) { return false }
     if x.subject != cards.NO_FILTER && event.object != state.NOTHING && !fits_filter(t, s, x.subject, event.object, r.eye) { return false }
     if x.source_on_stack && s.object(event.source).zone != state.Zone.Stack || x.source_on_field && s.object(event.source).zone != state.Zone.Battlefield { return false }
-    if x.source != cards.NO_FILTER && (event.source == state.NOTHING || !fits_filter(t, s, x.source, event.source, r.eye)) { return false }
+    if x.source != cards.NO_FILTER && (event.source == state.NOTHING || !fits_filter(t, s, x.source, event.source, Eye { on: event.object, ..r.eye })) { return false }
     r.event = std.num.min(event.amount, 1000000u32).to_i32()
     r.who = event.seat
     r.eye.who = event.seat
@@ -115,6 +119,8 @@ priv fn adjusted(n: u32, by: cards.Quantity) -> u32 {
         .Half(up) => (n / 2 + if up { n % 2 } else { 0 }).to_u64(),
         .Set(value) => value.to_u64(),
         .AtMost(value) => std.num.min(value, n).to_u64(),
+        .AtLeast(value) => std.num.max(value, n).to_u64(),
+        .AtLeastPower => n.to_u64(),
         .Prevent => 0,
     }
     // shortcut: the engine caps replacement amounts at a million.
@@ -229,7 +235,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
             while next_card_ability(mut xs) is .Some(k) {
                 let a = t.replacement(k)
                 if !(a.change is .Devour(_) || a.change is .Amplify { .. } || a.change is .ExileGraveyardOnEntry(_)) && (a.on == event.on || (moves_to_grave && a.on is .Move)) && !a.from_grave && (!still_entering || (o == event.object && a.on_its_entry)) {
-                    let how = a.how
+                    let how = if a.how is .AtLeastPower { cards.Quantity.AtLeast(std.num.max(power(t, s, o), 0).to_u32()) } else { a.how }
                     if a.life_floor_from_damage is .Some(floor) {
                         if !event.damage_life_loss || s.player(event.seat).life.to_i64() < floor.to_i64() { continue }
                         how = .AtMost((s.player(event.seat).life.to_i64() - floor.to_i64()).to_u32())
@@ -260,7 +266,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
         let from = if event.source == state.NOTHING { state.Thing.Nothing } else { state.Thing.Object { object: event.source, incarnation: event.source_incarnation ?? s.object(event.source).incarnation } }
         for i in 0..s.guards().len() {
             let g = s.guards()[i]
-            if g.forbids_prevention || g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on && g.also_on != on) || (g.from != state.Thing.Nothing && g.from != from) { continue }
+            if g.change is .KeepWhole || g.forbids_prevention || g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on && g.also_on != on) || (g.from != state.Thing.Nothing && g.from != from) || (g.not_from != state.Thing.Nothing && g.not_from == from) { continue }
             if (g.scope is .Player && event.object != state.NOTHING) || (g.scope is .Object && event.object == state.NOTHING) { continue }
             let eye = Eye { you: g.controller, source: g.issuer, spell: g.issuer }
             if !on_side(s, event.seat, g.side, eye) ||
@@ -283,9 +289,16 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
             let how: cards.Quantity = match g.change {
                 .Amount(change) | .Shield(change) => change,
                 .To(_) | .ToKinds { .. } | .DealerController => .Times(1),
+                .Destroy | .KeepWhole => .Set(0),
                 .None => if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) },
             }
-            sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how, change: if redirects { .Redirect } else { .Amount } })
+            sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how, optional: g.optional, change: if redirects { .Redirect } else { .Amount } })
+        }
+    }
+    if event.on is .Destroy && !s.guards().is_empty() {
+        for i in 0..s.guards().len() {
+            let g = s.guards()[i]
+            if g.change is .KeepWhole && g.left > 0 && g.on == s.thing(event.object) { sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how: .Set(0) }) }
         }
     }
     if event.on is .GainLife && !s.guards().is_empty() {
@@ -360,6 +373,11 @@ priv fn choose_replacement(t: cards.Book, s: state.State, event: Proposal, optio
 
 priv fn accepts_replacement(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> Option<state.Seat> needs { Ask } fails { Paused } {
     if !a.optional { return .Some(NOBODY) }
+    if a.source == state.NOTHING {
+        let shield = s.guards()[a.text.to_u64()]
+        let answer = Ask.next() ?? fail Paused { question: .May { seat: shield.controller, spell: shield.issuer } }
+        return if answer is .No { .None } else { .Some(shield.controller) }
+    }
     let to_top = if a.change is .DiscardOnTop { event.object } else { state.NOTHING }
     let chooser = s.object(a.source).controller
     if !a.intrinsic && a.source != state.NOTHING && t.replacement(a.text).opponent_decides {
@@ -409,7 +427,7 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
                 if next.source == state.NOTHING {
                     let guard = s.guards()[next.text.to_u64()]
                     if next.how is .Minus || guard.once || guard.report != cards.PreventionReport.None {
-                        spent.push(SpentShield { place: next.text, amount: event.amount - after, dealer: event.source_controller })
+                        spent.push(SpentShield { place: next.text, amount: event.amount - after, dealer: event.source_controller, by: damage_source_of(s, event) })
                     }
                 } else if event.on is .Damage { keep_damage_followup(t, s, event, next, after, mut damage_followups) }
                 event.amount = after
@@ -557,7 +575,7 @@ priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: In
     let kinds = cards.Kinds.of([.Creature, .Planeswalker, .Battle]).bits
     let result: state.Thing = if a.source == state.NOTHING {
         match s.guards()[a.text.to_u64()].change {
-            .None | .Amount(_) | .Shield(_) => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
+            .None | .Amount(_) | .Shield(_) | .Destroy | .KeepWhole => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
             .ToKinds { to, kinds: wanted } => { kinds &= wanted; to },
         }
     } else {
@@ -584,7 +602,7 @@ priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: In
 /// "Can't be prevented" follows the original dealer even when the damage is redirected (CR 615.12).
 priv fn unpreventable_damage(t: cards.Book, s: state.State, source: state.Obj, incarnation: u32, combat: bool) -> bool {
     let from = state.Thing.Object { object: source, incarnation }
-    if s.guards().any({ g => g.forbids_prevention && (g.from is .Nothing || g.from == from) }) { return true }
+    if s.guards().any({ g => g.forbids_prevention && (g.from is .Nothing || g.from == from) && (g.during == 0 || g.during == s.turn().extra_turn_mark) }) { return true }
     if !t.has_unpreventable(combat) || !traits(t, s).forbids { return false }
     let board = traits(t, s)
     for object in s.battlefield() {
