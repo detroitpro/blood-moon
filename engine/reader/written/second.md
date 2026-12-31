@@ -873,6 +873,27 @@ Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 2
 | Widespread Brutality | The Army deals the damage, with the power it has after it grew (CR 608.2c). |
 | Withering Wisps | The Swamps are counted for each activation (CR 602.5b). |
 
+### Second round of facts, entries and single rules
+
+Both drafts said the same, and the engine has the rule now: Slippery Bogbonder, Minthara, Invasion of Fiora (batch 23); Churning
+Reservoir (35); Captured by the Consulate, Halls of Mist, Invasion of Pyrulea (36); Mindstorm Crown (38); Inferno Trap (40); Thirsting Axe, Giant Turtle (41);
+Adrestia, Farideh, The Ghoul, Voracious Dragon, Happily Ever After, Thromok, Animus of Predation, Caller of the Untamed (drafts of
+other parts, which differ only in their words). Dancing Sword (37) plays because another part built the loss of all artifact types.
+
+| Card | Review decision |
+| --- | --- |
+| Disciple of Caelus Nin | Each player chooses in turn order and sees the earlier choices. All others phase out together (CR 101.4, 702.26). |
+| Lethal Exploit | The modified creatures are counted once, as the spell is cast (CR 601.2, 608.2h). |
+| Molten Sentry | Nobody calls the coin, so nobody wins the flip. The size is copiable, and a copy that enters flips its own coin (CR 705.2, 707.2, official rulings). |
+| Equinox | Corrected: any spell is a legal target, and on resolution the ability asks whether that spell would destroy a land right now. Choices, chance and damage don't count (official rulings). |
+| Ulamog's Despoiler | Both cards or none (CR 614.1c). A card that is face down in exile is chosen like any other, although its owner should pick it by chance. |
+| Dragon's Disciple | A shown card and a Dragon that is there give the same one counter, never two (official rulings). |
+| Deadpool, Trading Card | The other creature is chosen as he enters and is no target (CR 612.5, 614.12). |
+| Rescuer Sphinx, Overlaid Terrain, Sheltered Valley | What is entering can't be returned or sacrificed for its own entry (CR 614.12). |
+| Monstrous War-Leech, Pharika's Spawn, Scaleguard Sentinels | How it was cast is known as it enters (CR 614.12). |
+| Smuggler Captain | Part U's record, and part R read it again and agrees. The library can be searched and is shuffled, and no card is found (CR 701.23b). |
+| Regicide, Paliano, and the other cards of a draft | A game here has no draft, so nothing was noted: Regicide has no legal target, and Paliano adds no mana (official rulings). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of

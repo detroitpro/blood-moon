@@ -304,6 +304,16 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `RemoveAllSubtypes` with the `set` `Artifact`, in an effect that ends, takes away the artifact types it is printed with.
 - `GrantExtraLoyaltyActivations` with an `amount` and `SelfRef` lets the source use its loyalty abilities that many more times this turn.
 
+## Facts, entries and drafts
+
+- Of this turn: `CounterRemovedThisTurn` with a `player`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer` with a `minimum`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CreaturesThatDealtDamageToYouThisTurn`, `DealtDamageToCreatureThisTurn` with a `source` and `combat`, `CrewedThisTurnBy`, `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`. `DamageDealtThisTurn` takes a filter as its `source`, which is asked about the source as it was then.
+- Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with the `damage_kind` `CombatOnly`, `SourceInBlockSince` with `ControllersLastUpkeep`, and `HandSizeAtTurnStart`.
+- As a spell was cast: the number `ControlledAsCast` with a `filter`.
+- As a permanent enters, `execute` can be a `Discard`, `Sacrifice`, `Bounce`, `Mill`, `TurnFaceDown` with the scope `All`, `Process`, or a `FlipCoin` with two `EnterAs`. What is entering is never among the things that it chooses. A `condition` on the replacement is for the whole action, and one on `PutCounter` for those counters.
+- `Devour` with a `multiplier` of `DevouredCreatureCount` is devour X. With a `filter`, `DevouredCreatureCount` counts only some of them.
+- `DraftNote` with a `note` (`Name`, `Player`, `Colors`, `CreatureType`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. A game here has no draft, so it is 0 or nothing.
+- `min_choices` on `ConditionalMaxChoices` is the least number of modes when the condition is true. "Choose any number instead" is 0.
+
 ## Words that the engine still lacks
 
 The records already use these words, and the importer refuses them until somebody builds the rule. [needs.md](written/needs.md) lists the cards for each. There is one word for one thing: look here and there before you make a new one, and change this list when a builder chooses another word.
@@ -336,13 +346,11 @@ Costs and mana:
 
 Facts that have to be remembered:
 
-- Of this turn: `CounterRemovedThisTurn`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`, and `AttackedThisTurnBy`.
-- Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with a `damage_kind`, and `SourceInBlockSince` with `ControllersLastUpkeep`.
+- Of this turn: `AttackedThisTurnBy`.
 - Of the game: `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
-- As a spell was cast: `ControlledAsCast` with a `filter`. As it was blocked: `ControllerWhenLastBlocked`.
+- As it was blocked: `ControllerWhenLastBlocked`.
 - Who made or put something: `CreatedBySource` for a token, `CounterPutBySource` for a counter, `UsedToCraft` for the materials, and `Creator` as the scope of a number for the permanent that made this token.
 - `NoteNumber` with a `value` and later `NotedNumber`; `NotedCreatureTypeCount` for creature types.
-- `DraftNote` with a `note` (`Name`, `Player`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. Without a draft it is 0 or nothing.
 
 Moving cards:
 
