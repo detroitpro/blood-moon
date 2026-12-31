@@ -506,3 +506,4 @@ Triggers and conditions:
 - `WaitWithCounters` with a `counter_type` and a `cost_reduction` comes after a card was exiled with such counters: one is removed in each of your upkeeps, and when the last one goes you may cast the card for that much less.
 - The property `ManaSpentFrom` with a `source_filter` is a spell for which mana from such a source was spent. A graveyard target worth "X plus 1" is a `Cmc` that is `EQ` to a `Sum` of X and 1.
 - `FreeCastFromZones` takes the zones `Hand` and `Graveyard` together, with `max_total_mv` for all of them and `"graveyard_replacement":{"type":"Exile"}`. With the zone `Graveyard`, `"zone_owner":{"Each":"Opponents"}` and `"once_per":"Owner"` it is one spell from each opponent's graveyard.
+- `SpendManaAsAnyColor` with `input_type` and `output_type` is one color as one other. The `mana_spend_permission` `ColorlessAsAnyColor` of a permission is for that card.
