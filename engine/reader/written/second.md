@@ -610,3 +610,28 @@ The independent records for all 60 cards are preserved in the first commit of
 | Drana, the Last Bloodchief | Puts the defending player's chosen graveyard card onto the battlefield with its counter and added subtype. | CR 508.5, 608.2d, 611.2e. The subtype is present as it enters and lasts for that incarnation. |
 | Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
 | Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
+
+## The last eighteen planes, schemes, phenomena and vanguards
+
+The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), the independent second ones in [second-n.json](second-n.json). Twelve pairs compile to the same rules: Furnace Layer, Glimmervoid Basin, Kharasha Foothills, Mirri, Morphic Tide, Running Is Useless, Sea of Sand, Singing Towers of Darillium, Skybreen, Stensia, Strixhaven and Unyaro. The other six are settled like this.
+
+| Card | Preferred | Rule | Decision |
+| --- | --- | --- | --- |
+| Hotel of Fears | Second | CR 701.21a | A player can only sacrifice what they control, so the record says so. |
+| Into the Earthen Maw | First | CR 603.10a, 608.2f | One instruction exiles both creatures and the graveyard at the same time, so abilities that see something leave see all of it. |
+| Know Evil | First | CR 115.1d, 601.2c | Each of the three optional targets says that no player is chosen twice. |
+| Valor's Reach | First | CR 508.3d | The number is that of the whole declaration, also when several players of the team attack together. |
+| Your Nightmares Are Delicious | First | CR 107.1b | The hand size minus five is enough. A negative number of cards is zero. |
+| Your Plans Mean Nothing | Second | CR 115.1d | Any number of players can be the targets, without a limit in the record. |
+
+## Five cards that silently lacked an ability
+
+Phase wrote one sentence of each as a static ability that changes nothing, and we took that. The first drafts are in [combat-2.json](combat-2.json). The second ones were written by the lead before reading them. All five agree and are accepted as the first writer has them.
+
+| Card | Difference between the two | Rule |
+| --- | --- | --- |
+| Archon of Coronation | The player is named as "you" in two ways. | CR 120.3a |
+| Radiant Destiny | None. | CR 702.131c |
+| Seton's Desire | None. | CR 509.1c |
+| Unable to Scream | None. | CR 708.7 |
+| Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |

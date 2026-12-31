@@ -30,6 +30,8 @@ pub struct Walk {
     priv listed: Vec<(u64, u64)>
     /// Printed triggers that the recorder reported under the same position as an earlier trigger.
     priv trigger_aliases: Vec<(state.Obj, u32, u64)> = []
+    /// Whether they kicked the spell whose modes we still ask for.
+    kick_first: Option<bool> = .None
     /// An order they gave before we asked for it.
     priv ordered: Option<TriggerOrder>
     /// Players who passed early. Phase can start priority with the player who chose a trigger's target.
@@ -612,6 +614,11 @@ pub fn Walk.step(mut w: Walk, line: std.json.DocNode, at: u64, following: [str] 
     if kind == "ChooseTarget" && (w.g.asking() is .Some(.Kick { .. }) || w.g.asking() is .Some(.Number { purpose: .Casting, .. }) || w.g.asking() is .Some(.Choose { of: .CastingCosts(_), .. }) || w.g.asking() is .Some(.Pick { announcing: true, .. })) {
         w.early_target(field(data, "target"))
         return w.catch_up(line, at)?
+    }
+    // Phase asks for the kicker before the modes, and we the other way round: the modes can need it (CR 601.2b, 601.4).
+    if kind == "DecideOptionalCost" && w.g.asking() is .Some(.Modes { .. }) {
+        w.kick_first = .Some(number(field(data, "index")) == 0)
+        return 0
     }
     if kind == "DecideOptionalCost" && cost_origin == "Gift" {
         if next == "ChooseGiftRecipient" { return 0 }
@@ -1985,6 +1992,25 @@ priv fn generic_ward(b: cards.Book, ability: state.Ability) -> Option<u32> {
 }
 priv fn source_of(s: state.State, spell: state.Obj) -> state.Obj { if s.ability(spell) is .Some(a) { a.source } else { spell } }
 
+/// Whether the recorded board has more +1/+1 counters on it than ours.
+priv fn gained_plus(w: Walk, after: std.json.DocNode, x: state.Thing) -> bool {
+    let .Object { object: o, .. } = x else { return false }
+    let board = field(after, "board")
+    for i in 0..size(board) {
+        let there = item(board, i)
+        if object(w.ours, field(there, "id")) == o { return there.get("n") is .Some(n) && number(field(n, "P1P1")) > w.g.state().object(o).plus.to_u64() }
+    }
+    false
+}
+priv fn exiled_in(ours: Map<u64, state.Obj>, after: std.json.DocNode, o: state.Obj) -> bool {
+    let all = field(after, "exile")
+    for i in 0..size(all) { if object(ours, item(all, i)) == o { return true } }
+    false
+}
+priv fn all_on_the_battlefield(s: state.State, all: [state.Thing]) -> bool {
+    for x in all { if !(x is .Object { object, .. } && s.object(object).zone is .Battlefield) { return false } }
+    true
+}
 priv fn paying_strive(g: game.Game) -> bool {
     let s = g.state()
     let stack = s.stack()
@@ -2545,6 +2571,10 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
         let skipped_splice = if q is .Pick { announcing: true, least: 0, able, .. } {
             able.all({ x => x is .Object { object, .. } && w.g.state().object(object).zone is .Hand })
         } else { false }
+        let swept: Vec<state.Obj> = if theirs == "Priority" && q is .Search { cards: able, .. } { [o for o in able if exiled_in(w.ours, after, o)] } else { [] }
+        let grown: Vec<state.Thing> = if theirs == "Priority" && q is .Pick { able, least: 0, .. } { [x for x in able if gained_plus(w, after, x)] } else { [] }
+        if q is .Pick { most, .. } { grown.truncate(most.to_u64()) }
+        let bends = q is .Pick { able, announcing: true, .. } && theirs != "HarmonizeTapChoice" && all_on_the_battlefield(w.g.state(), able)
         let a: rules.Answer = match q {
             .Act { during: true, plays, .. } if w.rippling && (theirs == "RippleBottomOrder" || theirs == "Priority" || theirs == "TriggerTargetSelection" || theirs == "OrderTriggers") && plays.contains(.Pass) => {
                 w.rippling = false
@@ -2561,6 +2591,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
             .Colour { spending: .Some(p), .. } => .Mana(recorded_spend(q, seat, after, p)),
             // Phase skips a search selection with no matching cards. A player can still look through the named zones.
             .Search { most: 0, zones, .. } if zones & 4 != 0 && theirs == "Priority" => .Cards([]),
+            // Phase takes every card with the name by itself. A player may leave some of them where nobody else sees them.
+            .Search { .. } if swept.len() > 0 => .Cards(swept),
             // They can skip a defending seat when its only pair is an illegal block.
             .Block { able, need: 0, .. } if theirs == "Priority" && able.len() == 1 && !rules.fits(q, .Blocks(able.clone())) => .Blocks([]),
             // Phase omits a splice offer for some spells it can otherwise cast.
@@ -2651,6 +2683,7 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 } else { .None }
                 .Order(places ?? as_on_stack(mut w, abilities, stack, field(after, "next")))
             }
+            .Kick { .. } if w.kick_first.is_some() => { if std.mem.replace(mut w.kick_first, .None) ?? false { .Yes } else { .No } }
             .Kick { .. } => { if theirs == "TargetSelection" || theirs == "OptionalCostChoice" || theirs == "ChooseXValue" { break }; .No }
             .Target { able, .. } if w.early.len() > 0 => w.early_answer(able),
             .Divide { among, .. } if w.parts.len() > 0 => { let parts: Vec<(state.Thing, u32)> = std.mem.take(mut w.parts); .Amounts(shares(among, parts)) }
@@ -2703,6 +2736,20 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                     }
                 }
                 .Thing(recorded)
+            }
+            // Phase taps for a waterbend cost while it pays. What makes no mana was tapped for that.
+            .Pick { able, least, most, .. } if bends => {
+                let board = field(after, "board")
+                let tapped = [x for x in able if x is .Object { object: o, .. } && (for i in 0..size(board) {
+                    if object(w.ours, field(item(board, i), "id")) == o { break field(item(board, i), "t").as_bool() ?? false }
+                } else { w.gone.contains(o) })]
+                let sources = rules.mana_sources(w.g.cards(), w.g.state(), seat)
+                let makes_mana = [x for x in tapped if x is .Object { object: o, .. } && sources.any({ y => y.source == o })]
+                let chosen = [x for x in tapped if !makes_mana.contains(x)]
+                for x in makes_mana { if chosen.len() < least.to_u64() { chosen.push(x) } }
+                for x in able { if chosen.len() < least.to_u64() && !chosen.contains(x) { chosen.push(x) } }
+                chosen.truncate(most.to_u64())
+                .Things(chosen)
             }
             // Phase pays by itself. The lands it tapped are the ones that are tapped afterwards.
             .Pay { sources, cost, life: available_life, any_colour, .. } => {
@@ -2862,6 +2909,8 @@ priv fn Walk.catch_up(mut w: Walk, line: std.json.DocNode, at: u64) -> u64 fails
                 if choices.len() != 1 { break }
                 .Things(choices)
             }
+            // Up to so many get a counter, and phase chooses them by itself.
+            .Pick { least: 0, .. } if grown.len() > 0 => .Things(grown),
             // A recorded zone move or counter change identifies an automatic choice.
             .Pick { able, least: 1, most: 1, .. } if theirs == "Priority" || theirs == "OrderTriggers" => {
                 let one = able[0]
