@@ -1703,3 +1703,22 @@ Part X wrote 16 of them in full before it opened mine, and had the meaning of th
 | the other 16 | Mine. Part X's say the same. | |
 
 Discover the Impossible is open. The spell has to be an instant and not the card: a creature card with an instant Adventure can be cast that way. Part X writes the word for it.
+
+## Part R: part P's third round (0c4d7d76)
+
+My own 28 versions are in second-r-p3.json, written before I opened part P's. The compiled forms were compared in part P's lab of that commit.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Cranial Extraction | Part P's. The search is for all cards with that name, so those in the graveyard have to be found. Mine let the player leave some. | text |
+| Skullwinder, Petra Sphinx, Dual-Sun Technique, Hidden Stag, Desperate Research | Part P's. Mine have another form and do the same. | |
+| the other 22 | Both the same. | |
+
+The 95 cards that play from phase's record: I read each compiled form against text and rulings. Five of the names are second halves or back faces and were read with their fronts. Four cards play wrongly:
+
+| Card | What is wrong | Rule |
+| --- | --- | --- |
+| Polukranos, World Eater; Living Inferno; Ravenous Gigantotherium | Each target damages itself, and not the creature that dealt the damage. `DamageRecipient.Source` is the creature that deals it. | text |
+| Witch-king, Sky Scourge | A Wraith that left the battlefield isn't counted. It counts with its last power. | official ruling |
+
+Icewrought Sentry, Sharae of Numbing Depths and Solitary Sanctuary also trigger when an opponent taps the creature for an ability of yours, such as Tangle Wire's. The rulings say that they don't.
