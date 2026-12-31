@@ -176,6 +176,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
     }
     if t.has_search_tolls() { toll_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
     if t.has_licids() { licid_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
+    if t.has_end_prices() && !s.delayed().is_empty() { ending_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
 }
 
 /// One land each turn, and more with cards that say so (CR 305.2).
@@ -450,7 +451,8 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
         if !can_pay_beside(t, s, extra, left, all, e) { return false }
         if p.modes.count > 0 { return can_choose_modes(t, s, p.modes, e) }
         let .Some(id) = p.spell else { return true }
-        return can_aim_all(t, s, t.spell(id), cost, all, pool, e, 0, spell_mana_x_cap(t, s, p, cost))
+        return can_aim_all(t, s, t.spell(id), cost, all, pool, e, 0, spell_mana_x_cap(t, s, p, cost)) ||
+            (p.kicker is .Some(more) && can_announce_kicked(t, s, seat, object, front, more, price, all, pool, has_restricted, original_zone, sorcery_time))
     }
     let avail_life = if forbid_life { 0 } else { life_to_pay(s, seat, fixed_life) }
     let ctx = PayFor.Spell { object, from, x_cost: cost.xs > 0, kicked: false }
@@ -492,7 +494,18 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     } else if !payable { return false }
     if p.modes.count > 0 { return can_choose_modes(t, s, p.modes, e) }
     let .Some(id) = p.spell else { return true }
-    can_aim_all(t, s, t.spell(id), cost, sources, eff_pool, e, avail_life, spell_mana_x_cap(t, s, p, cost))
+    can_aim_all(t, s, t.spell(id), cost, sources, eff_pool, e, avail_life, spell_mana_x_cap(t, s, p, cost)) ||
+        (p.kicker is .Some(more) && can_announce_kicked(t, s, seat, object, front, more, price, all, pool, has_restricted, original_zone, sorcery_time))
+}
+/// "If this spell was kicked, instead counter target spell": there may be a legal target only for the kicked one
+/// (CR 601.2b, 601.2c, 702.33d).
+priv fn can_announce_kicked(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, front: cards.Printed, more: cards.Cost, price: CastPrice, all: [Tap], pool: cards.Mana, has_restricted: bool, original_zone: Option<state.Zone>, sorcery_time: Option<bool>) -> bool {
+    let .Some(id) = front.spell else { return false }
+    let targets = t.spell(id).targets
+    if s.chosen(object).kicked || !(for i in 0..targets.count { if t.target(targets, i).only != cards.ALWAYS { break true } } else { false }) { return false }
+    let kicked = s.twin()
+    state.commit(mut kicked, .Choose { chosen: state.Chosen { on: object, way: price.way, kicked: true, kicker_count: 1 } })
+    can_announce(t, kicked, seat, object, cards.Printed { kicker: .None, ..front }, CastPrice { mana: price.mana.plus(more), ..price }, all, pool, has_restricted, original_zone, sorcery_time)
 }
 /// Groups mana-producing permanents in `others` by identical mana-source profile so subset search is exact
 /// without exponential blowup when many lands are identical.
@@ -595,7 +608,7 @@ priv fn able_modes(t: cards.Book, s: state.State, m: cards.Modes, e: Eye, source
     let out: Vec<u32> = []
     let weights = repeated_mode_weights(t, m)
     let spent = if m.rule != cards.NO_MODE_RULE {
-        s.modes_used(e.source, source_incarnation ?? s.object(e.source).incarnation, m.at)
+        s.modes_used(e.source, source_incarnation ?? s.object(e.source).incarnation, mode_group(t, m))
     } else { 0 }
     for i in 0..m.count {
         if (spent >> i) & 1 != 0 { continue }
@@ -605,6 +618,8 @@ priv fn able_modes(t: cards.Book, s: state.State, m: cards.Modes, e: Eye, source
     }
     out
 }
+/// Two triggers of one ability share the list of what was chosen this turn (CR 700.2, 603.2).
+priv fn mode_group(t: cards.Book, m: cards.Modes) -> u32 { if m.rule != cards.NO_MODE_RULE && t.mode_rule(m.rule) is .OnceThisTurnTogether { std.u32.MAX } else { m.at } }
 priv fn choose_modes(t: cards.Book, mut s: state.State, m: cards.Modes, e: Eye, mut c: state.Chosen, source_incarnation: Option<u32> = .None, kicked: bool = false) needs { Ask } fails { Paused } {
     if m.count == 0 { return }
     let event_amount: Option<i32> = if s.ability(e.spell) is .Some(a) && a.triggered { .Some(a.amount) } else { .None }
@@ -612,10 +627,12 @@ priv fn choose_modes(t: cards.Book, mut s: state.State, m: cards.Modes, e: Eye, 
     // "Any number of modes", and there is nothing for any of them.
     if able.len() == 0 { return }
     let mode_rule: Option<cards.ModeRule> = if m.rule == cards.NO_MODE_RULE { .None } else { .Some(t.mode_rule(m.rule)) }
-    let most = if mode_rule is .Some(.More { only, most }) && holds(t, s, only, asking(s, e)) { most }
-        else if kicked && mode_rule is .Some(.MoreIfKicked(most)) { most } else { m.most }
+    let (most, least) = if mode_rule is .Some(.More { only, most, least }) && holds(t, s, only, asking(s, e)) { (most, least) }
+        else if kicked && mode_rule is .Some(.MoreIfKicked(most)) { (most, 0) } else { (m.most, 0u32) }
+    // "Choose both instead": as many of them as have something to aim at.
+    let fewest = std.num.max(m.least, std.num.min(least, able.len().to_u32()))
     let weights = if mode_rule is .Some(.Repeating { weights }) { weights } else { 0 }
-    let a = Ask.next() ?? fail Paused { question: .Modes { seat: e.you, spell: e.spell, able, least: m.least, most, weights } }
+    let a = Ask.next() ?? fail Paused { question: .Modes { seat: e.you, spell: e.spell, able, least: fewest, most, weights } }
     if a is .Modes(chosen) {
         if weights == 0 { for x in chosen { c.modes = c.modes | (1u32 << x) } }
         else {
@@ -623,9 +640,9 @@ priv fn choose_modes(t: cards.Book, mut s: state.State, m: cards.Modes, e: Eye, 
             for x in chosen { c.modes += 1u32 << (x * 4) }
         }
     }
-    if mode_rule is .Some(.OnceThisTurn) || mode_rule is .Some(.OnceForObject) {
+    if mode_rule is .Some(.OnceThisTurn) || mode_rule is .Some(.OnceForObject) || mode_rule is .Some(.OnceThisTurnTogether) {
         let incarnation = source_incarnation ?? s.object(e.source).incarnation
-        state.commit(mut s, .RememberModes { used: state.ModeHistory { source: e.source, incarnation, group: m.at, bits: c.modes, this_turn: mode_rule is .Some(.OnceThisTurn) } })
+        state.commit(mut s, .RememberModes { used: state.ModeHistory { source: e.source, incarnation, group: mode_group(t, m), bits: c.modes, this_turn: !(mode_rule is .Some(.OnceForObject)) } })
     }
 }
 /// How much generic mana more or less a spell costs, by what is on the battlefield and by its own text (CR 601.2f).
@@ -823,6 +840,7 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     if t.borrows_abilities() && s.has_used(source, use_id) && borrowed_once(t, s, source, ability) { return false }
     if is_spent(t, s, seat, source, a, use_id, if tr.forbids && is_power_up(t, a) { activation_limit(t, s, source, 2) } else { 1 }) { return false }
     if tr.forbids && activate_forbidden(t, s, seat, source, a.adds.at != 0, a.is_loyalty, a.cycles) { return false }
+    if a.tap && t.has_tap_bans() && tap_banned(t, s, source) { return false }
     if a.only_chosen_colour && s.remembered(source, .Colour) == cards.NOT_CHOSEN { return false }
     if a.only != cards.ALWAYS {
         let r = resolving_static(s, source, s.object(source))
@@ -1165,20 +1183,23 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     let forbid_life = forbid_pay_life(t, s, seat)
     let life_tax = commander_life_tax(t, s, object, from)
     let avail_life = if forbid_life { 0 } else { life_to_pay(s, seat, extra.life.to_i32() + life_tax) }
+    let least_x: u32 = 0
     if p.kicker is .Some(more) {
-        let kctx = PayFor.Spell { object, from, x_cost: has_x, kicked: true }
+        let least = if more.xs > 0 && p.rare != 0 { t.rare(p.rare).kicker_x_least() } else { 0u32 }
+        let kctx = PayFor.Spell { object, from, x_cost: has_x || more.xs > 0, kicked: true }
         let uctx = PayFor.Spell { object, from, x_cost: has_x, kicked: false }
         let ksrcs = with_helpers(t, s, seat, object, .Some(kw), sources_for(t, s, seat, mana_sources(t, s, seat), true, kctx))
-        let kicked_c = reduce_colours(cost.plus(more), col_red)
+        let kicked_c = reduce_colours(cost.plus(if least > 0 { cost_at_x(more, least) } else { more }), col_red)
         if can_afford(t, s, seat, kicked_c, by, ksrcs, avail_life, kctx, any_mana) &&
             kicker_targets(t, s, p, c, e, kicked_c, ksrcs, pool_for(t, s, seat, kctx), avail_life) {
             let usrcs = with_helpers(t, s, seat, object, .Some(kw), sources_for(t, s, seat, mana_sources(t, s, seat), true, uctx))
-            if must_kick || !can_afford(t, s, seat, reduce_colours(cost, col_red), by, usrcs, avail_life, uctx, any_mana) {
+            if must_kick || !can_afford(t, s, seat, reduce_colours(cost, col_red), by, usrcs, avail_life, uctx, any_mana) ||
+                !kicker_targets(t, s, p, c, e, cost, usrcs, pool_for(t, s, seat, uctx), avail_life, false) {
                 c.kicked = true
             } else {
                 c.kicked = (Ask.next() ?? fail Paused { question: .Kick { seat, spell: object, cost: more } }) is .Yes
             }
-            if c.kicked { c.kicker_count = 1; cost = cost.plus(more) }
+            if c.kicked { c.kicker_count = 1; cost = cost.plus(more); has_x = has_x || more.xs > 0; least_x = least }
         }
     }
     if p.buyback > 0 {
@@ -1233,7 +1254,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     } else {
         let cap = spell_mana_x_cap(t, s, p, eff_cost)
         let permitted: Vec<u32> = if eff_cost.xs > 0 { permitted_xs(t, s, seat, object, 255, slow, from) } else { [] }
-        let _ = choose_x(t, s, eff_cost, x_by, state.NOTHING, words, e, ctx, mut c, avail_life, cap, tap_for_harmonize.clone(), .Some(kw), extra, any_mana, 0, .None, permitted)?
+        let _ = choose_x(t, s, eff_cost, x_by, state.NOTHING, words, e, ctx, mut c, avail_life, cap, tap_for_harmonize.clone(), .Some(kw), extra, any_mana, least_x, .None, permitted)?
         if cost.xs > 0 { cost = cost_at_x(cost, c.x); eff_cost = cost_at_x(eff_cost, c.x) }
     }
     if c != (state.Chosen { on: object }) { state.commit(mut s, .Choose { chosen: c }) }
@@ -1316,7 +1337,8 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     }
     add_casting_triggers(t, object, seat, from, mut s)
     if !bought.is_empty() { queue_given_copies(t, object, seat, bought, mut s) }
-    state.commit(mut s, .Note { did: .Cast, object, seat, kinds: cast.kinds, colours: cast.colours })
+    let value = if t.counts_cast_values() { std.num.max(value_of(t, s, object), 0).to_u32() } else { 0u32 }
+    state.commit(mut s, .Note { did: .Cast, object, seat, kinds: cast.kinds, colours: cast.colours, way: value })
     cast_news(t, object, seat, from, crime, mut s)
     queue_granted_cast_triggers(t, object, seat, grant_storms, grant_cascades, mut s)
 }
@@ -1370,12 +1392,12 @@ priv fn can_kick(t: cards.Book, s: state.State, seat: state.Seat, object: state.
     let life = if forbid_pay_life(t, s, seat) { 0 } else { life_to_pay(s, seat, extra.life.to_i32()) }
     can_afford(t, s, seat, reduce_colours(cost.plus(more), colour_cost_reduction(t, s, seat, object, true)), by, sources, life, ctx, any_mana)
 }
-priv fn kicker_targets(t: cards.Book, s: state.State, p: cards.Printed, c: state.Chosen, e: Eye, cost: cards.Cost, sources: [Tap], pool: cards.Mana, life: i32) -> bool {
+priv fn kicker_targets(t: cards.Book, s: state.State, p: cards.Printed, c: state.Chosen, e: Eye, cost: cards.Cost, sources: [Tap], pool: cards.Mana, life: i32, kicked: bool = true) -> bool {
     for text in stack_spell_texts(t, s, e.spell, p, c.modes) {
         let conditional = for i in 0..text.targets.count { if t.target(text.targets, i).only != cards.ALWAYS { break true } } else { false }
         if !conditional { continue }
         let proposed = s.twin()
-        state.commit(mut proposed, .Choose { chosen: state.Chosen { kicked: true, ..c } })
+        state.commit(mut proposed, .Choose { chosen: state.Chosen { kicked, ..c } })
         if !can_aim_all(t, proposed, text, cost, sources, pool, e, life, spell_mana_x_cap(t, proposed, p, cost)) { return false }
     }
     true
@@ -1738,7 +1760,7 @@ priv fn seldom(t: cards.Book, p: cards.Printed, access: cards.PlayAccess) -> Opt
 }
 priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
     let a = t.ability(text)
-    let event = activating(t, s, source, seat, if a.is_loyalty { cards.ACTIVATED_LOYALTY } else { 0 })
+    let event = activating(t, s, source, seat, if a.is_loyalty { cards.ACTIVATED_LOYALTY | cards.ACTIVATED_NO_TAP } else { 0 })
     if a.from is .Graveyard && t.has_graveyard_activations() {
         for grant in active_play_rules(t, s, seat) {
             if grant.rule.activation != text + 1 { continue }
