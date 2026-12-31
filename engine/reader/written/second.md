@@ -1941,3 +1941,24 @@ Part Q repaired them in 7e84a50a, and part X read them again with the lab of tha
 Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
 
 Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
+
+## Settled records that the importer refused: five in other words
+
+Part X wrote the rules for 36 settled cards that no lab compiled. Five of those records say the same in other words now, because the importer reads them in that form. Each needs a second reader for the new words, not for what the card does.
+
+| Card | Before | Now |
+| --- | --- | --- |
+| Master Chef | two abilities given to the commander | two replacements for what enters. The second counts the commanders of its own player among "other creatures", for the player whose creature enters |
+| Cloudsteel Kirin | the creature gets two abilities about players | two rules of the Equipment itself, `said_by` the creature, so that "you" is its controller |
+| Idris, Soul of the TARDIS | one ability with abilities and size | two, for the same line |
+| Spirit of Resilience | a choice among the cards that left, then a copy | one instruction. What was printed on the card counts, wherever it is by then (rulings) |
+| Pure Intentions | `ChangeZoneAll` | `ChangeZone` with the same `EventObjects` |
+
+## Part X's second batch and its cards for the last evening
+
+The records are in [open-x-tonight.json](open-x-tonight.json), and nobody else has read them yet. While part X compared the compiled forms with the texts, it found mistakes of its own that no refusal showed:
+
+- Basalt Golem: the creature that blocked wouldn't have been sacrificed, because the ability's controller doesn't control it (CR 701.21a).
+- Wizard's Spellbook: with a 20 no card would have been found, because the exile wasn't linked to the artifact inside a die roll (CR 607.2a).
+- Triumph of Saint Katherine: "put into your graveyard from the battlefield" never triggered. Zodiac Dragon, Enigma Sphinx, Brood of Cockroaches and Unquenchable Fury had the same fault on `main`.
+- Ob Nixilis, Captive Kingpin: three creatures that deal 1 damage each would have counted as three losses of exactly 1 life (ruling).
