@@ -624,9 +624,21 @@ The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), th
 | Your Nightmares Are Delicious | First | CR 107.1b | The hand size minus five is enough. A negative number of cards is zero. |
 | Your Plans Mean Nothing | Second | CR 115.1d | Any number of players can be the targets, without a limit in the record. |
 
+## Five cards that silently lacked an ability
+
+Phase wrote one sentence of each as a static ability that changes nothing, and we took that. The first drafts are in [combat-2.json](combat-2.json). The second ones were written by the lead before reading them. All five agree and are accepted as the first writer has them.
+
+| Card | Difference between the two | Rule |
+| --- | --- | --- |
+| Archon of Coronation | The player is named as "you" in two ways. | CR 120.3a |
+| Radiant Destiny | None. | CR 702.131c |
+| Seton's Desire | None. | CR 509.1c |
+| Unable to Scream | None. | CR 708.7 |
+| Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
+
 ## Part K's combat drafts
 
-The first drafts are in [combat-2.json](combat-2.json), the independent second ones in [second-n-2.json](second-n-2.json). There are 107 second records. Three of them are not fully independent, because a lookup showed pieces of still older drafts: Norn's Decree, Rampaging Geoderm and Nemesis Phoenix. 75 pairs compile to the same rules. Fourteen cards had an accepted record already, and it stays. In fifteen more pairs only the words differ: Anowon, the Ruin Thief, Capricopian, General Jarkeld, Nemesis Phoenix, Path of Mettle, Rampaging Geoderm, Rite of Replication, Sab-Sunen, Luxa Embodied, Spellbinding Soprano, Tahngarth, First Mate, The Muckslinger Gang, Ursine Monstrosity, Valgavoth, Terror Eater, Wardscale Dragon and Winter, Misanthropic Guide. The others are settled like this.
+The first drafts are in [combat-2.json](combat-2.json), the independent second ones in [second-n-2.json](second-n-2.json). There are 107 second records. Three of them are not fully independent, because a lookup showed pieces of still older drafts: Norn's Decree, Rampaging Geoderm and Nemesis Phoenix. 75 pairs compile to the same rules. Fourteen cards had an accepted record already, and the lead settled five more in the meantime (see above). Those records stay. In fourteen more pairs only the words differ: Anowon, the Ruin Thief, Capricopian, General Jarkeld, Nemesis Phoenix, Path of Mettle, Rampaging Geoderm, Rite of Replication, Sab-Sunen, Luxa Embodied, Spellbinding Soprano, Tahngarth, First Mate, The Muckslinger Gang, Ursine Monstrosity, Valgavoth, Terror Eater and Winter, Misanthropic Guide. The others are settled like this.
 
 | Card | Preferred | Rule | Decision |
 | --- | --- | --- | --- |
