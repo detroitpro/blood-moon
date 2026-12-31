@@ -1950,3 +1950,4 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+| Part M, lab of f20b8ed3 | 8 records, and Sanity Grinding again | All right. |
