@@ -29,7 +29,20 @@ priv fn do_deed(t: cards.Book, deed: cards.Deed, step: u32, mut r: Resolving, mu
         .KeepChosenOnly => keep_chosen_only(t, r, mut s)?,
         .KeepParty => keep_party(t, r, mut s)?,
         .LoseAllButOne => lose_all_but_one(t, r, mut s)?,
+        .PayLifeEntering => pay_life_entering(t, r, mut s)?,
+        .MoreOrLessOfEachKind { what } => more_or_less_of_each_kind(t, what, r, mut s)?,
+        .CounterForEachKind { among } => counter_for_each_kind(t, among, r, mut s)?,
+        .OneMoreOnEach { what } => one_more_on_each(t, what, r, mut s)?,
+        .DestroyAttached { to, what } => {
+            let hosts = objects(to, r, s)
+            // What was attached to it as it left counts too, wherever that is attached by now (ruling on Corrosive Ooze, CR 608.2h).
+            let was: Vec<state.Thing> = if to is .Kept { s.tied(r.group) } else { [] }
+            let going = [o for o in every(t, s, what, r.eye) if hosts.contains(s.object(o).host) || came_off_with(s, o, was)]
+            destroy(t, step, going, false, mut r, mut s, false)?
+        }
         .BottomExiled => bottom_exiled(r, mut s)?,
+        .BottomOthers => bottom_others(r, mut s)?,
+        .BackToLooked => { r.moved = [x for x in looked_of(r) if x is .Object { object, .. } && s.thing(object) == x] }
         .VoteToReturn { what } => vote_to_return(t, what, r, mut s)?,
         .CounterOfEachKind => counter_of_each_kind(t, r, mut s)?,
         .TopCardContest => top_card_contest(t, mut r, mut s)?,
@@ -72,6 +85,8 @@ priv fn do_deed(t: cards.Book, deed: cards.Deed, step: u32, mut r: Resolving, mu
         .Dissect { most, what } => dissect(t, most, what, mut r, mut s)?,
         .FindSomewhere { what } => find_somewhere(t, what, mut r, mut s)?,
         .BringIn { most } => bring_in(t, most, mut r, mut s)?,
+        .Transmute { given, wanted, gap } => transmute(t, given, wanted, gap, mut r, mut s)?,
+        .TokensForPairs { what, most, card, pairs } => tokens_for_pairs(t, what, most, card, pairs, mut r, mut s)?,
         .DrawOrToken { card, one, times } => draw_or_token(t, card, one, times, mut r, mut s)?,
         .SpareLands { guards, lands } => spare_lands(t, guards, lands, step, mut r, mut s)?,
         .ManifestOneOfTwo => manifest_one_of_two(t, mut r, mut s)?,
@@ -216,9 +231,74 @@ priv fn lose_all_but_one(t: cards.Book, r: Resolving, mut s: state.State) needs 
     }
 }
 
+/// "As this enters, pay any amount of life." Its other abilities ask how much that was (CR 118.8, 607.2).
+priv fn pay_life_entering(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let most = if player_has_rule(s, you, .CantLoseLife) { 0u32 } else { std.num.max(s.player(you).life, 0).to_u32() }
+    if most == 0 { return }
+    let .Number(n) = Ask.next() ?? fail Paused { question: .Choose { seat: you, spell: r.eye.source, of: .Number { from: 0, to: most } } } else { return }
+    if n == 0 { return }
+    pay_life(t, you, n, mut s)?
+    state.commit(mut s, .Remember { remembered: state.Remembered { on: r.eye.source, memo: .LostOnEntry, what: n } })
+}
+
 /// "The owner of each card exiled with this puts that card on the bottom of their library."
 priv fn bottom_exiled(r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     for o in [o for o in s.exile() if exiled_with(s, o, r)] { to_bottom(o, mut s)? }
+}
+
+/// "Sacrifice an artifact. If you do, search your library for an artifact card. If its mana value is not greater than the sacrificed one's, put
+/// it onto the battlefield. If it is, you may pay the difference. If you don't, put it into its owner's graveyard. Then shuffle."
+priv fn transmute(t: cards.Book, given: cards.FilterId, wanted: cards.FilterId, gap: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let going = choose_to_sacrifice(you, [o for o in every(t, s, given, r.eye) if s.object(o).controller == you && can_be_sacrificed(t, s, o)], 1, false)?
+    if going.is_empty() { return }
+    let was = s.thing(going[0])
+    let worth = value_of(t, s, going[0])
+    move_and_count(t, 0, going, .Graveyard, mut r, mut s, true)?
+    if s.thing(going[0]) == was { return }
+    let found: Vec<state.Obj> = []
+    if !search_forbidden(t, s, you, you) {
+        searching_library(t, you, you, mut r, mut s)
+        let fits = library_matches(t, s, you, search_limit(t, s, you), wanted, r.eye, r)
+        let .Cards(one) = Ask.next() ?? fail Paused { question: .Search { seat: you, cards: fits, most: std.num.min(1, fits.len().to_u32()), least: 0, sharing: .None, search_view: .None } } else { return }
+        found = one.clone()
+    }
+    for o in found {
+        let over = mana_value(printed(t, s, o)) - worth
+        if over > 0 {
+            amount_done(mut r, over)
+            do_step(t, cards.Do { may: true, ..cards.always(.PayDynamic { amount: gap, who: .You }) }, mut r, mut s)?
+        }
+        if over <= 0 || r.done { enter(t, [o], state.NOTHING, false, mut s, .Some(you))? } else { move_all(t, [o], .Graveyard, mut s)? }
+    }
+    shuffled_library(t, you, mut r, mut s)
+}
+
+/// "Reveal up to five nonland cards from your hand. For each of those cards that has the same mana value as another card revealed this way,
+/// create a token."
+priv fn tokens_for_pairs(t: cards.Book, what: cards.FilterId, most: u32, card: u32, pairs: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let able = [s.thing(o) for o in s.own(you, .Hand) if fits_filter(t, s, what, o, r.eye)]
+    let shown = [object for x in choose_things(you, r.eye.spell, able, 0, most, [])? if x is .Object { object, .. }]
+    for o in shown { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let values = [mana_value(printed(t, s, o)) for o in shown]
+    amount_done(mut r, [v for v in values if [w for w in values if w == v].len() > 1].len().to_i32())
+    if r.before > 0 { do_effect(t, cards.always(.Token { who: .You, card, count: pairs, tapped: false, attacking: false }), mut r, mut s)? }
+}
+
+/// Whether this was attached to one of these when that left the battlefield this turn.
+priv fn came_off_with(s: state.State, o: state.Obj, hosts: [state.Thing]) -> bool {
+    if hosts.is_empty() { return false }
+    let now = s.object(o).incarnation
+    s.happened().any({ h => h.did is .Unattached && h.object == o && h.incarnation == now && hosts.any({ x => x == h.other }) })
+}
+
+/// "Put the other cards exiled this way on the bottom of your library in a random order." Those that were looked for aren't among them.
+priv fn bottom_others(r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let others: Vec<state.Obj> = [object for x in looked_of(r) if x is .Object { object, .. } && s.thing(object) == x && s.object(object).zone is .Exile]
+    if others.len() > 1 { state.mix(mut s, mut others) }
+    for o in others { to_bottom(o, mut s)? }
 }
 
 /// A vote for cards in your graveyard. Each card with the most votes goes to your hand (CR 701.38).
