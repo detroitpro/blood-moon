@@ -535,6 +535,8 @@ Moving cards:
 - `RemainingTracked` is what the last choice left of a group.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
+- `chosen_stays: true` on `RevealHand` leaves the chosen card in the hand. `ChosenObject` is that card for the steps after it: its toughness, or `DiscardCard`.
+- `ParentTargets` as the filter of a `BecomeCopy` `recipient` is every target of the text, also when another creature was chosen after them.
 - `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 - `BecomeCopy` as an entry replacement takes a card from a graveyard when its `target` has `InZone`. With `two_from_graveyards: true` two cards are exiled, and it enters as one of them with counters for the power of the other.
@@ -550,6 +552,7 @@ Changes and durations:
 - `only_during_next_turn` on `ProhibitActivity` starts the ban with that turn.
 - `and_triggered: true` on `GrantAllActivatedAbilitiesOf` gives the triggered abilities too.
 - For one card each there is a `Deed`: `JoinBlock`, `PeaceTalks`, `PlayFromTheirHand`, `CounterAndStrip`, `DrawWithHelper`, `TwinWithGear`, and `ChangeWords`, where `to` is the new creature type and `never` one that can't be chosen.
+- More of them: `AttachOneOfThem` with a `filter` attaches one of the permanents that a `TriggerKeeping` before it kept. `HuntSomebodyElse` attacks an opponent at random whom this creature didn't attack in the last combat, or taps it. `ShowBeforeDraw` with `life` is what happens instead of a draw: the card is shown, and any other player may pay. `AssimilateOne` with a `filter`, `modifications` and `counters` takes one creature from what the opponents reveal. `ExileByColours` with a `filter` reveals as many cards as you have colors and exiles one for each. `CastOthersFree` with a `count`, right after a choice from exiled cards, casts from among the others.
 
 Combat and damage:
 
@@ -570,7 +573,7 @@ Triggers and conditions:
 - `NoRepeatThisTurn` with `shared: true` keeps one list for several triggers of a card.
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
-- `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. The static mode `ChosenBeforeGame` with `CommanderColor` or `CircledColors` is a color or two that are chosen before the game and then count as printed. Mana of the circled ones is `produced` `CircledColors`. `basic_lands` and `cards` belong to `Rulebreaker`.
 - `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
 - `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
@@ -579,3 +582,8 @@ Triggers and conditions:
 - `LeavesBattlefield` with a `destination_constraint` `OneOf` hears only moves to these zones. `Command` is one of them.
 - `dynamic_min_choices` and `dynamic_max_choices` on `modal`, both `CostXPaid`, with `allow_repeat_modes: true`, are "choose X". `chooser: Opponent` on `modal` lets an opponent choose the mode.
 - `HasAnotherActivatedAbility` is a property. `SharesQuality` `Color` with the `reference` `LastSpellCastThisTurn` compares with the last spell of the turn.
+- `AttackedYouThisTurn`, in the condition of a `PlayBan`, is true for each player who attacked you or a planeswalker you control this turn.
+- `CastCountOfSpecificCommander` with the `source` `Recipient`, as the `dynamic_count` of a `ModifyCost`, counts the casts of the commander that is cast now.
+- `type_choice: "CreatureType"` on a `Behold` cost with a `count` of two or more: all of them share one creature type, which the spell remembers (`IsChosenCreatureType`).
+- `AsThoughHadFlash` with a `QuantityCheck` of `CostXPaid` that is at most a number: flash only for that X or less.
+- `CollectEvidence` with the amount `ManaValueOfTargets` goes with `WorthTheEvidence` among the `target_constraints` of each target.
