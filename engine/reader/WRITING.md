@@ -66,6 +66,9 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 
 ## Reusable rule records
 
+- When all players choose before anything moves (CR 101.4), give the step `player_scope` and `scope_timing: "SimultaneousInstances"`. The step is a `ChangeZone` with `target_choice_timing: "Resolution"`, or a `TargetOnly` for a choice that a later step uses as `TrackedSet` 0. No player learns the choice of another one before their own. A second `TargetOnly` with `same_choice: true` belongs to the choice before it.
+- A target that is an `Or` of a permanent and a card with `InZone` `Hand` is one choice between the board and the player's own hand. It can only be exiled.
+- After such a choice of hand cards, `Reveal` with `TrackedSet` 0 shows them, and a `ChangeZone` to the battlefield with `TrackedSetFiltered` moves those that fit `filter`; `lowest: "ManaValue"` leaves only the lowest of these. `ShuffleRestOfHand` shuffles all cards that weren't chosen into the libraries of their owners.
 - Use `CreateDelayedTrigger.capture_amount` for a quantity fixed when the instruction resolves and `CapturedAmount` to read it in the delayed effect. Use `Main` for the next main phase, or `gate: "AfterCreationTurn"` to restrict a delayed phase to a later turn. A delayed effect can use `ParentTargetController` or `ParentTargetOwner` to refer to the player when the trigger was created.
 - For `SetLifeTotal`, give the player filter as `target` and the new total as `amount`. Use `AllPlayers` when each player sets a total.
 - When resolving a trigger that names its event object as the damage dealer, use `DealDamage` with `damage_source: "TriggeringSource"`.
@@ -321,7 +324,6 @@ Moving cards:
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
 - `TopmostInGraveyard` is a property.
-- `scope_timing: "SimultaneousInstances"` with a `player_scope`: each player chooses in turn order, then everything moves at once (CR 101.4).
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:
