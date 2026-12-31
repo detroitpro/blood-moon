@@ -1,0 +1,116 @@
+/// More instructions that one card has. See `rules/card_deeds.blood`.
+namespace rules
+
+/// The cards that were just exiled belong to the ability that the new tokens got: "return the exiled card" (CR 607.2a). A copy of such a
+/// token isn't linked to anything (rulings on Hofri Ghostforge).
+priv fn link_to_tokens(r: Resolving, mut s: state.State) {
+    for token in r.created {
+        let .Object { object, .. } = token else { continue }
+        if s.thing(object) != token { continue }
+        for card in r.moved {
+            if !(card is .Object { object: o, .. } && s.thing(o) == card && s.object(o).zone is .Exile) { continue }
+            state.commit(mut s, .LinkExile { link: state.LinkedExile { card, source: token, stamp: s.link_stamp(object), grants_look: false } })
+        }
+    }
+}
+
+/// "Remove any number of counters from among permanents on the battlefield." The next instruction counts them.
+priv fn take_counters_anywhere(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let taken: Vec<state.Counters> = []
+    for o in s.battlefield() {
+        for row in counters_on(s, o) {
+            let .Number(n) = Ask.next() ?? fail Paused { question: .Number { seat: you, spell: r.eye.spell, most: row.count, only: [], purpose: .Counters { kind: row.kind, on: o } } } else { return }
+            if n > 0 { taken.push(state.Counters { count: std.num.min(n, row.count), ..row }) }
+        }
+    }
+    let removed: i32 = 0
+    let news: Vec<News> = []
+    for row in taken {
+        let .Some(lost) = take_counter_event(t, row.on, row.kind, row.count, mut s) else { continue }
+        removed += lost.amount.to_i32()
+        news.push(lost)
+    }
+    if !news.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, news, mut s) }
+    r.done = removed > 0
+    amount_done(mut r, removed)
+}
+
+/// "Choose a player at random": also yourself (CR 102.1).
+priv fn anyone_at_random(mut r: Resolving, mut s: state.State) {
+    let able = players(.EachPlayer, r, s)
+    r.picked_opponent = if able.is_empty() { NOBODY } else { able[state.random_below(mut s, able.len().to_u32()).to_u64()] }
+    r.done = !able.is_empty()
+}
+
+/// Marks in `state.Used` for the numbers that this permanent has had. They are public, because each one is revealed.
+priv const NUMBER_CHOSEN: u32 = 1610612672
+/// "Secretly choose a number that hasn't been chosen. If you do, an opponent guesses which one, then you reveal it. If they guessed wrong,
+/// they lose that much life and you draw a card. If they guessed right, sacrifice this."
+/// The guess comes before the number is told, and no view shows an answer.
+priv fn number_trap(t: cards.Book, most: u32, one: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let source = r.eye.source
+    let here = s.object(source).zone is .Battlefield && s.object(source).incarnation == r.incarnation
+    let left = [n for n in 1u32..=most if !here || !s.has_used_ever(source, NUMBER_CHOSEN + n)]
+    r.done = false
+    if left.is_empty() { return }
+    let .Number(mine) = Ask.next() ?? fail Paused { question: .Number { seat: r.eye.you, spell: r.eye.spell, most, only: left, purpose: .Secret } } else { return }
+    let .Some(who) = choose_opponent(s, r.eye.you, r.eye.spell)? else { return }
+    let guesser = state.Seat { n: who.what.to_u8() }
+    let .Number(guess) = Ask.next() ?? fail Paused { question: .Number { seat: guesser, spell: r.eye.spell, most, only: left.clone(), purpose: .Guess } } else { return }
+    r.done = true
+    if here { state.commit(mut s, .UseEver { used: state.Used { source, text: NUMBER_CHOSEN + mine } }) }
+    if guess == mine {
+        if itself(r, s) is .Some(me) && s.object(me).zone is .Battlefield && s.object(me).controller == r.eye.you && can_be_sacrificed(t, s, me) { move_all(t, [me], .Graveyard, mut s, true)? }
+        return
+    }
+    let _ = lose_life(t, guesser, guess, mut s)?
+    do_effect(t, cards.always(.Draw { who: .You, count: one }), mut r, mut s)?
+}
+
+/// "You may reveal exactly two cards you own with different names from outside the game. An opponent chooses one of them. You put that card into
+/// your hand." In a Commander game nobody has cards outside the game (CR 903.11).
+priv fn two_from_outside(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    r.done = false
+    let able = if s.commanders().is_empty() { s.outside_game(you) } else { [] }
+    let pairs = [o for o in able if able.any({ other => !same_name(t, s, o, other) })]
+    let first = choose_up_to(s, you, r.eye.spell, pairs, 1)?
+    if first.is_empty() { return }
+    let others = [s.thing(o) for o in pairs if !same_name(t, s, o, first[0])]
+    let .Object { object: second, .. } = choose_things(you, r.eye.spell, others, 1, 1, [])?[0] else { return }
+    for o in [first[0], second] { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let (chosen, _) = opponent_picks(1, [first[0], second], .Hand, r, s)?
+    move_all(t, chosen, .Hand, mut s)?
+    r.moved = moved_cards(s, chosen, .Some(.Hand))
+    r.done = !r.moved.is_empty()
+}
+
+/// "Each token that would be created under an opponent's control this turn is created under your control instead."
+priv fn take_tokens(r: Resolving, mut s: state.State) {
+    state.commit(mut s, .Stand { standing: state.Standing { what: cards.NO_FILTER, words: 0, until: .EndOfTurn, seat: r.eye.you, source: r.eye.source, takes_tokens: true } })
+}
+/// Whoever would create them chooses which of these effects changes that, and so on until none is left. It comes before everything else that
+/// changes how they are made (CR 616.1b, rulings on Crafty Cutpurse).
+/// shortcut: the army of an opponent who amasses isn't taken.
+@cold priv fn redirect_tokens(s: state.State, first: state.Seat) -> state.Seat needs { Ask } fails { Paused } {
+    let waiting = [a for a in s.standing() if a.takes_tokens && !s.player(a.seat).out]
+    let seat = first
+    while true {
+        let able: Vec<state.Thing> = []
+        for a in waiting { if !s.teammates(a.seat, seat) && !able.contains(.Player(a.seat)) { able.push(.Player(a.seat)) } }
+        if able.is_empty() { return seat }
+        let .Some(next) = choose_player(seat, state.NOTHING, able)? else { return seat }
+        let at = for i in 0..waiting.len() { if waiting[i].seat == next { break i } } else { return seat }
+        let _ = waiting.remove_copy(at) ?? waiting[at]
+        seat = next
+    }
+    seat
+}
+
+/// A player investigated. Whether it was their first time this turn is known before it is written down (CR 701.36).
+@cold priv fn investigated(t: cards.Book, seat: state.Seat, mut s: state.State) {
+    let first = t.history() & cards.Did.Investigated.bit() != 0 && !s.happened().any({ h => h.did is .Investigated && h.seat == seat })
+    note_player_act(t, .Investigated, seat, mut s)
+    if anyone_hears(t, s, cards.When.Investigates.bit()) { tell(t, News { on: .Investigates, object: state.NOTHING, who: seat, first_this_turn: first }, mut s) }
+}
