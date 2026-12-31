@@ -814,6 +814,23 @@ mechanism of their own. The two agree on every card in this list.
 | Grisly Sigil | A copy made for casualty can already have dealt the damage that the original looks for (CR 702.153a). |
 | Haphazard Bombardment | Two permanents with a counter are enough for the trigger, but one with indestructible is never picked (CR 603.4, 702.12b). |
 
+## Batch 40
+
+The second writer drafted 34 records from the printed text before reading the first drafts. Twenty are settled; the
+other fourteen need a mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Builder's Bane | Only artifacts that were put into a graveyard count, for the player who controlled them (CR 608.2h). |
+| Burning of Xinye | The second player chooses after the first four lands are gone (CR 608.2c). |
+| Creepy Puppeteer | The other creature has to be attacking still when the ability resolves. If it was removed from combat it keeps its size, which no ruling speaks of. |
+| Death Spark | "Directly above" is the next card that was put there, and the order of a graveyard doesn't change (CR 404.2). |
+| Demonic Hordes | The controller chooses which opponent chooses, and only when nothing was paid (CR 608.2d). |
+| Dream Leash, Enthralling Hold | An untapped permanent is no choice only while the spell is cast. The Aura can enter attached to one in another way (CR 303.4f, 601.2c). |
+| Nebuchadnezzar | Only the revealed cards are discarded, not another one with the same name that stayed hidden (CR 701.9a, 701.20a). |
+| Quarry Colossus | With fewer cards than that in the library, the creature goes to the bottom (CR 401.7). |
+| Torrent Sculptor | The ability for the discarded card triggers even if the draw was not possible (CR 603.12). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of

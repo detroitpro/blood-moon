@@ -182,7 +182,9 @@ priv fn prepare_move_counts(n: std.json.DocNode, mut r: Reading, mut b: cards.Bo
 priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_seat: bool = false) -> cards.Amount fails { Unsupported } {
     let kind = tag(q)
     only(q, kind, "|type|filter|caused_by|destination|scope|")?
-    let by_player = per_seat || has_field(q, "scope")
+    // "The number of creatures they controlled that were destroyed this way", for each player.
+    let theirs = (r.scope == .Some(cards.Ref.Their) || r.scope == .Some(cards.Ref.EachPlayer)) && q.get("filter") is .Some(f) && text_in(f, "controller") == "ScopedPlayer"
+    let by_player = per_seat || theirs || has_field(q, "scope")
     if has_field(q, "scope") && (text_in(q, "scope") != "ScopedPlayer" || r.scope.is_none()) {
         fail Unsupported { what: "$kind for a player outside its scope" }
     }
@@ -211,7 +213,7 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
         }
         fail Unsupported { what: "$kind of a different action" }
     }
-    let what = if kind == "TrackedSetSize" { b.add_filter(nothing_special(mut b)) } else { moved_filter(at(q, "filter")?, r, mut b)? }
+    let what = if kind == "TrackedSetSize" { b.add_filter(nothing_special(mut b)) } else { moved_filter(at(q, "filter")?, r, mut b, theirs)? }
     let to = move_destination(text_in(q, "destination"))?
     if to.is_none() && step.what is .Take { to: primary, options, .. } && options != cards.TAKE_FALLBACK { to = .Some(primary) }
     if to.is_none() && cause == "Exiled" { to = .Some(.Exile) }
@@ -249,6 +251,7 @@ priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> ca
     let on_arrival = true
     let step = for i in 0..r.effects.len() - r.branch_start {
         let e = r.effects[r.effects.len() - 1 - i]
+        if draws_after_discard(r, i) { continue }
         if e.count_moves != 0 && supported_move(e.what) != "" {
             on_arrival = !(e.what is .Destroy { .. } || e.what is .DestroyAll { .. })
             per_seat = match e.what {
@@ -271,6 +274,12 @@ priv fn moved_this_way(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> ca
     .Compare { left: b.add_amount(.Moved { step, query }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
 }
 
+/// "Discard a card, then draw a card. When you discard a land card this way": `back` steps before the last one is the
+/// draw, which says nothing about the discarded card.
+priv fn draws_after_discard(r: Reading, back: u64) -> bool {
+    let at = r.effects.len() - 1 - back
+    at > r.branch_start && r.effects[at].what is .Draw { .. } && r.effects[at - 1].what is .Discard { .. }
+}
 /// A check on what was moved can intervene before another clause asks whether the move happened.
 priv fn tested_move_outcome(r: Reading, done: bool, mut b: cards.Book) -> Option<cards.If> {
     let n = r.effects.len()
@@ -297,17 +306,22 @@ priv fn move_destination(to: str) -> Option<cards.Into> fails { Unsupported } {
     }
 }
 
-priv fn moved_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
-    let (what, where_) = counted_move_filter(n, r, mut b)?
+priv fn moved_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book, theirs: bool = false) -> cards.FilterId fails { Unsupported } {
+    let (what, where_) = counted_move_filter(n, r, mut b, theirs)?
     if where_.is_some() { fail Unsupported { what: "a move filter that names a zone" } }
     what
 }
 
-priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.FilterId, Option<cards.Into>) fails { Unsupported } {
+/// `theirs`: the moves are counted for each player apart, so the filter doesn't ask who controlled them.
+priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book, theirs: bool = false) -> (cards.FilterId, Option<cards.Into>) fails { Unsupported } {
     if tag(n) == "Any" { return (b.add_filter(nothing_special(mut b)), .None) }
-    if mentions(n, "ScopedPlayer") { fail Unsupported { what: "a move counted separately for each player" } }
+    if mentions(n, "ScopedPlayer") && !theirs { fail Unsupported { what: "a move counted separately for each player" } }
     let place = Place.Stack
     let f = filter(n, mut place, r, mut b)?
+    if theirs {
+        let .Is { all_of, none_of, tests, .. } = f else { fail Unsupported { what: "a move counted separately for each player" } }
+        f = .Is { all_of, none_of, side: .Anyone, tests }
+    }
     let where_: Option<cards.Into> = match place {
         .Stack => .None, .Board => .Some(.Field), .Graveyard => .Some(.Graveyard), .Exile => .Some(.Exile),
         .Hand => .Some(.Hand), .Library => .Some(.TopOfLibrary),
@@ -321,6 +335,11 @@ priv fn counted_move_filter(n: std.json.DocNode, r: Reading, mut b: cards.Book) 
     (b.add_filter(.Is { all_of, none_of, side, tests: b.tests(both) }), where_)
 }
 
+priv fn target_player(r: Reading) -> cards.Ref fails { Unsupported } {
+    let .Some((slot, 1)) = r.last else { fail Unsupported { what: "a choice by a target player that isn't there" } }
+    if !(r.targets[slot.to_u64()].what is .Player(_)) { fail Unsupported { what: "a choice by a target that isn't a player" } }
+    .Target(slot)
+}
 
 /// Choose a permanent from a previously named group as the instruction resolves (CR 608.2d).
 priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
@@ -401,6 +420,8 @@ priv fn choose_from_group(e: std.json.DocNode, mut r: Reading, mut b: cards.Book
         "" | "Controller" => .You,
         "TriggeringPlayer" if has_that_player(r) && text_in(e, "candidate_source") == "Direct" => .ThatPlayer,
         "DefendingPlayer" if r.is_trigger && r.other == "attack_target" && text_in(e, "candidate_source") == "Direct" => .Defending,
+        "ChosenPlayer" if chose_player(r) && text_in(e, "candidate_source") == "Direct" => .PickedOpponent,
+        "ParentTarget" if text_in(e, "candidate_source") == "Direct" => target_player(r)?,
         _ => fail Unsupported { what: "a choice from a zone with different terms" },
     }
     if (owner != "" && owner != "AllOwners" && owner != "Controller") || r.scope.is_some() || r.later {
