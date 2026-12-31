@@ -124,6 +124,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
         "CurrentTargetController" if r.each_target => { only(n, kind, "|type|")?; return .OtherController }
         "EventObjects" if r.keeps_attackers => { only(n, kind, "|type|")?; return .Kept }
         "SourceChosenObject" | "ChosenCard" if r.on_permanent => { only(n, kind, "|type|")?; return .ChosenForSource }
+        "EventTargetController" if r.delayed_player == kind => { only(n, kind, "|type|")?; return .ThatPlayer }
         // "That creature's controller", for damage that it was dealt (CR 603.2, 608.2h).
         "EventTargetController" if r.is_trigger && r.other == "target" => { only(n, kind, "|type|")?; return .OtherController }
         "EventTargetController" if r.is_trigger && r.other == "source" && r.event == "object" => { only(n, kind, "|type|")?; return .ItsController }
@@ -334,6 +335,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             only(n, kind, "|type|group|")?
             let wanted = number_in(n, "group")?
             for g in r.groups { if g.0 == wanted { return .Target(g.1) } }
+            if wanted == 0 && only_target_player(r) is .Some(it) { return it }
             fail Unsupported { what: "a player who wasn't chosen" }
         }
         _ => {}
@@ -371,7 +373,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     if wanted == cards.Target.Any && !any_target { fail Unsupported { what: "an unclear target" } }
     if r.scope is .Some(s_) && !(r.later && (s_ is .Their || s_ is .PickedOpponent || r.voter_scoped)) { fail Unsupported { what: "a target for each player" } }
     if r.later {
-        if r.actor is .None && r.scope is .None && r.pick_by is .You && !r.in_each && !r.faced && !has_that_player(r) && !(r.their is .Some(k) && k != EACH_OPPONENT) && mentions(n, "ScopedPlayer") { fail Unsupported { what: "that player chooses, later" } }
+        if r.actor is .None && r.scope is .None && r.pick_by is .You && !r.in_each && !r.faced && !r.voter_scoped && !has_that_player(r) && !(r.their is .Some(k) && k != EACH_OPPONENT) && mentions(n, "ScopedPlayer") { fail Unsupported { what: "that player chooses, later" } }
         // "New targets for any number of other spells and/or abilities": they are chosen as this resolves.
         let on_stack = wanted is .Spell(_) && r.changes_targets
         // This is phase's number for a group with players in it. An instruction that reads such a group later is refused.
@@ -459,6 +461,11 @@ priv fn player_condition(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> 
             let times = b.add_amount(.Happened { did: .Attacked, who: .Their, what: cards.NO_FILTER })
             .Some(b.add_condition(.Compare { left: times, than: .AtLeast, right: b.add_amount(.Fixed(1)) }))
         }
+        "DealtDamageBySourceThisGame" if r.on_permanent => {
+            only(n, "a player it has dealt damage before", "|type|")?
+            b.note_hurt_ever()
+            .Some(b.add_condition(.HurtThemEver))
+        }
         "OpponentOfTriggeringPlayer" if has_that_player(r) || r.step_player => {
             only(n, "an opponent of the triggering player", "|type|")?
             .Some(b.add_condition(.TheirIs(.OpponentsOfThatPlayer)))
@@ -502,8 +509,14 @@ priv fn target(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Targ
         "Any" | "AnyTarget" => { return .Any }
         "Player" => { only(n, "a player target", "|type|controller|")?; return .Player(side_in(n, r)?) }
         "PlayerMatching" => {
-            only(n, "a target player condition", if text_in(n, "controller") == "Opponent" { "|type|player|controller|" } else { "|type|player|" })?
+            only(n, "a target player condition", if text_in(n, "controller") == "Opponent" { "|type|player|controller|" } else { "|type|player|controller|" })?
             let gate = at(n, "player")?
+            // "Target opponent previously dealt damage by it."
+            if has_field(n, "controller") {
+                if text_in(n, "controller") != "Opponent" { fail Unsupported { what: "a target player condition with controller ${text_in(n, "controller")}" } }
+                let .Some(when) = player_condition(gate, r, mut b)? else { fail Unsupported { what: "target opponent ${tag(gate)}" } }
+                return .Player(.Meets(b.add_condition(.Both { a: b.add_condition(.TheirIs(.EachOpponent)), b: when })))
+            }
             // "Target opponent previously dealt damage by it": the permanent remembers whom it hurt.
             if text_in(n, "controller") == "Opponent" {
                 only(gate, "an opponent it hurt before", "|type|")?
@@ -668,7 +681,7 @@ priv fn filter(n: std.json.DocNode, mut place: Place, r: Reading, mut b: cards.B
     require(n, mut asked, r, mut b)?
     place = asked.place
     // What is only just entering can't be chosen or counted: it isn't on the battlefield yet (CR 614.12).
-    if r.entering && place == Place.Board { asked.tests.push(.Another) }
+    if r.entering && place == Place.Board { asked.tests.push(.WasHere) }
     // Instants and sorceries are never there. Only what deals damage can be one of them.
     if !r.spells && place == Place.Board && asked.all_of & cards.Kinds.of([.Instant, .Sorcery]).bits != 0 { fail Unsupported { what: "something about spells" } }
     // "Any other target" loses the word "any" in phase's data. Without a kind of thing it could be that.
@@ -809,10 +822,13 @@ priv fn side_in(n: std.json.DocNode, r: Reading) -> cards.Side fails { Unsupport
     }
     // "That player or a planeswalker that player controls", after somebody chose the player.
     if n.get("controller") is .Some(c) && c.get("ChosenPlayer").is_some() {
+        // Somebody was chosen at random just before: they are the player of this new trigger.
+        if r.reflex && r.of_chance && c.get("ChosenPlayer") is .Some(one) && says_only(c, "|ChosenPlayer|") && says_only(one, "|index|") && number_or(one, "index") == .Some(0) { return .ThatPlayer }
         if !picks_chosen_player(n, r) || (!(r.pick_by is .PickedOpponent) && (r.scope.is_some() || r.in_each || r.delayed || r.reflex)) { fail Unsupported { what: "something of a player who was chosen before" } }
         return .Their
     }
     let word = text_in(n, "controller")
+    if word == "EntrantController" && r.entrant { return .ItsController }
     // The exported TargetOnly record can use `You` for the opponent supplied by the repeat.
     if r.opponent_batch && word == "You" { return .Their }
     if word == "ParentTargetController" || word == "ParentTargetOwner" || word == "TargetedPlayerOrPlaneswalkerController" {
@@ -840,7 +856,7 @@ priv fn side_in(n: std.json.DocNode, r: Reading) -> cards.Side fails { Unsupport
     if who is .Their {
         if r.pick_by is .ThatPlayer { return .ThatPlayer }
         if r.actor_side is .Some(a) { return a }
-        if r.scope is .None && r.pick_by is .You && !r.in_each && !r.faced {
+        if r.scope is .None && r.pick_by is .You && !r.in_each && !r.faced && !r.voter_scoped {
             if instruction_players(r) is .Some(w) { return side_of_ref(w) ?? .Their }
             if r.their is .Some(k) && k != EACH_OPPONENT { return .Target(k) }
             if has_that_player(r) { who = .ThatPlayer } else { fail Unsupported { what: "that player, and nobody is meant" } }
@@ -977,6 +993,8 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "WouldDestroy" => { only(p, kind, "|type|filter|")?; .WouldDestroy { what: on_board(at(p, "filter")?, r, mut b)? } }
         "TappedForSourceCostThisTurn" => { only(p, kind, "|type|")?; .TappedForSource }
         "BlockedThisTurn" => { only(p, kind, "|type|")?; .BlockedThisTurn }
+        "NotOwnedByController" => { only(p, kind, "|type|")?; .NotItsOwners }
+        "FoughtThisTurn" => { only(p, kind, "|type|")?; .DidThisTurn(.Fought) }
         "DealtDamageToSourceThisTurn" => { only(p, kind, "|type|")?; .HurtSourceThisTurn }
         "DealtDamageBySourceThisGame" => { only(p, kind, "|type|")?; .HurtBySourceEver }
         "BlockedOrWasBlockedByThisTurn" => { only(p, kind, "|type|filter|use_event_characteristics|")?; .MetThisTurn { what: met_filter(at(p, "filter")?, mut b)? } }
@@ -1038,10 +1056,16 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             match text_in(p, "zone") { "Graveyard" => { x.place = .Graveyard }, "Stack" => { x.place = .Stack; if !x.tests.contains(.IsSpell) { x.tests.push(.IsSpell) } }, "Hand" => { x.place = .Hand }, "Exile" => { x.place = .Exile }, "Battlefield" => {}, other => fail Unsupported { what: "a card in $other" } }
             return
         }
-        "EnchantedBy" => if r.attaches == 1 { .Host } else { .HasAttachment { kinds: 1, side: .Anyone, other: false } },
+        // In every part of an Aura's text, "enchanted creature" is the one that it is on (CR 303.4b). Other cards mean any with an Aura.
+        "EnchantedBy" => if r.attaches == 1 || (r.attaches == 0 && b.reads_attachment() == 1) { .Host } else { .HasAttachment { kinds: 1, side: .Anyone, other: false } },
         "HasMorphAbility" => { only(p, kind, "|type|")?; .HasMorph }
-        "EquippedBy" => if r.attaches == 2 { .Host } else { .HasAttachment { kinds: 2, side: .Anyone, other: false } },
+        "EquippedBy" => if r.attaches == 2 || (r.attaches == 0 && b.reads_attachment() == 2) { .Host } else { .HasAttachment { kinds: 2, side: .Anyone, other: false } },
         "Modified" => { only(p, kind, "|type|")?; .Modified }
+        "LastDrawnThisTurn" => { only(p, kind, "|type|")?; .LastDrawn }
+        "CastThisTurn" => {
+            only(p, kind, "|type|caster|")?
+            match text_in(p, "caster") { "" => .CastThisTurn, "You" => .YouCastThisTurn, other => fail Unsupported { what: "something that $other cast this turn" } }
+        }
         "Paired" => { only(p, kind, "|type|")?; .Paired }
         "Unpaired" => { only(p, kind, "|type|")?; .Unpaired }
         "Prepared" => { only(p, kind, "|type|")?; .Prepared }
@@ -1102,6 +1126,10 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
                     .NotTarget(k.0)
                 }
                 "LastCreated" => { require_local_created(r)?; .NotCreated }
+                // "An artifact other than this Equipment", in a trigger that the Equipment gives.
+                "GrantingObject" if r.from_giver && !r.delayed && !r.reflex => .Tied(.NotOther),
+                // "Other creatures you control enter with an additional counter", said by each of several creatures.
+                "Entrant" if r.entrant => .OtherThanTrigger,
                 "CostPaidObject" if r.later || r.resolution_filter => .NotGivenUp,
                 "EventTarget" if (r.other == "target" || r.other == "partner") && !r.reflex && !r.delayed && r.resolution_filter => .Tied(.NotOther),
                 // "Whenever a creature becomes the target of a spell, ... target creature other than that creature."
@@ -1115,6 +1143,8 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "PowerEqualsToughness" => { only(p, kind, "|type|")?; .PowerEqualsToughness }
         "PowerGTSource" => { only(p, kind, "|type|")?; .PowerGTSource }
         "HasXInManaCost" => { only(p, kind, "|type|")?; .HasXInCost }
+        "WasPlayed" => { only(p, kind, "|type|")?; .WasPlayed }
+        "PrepareSpell" => { only(p, kind, "|type|")?; .PrepareSpell }
         "WasKicked" => { only(p, kind, "|type|")?; .WasKicked }
         "HasAdventure" => { only(p, kind, "|type|")?; .HasAdventure }
         "DoubleFaced" => { only(p, kind, "|type|")?; .DoubleFaced }
@@ -1136,6 +1166,10 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "CouldProduceMana" => {
             only(p, kind, "|type|color|")?
             .CouldMake(if text_in(p, "color") == "Colorless" { 32 } else { 1u32 << std.EnumTag.tag(colour(text_in(p, "color"))?).to_u32() })
+        }
+        "ManaSpentFrom" => {
+            only(p, kind, "|type|source_filter|")?
+            .PaidWithManaFrom(kind_tag(source_kind(at(p, "source_filter")?, mut b)?, mut b)?)
         }
         "OnlyWhile" => { only(p, kind, "|type|condition|")?; .While(condition(at(p, "condition")?, r, mut b)?) }
         "HasManaAbility" => { only(p, kind, "|type|")?; .HasManaAbility }
@@ -1176,7 +1210,11 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "Attacking" => {
             only(p, kind, "|type|defender|scope|")?
             if text_in(p, "defender") == "SameAsSource" { x.tests.push(.AttacksLikeSource); return }
-            if p.get("defender") is .Some(d) && !d.is_null() {
+            if text_in(p, "defender") == "Owner" {
+                // "Attacking its owner or a permanent its owner controls."
+                if text_in(p, "scope") != "" { fail Unsupported { what: "attacking its owner in another way" } }
+                .AttacksOwner
+            } else if p.get("defender") is .Some(d) && !d.is_null() {
                 // Phase leaves out whether planeswalkers count. Only a text that names them means them (CR 506.4c, 508.1b).
                 let direct = match text_in(p, "scope") { "" => !std.text.ascii_lower_str(r.instruction).contains("planeswalker"), "PlayerOrPlaneswalker" => false, "DirectPlayer" => true, other => fail Unsupported { what: "Attacking scope $other" } }
                 let def_side: cards.Side = if d.as_str() is .Some(w) {
@@ -1298,6 +1336,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "SaddledSource" => { only(p, kind, "|type|")?; .SaddledSource }
         "CrewedThisTurn" => {
             only(p, kind, "|type|relation|")?
+            if text_in(p, "relation") == "CrewedBySource" { x.tests.push(.CrewedBySource); return }
             if text_in(p, "relation") != "CrewedSource" { fail Unsupported { what: "CrewedThisTurn ${text_in(p, "relation")}" } }
             .CrewedSource
         }
@@ -1314,6 +1353,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             let (than, n) = mana_cmp(text_in(p, "comparator"), number_in(p, "value")?.to_i32())?
             .ManaSymbols { colours: cols, than, n }
         }
+        "WithKeyword" if r.pays_suspend && (p.get("value") ?? p).get("Suspend").is_some() => { return }
         "WithKeyword" if (p.get("value") ?? p).get("Enchant").is_some() => {
             only(p, kind, "|type|value|")?
             let wanted = at(at(p, "value")?, "Enchant")?
@@ -1329,6 +1369,17 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
                 let test_ = cards.Test.HasPartner(partner_kind(partner)?.to_u32())
                 if kind == "WithKeyword" { test_ }
                 else { .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([test_]) })) }
+            } else if (p.get("value") ?? p).get("Toxic").is_some() {
+                // "With toxic" is any toxic value (CR 702.164).
+                only(p, kind, "|type|value|")?
+                if kind == "WithKeyword" { .HasToxic } else { .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.HasToxic]) })) }
+            } else if kind == "WithKeyword" && (p.get("value") ?? p).get("Enchant") is .Some(what) {
+                only(p, kind, "|type|value|")?
+                only(at(p, "value")?, "an enchant ability", "|Enchant|")?
+                only(what, "an enchant ability", "|type|type_filters|")?
+                if tag(what) != "Typed" || size_in(what, "type_filters") != 1 { fail Unsupported { what: "an enchant ability for something unusual" } }
+                let .Some(one) = kind_named(text(item(at(what, "type_filters")?, 0))) else { fail Unsupported { what: "an enchant ability for something unusual" } }
+                .Enchants(cards.Kinds.of([one]).bits)
             } else if kind == "WithKeyword" && text_in(p, "value") == "Cascade" { only(p, kind, "|type|value|")?; .HasCascade }
             else if kind == "WithKeyword" { .Has(keyword_bit(p)?) }
             else { .HasNot(keyword_bit(p)?) }
@@ -1367,12 +1418,6 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             only(p, kind, "|type|reference|")?
             if tag(at(p, "reference")?) != "TriggeringSource" { fail Unsupported { what: "$kind something else" } }
             .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .ItsController, tests: b.tests([]) }))
-        }
-        // "Spells you cast": a copy wasn't cast (CR 707.10).
-        "CastThisTurn" if x.place is .Stack => {
-            only(p, kind, "|type|caster|")?
-            if text_in(p, "caster") != "You" { fail Unsupported { what: "spells that ${text_in(p, "caster")} cast" } }
-            .Fits(b.add_filter(.Is { all_of: 0, none_of: 0, side: .You, tests: b.tests([.NotToken]) }))
         }
         "TargetedBy" => {
             only(p, kind, "|type|filter|")?
@@ -1626,7 +1671,13 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             if is_worked_out(p) { worked_comparison(p, .ManaValue, r, mut b)? } else { let (than, n) = compared_with(p)?; .ManaValue { than, n } }
         }
         "DraftNote" => noted_object(p)?,
+        "PtComparison" if r.compares_power && is_earlier_power(p) => { return }
         "PtComparison" => {
+            if text_in(p, "scope") == "Base" && !is_worked_out(p) && (text_in(p, "stat") == "Power" || text_in(p, "stat") == "Toughness") {
+                let (than, n) = compared_with(p)?
+                x.tests.push(.BaseSize { toughness: text_in(p, "stat") == "Toughness", than, n })
+                return
+            }
             if text_in(p, "scope") != "Current" { fail Unsupported { what: "$kind ${text_in(p, "scope")}" } }
             if text_in(p, "stat") == "TotalPowerToughness" && !is_worked_out(p) {
                 let (than, n) = compared_with(p)?
@@ -1660,6 +1711,7 @@ priv fn shared_kind(word: str) -> cards.SharedKind fails { Unsupported } {
         "CreatureType" => .CreatureType,
         "Color" => .Colour,
         "CardType" => .CardType,
+        "PermanentType" => .PermanentType,
         "ManaValue" => .ManaValue,
         other => fail Unsupported { what: "shared quality $other" },
     }
@@ -1677,11 +1729,22 @@ priv fn compared_with(p: std.json.DocNode) -> (cards.Than, i32) fails { Unsuppor
 priv fn measures_the_event(value: cards.Amount, b: cards.Book) -> bool {
     match value { .Sum { a, b: c } => measures_the_event(b.amount(a), b) && measures_the_event(b.amount(c), b), .ValueOf(what) | .PowerOf(what) | .ToughnessOf(what) | .CountersOn { what, .. } => what is .It || what is .Itself || what is .Other, .ConvokedCount => true, _ => false }
 }
+/// Whether it is about what was given up: for a cost, or by an instruction before this one.
+priv fn measures_paid(id: cards.AmountId, b: cards.Book) -> bool {
+    match b.amount(id) {
+        .PowerOf(what) | .ToughnessOf(what) | .ValueOf(what) | .ColoursOf(what) => what is .Paid,
+        .Sum { a, b: c } | .Greatest { a, b: c } | .Least { a, b: c } | .Difference { a, b: c } | .Product { a, b: c } => measures_paid(a, b) || measures_paid(c, b),
+        .Times { a, .. } | .Half { a, .. } | .AtLeast { a, .. } => measures_paid(a, b),
+        _ => false,
+    }
+}
 priv fn worked_comparison(p: std.json.DocNode, of: cards.Quality, r: Reading, mut b: cards.Book, key: str = "value") -> cards.Test fails { Unsupported } {
     let (than, more) = comparator(p)?
     // A quantity can itself count objects. That inner filter has its own candidates.
     let value = amount(at(p, key)?, Reading { resolution_filter: false, compares: true, ..r.clone() }, mut b)?
-    let stable = is_steady(b, value) || (!r.resolution_filter && r.is_trigger && b.amount(value) is .Event)
+    // What this same resolution has moved is known only to it, and the number of a cost to the filter too.
+    let late = r.resolution_filter && measures_paid(value, b) && r.effects.any({ step => leaves(step) & known([.Paid]) != 0 })
+    let stable = (is_steady(b, value) && !late) || (!r.resolution_filter && r.is_trigger && b.amount(value) is .Event)
     if !stable && !r.resolution_filter && !(r.is_trigger && !r.delayed && !r.reflex && r.effects.is_empty() && measures_the_event(b.amount(value), b)) { fail Unsupported { what: "${tag(p)} with a number from before" } }
     let n = if more == 0 { value } else { b.add_amount(.Sum { a: value, b: b.add_amount(.Fixed(more)) }) }
     // A target is compared before anything resolves: with the trigger's own object, that is known then.
@@ -1694,7 +1757,7 @@ priv fn worked_comparison(p: std.json.DocNode, of: cards.Quality, r: Reading, mu
 
 priv fn is_steady(b: cards.Book, id: cards.AmountId, scoped: bool = false) -> bool {
     match b.amount(id) {
-        .Fixed(_) | .Count { .. } | .Devotion(_) | .X | .PaymentX | .KickerCount | .KicksOf(_) | .OwnManaCost | .LoyaltyUses | .Groupings | .PaidPower | .PaidValue | .KeywordsAmong { .. } | .TimesResolved | .UnlockedDoors => true,
+        .Fixed(_) | .Count { .. } | .Devotion(_) | .X | .PaymentX | .KickerCount | .KicksOf(_) | .OwnManaCost | .LoyaltyUses | .Groupings | .PaidPower | .PaidValue | .KeywordsAmong { .. } | .TimesResolved | .UnlockedDoors | .UnlockedDoorNames | .CycledEver { .. } => true,
         .HandOf(who) | .LibraryOf(who) | .LifeOf(who) | .LifeAtTurnStart(who) | .StartingLife(who) | .StartingDeck(who) | .LifeAboveStarting(who) | .PoisonOf(who) | .CountInGraveyard { who, .. } | .CountInHand { who, .. } => who is .You || who is .EachPlayer || who is .EachOpponent || who is .RecipientController || (scoped && who is .Their),
         .AcrossPlayers { who, value, .. } => (who is .EachPlayer || who is .EachOpponent) && is_steady(b, value, true),
         .PowerOf(what) | .ToughnessOf(what) | .ValueOf(what) | .ColoursOf(what) | .ManaSymbols { what, .. } => what is .Itself || what is .Paid || what is .Host,
@@ -1719,8 +1782,8 @@ priv fn is_steady(b: cards.Book, id: cards.AmountId, scoped: bool = false) -> bo
         .CardsMovedThisTurn { owner, .. } => owner is .You,
         .Happened { .. } | .EnteredThisTurn { .. } | .Distinct { .. } | .PermanentTypesAmong { .. } | .CardTypesAmong { .. } | .CrewedByThisTurn | .SharedMax { .. } | .ColoursAmong { .. } | .ColourPairsAmong { .. } | .Largest { .. } | .Smallest { .. } | .Total { .. } | .Party | .Domain | .DomainOf(_) | .Opponents | .EnergyOf(_) | .ExperienceOf(_) => true,
         .GainedBy(who) | .LostBy(who) | .DrawnBy(who) | .DiscardedBy(who) | .SpeedOf(who) => who is .You || who is .EachPlayer || who is .RecipientController || (scoped && who is .Their),
-        .HighestSpeed | .OpponentsDealtDamage { .. } | .UnspentMana { .. } | .PlayersInGame => true,
-        .KeptPower { .. } | .Bushido | .PickedCount | .SecretNumber { .. } | .CastValues { .. } | .AttackPower | .CreatureTypesOf(_) | .NotedTypes(_) | .ToxicOf(_) | .DieResultCount { .. } | .ChosenColoursOf(_) | .CastTargets(_) | .TargetsOfCast | .BasePowerOf(_) | .ChosenDie { .. } | .LandPlays { .. } | .NotedLife | .EventKinds | .TotalOf { .. } | .LargestOf { .. } | .PickedSpread(_) | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .KindsSacrificed(_) | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .PlayersGone | .TurnsTaken | .DevotionToChosenColour | .CountersPut { .. } | .CastThisGame { .. } | .GreatestExiled | .LostOnEntry | .SpentOnUpkeep { .. } | .DamageByColours { .. } | .SecretNumberOf(_) | .DamageBy { .. } | .DoneBy { .. } | .CreaturesHurt { .. } | .HandAtStart(_) | .KeptInExile | .NotedCount | .KindsAcross(_) | .CounterEvents { .. } | .ConvokedCount | .CardsAbove { .. } => false,
+        .HighestSpeed | .OpponentsDealtDamage { .. } | .UnspentMana { .. } | .PlayersInGame | .OpponentsHurtBy { .. } => true,
+        .KeptPower { .. } | .Bushido | .PickedCount | .PickedOfTheirs | .SecretNumber { .. } | .CastValues { .. } | .AttackPower | .CreatureTypesOf(_) | .NotedTypes(_) | .ToxicOf(_) | .DieResultCount { .. } | .ChosenColoursOf(_) | .CastTargets(_) | .TargetsOfCast | .BasePowerOf(_) | .ChosenDie { .. } | .LandPlays { .. } | .NotedLife | .EventKinds | .TotalOf { .. } | .StillThere(_) | .LargestOf { .. } | .PickedSpread(_) | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .BendsThisTurn | .CostOfHost | .KindsSacrificed(_) | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .PlayersGone | .TurnsTaken | .DevotionToChosenColour | .CountersPut { .. } | .CastThisGame { .. } | .GreatestExiled | .LostOnEntry | .SpentOnUpkeep { .. } | .DamageByColours { .. } | .SecretNumberOf(_) | .DamageBy { .. } | .DoneBy { .. } | .CreaturesHurt { .. } | .HandAtStart(_) | .KeptInExile | .NotedCount | .KindsAcross(_) | .CounterEvents { .. } | .ConvokedCount | .CardsAbove { .. } => false,
     }
 }
 /// "If X is 6 or more": known as soon as {X} is.
@@ -1845,6 +1908,9 @@ priv fn prop_any_of(props: std.json.DocNode, place: Place, r: Reading, mut b: ca
 priv fn prop_not(inner: std.json.DocNode, place: Place, r: Reading, mut b: cards.Book) -> cards.Test fails { Unsupported } {
     if tag(inner) == "InTrackedSet" {
         only(inner, "excluding the chosen objects", "|type|id|")?
+        if place == Place.Graveyard && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .SacrificeSome { .. } && r.effects[r.effects.len() - 1].track_objects {
+            return .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.JustMoved]) }))
+        }
         if !r.excludes_picked || !has_tracked_choice(r) || place != Place.Board ||
             (has_field(inner, "id") && at(inner, "id")?.as_u64() != .Some(0)) {
             fail Unsupported { what: "excluding objects without a preceding tracked choice" }
@@ -1879,9 +1945,12 @@ priv fn keyword_kind(word: str, not: bool, mut b: cards.Book) -> cards.Test fail
         "Unearth" => .HasUnearth,
         "EmbalmOrEternalize" => .HasEmbalm,
         "Rampage" => .HasRampage,
+        "CumulativeUpkeep" => .HasUpkeepCost,
         "Kicker" => .HasKicker,
         "LevelUp" => .HasLevelUp,
         "Toxic" => .HasToxic,
+        "Modular" => .HasModular,
+        "Partner" => .HasPartner((cards.PARTNER | cards.PARTNER_WITH).to_u32()),
         "Fading" => .HasFading,
         other => fail Unsupported { what: "keyword kind $other" },
     }

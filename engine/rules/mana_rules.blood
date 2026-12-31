@@ -4,7 +4,8 @@ namespace rules
 /// What a mana payment is being used to pay for (CR 106.6).
 @derive(Copy, Eq)
 priv enum PayFor {
-    Spell { object: state.Obj, from: state.Zone, x_cost: bool, kicked: bool }
+    /// `way` as in `CastPrice`: some mana can only be asked for by one of its prices.
+    Spell { object: state.Obj, from: state.Zone, x_cost: bool, kicked: bool, way: u32 = 0 }
     Ability { source: state.Obj, ability: u32, x_cost: bool }
     Suspend { x_cost: bool }
     Effect
@@ -56,6 +57,8 @@ priv fn allows_limit(t: cards.Book, s: state.State, seat: state.Seat, limit: car
         }
         .ActivateOnly(equip_only) => ctx is .Ability { ability, .. } && (!equip_only || t.ability(ability).equip),
         .PowerUpOnly => ctx is .Ability { ability, .. } && is_power_up(t, t.ability(ability)),
+        // Which part of a cost it pays is `bucket_of`.
+        .NeverGeneric => true,
         .XCostOnly => match ctx { .Spell { x_cost, .. } | .Ability { x_cost, .. } | .Suspend { x_cost } => x_cost, _ => false },
         .ColourlessCostOnly => match ctx {
             .Spell { object, .. } => printed(t, s, object).cost is .Some(c) && c.coloured.of[5] > 0,
@@ -101,7 +104,7 @@ priv fn gains_level(t: cards.Book, ability: u32) -> bool {
 }
 
 priv fn matches_cast_zone(from: state.Zone, z: cards.CastFrom) -> bool {
-    match z { .Anywhere => true, .Hand => from == state.Zone.Hand, .Graveyard => from == state.Zone.Graveyard, .Exile | .ExiledWithSource => from == state.Zone.Exile, .HandOrGraveyard => from is .Hand || from is .Graveyard, .Command => from is .Command, .Library => from is .Library, .OwnCards => from is .Hand || from is .Graveyard || from is .Exile }
+    match z { .Anywhere => true, .Hand => from == state.Zone.Hand, .Graveyard => from == state.Zone.Graveyard, .Exile | .ExiledWithSource | .OthersExiledWithSource => from == state.Zone.Exile, .HandOrGraveyard => from is .Hand || from is .Graveyard, .Command => from is .Command, .Library => from is .Library, .OwnCards => from is .Hand || from is .Graveyard || from is .Exile, .Outside => from is .Nowhere || from is .Entering }
 }
 
 /// What choice on `source` a mana restriction depends on (tribe or colour), or `NOT_CHOSEN`.
@@ -140,7 +143,6 @@ priv fn sources_for(t: cards.Book, s: state.State, seat: state.Seat, sources: [T
     out
 }
 /// "Its controller may add an additional {U}. Spend this mana only to pay cumulative upkeep costs": it is counted for that payment only.
-/// shortcut: the mana is always added, because nobody gains anything by leaving it. A rule that punishes unspent mana would make a difference.
 @cold priv fn add_upkeep_mana(t: cards.Book, s: state.State, seat: state.Seat, mut taps: Vec<Tap>) {
     if traits(t, s).hears & cards.When.TapsForMana.bit() == 0 { return }
     for x in mut taps {
@@ -153,6 +155,15 @@ priv fn sources_for(t: cards.Book, s: state.State, seat: state.Seat, sources: [T
     }
 }
 priv fn only_for_upkeep(t: cards.Book, adds: cards.Adds) -> bool { adds.limit != cards.NO_LIMIT && t.mana_limit(adds.limit) is .CumulativeUpkeep }
+/// "May add": only where unspent mana costs life would anybody leave it. Nobody is asked while they pay the upkeep that it is for.
+@cold priv fn wants_upkeep_mana(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj) -> bool needs { Ask } fails { Paused } {
+    if !t.burns_mana() || !s.battlefield().any({ o => burns_mana(t, s, o) }) { return true }
+    if !s.stack().is_empty() && s.ability(top_of_stack(s)) is .Some(a) && a.triggered && !is_builtin_trigger(a.text) {
+        let steps = t.spell(t.trigger(a.text).does).effects
+        for i in 0..steps.count { if t.effect(steps, i).what is .PayPerCounter { .. } { return true } }
+    }
+    (Ask.next() ?? fail Paused { question: .May { seat, spell: source } }) is .Yes
+}
 
 /// A restricted mana ability may still cause another permanent to produce usable mana (CR 106.6, 605.3b).
 priv fn payment_output(t: cards.Book, s: state.State, seat: state.Seat, tap: Tap, ctx: PayFor) -> Option<Tap> {
@@ -181,8 +192,9 @@ priv fn payment_output(t: cards.Book, s: state.State, seat: state.Seat, tap: Tap
 priv fn pool_for(t: cards.Book, s: state.State, seat: state.Seat, ctx: PayFor) -> cards.Mana {
     let total = plain_pool(t, s, seat, ctx)
     if s.special_mana().len() == 0 { return total }
+    // shortcut: mana that can't pay generic costs isn't in this sum, so X can come out too small next to a coloured cost that it would pay.
     for u in s.special_mana() {
-        if u.seat == seat && allows_unit(t, s, seat, u, ctx) {
+        if u.seat == seat && bucket_of(t, u) != 5 && allows_unit(t, s, seat, u, ctx) {
             let c = std.EnumTag.tag(u.colour)
             total.of[c] = std.num.min(total.of[c].to_u32() + u.count.to_u32(), 255u32).to_u8()
         }
@@ -254,9 +266,46 @@ pub fn expand_cost(cost: cards.Cost, by: i32, max_life_pips: u32) -> Vec<(cards.
     out
 }
 
+/// "You may spend blue mana as though it were mana of any color": each coloured symbol can be paid with that mana too, so it is a hybrid one (CR 609.4b).
+/// shortcut: that goes for five symbols of a cost.
+@cold priv fn swapped_cost(cost: cards.Cost, how: u8) -> cards.Cost {
+    if how == cards.ONLY_WHITE_COUNTS {
+        // What white mana can't pay is {C}, and all the other mana can.
+        let out = cards.Cost { generic: cost.generic, coloured: cards.NO_MANA, xs: cost.xs, snow: cost.snow }
+        let pips: u32 = 0
+        for c in 0..5u64 { pips += cost.coloured.of[c].to_u32() }
+        out.coloured.of[0] = std.num.min(pips, 255u32).to_u8()
+        for symbol in cost.either {
+            if symbol == 0 { break }
+            let bits = (if symbol & 31 != 0 { 1u8 } else { 0u8 }) | (if symbol & 32 != 0 { 62u8 } else { 0u8 })
+            let _ = out.add_either((symbol & (cards.TWO_OR_BIT | cards.PHYREXIAN_BIT)) | bits)
+        }
+        for _i in 0..cost.coloured.of[5] { if !out.add_either(62) { out.coloured.of[5] += 1 } }
+        return out
+    }
+    let (from, to): (u8, u8) = if how == 3 { (5, 5) } else { ((how - cards.SWAPS_MANA) >> 3, how & 7) }
+    let own = 1u8 << from
+    let wanted = if to < 5 { 1u8 << to } else { 31u8 }
+    let out = cost
+    for i in 0..5u64 {
+        let symbol = out.either[i]
+        if symbol != 0 && symbol & cards.TWO_OR_BIT == 0 && symbol & wanted != 0 { out.either[i] = symbol | own }
+    }
+    for c in 0..5u64 {
+        let bit = 1u8 << c.to_u8()
+        if bit & wanted == 0 || bit == own { continue }
+        while out.coloured.of[c] > 0 && out.add_either(bit | own) { out.coloured.of[c] -= 1 }
+    }
+    out
+}
+/// The better of two permissions: any type, any colour, one kind of mana, none.
+priv fn freer_mana(a: u8, b: u8) -> u8 {
+    if a == 2 || b == 2 { 2 } else if a == 1 || b == 1 { 1 } else { std.num.max(a, b) }
+}
 /// Relaxes `cost` under a mana-spend permission (`1` = `AnyColor`, `2` = `AnyTypeOrColor`, CR 106.1b).
 pub fn relax_cost(cost: cards.Cost, any_mana: u8) -> cards.Cost {
     if any_mana == 0 { return cost }
+    if any_mana > 2 { return swapped_cost(cost, any_mana) }
     if any_mana == 2 {
         // Mana of any type (W, U, B, R, G, C) can pay any coloured/colourless/hybrid pip, but not snow {S}.
         let gen = cost.generic.to_u32()
@@ -298,14 +347,14 @@ pub fn relax_cost(cost: cards.Cost, any_mana: u8) -> cards.Cost {
         let e = Eye { you: s.object(o).controller, source: o, spell: o }
         for i in p.statics.first..p.statics.first + p.statics.count {
             let a = t.static_of(i)
-            let .AnyMana { side, spells, abilities, uses, types } = a.change else { continue }
+            let .AnyMana { side, spells, abilities, uses, types, swap } = a.change else { continue }
             if !on_side(s, seat, side, e) { continue }
             let here = match ctx {
                 .Spell { object, .. } => uses & 1 != 0 && (spells == cards.NO_FILTER || fits_filter(t, s, spells, object, Eye { on: object, ..e })),
                 .Ability { source, .. } => uses & 2 != 0 && (abilities == cards.NO_FILTER || fits_filter(t, s, abilities, source, Eye { on: source, ..e })),
                 _ => uses & 4 != 0,
             }
-            if here && holds(t, s, a.only, resolving_static(s, o, s.object(o))) { most = std.num.max(most, if types { 2u8 } else { 1 }) }
+            if here && holds(t, s, a.only, resolving_static(s, o, s.object(o))) { most = freer_mana(most, if swap != 0 { swap } else if types { 2u8 } else { 1 }) }
         }
     }
     most
@@ -362,38 +411,44 @@ pub fn relax_taps(taps: [Tap], cost: cards.Cost) -> Vec<Tap> {
     let colourless = colourless_as_colour(cost)
     [relaxed_tap(x, colourless) for x in taps]
 }
-/// How a player's mana pool (split into 5 priority buckets) pays a concrete `cost`.
-/// Buckets: 0 = priority non-snow, 1 = priority snow, 2 = plain, 3 = kept non-snow, 4 = kept snow.
+/// How a player's mana pool (split into 6 priority buckets) pays a concrete `cost`.
+/// Buckets: 0 = priority non-snow, 1 = priority snow, 2 = plain, 3 = kept non-snow, 4 = kept snow, 5 = never for generic mana.
 @derive(Copy) priv struct PoolPlan {
     left: cards.Cost
-    used: [cards.Mana; 5]
+    used: [cards.Mana; 6]
     total: cards.Mana
+}
+
+/// Which group of floating mana this one belongs to. Both the plan and the payment ask here.
+priv fn bucket_of(t: cards.Book, u: state.SpecialMana) -> u64 {
+    if u.limit != cards.NO_LIMIT && t.mana_limit(u.limit) is .NeverGeneric { return 5 }
+    let is_prio = u.limit != cards.NO_LIMIT || u.grant != cards.NO_GRANT
+    if is_prio && !u.snow { 0 } else if is_prio && u.snow { 1 } else if !u.snow { 3 } else { 4 }
 }
 
 /// Decides how `seat`'s pool pays a concrete `cost` for `ctx`, used for both asking and spending so they
 /// cannot disagree. Consumes restricted/granting mana first, saves snow for `{S}` when needed, and solves
 /// hybrid symbols exactly.
 priv fn plan_pool_for(t: cards.Book, s: state.State, seat: state.Seat, cost: cards.Cost, ctx: PayFor, any_mana: u8 = 0) -> PoolPlan {
-    let eff = if any_mana == 2 { relax_cost(cost, 2) } else { cost }
+    let eff = if any_mana >= 2 { relax_cost(cost, any_mana) } else { cost }
     let any_colour = any_mana == 1
-    let used: [cards.Mana; 5] = [cards.NO_MANA; 5]
+    let used: [cards.Mana; 6] = [cards.NO_MANA; 6]
     if s.special_mana().len() == 0 && !any_colour {
         let (left, given) = use_pool(eff, plain_pool(t, s, seat, ctx))
         used[2] = given
         return PoolPlan { left, used, total: given }
     }
-    let buckets: [cards.Mana; 5] = [cards.NO_MANA; 5]
+    let buckets: [cards.Mana; 6] = [cards.NO_MANA; 6]
     buckets[2] = plain_pool(t, s, seat, ctx)
     for u in s.special_mana() {
         if u.seat != seat || !allows_unit(t, s, seat, u, ctx) { continue }
         let c = std.EnumTag.tag(u.colour)
-        let is_prio = u.limit != cards.NO_LIMIT || u.grant != cards.NO_GRANT
-        let bi: u64 = if is_prio && !u.snow { 0 } else if is_prio && u.snow { 1 } else if !u.snow { 3 } else { 4 }
+        let bi = bucket_of(t, u)
         buckets[bi].of[c] = std.num.min(buckets[bi].of[c].to_u32() + u.count.to_u32(), 255u32).to_u8()
     }
     let left = eff
     let save_snow = left.snow > 0
-    let order: [u64; 5] = if save_snow { [0, 2, 3, 1, 4] } else { [0, 1, 2, 3, 4] }
+    let order: [u64; 6] = if save_snow { [5, 0, 2, 3, 1, 4] } else { [5, 0, 1, 2, 3, 4] }
     // 1. Fixed coloured/colourless pips.
     for c in 0..cards.COLOURS {
         for bi in order {
@@ -426,17 +481,17 @@ priv fn plan_pool_for(t: cards.Book, s: state.State, seat: state.Seat, cost: car
         for c in 0..cards.COLOURS {
             let sum_all: u32 = 0
             let sum_ns: u32 = 0
-            for bi in 0..5u64 {
+            for bi in 0..6u64 {
                 let r = (buckets[bi].of[c] - used[bi].of[c]).to_u32()
                 sum_all += r
-                if bi == 0 || bi == 2 || bi == 3 { sum_ns += r }
+                if bi == 0 || bi == 2 || bi == 3 || bi == 5 { sum_ns += r }
             }
             avail[c] = std.num.min(sum_all, 255u32).to_u8()
             avail_ns[c] = std.num.min(sum_ns, 255u32).to_u8()
         }
         let (_, _, paid_bits, h_used) = match_hybrids(left.either, 0, avail, if save_snow { avail_ns } else { avail }, any_colour, 0, 0, 0, [0u8; 6])
         if paid_bits != 0 {
-            let k: u64 = 5
+            let k = cards.HYBRIDS
             while k > 0 { k -= 1; if (paid_bits >> k.to_u8()) & 1 == 1 { left.clear_either(k) } }
             for c in 0..cards.COLOURS {
                 let need = h_used[c]
@@ -458,7 +513,7 @@ priv fn plan_pool_for(t: cards.Book, s: state.State, seat: state.Seat, cost: car
             }
         }
     }
-    // 4. Generic pips: priority -> plain -> kept.
+    // 4. Generic pips: priority -> plain -> kept. What is left of bucket 5 stays.
     if left.generic > 0 {
         for bi in 0..5u64 {
             spend_generic_from(mut left.generic, buckets[bi], mut used[bi], eff.coloured)
@@ -468,7 +523,7 @@ priv fn plan_pool_for(t: cards.Book, s: state.State, seat: state.Seat, cost: car
     let total = cards.NO_MANA
     for c in 0..cards.COLOURS {
         let sum: u32 = 0
-        for bi in 0..5u64 { sum += used[bi].of[c].to_u32() }
+        for bi in 0..6u64 { sum += used[bi].of[c].to_u32() }
         total.of[c] = std.num.min(sum, 255u32).to_u8()
     }
     PoolPlan { left, used, total }
@@ -641,8 +696,7 @@ priv fn spend_pool_for(t: cards.Book, seat: state.Seat, cost: cards.Cost, ctx: P
         let u = s.special_mana()[idx]
         if u.seat != seat || !allows_unit(t, s, seat, u, ctx) { continue }
         let c = std.EnumTag.tag(u.colour)
-        let is_prio = u.limit != cards.NO_LIMIT || u.grant != cards.NO_GRANT
-        let bi: u64 = if is_prio && !u.snow { 0 } else if is_prio && u.snow { 1 } else if !u.snow { 3 } else { 4 }
+        let bi = bucket_of(t, u)
         let take = std.num.min(u.count, need[bi].of[c])
         if take == 0 { continue }
         need[bi].of[c] -= take
@@ -671,7 +725,7 @@ priv fn apply_mana_grant(t: cards.Book, seat: state.Seat, spell: state.Obj, sour
                 state.commit(mut s, .Choose { chosen: state.Chosen { uncounterable: true, ..s.chosen(spell) } })
             }
         }
-        .EntersWithCounters { what, .. } | .GrantLoan { what, .. } => {
+        .EntersWithCounters { what, .. } | .GrantLoan { what, .. } | .GrantRiot { what, .. } => {
             if what == cards.NO_FILTER || fits_filter(t, s, what, spell, e) {
                 state.commit(mut s, .AddRider { rider: state.Rider { on: spell, grant: grant_id, seat: .Some(seat), times } })
             }
@@ -716,6 +770,14 @@ priv fn apply_entry_riders(t: cards.Book, object: state.Obj, coming: Vec<state.O
             .GrantLoan { loan, until, .. } => {
                 let seat = rider.seat ?? s.object(object).controller
                 state.commit(mut s, .Boost { boost: state.Boost { on: object, loan, until, seat } })
+            }
+            .GrantRiot { loan, .. } => {
+                for _ in 0..rider.times.to_u32() {
+                    if (Ask.next() ?? fail Paused { question: .May { seat: s.object(object).controller, spell: object } }) is .Yes {
+                        let n = more_counters(t, s, object, cards.PLUS, 1, coming)?
+                        commit_entry_count(t, object, EnteringCount { kind: cards.PLUS, amount: n }, mut with, mut s)
+                    } else { state.commit(mut s, .Boost { boost: state.Boost { on: object, loan, until: .Always, seat: s.object(object).controller } }) }
+                }
             }
             // The permanent still knows what paid for it.
             .From(_) => state.commit(mut s, .AddRider { rider }),
@@ -952,6 +1014,7 @@ priv fn fire_taps_for_mana(t: cards.Book, tapped_obj: state.Obj, seat: state.Sea
             wait_for(t, ab, mut s, snapshot, giver)
             continue
         }
+        if only_for_upkeep(t, adds) && !wants_upkeep_mana(t, s, to_seat, trig_obj)? { continue }
         if g.once { state.commit(mut s, .Use { used: state.Used { source: trig_obj, text: TRIGGER_USE + once_trigger_key(t, k), giver: given_from(s, giver) } }) }
         let mana = match bonus {
             .Fixed(m) => m,
