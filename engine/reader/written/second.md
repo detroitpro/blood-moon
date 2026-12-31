@@ -1549,3 +1549,47 @@ Found on the way, by reading the engine:
 Part R read all of them second, with its own versions written first, and kept them. Its notes and versions are on t3/part-r (second-r-x.json). 37 are in accepted.json. Sizzling Soloist is agreed too, but it needs words of part U and stays in [open-x.json](open-x.json) until those are in.
 
 One changed afterwards. Carrionette's text exiles the card and the creature in one instruction, and mine moved one after the other. Now it uses part R's `ExileTogether`. An ability that triggers once for "one or more cards put into exile", as on Ketramose, the New Dawn, would have triggered twice (CR 603.2c).
+
+## Part X: the older records of mechanisms.md, read again
+
+Of the 952 cards in the list, 472 had records that nobody had settled. Every version of each was tried with the lab up-lab-d936442c. Where a first and a second version exist, I am the third reader: I read the compiled form against the printed text and the rulings. I saw both versions before I decided, so this is a check and no third independent writing.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Dragonlord's Prerogative, Otherworldly Escort, Rocket Launcher, Sarkhan's Whelp, Soulquake, Mungha Wurm | The first version. The second says the same in words that the importer doesn't know. | text |
+| I Call on the Ancient Magics | The second. A search for "a card" has to find one if there is one, and the first left that open. | CR 701.23d |
+| Quantum Reduction | The first. The second adds a change of +0/+0 that isn't in the text. | text |
+| Aphetto Dredging, Selective Snare, Penumbra Umbra | Part U's first and part T's second version. Part W's versions of the first two say the same in words that the importer doesn't know. | text |
+| Sycorax Commander | Both. Phase's record plays today and is wrong: it asks for a target player and counts that player's hand. Each opponent faces the choice, with their own hand. | CR 701.55b |
+| the other 30 | The second. The first says the same in older words, or has the same form. | text |
+
+Not settled, although one version compiles: Monastery Raid (cast for its mana cost, the two cards could never be played), I Call for Slaughter (the scheme got haste and not the Devils) and Fyndhorn Druid ("blocked this turn" is about blocking, and the Druid has to have been blocked). The first two are written again in [old-x.json](old-x.json).
+
+One settled record changed. Reviving Vapors counted the mana value only if the card arrived in the hand. The text doesn't ask that: you gain life equal to that card's mana value, wherever it went (CR 608.2c). Without that word it plays.
+
+Five cards of the list play from phase's record and need none of ours: Maular, the Next Evolution; The Everforger; Urza's Engine; Shelkin Brownie; Wall of Caltrops. So do Standard Bearer, Coalition Flag and Word of Command.
+
+## Part X: 31 more records of open-x.json
+
+Part R read them second, with its own versions of 24 written before it opened mine. Its notes come with its own branch. 31 are in accepted.json.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sevinne, the Chronoclasm | Mine, with part R's correction: the card has to be yours. Before, a spell cast from an opponent's graveyard counted too. | text, CR 404.2 |
+| Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
+| the other 29 | Both the same. | |
+
+Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+
+## Part X: 25 older records of old-x.json
+
+Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own before it opened mine, and 8 of those compile. The other eight it read against the text and the rulings. 25 are in accepted.json. All of this is by reading and compiling, without games.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Rite of Ruin | Mine: the six orders of the three types, one of them chosen on resolution. | text, CR 608.2d |
+| Holistic Wisdom | Mine: whether the card shares a type is asked on resolution, because the text says "if it shares". | CR 608.2c |
+| Tourach's Chant, Thelon's Chant, Nature's Wrath | Both the same, and they stay with one known gap: "a player puts" means the player who puts the permanent onto the battlefield. The engine only knows who controls it, so an effect that puts it down under somebody else's control picks the wrong player. | rulings of Thelon's Chant and Nature's Wrath |
+| the other 20 | Mine. Part R found nothing wrong. | |
+
+Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
