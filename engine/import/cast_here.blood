@@ -1,0 +1,218 @@
+/// "You may cast that card as this resolves" (CR 608.2g), for the records that don't say when the cast happens.
+namespace import
+
+/// Without a duration a permission can only be used while the instruction is followed (CR 608.2g).
+priv fn casts_here(e: std.json.DocNode, r: Reading) -> bool fails { Unsupported } {
+    if has_field(e, "driver") { return false }
+    if r.may || (r.several is .Some((0, _)) && !r.later) { return true }
+    fail Unsupported { what: "a cast that nobody may decline" }
+}
+
+/// What the text says between "you may cast" and the place where the card is.
+priv fn cast_words(r: Reading) -> str {
+    let words = std.text.ascii_lower_str(r.instruction)
+    for start in ["you may cast ", "you may play "] {
+        if (try words.split_once(start)).ok() is .Some(part) { return part.after.clone() }
+    }
+    ""
+}
+
+priv fn lies_in_graveyard(n: std.json.DocNode) -> bool {
+    if tag(n) == "Or" {
+        let all = n.get("filters") ?? n
+        return all.len() > 0 && (for i in 0..all.len() { if !lies_in_graveyard(item(all, i)) { break false } } else { true })
+    }
+    let all = n.get("properties") ?? n
+    for i in 0..all.len() { if tag(item(all, i)) == "InZone" && text_in(item(all, i), "zone") == "Graveyard" { return true } }
+    false
+}
+
+/// A target in a graveyard. It stays a legal target only while it is there (CR 608.2b).
+priv fn cast_target(n: std.json.DocNode, group: u64, mut offer: cards.CastOffer, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    if !cast_words(r).starts_with("target ") && !cast_words(r).starts_with("up to ") { fail Unsupported { what: "a cast of a card that isn't named as a target" } }
+    let at_ = r.targets.len()
+    offer.what = about(n, group, mut r, mut b)?
+    for slot in r.targets[at_..] {
+        if !(slot.what is .InGraveyard(_)) { fail Unsupported { what: "a cast of a target outside a graveyard" } }
+    }
+}
+
+/// A card that is chosen as the instruction is followed. The filter is about the spell it becomes (CR 601.3e).
+priv fn cast_choice(n: std.json.DocNode, mut offer: cards.CastOffer, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    if tag(n) != "And" { return cast_choice_of(n, false, mut offer, mut r, mut b)? }
+    only(n, "what to cast", "|type|filters|")?
+    let parts = at(n, "filters")?
+    if parts.len() != 2 { fail Unsupported { what: "a cast with several filters" } }
+    let link: u64 = if tag(item(parts, 0)) == "ExiledBySource" { 0 } else { 1 }
+    if tag(item(parts, link)) != "ExiledBySource" { fail Unsupported { what: "a cast with a combined filter" } }
+    only(item(parts, link), "the linked exile pile", "|type|")?
+    cast_choice_of(item(parts, 1 - link), true, mut offer, mut r, mut b)?
+}
+priv fn cast_choice_of(what: std.json.DocNode, linked: bool, mut offer: cards.CastOffer, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let words = cast_words(r)
+    if tag(what) != "Typed" { fail Unsupported { what: "a cast of one of several things" } }
+    only(what, "what to cast", "|type|type_filters|controller|properties|")?
+    let x = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place: .Board }
+    if what.get("type_filters") is .Some(kinds) { for i in 0..kinds.len() { kind_test(item(kinds, i), false, mut x, mut b)? } }
+    let whose: Option<cards.Side> = .None
+    if text_in(what, "controller") != "" || has_field(what, "controller") { whose = .Some(side_in(what, r)?) }
+    let marked = false
+    let commander = false
+    let zone = ""
+    if what.get("properties") is .Some(all) {
+        for i in 0..all.len() {
+            let p = item(all, i)
+            match tag(p) {
+                "InZone" => {
+                    only(p, "where the card to cast is", "|type|zone|")?
+                    if zone != "" { fail Unsupported { what: "a cast from two zones" } }
+                    zone = text_in(p, "zone").clone()
+                }
+                "Owned" => {
+                    only(p, "whose card to cast", "|type|controller|")?
+                    if whose.is_some() { fail Unsupported { what: "a cast of a card of two players" } }
+                    whose = .Some(side_in(p, r)?)
+                }
+                "Cmc" if offer.value == cards.NO_AMOUNT => {
+                    only(p, "the mana value of the card to cast", "|type|comparator|value|")?
+                    let (than, shift) = comparator(p)?
+                    let value = cast_limit(at(p, "value")?, r, mut b)?
+                    offer.value_than = than
+                    offer.value = if shift == 0 { value } else { b.add_amount(.Sum { a: value, b: b.add_amount(.Fixed(shift)) }) }
+                }
+                // The same limit stands in the constraint too. A different one would be lost.
+                "Cmc" => {
+                    let (than, shift) = comparator(p)?
+                    let value = cast_limit(at(p, "value")?, r, mut b)?
+                    if shift != 0 || than != offer.value_than || b.amount(value) != b.amount(offer.value) { fail Unsupported { what: "two different mana values of the card to cast" } }
+                }
+                _ => {
+                    if tag(p) == "Counters" { marked = true }
+                    if tag(p) == "IsCommander" { commander = true }
+                    property(p, mut x, r, mut b)?
+                }
+            }
+        }
+    }
+    match zone {
+        "Graveyard" => {
+            offer.from = .Graveyard
+            if whose is .None {
+                // The export leaves the owner out also when it says "your".
+                if !words.contains("from a graveyard") { fail Unsupported { what: "a cast from a graveyard without an owner" } }
+                offer.what = .EachPlayer
+            }
+        }
+        "Hand" => {
+            offer.from = .Hand
+            if whose is .None { fail Unsupported { what: "a cast from a hand without an owner" } }
+        }
+        "Command" => {
+            offer.from = .Command
+            if !commander || whose != .Some(cards.Side.You) { fail Unsupported { what: "a cast from the command zone of something other than a commander" } }
+        }
+        "Exile" => {
+            // Exile is one zone for everybody: the text has to say which of those cards (CR 406.1).
+            if linked { offer.what = .LinkedExile } else if marked { offer.from = .Exile } else { fail Unsupported { what: "a cast from exile without a link or a counter" } }
+            if words.contains("you own") && whose != .Some(cards.Side.You) { fail Unsupported { what: "a cast from exile that leaves out the owner" } }
+            if whose is .Some(side) { x.tests.push(.Owned(side)) }
+        }
+        other => fail Unsupported { what: "a cast from ${if other == "" { "no zone" } else { other }}" },
+    }
+    if zone == "Graveyard" || zone == "Hand" {
+        let revealer = r.their ?? EACH_OPPONENT
+        let those = words.contains("from among those cards") && revealer != EACH_OPPONENT
+        offer.what = match whose {
+            .None => offer.what,
+            .Some(.You) => .Moved,
+            .Some(.ThatPlayer) => .ThatPlayer,
+            .Some(.Target(slot)) => .Target(slot),
+            .Some(.Opponent) if zone == "Hand" && those => .Target(revealer),
+            .Some(.Opponent) if zone == "Graveyard" && words.contains("from an opponent's graveyard") => .EachOpponent,
+            _ => fail Unsupported { what: "a cast from another player's $zone" },
+        }
+        if zone == "Hand" && !(offer.what is .Moved) && !(r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .LookAtHand { .. } | .ShowHand { .. }) {
+            fail Unsupported { what: "a cast from a hand that nobody has seen" }
+        }
+    }
+    offer.filter = b.add_filter(.Is { all_of: x.all_of, none_of: x.none_of, side: .Anyone, tests: b.tests(x.tests) })
+    offer.by_spell = words.contains(" spell")
+}
+
+/// "If that spell would be put into a graveyard, exile it instead": written as one more move of the same card (CR 614.1a).
+priv fn cast_rider(next: std.json.DocNode, r: Reading) -> Option<(cards.SpellAfter, bool)> fails { Unsupported } {
+    let e = next.get("effect") ?? next
+    let exile = tag(e) == "ChangeZone" && text_in(e, "destination") == "Exile" && text_in(e, "origin") == ""
+    let bottom = tag(e) == "PutAtLibraryPosition"
+    if (!exile && !bottom) || tag(e.get("target") ?? e) != "ParentTarget" { return .None }
+    let words = std.text.ascii_lower_str(r.instruction)
+    let said = [
+        ("if that spell would be put into ", false),
+        ("if a spell cast this way would be put into ", false),
+        ("if an instant or sorcery spell cast this way would be put into ", true),
+    ]
+    for (start, spells) in said {
+        let .Some(part) = (try words.split_once(start)).ok() else { continue }
+        only(next, "the rider of a cast", "|kind|effect|sub_link|sub_ability|")?
+        if text_in(next, "sub_link") != "SequentialSibling" { fail Unsupported { what: "the rider of a cast with a link of its own" } }
+        if exile {
+            only(e, "the rider of a cast", "|type|destination|target|")?
+            if !part.after.contains("exile it instead") { fail Unsupported { what: "a rider that says something else" } }
+            return .Some((cards.SpellAfter.Exile, spells))
+        }
+        only(e, "the rider of a cast", "|type|target|count|position|")?
+        if tag(at(e, "position")?) != "Bottom" || !part.after.contains("on the bottom of its owner's library instead") {
+            fail Unsupported { what: "a rider that says something else" }
+        }
+        return .Some((cards.SpellAfter.Bottom, spells))
+    }
+    .None
+}
+
+/// Puts the rider on the cast that was just read. False when the next step isn't one.
+priv fn add_cast_rider(next: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    if r.effects.len() <= r.branch_start { return false }
+    let last = r.effects.len() - 1
+    let .CastNow { offer } = r.effects[last].what else { return false }
+    let .Some((on_grave, on_grave_spells)) = cast_rider(next, r)? else { return false }
+    r.effects[last].what = b.offer_cast(cards.CastOffer { on_grave, on_grave_spells, ..b.cast_offer(offer) })
+    true
+}
+
+/// "By paying {3} rather than paying its mana cost", which the export leaves out (CR 118.9).
+priv fn said_price(words: str, mut b: cards.Book) -> cards.OfferCost fails { Unsupported } {
+    let sentence = if (try words.split_once(".")).ok() is .Some(part) { part.before.clone() } else { words.clone() }
+    let .Some(paying) = (try sentence.split_once(" by paying {")).ok() else {
+        if sentence.contains("rather than") || sentence.contains("without paying") || sentence.contains(" by ") { fail Unsupported { what: "a cast for a price that the record leaves out" } }
+        return .Printed
+    }
+    let .Some(price) = (try paying.after.split_once("} rather than paying its mana cost")).ok() else { fail Unsupported { what: "a cast for another price than mana" } }
+    let generic = try { std.num.parse_u64(price.before)? } catch { _ => fail Unsupported { what: "a cast for coloured mana that the record leaves out" } }
+    if generic > 20 { fail Unsupported { what: "a cast for a strange price" } }
+    .Mana(b.add_cost(cards.Cost { generic: generic.to_u8(), ..cards.FREE }))
+}
+
+/// "Copy it. You may cast the copy": the copy is made where the card is, and cast from there (CR 707.12).
+priv fn copy_and_cast(e: std.json.DocNode, next: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    let cast = next.get("effect") ?? next
+    let card = e.get("target") ?? e
+    if tag(cast) != "CastFromZone" || tag(cast.get("target") ?? cast) != "ParentTarget" || has_field(cast, "duration") { return false }
+    let linked = tag(card) == "ExiledBySource" && r.on_permanent
+    let exiled = tag(card) == "ParentTarget" && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Exile { more: false, .. }
+    if !linked && !exiled { return false }
+    let words = cast_words(r)
+    if !words.starts_with("the copy") { return false }
+    only(e, "copying a card in exile", "|type|target|retarget|")?
+    only(card, "the card to copy", "|type|")?
+    only(next, "casting the copy", "|kind|effect|optional|target_choice_timing|sub_link|sub_ability|condition|description|")?
+    only(cast, "casting the copy", "|type|target|without_paying_mana_cost|mode|driver|")?
+    if !yes(next, "optional") || cast_lands(cast)? || (has_field(cast, "driver") && text_in(cast, "driver") != "DuringResolution") ||
+        (has_field(next, "condition") && !is_performed(at(next, "condition")?)) || r.scope.is_some() || r.in_repeat {
+        fail Unsupported { what: "a copy of a card that is cast on other terms" }
+    }
+    let free = yes(cast, "without_paying_mana_cost")
+    let alternative: cards.OfferCost = if free { .Printed } else { said_price(words, mut b)? }
+    r.may = true
+    add_step(mut r, b.offer_cast(cards.CastOffer { what: if linked { .LinkedExile } else { .Moved }, copied: .OfTheCard, free, alternative }))
+    true
+}

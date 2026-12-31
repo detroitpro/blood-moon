@@ -22,6 +22,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 
 - **General, not card by card.** Add a word that works wherever it can stand. Never look at a card's name or its text.
 - **Refuse what you don't fully play.** `only(n, "what", "|field|field|")?` lists the fields you read, so a new one is refused. A card that plays wrongly is worse than one that is refused. The number of cards may only go up.
+- **A card may only speak of what is there.** The importer looks over every compiled card and refuses "it" in a trigger about nobody, a player where an object belongs, a third target of two, "that much" where there is no number, X without an {X}, and so on ([`lost_references.blood`](../engine/import/lost_references.blood)). The walk comes from the types (`@derive(Parts)`), so a new effect is looked at without a line from you. Add one to `leaves` when a later step can speak of its result, and to `role` when the name of a field isn't `who` or `what`. `lab why CARDS.json` shows these cards with "speaks of". Such a card has a wrong record, or a word that the importer reads as something else, or shows a gap in those tables: look before you add to a table.
 - **Cite the rule:** `(CR 608.2h)`. A simplification gets a comment that starts with `shortcut:` and says what is left out.
 - **Look first, write later.** Every `commit` throws away what was worked out about the board. A loop that looks and commits in turns took 21 seconds for 8,192 tokens. Collect everything, then commit.
 - **Never walk the whole board for each thing on the board.** Find the few permanents that matter once, as `givers` does.
@@ -58,6 +59,32 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 `lab storm dist/cards.json FROM TO known check casts` writes the names of the faces actually cast to standard output. The game log goes to standard error. `lab cover dist/cards.json FACES FROM TO` takes a priority list with one printed face name per line and tries the selected range in checked games with mana, targets and cast permissions already available. Each output row gives the list index, face and result. Try the same index and list to reproduce a finding.
 
 After a landing, get the supported face names with `lab cards dist/cards.json`. Remove names already seen in recordings or checked storms and names with a completed `lab cover` result. Pass the remaining list to `lab cover` from index zero through its length. Keep the result rows with the evidence for the next landing. `cast` confirms a completed announcement. `land is played` and `battlefield face` identify entries that have no cast to verify.
+
+## What we check against
+
+The printed text, the Comprehensive Rules and the official rulings. Phase isn't the reference any more ([ADR 0009](adr/0009-what-we-check-against.md)): its recorded games stay as a check that nothing gets worse, and new recordings aren't needed for a new card.
+
+## Cards that phase reads wrongly
+
+Phase marks a card whose text it reads wrongly with `metadata.confirmed_misparse`, and doesn't count it as supported. Its list with the sentence for each card is `crates/phase-ast/data/confirmed-misparses.toml` in the reference clone. The list comes from a check by models and is right about five times in six. Nothing on our side shows such a mistake: a recorded game agrees, because phase makes the same one.
+
+Until 2026-12-30 we overlooked the mark. `cards.misread` in `ratchet.txt` counts the cards that play from such a record and that nobody has looked at. It can only get smaller. A card leaves the count in one of two ways:
+
+- a record of our own in `engine/reader/written/accepted.json`, with `"correct": true` on the part that was wrong and two writers who agree;
+- a line in `engine/reader/written/checked.json` that says why it plays right all the same: `{"Card": "reason with the rule number"}`.
+
+Phase's file has the cards with aftermath only up to their first half. Such a card gets the other half from a record of ours: [a second half that the card file leaves out](../engine/reader/WRITING.md#a-second-half-that-the-card-file-leaves-out).
+
+## The importer drops nothing without a word
+
+A field or a word that the importer doesn't know is refused, and the card doesn't play. Two things keep it that way:
+
+- Every reader lists the fields it knows (`only` in `engine/import`), refuses a word it doesn't expect, and never lets a default stand for "I don't know": `number_in` and `fixed` refuse what isn't a number. [`shape.blood`](../engine/import/shape.blood) looks at the whole card once before that. It knows which fields each word can have, and what phase writes twice has to be the same both times.
+- `lab drops dist/cards.json` finds what still slips through. It takes every record that we play, changes one field, word, number, flag or list at a time into something nobody knows, and prints each change that the importer accepts: `same` when it never looked there, `other` when it took the unknown for something it knows. A place is `owner.field`, with a card for an example. `lab drops dist/cards.json PART OF` does one part of the cards, so that several can run side by side.
+
+The last six lines count the places, one for each kind of change. They can only get smaller. On 2026-12-31, over all cards: 15 of 4,905 places take an extra field, 139 of 12,253 an unknown value, 28 of 1,892 an unknown word, 18 of 273 another number, 24 of 196 the other flag, and none of 160 a longer list.
+
+What is left was read once. Most of it is a second copy of something we do read (an ability next to its keyword, the size of a token that has a name), or an id that phase fills in during a game. After a new kind of record, run it for the cards you added and read what is new.
 
 ## The workbench
 
@@ -126,6 +153,17 @@ communal Planechase formats for the recorder. The Phase export leaves paper
 card legalities empty for these variants, so the importer checks printing sets
 to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
 and seven-card starting values use the signed modifiers on those printings.
+
+Sticker sheets and Attraction decks belong to every format, also Commander. Give
+them to `Setup` as `sheets` and `attractions`, one list per seat, and set
+`limited` for a limited game. `Setup.extras_problem` says whose lists break the
+deck rules: ten or more different ones, or in limited play up to three sheets
+and at least three Attractions. The engine picks three of each player's sheets
+at random and shuffles the Attractions. A player without them can play the same
+cards, and the parts about stickers and Attractions do nothing. The lights of an
+Attraction differ between its printings, and the card data has none. The importer
+knows one printing of each, and `Book.with_lights` makes another one. Add
+`unfinity` to a storm to give everybody both.
 
 ## One group of cards, from start to end
 

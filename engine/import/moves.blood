@@ -96,7 +96,7 @@ priv fn fixed_library_position(position: std.json.DocNode) -> u32 fails { Unsupp
         "Top" | "Bottom" => { only(position, "a place in a library", "|type|")?; if tag(position) == "Top" { 1 } else { 0 } }
         "NthFromTop" => {
             only(position, "a numbered library position", "|type|n|")?
-            let n = number_in(position, "n")
+            let n = number_in(position, "n")?
             if n == 0 || n > std.u32.MAX.to_u64() { fail Unsupported { what: "invalid library position" } }
             n.to_u32()
         }
@@ -113,7 +113,7 @@ priv fn move_into_library(e: std.json.DocNode, r: Reading, mut b: cards.Book) ->
     let origin = text_in(e, "origin")
     let who = actor_of(e, r)?
     if tag(target) == "TrackedSet" && origin == "Exile" {
-        if number_in(target, "id") == 1 {
+        if number_in(target, "id")? == 1 {
             only(target, "the complete exile group", "|type|id|")?
             let end = r.effects.len()
             if end < r.branch_start + 2 || !(r.effects[end - 2].what is .ExileThrough { keep_all: true, .. }) ||
@@ -191,7 +191,7 @@ priv fn find_first(e: std.json.DocNode, shuffle: std.json.DocNode, group: u64, s
             fail Unsupported { what: "a search, shuffle, and placement by different players" }
         }
     }
-    if tag(to) != "PutAtLibraryPosition" || tag(at(to, "target")?) != "Any" || tag(at(to, "position")?) != "Top" || number_in(at(to, "count")?, "value") != 1 { fail Unsupported { what: "SearchLibrary, Shuffle and then ${tag(to)}" } }
+    if tag(to) != "PutAtLibraryPosition" || tag(at(to, "target")?) != "Any" || tag(at(to, "position")?) != "Top" || number_in(at(to, "count")?, "value")? != 1 { fail Unsupported { what: "SearchLibrary, Shuffle and then ${tag(to)}" } }
     let (what, count) = searched(e, r, mut b)?
     let who = you(r)
     if e.get("target_player") is .Some(target) && !target.is_null() && tag(target) != "Controller" {
@@ -317,6 +317,12 @@ priv fn search_and_maybe_enter(e: std.json.DocNode, put: std.json.DocNode, mut r
 /// Find and reveal one card before deciding where that card goes (CR 608.2c, 701.23).
 priv fn search_before_destination(e: std.json.DocNode, put: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     let move_ = put.get("effect") ?? put
+    // "Put it into your hand or graveyard": the player chooses once everybody has seen it.
+    if tag(move_) == "ChooseOneOf" && yes(e, "reveal") && !has_field(e, "target_player") && !has_field(put, "condition") && !r.may && r.scope.is_none() && r.last.is_none() && fixed(e, "count")? == 1 {
+        let (what, count) = searched(e, r, mut b)?
+        add_step(mut r, .Find { who: .You, what, count, reveal: true, require_count: false })
+        return true
+    }
     let gate = put.get("condition") ?? put
     if tag(move_) != "ChangeZone" || !has_field(put, "else_ability") || !has_field(put, "condition") ||
         tag(gate) == "ConditionInstead" || tag(gate) == "AdditionalCostPaidInstead" || tag(gate) == "CastVariantPaidInstead" { return false }
@@ -380,8 +386,34 @@ priv fn search_arm(e: std.json.DocNode, put: std.json.DocNode, outer: Reading, m
     b.effects(r.effects.slice(start, r.effects.len()))
 }
 
+/// "... onto the battlefield attached to it", in words.
+priv fn enters_on_something(said: str) -> bool {
+    let words = std.text.ascii_lower_str(said)
+    words.contains("onto the battlefield attached to") || words.contains("onto the battlefield tapped and attached to")
+}
+/// "Search your library for an Aura card, put it onto the battlefield attached to this creature": phase attaches it in the
+/// step after the move. It enters attached (CR 303.4f), so our step for that comes before the search.
+priv fn found_attached(then: std.json.DocNode, move_: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    let e = at(then, "effect")?
+    if tag(e) != "Attach" || has_field(e, "attachment") || text_in(at(move_, "effect")?, "destination") != "Battlefield" { return false }
+    only(then, "attaching what was found", "|kind|effect|description|sub_ability|sub_link|forward_result|")?
+    only(e, "attaching what was found", "|type|target|selection|")?
+    let n = r.effects.len()
+    if n == 0 || !(r.effects[n - 1].what is .Search { .. }) { fail Unsupported { what: "attaching what was found after another instruction" } }
+    let target = at(e, "target")?
+    let to: cards.Ref = match tag(target) {
+        "SelfRef" => .Itself,
+        "ParentTarget" if r.last.is_none() => if r.event == "object" { .It } else if r.about_itself { .Itself } else { fail Unsupported { what: "a found card attached to an unclear object" } },
+        "Typed" => { let on = about(target, group, mut r, mut b)?; if !(on is .Target(k) && r.targets[k.to_u64()].what is .Permanent(_)) { fail Unsupported { what: "a found card attached to a player" } }; on }
+        other => fail Unsupported { what: "a found card attached to $other" },
+    }
+    let search = r.effects[n - 1]
+    r.effects[n - 1] = cards.Do { what: .NextEntersOn { to }, may: false, ..search }
+    r.effects.push(search)
+    true
+}
 /// Read the search and move together, then resume the ordinary sequence.
-priv fn search_and_move(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, shared_reveal: bool = false) -> u32 fails { Unsupported } {
+priv fn search_and_move(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, shared_reveal: bool = false, same_gate: bool = false) -> u32 fails { Unsupported } {
     let show = at(put, "effect")?
     let reveal = tag(show) == "Reveal"
     if reveal {
@@ -391,8 +423,11 @@ priv fn search_and_move(e: std.json.DocNode, put: std.json.DocNode, group: u64, 
     }
     let move_ = if reveal { at(put, "sub_ability")? } else { put }
     let skip: u32 = if reveal { 1 } else { 0 }
-    let who = search(e, move_, group, mut r, mut b, reveal, shared_reveal)?
+    let who = search(e, move_, group, mut r, mut b, reveal, shared_reveal, false, same_gate)?
     let next = move_.get("sub_ability")
+    if next is .Some(then) && !then.is_null() && then.get("effect") is .Some(attach) && tag(attach) == "Attach" {
+        if found_attached(then, move_, group, mut r, mut b)? { next = then.get("sub_ability"); skip += 1 }
+    } else if enters_on_something(r.instruction) && text_in(at(move_, "effect")?, "destination") == "Battlefield" { fail Unsupported { what: "a found card that enters attached, and phase doesn't say so" } }
     // The export can repeat moving the found cards to the same zone.
     if next is .Some(dup) && !dup.is_null() && (text_in(dup, "sub_link") == "" || text_in(dup, "sub_link") == "SequentialSibling") &&
         !has_field(dup, "player_scope") && !has_field(dup, "condition") && !yes(dup, "optional") {
@@ -423,8 +458,9 @@ priv fn found_batch(n: std.json.DocNode) -> bool fails { Unsupported } {
 }
 
 /// Phase finds the cards in one step and moves them in the next.
-priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, reveal_first: bool = false, shared_reveal: bool = false, per_seat: bool = false) -> cards.Ref fails { Unsupported } {
-    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|forward_result|face_down_in_exile|forward_result|")?
+priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, reveal_first: bool = false, shared_reveal: bool = false, per_seat: bool = false, same_gate: bool = false) -> cards.Ref fails { Unsupported } {
+    // The condition of the search is written on the move again.
+    only(put, "a found card", if same_gate { "|kind|effect|description|sub_ability|sub_link|condition|" } else { "|kind|effect|description|sub_ability|sub_link|forward_result|face_down_in_exile|" })?
     let to = at(put, "effect")?
     let include_hand_and_graveyard = size_in(e, "source_zones") == 3 && has_word(e, "source_zones", "Graveyard") &&
         has_word(e, "source_zones", "Hand") && has_word(e, "source_zones", "Library")
@@ -441,13 +477,30 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
     let inferred_origin = reveal_first && text_in(to, "origin") == "" && found_batch(target)?
     if tag(to) != "ChangeZone" || (if or_graveyard || include_hand_and_graveyard { text_in(to, "origin") != "" } else { text_in(to, "origin") != "Library" && !inferred_origin }) ||
         (tag(target) != "Any" && tag(target) != "ParentTarget" && !inferred_origin) { fail Unsupported { what: "SearchLibrary and then ${tag(to)}" } }
-    only(to, "a found card", "|type|origin|destination|target|enter_tapped|actor|")?
+    only(to, "a found card", "|type|origin|destination|target|enter_tapped|actor|enters_under|")?
     let _ = actor_of(to, r)?
+    if has_field(to, "enters_under") {
+        // The searcher finds it, and it enters under the control of the target player (CR 110.2a, 701.23).
+        let .Some(slot) = r.their else { fail Unsupported { what: "a found card for a player who isn't a target" } }
+        if slot == EACH_OPPONENT || text_in(to, "enters_under") != "TargetPlayer" || text_in(to, "destination") != "Battlefield" || has_field(e, "target_player") ||
+            has_field(e, "selection_constraint") || or_graveyard || include_hand_and_graveyard || reveal_first || shared_reveal || per_seat || yes(put, "face_down_in_exile") {
+            fail Unsupported { what: "a found card for another player with other terms" }
+        }
+        let (what, count) = searched(e, r, mut b)?
+        let require_count = tag(at(e, "count")?) != "UpTo" && b.filter(what) is .Is { all_of: 0, none_of: 0, side: .Anyone, tests } && tests.count == 0
+        add_step(mut r, .Find { who: you(r), what, count, require_count, reveal: yes(e, "reveal") })
+        let steps = b.effects([cards.always(.PutOntoField { what: .Picked, tapped: yes(to, "enter_tapped"), yours: true })])
+        let previous = std.mem.replace(mut r.only, if r.effects[r.effects.len() - 1].may { cards.If.Done } else { r.only })
+        add_step(mut r, .UnderControlOf { who: .Target(slot), steps })
+        r.only = previous
+        return you(r)
+    }
     let into: cards.Into = match text_in(to, "destination") {
         "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile, "Battlefield" => { if yes(to, "enter_tapped") { .FieldTapped } else { .Field } }
         other => fail Unsupported { what: "a found card to $other" },
     }
-    let common_land_type = if has_field(e, "selection_constraint") {
+    let one_for = one_for_each(e, "selection_constraint", r, mut b)?
+    let common_land_type = if has_field(e, "selection_constraint") && one_for.count == 0 {
         let rule = at(e, "selection_constraint")?
         only(rule, "a shared land type", "|type|qualities|relation|")?
         let qualities = at(rule, "qualities")?
@@ -455,7 +508,7 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
             text(item(qualities, 0)) != "LandType" { fail Unsupported { what: "another library search constraint" } }
         true
     } else { false }
-    let (what, count) = searched(e, r, mut b, common_land_type, or_graveyard || include_hand_and_graveyard)?
+    let (what, count) = searched(e, r, mut b, common_land_type || one_for.count > 0, or_graveyard || include_hand_and_graveyard)?
     let require_count = !common_land_type && tag(at(e, "count")?) != "UpTo" &&
         b.filter(what) is .Is { all_of: 0, none_of: 0, side: .Anyone, tests } && tests.count == 0
     let face_down = yes(put, "face_down_in_exile")
@@ -464,7 +517,7 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
         (tag(library_filter) == "Typed" && size_in(library_filter, "type_filters") == 1 && has_word(library_filter, "type_filters", "Card") &&
             size_in(library_filter, "properties") == 0 && text_in(library_filter, "controller") == "")
     if face_down && (!(into is .Exile) || yes(e, "reveal") || r.may || !unqualified || common_land_type || or_graveyard ||
-        tag(at(e, "count")?) != "Fixed" || number_in(at(e, "count")?, "value") != 1) {
+        tag(at(e, "count")?) != "Fixed" || number_in(at(e, "count")?, "value")? != 1) {
         fail Unsupported { what: "a face-down search with other terms" }
     }
     let by_controller = false
@@ -497,6 +550,11 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
     let forward_result = yes(put, "forward_result")
     if forward_result && !(into is .Field || into is .FieldTapped) && b.amount(count) != cards.Amount.Fixed(1) {
         fail Unsupported { what: "a search that forwards multiple results outside the battlefield" }
+    }
+    if one_for.count > 0 {
+        if who != cards.Ref.You || r.scope.is_some() || face_down || or_graveyard || forward_result { fail Unsupported { what: "one card for each quality in another search" } }
+        add_step(mut r, .SearchOneForEach { filters: one_for, to: into, reveal: reveal_first || shared_reveal || yes(e, "reveal"), everywhere: include_hand_and_graveyard })
+        return who
     }
     add_step(mut r, .Search { who, what, count, to: into, reveal: reveal_first || shared_reveal || yes(e, "reveal"), forward_result, require_count, common_land_type, or_graveyard, face_down, by_controller, include_hand_and_graveyard })
     who
@@ -584,7 +642,7 @@ priv fn gives_too(n: std.json.DocNode) -> Option<cards.Give> fails { Unsupported
     if text_in(n, "sub_link") != "" || yes(n, "optional") || has_field(n, "condition") { return .None }
     if tag(e) == "Discard" {
         if has_field(e, "filter") || yes(e, "random") || (e.get("target") is .Some(who) && tag(who) != "Controller") || (e.get("count") is .Some(c) && tag(c) != "Fixed") { return .None }
-        let count = number_in(e.get("count") ?? e, "value")
+        let count = number_in(e.get("count") ?? e, "value")?
         return if count == 0 || count > 9 { .None } else { .Some(cards.Give { how: .Discard, what: cards.NO_FILTER, count: count.to_u8() }) }
     }
     if tag(e) != "ChangeZone" || text_in(e, "origin") != "Graveyard" || text_in(e, "destination") != "Exile" || text_in(n, "target_choice_timing") != "Resolution" { return .None }
@@ -595,8 +653,8 @@ priv fn gives_too(n: std.json.DocNode) -> Option<cards.Give> fails { Unsupported
     if size_in(target, "properties") != 1 || tag(place) != "InZone" || text_in(place, "zone") != "Graveyard" { return .None }
     let .Some(several) = n.get("multi_target") else { return .None }
     let max = several.get("max") ?? several
-    let count = number_in(several, "min")
-    if count < 1 || count > std.u8.MAX.to_u64() || tag(max) != "Fixed" || number_in(max, "value") != count { return .None }
+    let count = number_in(several, "min")?
+    if count < 1 || count > std.u8.MAX.to_u64() || tag(max) != "Fixed" || number_in(max, "value")? != count { return .None }
     let .Some(then) = n.get("sub_ability") else { return .None }
     if !is_performed(then.get("condition") ?? then) { return .None }
     only(n, "an exile payment", "|kind|effect|description|sub_ability|sub_link|multi_target|target_choice_timing|")?
@@ -611,7 +669,7 @@ priv fn search_twice(e: std.json.DocNode, how: std.json.DocNode, mut r: Reading,
     only(how, "a split search", "|primary_destination|primary_count|primary_enter_tapped|rest_destination|")?
     if text_in(how, "primary_destination") != "Battlefield" || text_in(how, "rest_destination") != "Hand" || (e.get("target_player") is .Some(x) && !x.is_null()) { fail Unsupported { what: "a split search to somewhere else" } }
     let (what, count) = searched(e, r, mut b)?
-    add_step(mut r, .SearchTwice { what, count, many: number_in(how, "primary_count").to_u32(), to: if yes(how, "primary_enter_tapped") { .FieldTapped } else { .Field } })
+    add_step(mut r, .SearchTwice { what, count, many: number_in(how, "primary_count")?.to_u32(), to: if yes(how, "primary_enter_tapped") { .FieldTapped } else { .Field } })
 }
 /// What is looked for, and how many.
 priv fn searched(e: std.json.DocNode, r: Reading, mut b: cards.Book, constrained: bool = false, or_graveyard: bool = false) -> (cards.FilterId, cards.AmountId) fails { Unsupported } {
@@ -619,7 +677,7 @@ priv fn searched(e: std.json.DocNode, r: Reading, mut b: cards.Book, constrained
     let fields = if constrained { fields.concat("selection_constraint|") } else { fields }
     let fields = if or_graveyard { fields.concat("source_zones|") } else { fields }
     only(e, "SearchLibrary", fields)?
-    if r.scope is .Some(s_) && !(s_ is .Their) && !(r.voter_scoped && r.controller_labels) { fail Unsupported { what: "SearchLibrary by each player" } }
+    if r.scope is .Some(s_) && !(s_ is .Their || s_ is .ThatPlayer) && !(r.voter_scoped && r.controller_labels) { fail Unsupported { what: "SearchLibrary by each player" } }
     let place = Place.Library
     let what = if tag(at(e, "filter")?) == "Any" { nothing_special(mut b) } else {
         filter(at(e, "filter")?, mut place, Reading { resolution_filter: true, ..r.clone() }, mut b)?
@@ -683,7 +741,10 @@ priv fn from_hand(e: std.json.DocNode, take: std.json.DocNode, group: u64, mut r
         }
         other => fail Unsupported { what: "RevealHand and then $other" },
     }
-    let n = if tag(to) == "DiscardCard" { number_in(to, "count").to_u32() } else { 1u32 }
+    // "Choose X cards from it": a number that isn't known yet.
+    let by = if tag(to) == "DiscardCard" && at(to, "count")?.kind() == std.json.Kind.Object { amount(at(to, "count")?, r, mut b)? } else { cards.NO_AMOUNT }
+    if by != cards.NO_AMOUNT && (optional || group_discard) { fail Unsupported { what: "a number of cards from several hands, or as an option" } }
+    let n = if by != cards.NO_AMOUNT { 1u32 } else if tag(to) == "DiscardCard" { number_in(to, "count")?.to_u32() } else { 1u32 }
     if n == 0 || n > 9 { fail Unsupported { what: "many cards from a hand" } }
     if group_discard && (optional || !(into is .Graveyard) || n != 1) {
         fail Unsupported { what: "revealed hands with different discard instructions" }
@@ -700,7 +761,15 @@ priv fn from_hand(e: std.json.DocNode, take: std.json.DocNode, group: u64, mut r
         "UntilHostLeavesPlay" if r.on_permanent && into is .Exile => true,
         other => fail Unsupported { what: "holding a card from a hand for $other" },
     }
-    add_step(mut r, .FromHand { who, what: b.add_filter(what), least: if optional { 0 } else { n }, most: n, to: into, revealed, hold, reveal_count, reveal_selected: yes(to, "reveal_selected") })
+    add_step(mut r, .FromHand { who, what: b.add_filter(what), least: if optional { 0 } else { n }, most: n, to: into, revealed, hold, reveal_count, reveal_selected: yes(to, "reveal_selected"), by })
+}
+/// "You choose a card other than a basic land card from it. Search that player's graveyard, hand, and library for all cards with the same name as
+/// the chosen card": the chosen card stays in the hand until the search finds it (CR 608.2c).
+priv fn names_card_of_hand(e: std.json.DocNode, then: std.json.DocNode) -> bool fails { Unsupported } {
+    let next = then.get("effect") ?? then
+    if tag(next) != "SearchLibrary" || !mentions(next, "SameNameAsParentTarget") || !yes(e, "reveal") || tag(at(e, "card_filter")?) == "None" || tag(at(e, "card_filter")?) == "Any" { return false }
+    only(e, "a card chosen from a hand", "|type|target|card_filter|reveal|")?
+    true
 }
 /// Each player can choose a permanent card from their own hand.
 priv fn put_from_hands(e: std.json.DocNode, duration: str, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
@@ -733,8 +802,18 @@ priv fn away(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Ef
     let target = at(e, "target")?
     if tag(target) == "None" { return exile_deaths(x, target, r, mut b)? }
     only(x, "AddTargetReplacement", "|event|execute|expiry|mode|valid_card|destination_zone|consume_on_apply|description|")?
-    let does = at(at(x, "execute")?, "effect")?
+    let step = at(x, "execute")?
+    only(step, "going to exile instead", "|kind|effect|description|")?
+    let does = at(step, "effect")?
+    only(does, "going to exile instead", "|type|origin|destination|target|")?
     if text_in(x, "event") != "Moved" || tag(does) != "ChangeZone" || text_in(does, "destination") != "Exile" || tag(at(x, "mode")?) != "Mandatory" { fail Unsupported { what: "AddTargetReplacement of something else" } }
+    // The one it is about, or among what was dealt damage only the creatures (CR 614.1a).
+    let subject = at(x, "valid_card")?
+    let creatures = tag(subject) == "And" && size_in(subject, "filters") == 2 && tag(item(at(subject, "filters")?, 0)) == "SelfRef" &&
+        tag(item(at(subject, "filters")?, 1)) == "Typed" && size_in(item(at(subject, "filters")?, 1), "type_filters") == 1 && has_word(item(at(subject, "filters")?, 1), "type_filters", "Creature") &&
+        size_in(item(at(subject, "filters")?, 1), "properties") == 0 && !has_field(item(at(subject, "filters")?, 1), "controller")
+    if tag(subject) != "SelfRef" && !creatures { fail Unsupported { what: "going to exile, for something else" } }
+    if !"||Battlefield|".contains("|${text_in(does, "origin")}|") || tag(at(does, "target")?) != "SelfRef" { fail Unsupported { what: "going to exile from ${text_in(does, "origin")}" } }
     let fate = match text_in(x, "destination_zone") { "Graveyard" => cards.DIES_TO_EXILE, "" => cards.LEAVES_TO_EXILE, other => fail Unsupported { what: "going to exile instead of to $other" } }
     let until: cards.Until = match tag(at(x, "expiry")?) { "EndOfTurn" => .EndOfTurn, "UntilHostLeavesPlay" => .Always, other => fail Unsupported { what: "AddTargetReplacement until $other" } }
     let what: cards.Ref = match tag(at(e, "target")?) {
@@ -747,7 +826,7 @@ priv fn away(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Ef
                 fail Unsupported { what: "going to exile without preceding damage" }
             }
             r.effects[i].track_objects = true
-            .Damaged
+            if creatures { .Damaged } else { .DamagedPermanents }
         }
         "Any" | "ParentTarget" => { if r.has_moved { .Moved } else if r.last is .Some(k) { if k.1 == 1 { .Target(k.0) } else { .Targets { first: k.0, count: k.1 } } } else { fail Unsupported { what: "going to exile, and nothing is meant" } } }
         "LastCreated" => { require_local_created(r)?; .Created }
@@ -835,7 +914,14 @@ priv fn grant_death_replacement(e: std.json.DocNode, duration: str, mut r: Readi
 }
 
 priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "ChangeZone", "|type|origin|destination|target|enter_tapped|enters_under|enter_transformed|enter_with_counters|conditional_enter_with_counters|enters_modified_if|enters_attacking|attack_destination|face_down_profile|face_down|up_to|actor|additional_subtypes|")?
+    let one_for = one_for_each(e, "selection_constraint", r, mut b)?
+    let start = r.effects.len()
+    let move_ = change_zone_plainly(e, group, mut r, mut b)?
+    if one_for.count > 0 && !restrict_pick(one_for, start, mut r, mut b) { fail Unsupported { what: "one card for each quality in another move" } }
+    move_
+}
+priv fn change_zone_plainly(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "ChangeZone", "|selection_constraint|type|origin|destination|target|selection|enter_tapped|enters_under|enter_transformed|enter_with_counters|conditional_enter_with_counters|enters_modified_if|enters_attacking|attack_destination|face_down_profile|face_down|up_to|actor|additional_subtypes|attach_to|")?
     let from = text_in(e, "origin")
     let to = text_in(e, "destination")
     let face_down = yes(e, "face_down")
@@ -861,7 +947,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         })
     // An ability that puts its own source onto the battlefield already identifies the card.
     let its_own_hand_source = from == "Hand" && to == "Battlefield" && r.on_permanent && !r.is_trigger && tag(named) == "SelfRef"
-    let chosen_in_hand = tag(named) == "ParentTarget" && kept_pick(r) is .Some(id) && b.pick_plan(id).explicit_choice && b.pick_plan(id).what is .InHand(_)
+    let chosen_in_hand = (tag(named) == "ParentTarget" || (tag(named) == "TrackedSet" && has_tracked_choice(r))) && kept_pick(r) is .Some(id) && b.pick_plan(id).explicit_choice && b.pick_plan(id).what is .InHand(_)
     if from == "Hand" && !r.later && !its_own_hand_source && !chosen_in_hand { fail Unsupported { what: "a card in the hand that isn't chosen" } }
     let one: Option<bool> = if from_moved || yes(e, "up_to") || has_field(e, "actor") { single_move(to, r.instruction) } else { .None }
     if yes(e, "up_to") && !(r.several is .Some(k) && k.0 == 0) {
@@ -889,7 +975,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         }
         if r.pick_by != cards.Ref.You && mentions(pnamed, "You") { fail Unsupported { what: "a move with an ambiguous controller and chooser" } }
     }
-    let entering = from == "Hand" && to == "Battlefield" && r.may && !yes(e, "enter_transformed")
+    let entering = (from == "Hand" || mentions(named, "InAnyZone")) && to == "Battlefield" && r.may && !yes(e, "enter_transformed")
     r.you_take = text_in(e, "enters_under") == "You"
     let what: cards.Ref = if names_self { .Itself } else if from_moved { pick_from_move(named, mut r, mut b)? } else { about(named, group, mut r, mut b, false, false, entering)? }
     r.you_take = false
@@ -940,7 +1026,9 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     if attacking && to != "Battlefield" { fail Unsupported { what: "enters_attacking outside battlefield" } }
     join_against(e, attacking, mut r)?
     let of_target = text_in(e, "enters_under") == "TargetPlayer"
+    if to != "Battlefield" && (tapped || transformed || has_field(e, "enters_under")) { fail Unsupported { what: "a change of how something enters, for a move to $to" } }
     if text_in(e, "enters_under") == "TriggeringPlayer" || of_target {
+        only(e, "a move under the control of another player", "|type|origin|destination|target|enter_tapped|enters_under|")?
         // "Return it to the battlefield under that player's control", or under that of the player who is the target.
         if to != "Battlefield" || r.may || (if of_target { r.their.is_none() || r.their == .Some(EACH_OPPONENT) } else { !(has_that_player(r) || r.delayed_player != "") }) { fail Unsupported { what: "a move under another player's control by choice" } }
         let inner = b.effects([cards.always(.PutOntoField { what, tapped: yes(e, "enter_tapped"), yours: true })])
@@ -976,6 +1064,14 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         // The returned object's new subtype applies as it enters (CR 611.2e).
         with_loan = b.add_loan(cards.Loan { subtypes: b.subtypes(names) })
     }
+    let plain_entry = counters == cards.NO_ENTRY_COUNTS && with_loan == cards.NO_LOAN && !transformed && !attacking && face_down_card == 0 && tapped_if.is_none()
+    if has_field(e, "attach_to") {
+        if to != "Battlefield" || !plain_entry { fail Unsupported { what: "a card that enters attached and with something else" } }
+        attach_first(at(e, "attach_to")?, .Some(what), mut r, mut b)?
+    } else if to == "Battlefield" && r.on_permanent && plain_entry && std.text.ascii_lower_str(r.instruction).contains("onto the battlefield attached to ~") {
+        // Only the words say so. They name the source, so there is nothing to choose between.
+        add_step(mut r, .NextEntersOn { to: .Itself })
+    } else if to == "Battlefield" && enters_on_something(r.instruction) && !(tag(at(e, "target")?) == "SelfRef") { fail Unsupported { what: "a card that enters attached, and phase doesn't say so" } }
     let back = cards.Effect.PutOntoField { what, tapped: tapped && tapped_if.is_none(), yours, counters, with_loan, more, transformed, attacking, face_down_card, tapped_if }
     if what is .Itself {
         if (from == "" || from == "Exile") && to == "Battlefield" && just_exiled_source(r) {
@@ -984,10 +1080,10 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         match (from, to) {
             ("", "Exile") | ("Battlefield", "Exile") | ("Graveyard", "Exile") => { return .Exile { what, more } }
             ("Graveyard", "Hand") => { return .ToHand(what) }
-            ("", "Hand") | ("Battlefield", "Hand") => { if r.about_itself || names_self { return .ToHand(what) } }
+            ("", "Hand") | ("Battlefield", "Hand") => { if r.about_itself || names_self || (from == "" && !r.on_permanent && !r.is_trigger) { return .ToHand(what) } }
             ("Graveyard", "Battlefield") => { return back }
             ("Hand", "Battlefield") if r.on_permanent && !r.is_trigger => { return back }
-            ("", "Battlefield") => { if r.is_trigger && !r.delayed && r.attaches == 1 && r.event == "object" { return back } }
+            ("", "Battlefield") => { if (r.is_trigger && !r.delayed && r.attaches == 1 && r.event == "object") || returns_from_graveyard(r) { return back } }
             _ => {}
         }
         fail Unsupported { what: "ChangeZone of itself from $from to $to" }
@@ -1004,7 +1100,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
             }
             ("Graveyard", "Battlefield") => { return back }
             ("", "Battlefield") | ("Exile", "Battlefield") => { if what is .Moved || what is .Kept || (what is .It && r.event == "object") { return back } }
-            ("Library", "Battlefield") if what is .Moved && shown_cards(r) is .Some(.Reveal { count, .. }) && b.amount(count) == cards.Amount.Fixed(1) => { return back }
+            ("Library", "Battlefield") if what is .Moved && shown_before_tokens(r) is .Some(.Reveal { count, .. }) && b.amount(count) == cards.Amount.Fixed(1) => { return back }
             ("Exile", "Hand") | ("Library", "Hand") => { return .ToHand(what) }
             ("", "Hand") if what is .Moved && shows(r) => { return .ToHand(what) }
             ("Battlefield", "Hand") | ("", "Hand") => { return .Bounce(what) }
@@ -1013,7 +1109,7 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         fail Unsupported { what: "ChangeZone of it from $from to $to" }
     }
     if what is .Picked {
-        let there = r.picked_from is .InGraveyard(_) || r.picked_from is .InHand(_) || r.picked_from is .InExile(_)
+        let there = r.picked_from is .InGraveyard(_) || r.picked_from is .InHand(_) || r.picked_from is .InExile(_) || r.picked_from is .InHandOrGraveyard(_)
         match to {
             "Library" => { if r.picked_from is .InHand(_) {
                 // Phase shuffles for the card, and once more because the text says so. With one shuffle less our
@@ -1032,14 +1128,15 @@ priv fn change_zone(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
     }
     let n = match what { .Target(n) | .Targets { first: n, .. } => n, _ => fail Unsupported { what: "ChangeZone of something else" } }
     match r.targets[n.to_u64()].what {
+        .Permanent(_) if to == "Exile" && instruction.contains("cards from graveyards") => fail Unsupported { what: "exiling from the battlefield and from graveyards, where the record says only one" },
         .Permanent(_) | .PermanentOrSpell { .. } | .PermanentOrGraveyard { .. } => {
             if to == "Exile" && (from == "" || from == "Battlefield") { return .Exile { what, more } }
             if to == "Hand" && (from == "" || from == "Battlefield") { return .Bounce(what) }
         }
-        .InGraveyard(_) => {
+        .InGraveyard(_) if from == "" || from == "Graveyard" => {
             match to { "Exile" => { return .Exile { what, more } }, "Hand" => { return .ToHand(what) }, "Battlefield" => { return back }, _ => {} }
         }
-        .InExile(_) => {
+        .InExile(_) if from == "" || from == "Exile" => {
             match to { "Graveyard" => { return .ToGraveyard(what) }, "Hand" => { return .ToHand(what) }, "Battlefield" => { return back }, _ => {} }
         }
         .Spell(_) if to == "Exile" && (from == "" || from == "Stack") => { return .Exile { what, more } }
@@ -1132,7 +1229,7 @@ priv fn reveal_to_cast(e: std.json.DocNode, then: std.json.DocNode, mut r: Readi
 
 /// Reads a public reveal that stops after the required number of matching cards.
 priv fn exile_until(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "exile from the top until", "|type|player|until|count|keep_all|")?
+    only(e, "exile from the top until", "|type|player|until|count|keep_all|rest|")?
     let who = about(at(e, "player")?, group, mut r, mut b)?
     let goal = at(e, "until")?
     let name_slot: Option<u32> = .None
@@ -1188,7 +1285,7 @@ priv fn repeat_exile_to_hand(e: std.json.DocNode, group: u64, mut r: Reading, mu
 }
 
 priv fn reveal_until(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "RevealUntil", "|type|player|count|filter|kept_destination|rest_destination|rest_order|enter_tapped|enters_under|")?
+    only(e, "RevealUntil", "|type|player|count|filter|kept_destination|rest_destination|rest_order|enter_tapped|enters_under|attach_to|")?
     let who = library_player(at(e, "player")?, group, mut r, mut b)?
     let to: cards.Into = match text_in(e, "kept_destination") {
         "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile,
@@ -1226,7 +1323,30 @@ priv fn reveal_until(e: std.json.DocNode, group: u64, mut r: Reading, mut b: car
         let query = b.count_moves(step, cards.MoveCount { what: b.add_filter(nothing_special(mut b)), to: .Some(.Exile) })
         b.add_amount(.Moved { step, query })
     } else { amount(n, r, mut b)? }
+    if has_field(e, "attach_to") {
+        if !(to is .Field || to is .FieldTapped) || rest == cards.RevealRemainder.Move(to) { fail Unsupported { what: "a revealed card attached outside the battlefield" } }
+        attach_first(at(e, "attach_to")?, .None, mut r, mut b)?
+    }
     .RevealUntil { who, count, what: b.add_filter(what), to, rest, under_caster }
+}
+
+/// `attach_to`: a step that says what the next instruction's cards or tokens enter attached to (CR 303.4f, 301.5b). For a described
+/// permanent the player chooses one that the card can be attached to.
+priv fn attach_first(host: std.json.DocNode, card: Option<cards.Ref>, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let to: cards.Ref = match tag(host) {
+        "SelfRef" => about(host, 0, mut r, mut b)?,
+        "AttachedTo" if r.attaches != 0 => .Host,
+        "TriggeringSource" if r.event == "object" => .It,
+        "TriggeringSource" => about(host, 0, mut r, mut b)?,
+        "LastCreated" => { require_local_created(r)?; .Created }
+        "Typed" if card.is_some() => {
+            let hosts = on_board(host, Reading { resolution_filter: true, ..r.clone() }, mut b)?
+            add_step(mut r, .NextEntersOnOne { card: card ?? .Itself, hosts })
+            return
+        }
+        other => fail Unsupported { what: "something that enters attached to $other" },
+    }
+    add_step(mut r, .NextEntersOn { to })
 }
 
 /// The two complementary filters partition the same revealed batch.
@@ -1239,7 +1359,7 @@ priv fn split_revealed_top(e: std.json.DocNode, keep: std.json.DocNode, r: Readi
         text_in(keep, "kind") != "Spell" || text_in(put, "kind") != "Spell" { return .None }
     let matching = at(move_, "target")?
     let rest = at(bottom, "target")?
-    if tag(matching) != "TrackedSetFiltered" || tag(rest) != "TrackedSetFiltered" || number_in(matching, "id") != 0 || number_in(rest, "id") != 0 { return .None }
+    if tag(matching) != "TrackedSetFiltered" || tag(rest) != "TrackedSetFiltered" || number_in(matching, "id")? != 0 || number_in(rest, "id")? != 0 { return .None }
     let what = at(matching, "filter")?
     let inverse = at(rest, "filter")?
     if tag(inverse) != "Not" || !is_same(what, at(inverse, "filter")?) || tag(at(bottom, "library_position")?) != "Bottom" { return .None }
@@ -1292,7 +1412,7 @@ priv fn split_revealed(reveal: std.json.DocNode, first: std.json.DocNode, r: Rea
     if tag(a) != "ChangeZoneAll" || tag(b_) != "ChangeZoneAll" { return .None }
     let matched = at(a, "target")?
     let remaining = at(b_, "target")?
-    if tag(matched) != "TrackedSetFiltered" || tag(remaining) != "TrackedSetFiltered" || number_in(matched, "id") != 0 || number_in(remaining, "id") != 0 { return .None }
+    if tag(matched) != "TrackedSetFiltered" || tag(remaining) != "TrackedSetFiltered" || number_in(matched, "id")? != 0 || number_in(remaining, "id")? != 0 { return .None }
     let same = at(matched, "filter")?
     let inverse = at(remaining, "filter")?
     if tag(inverse) != "Not" || !is_same(same, at(inverse, "filter")?) { return .None }
@@ -1358,7 +1478,7 @@ priv fn dig_choice(e: std.json.DocNode, next: std.json.DocNode, mut r: Reading, 
         let to_hand = take.get("effect") ?? take
         let remainder = put.get("effect") ?? put
         let gate = put.get("condition") ?? put
-        if tag(at(claim, "player")?) != "Controller" || number_in(claim, "count") != 1 ||
+        if tag(at(claim, "player")?) != "Controller" || number_in(claim, "count")? != 1 ||
             tag(to_hand) != "ChangeZone" || text_in(to_hand, "destination") != "Hand" || tag(at(to_hand, "target")?) != "ParentTarget" ||
             tag(remainder.get("target") ?? remainder) != "ParentTarget" ||
             !declined_top_choice(gate)? { return .None }
@@ -1384,7 +1504,7 @@ priv fn dig_choice(e: std.json.DocNode, next: std.json.DocNode, mut r: Reading, 
     if tag(at(e, "player")?) != "Controller" { return .None }
     let .LookAtTop { count, who: .You } = dig(e, 0, mut r, mut b)? else { return .None }
     if b.amount(count) != cards.Amount.Fixed(1) { return .None }
-    let what = if condition_kind == "RevealedHasCardType" { revealed_type_filter(condition, mut b)? } else {
+    let what = if condition_kind == "RevealedHasCardType" { revealed_type_filter(condition, r, mut b)? } else {
         only(condition, "a filter on the looked-at card", "|type|filter|")?
         let place = Place.Library
         let found = filter(at(condition, "filter")?, mut place, r, mut b)?
@@ -1404,7 +1524,8 @@ priv fn declined_top_choice(gate: std.json.DocNode) -> bool fails { Unsupported 
 
 /// "Look at the top three cards. Put one into your hand and the rest into your graveyard."
 priv fn dig(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "Dig", "|type|player|count|destination|keep_count|up_to|filter|rest_destination|rest_order|rest_remainder|reveal|enter_tapped|conditional_enter_with_counters|constraint|face_down|rest_to_hand_if|")?
+    only(e, "Dig", "|type|player|count|destination|keep_count|up_to|filter|rest_destination|rest_order|rest_remainder|reveal|enter_tapped|conditional_enter_with_counters|constraint|face_down|rest_to_hand_if|source|rest_split_top_count|keep_count_expr|")?
+    if text_in(e, "source") != "" { return dig_again(e, mut r, mut b)? }
     if r.scope is .Some(all) {
         // "Look at the top card of each player's library", and nothing more.
         let who = at(e, "player")?
@@ -1439,7 +1560,11 @@ priv fn dig(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) 
         other => fail Unsupported { what: "Dig in the library of $other" },
     }
     let count = amount(at(e, "count")?, r, mut b)?
-    let most = number_in(e, "keep_count")
+    let most = if has_field(e, "keep_count_expr") {
+        if !(rule is .None) || !yes(e, "up_to") || has_field(e, "keep_count") { fail Unsupported { what: "Dig for a number of cards with other terms" } }
+        rule = .UpTo(amount(at(e, "keep_count_expr")?, r, mut b)?)
+        std.u32.MAX.to_u64()
+    } else { number_in(e, "keep_count")? }
     let entry_counters = cards.NO_ENTRY_COUNTS
     if has_field(e, "conditional_enter_with_counters") {
         if text_in(e, "destination") != "Battlefield" || most != 1 { fail Unsupported { what: "conditional entry counters without one possible entrant" } }
@@ -1487,6 +1612,12 @@ priv fn dig(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) 
     let rest: Option<cards.Rest> = match (text_in(e, "rest_destination"), text_in(e, "rest_order"), text_in(e, "rest_remainder")) {
         ("Graveyard", "", "") => .Some(.Graveyard),
         ("Hand", "", "") => .Some(.Hand),
+        ("Exile", "", "") => .Some(.Exile),
+        // As many on top as there were cards: all of the rest.
+        ("Library", "player_choice", "") if has_field(e, "rest_split_top_count") => {
+            if amount(at(e, "rest_split_top_count")?, r, mut b)? != count && !is_same(at(e, "rest_split_top_count")?, at(e, "count")?) { fail Unsupported { what: "Dig, some of the rest on top" } }
+            .Some(.TopInOrder)
+        }
         ("Library", "player_choice", "") => .Some(.Bottom),
         ("Library", "random", "") => .Some(.BottomAtRandom),
         ("Library", "", "if_not_entered") if to is .Field && most == 1 &&
@@ -1506,12 +1637,37 @@ priv fn dig(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) 
         options: b.take_options(entry_counters, rule), face_down }
 }
 
+/// "... and one of them into your graveyard": a second choice among the cards of the same look. What happens to the rest happens at the end
+/// (CR 608.2c).
+priv fn dig_again(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    if text_in(e, "source") != "prior_look" || has_field(e, "count") || has_field(e, "constraint") || yes(e, "face_down") || r.scope.is_some() || r.may { fail Unsupported { what: "a second choice from a look with other terms" } }
+    let last = r.effects.len()
+    if last == r.branch_start { fail Unsupported { what: "a second choice without a look" } }
+    let .Take { count, what, least, most, to, rest: before, reveal, face_down, library, options } = r.effects[last - 1].what else { fail Unsupported { what: "a second choice without a look" } }
+    let own: Option<cards.Rest> = match (text_in(e, "rest_destination"), text_in(e, "rest_order")) {
+        ("", "") => .None, ("Graveyard", "") => .Some(.Graveyard), ("Hand", "") => .Some(.Hand), ("Exile", "") => .Some(.Exile),
+        ("Library", "player_choice") => .Some(.Bottom), ("Library", "random") => .Some(.BottomAtRandom),
+        (where_, how) => fail Unsupported { what: "a second choice, the rest to $where_ $how" },
+    }
+    if own.is_some() && before.is_some() { fail Unsupported { what: "two places for the rest of a look" } }
+    r.effects[last - 1].what = .Take { count, what, least, most, to, rest: .None, reveal, face_down, library, options }
+    let into: cards.Into = match text_in(e, "destination") {
+        "Hand" => .Hand, "Graveyard" => .Graveyard, "Exile" => .Exile, "Battlefield" => if yes(e, "enter_tapped") { .FieldTapped } else { .Field },
+        other => fail Unsupported { what: "a second choice to $other" },
+    }
+    let place = Place.Library
+    let wanted = if tag(at(e, "filter")?) == "Any" { nothing_special(mut b) } else { filter(at(e, "filter")?, mut place, r, mut b)? }
+    let n = number_in(e, "keep_count")?
+    if place != Place.Library || n == 0 || n > 200 { fail Unsupported { what: "an unclear second choice from a look" } }
+    .Take { count: cards.NO_AMOUNT, what: b.add_filter(wanted), least: if yes(e, "up_to") { 0 } else { n.to_u32() }, most: n.to_u32(), to: into, rest: if own.is_some() { own } else { before }, library }
+}
+
 priv fn dig_by_category(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
     only(e, "DigByCategory", "|type|count|player|reveal|filters|up_to_each|each_required|selection_destination|optional_alternate_destination|choose_alternate_if|rest_destination|rest_order|")?
-    let must = number_in(e, "each_required") == 1
+    let must = number_in(e, "each_required")? == 1
     let who = at(e, "player")?
     only(who, "the library's owner", "|type|")?
-    if r.scope.is_some() || tag(who) != "Controller" || !yes(e, "reveal") || (!must && number_in(e, "up_to_each") != 1) || (must && (has_field(e, "up_to_each") || has_field(e, "choose_alternate_if"))) ||
+    if r.scope.is_some() || tag(who) != "Controller" || !yes(e, "reveal") || (!must && number_in(e, "up_to_each")? != 1) || (must && (has_field(e, "up_to_each") || has_field(e, "choose_alternate_if"))) ||
         text_in(e, "selection_destination") != "Hand" || text_in(e, "optional_alternate_destination") != (if must || !has_field(e, "choose_alternate_if") { "" } else { "Battlefield" }) ||
         text_in(e, "rest_destination") != "Library" || text_in(e, "rest_order") != "random" {
         fail Unsupported { what: "DigByCategory with different choices, destinations or visibility" }
@@ -1542,7 +1698,7 @@ priv fn dig_with_fallback(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
     only(who, "the fallback player", "|type|")?
     only(any, "the fallback filter", "|type|")?
     if yes(e, "reveal") || text_in(then, "kind") != "Spell" || tag(c) != "Not" || !is_performed(branch) || tag(second) != "Dig"
-        || tag(who) != "Controller" || tag(any) != "Any" || text_in(second, "destination") != "Hand" || number_in(second, "keep_count") != 1 {
+        || tag(who) != "Controller" || tag(any) != "Any" || text_in(second, "destination") != "Hand" || number_in(second, "keep_count")? != 1 {
         fail Unsupported { what: "a fallback library choice with another condition or destination" }
     }
     let first = dig(e, 0, mut r, mut b)?
@@ -1582,8 +1738,8 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         let price = at(p, "cost")?
         let way: u32 = if tag(price) == "SelfManaCostReduced" {
             only(price, "a foretell cost", "|type|reduction|")?
-            b.ways([cards.Way { kind: .Foretell, from: .Exile, cost: cards.Cost { generic: number_in(price, "reduction").to_u8(), ..cards.FREE } }]).first + 1
-        } else if tag(price) == "Cost" && number_in(price, "generic") == 0 && size_in(price, "shards") == 0 { 0 }
+            b.ways([cards.Way { kind: .Foretell, from: .Exile, cost: cards.Cost { generic: byte_in(price, "reduction")?, ..cards.FREE } }]).first + 1
+        } else if tag(price) == "Cost" && number_in(price, "generic")? == 0 && size_in(price, "shards") == 0 { 0 }
         else { fail Unsupported { what: "another foretell cost" } }
         let target = at(e, "target")?
         let what: cards.Ref = if tag(target) == "ParentTarget" || tag(target) == "SelfRef" {
@@ -1614,12 +1770,14 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         return
     }
     if tag(p) != "PlayFromExile" { fail Unsupported { what: "leave to play, ${tag(p)}" } }
-    only(p, "leave to play", "|type|duration|mode|granted_to|mana_spend_permission|without_paying_mana_cost|card_filter|only_during_next_turn|single_use|uses|cast_cost_modifier|opponent_cast_surcharge|play_window|graveyard_destination_replacement|")?
+    only(p, "leave to play", "|type|duration|mode|granted_to|mana_spend_permission|without_paying_mana_cost|card_filter|only_during_next_turn|single_use|uses|cast_cost_modifier|opponent_cast_surcharge|play_window|graveyard_destination_replacement|alt_ability_cost|")?
     if p.get("play_window") is .Some(window) && !window.is_null() {
         only(window, "when a permission can be used", "|condition|")?
         let when = condition(at(window, "condition")?, Reading { instruction: "", ..r.clone() }, mut b)?
         gate = if gate == cards.ALWAYS { when } else { b.add_condition(.Both { a: gate, b: when }) }
     }
+    let how = text_in(p, "mode")
+    if !(how == "" || how == "Play" || how == "Cast") { fail Unsupported { what: "leave to $how a card in exile" } }
     let after: cards.SpellAfter = match text_in(p, "graveyard_destination_replacement") {
         "" => .Usual, "Exile" => .Exile, other => fail Unsupported { what: "a spell from exile that then goes to $other" },
     }
@@ -1628,7 +1786,7 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         other => fail Unsupported { what: "leave to play with $other" },
     }
     let until = permitted_until(at(p, "duration")?, for_owner)?
-    let uses: cards.PermitUses = if yes(p, "single_use") { .One } else { match number_in(p, "uses") { 0 => .Any, 1 => .One, 2 => .Two, n => fail Unsupported { what: "leave to play $n of the cards" } } }
+    let uses: cards.PermitUses = if yes(p, "single_use") { .One } else { match number_in(p, "uses")? { 0 => .Any, 1 => .One, 2 => .Two, n => fail Unsupported { what: "leave to play $n of the cards" } } }
     let single_use = !(uses is .Any)
     let opponent_tax: u32 = if p.get("opponent_cast_surcharge") is .Some(more) && !more.is_null() {
         let price = cost(more)? ?? fail Unsupported { what: "a surcharge without a cost" }
@@ -1649,9 +1807,12 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         }
         "SelfRef" if r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Lend { until: .CastSourceFromExile, .. } => .Paid,
         "SelfRef" => .Itself,
+        "EventObjects" if r.keeps_attackers => .Kept,
         other => fail Unsupported { what: "leave to play $other" },
     }
     let free = yes(p, "without_paying_mana_cost")
+    let life = has_field(p, "alt_ability_cost") && read_life_cast_cost(at(p, "alt_ability_cost")?)?
+    if life && free { fail Unsupported { what: "a spell that is free and costs life" } }
     let spell_kinds: u32 = if has_field(p, "card_filter") { permission_spell_kinds(at(p, "card_filter")?)? } else { 0 }
     if single_use && what is .Moved && r.effects.len() >= r.branch_start + 2 {
         let top = r.effects.len() - 1
@@ -1672,6 +1833,11 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
     let just_concealed = what is .Moved && !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .ExileTop { face_down: true, .. }
     let look = just_concealed && gate == cards.ALWAYS && (r.instruction == "" || std.text.ascii_lower_str(r.instruction).contains("look at and play"))
     add_step(mut r, .MayPlay { what, until, lands: text_in(p, "mode") != "Cast" && spell_kinds == 0, free, any_mana, only: gate, for_owner, spell_kinds, next_turn_only, look, uses, opponent_tax, after })
+    if life {
+        if for_owner { fail Unsupported { what: "life for a spell that its owner may cast" } }
+        r.may = false
+        add_step(mut r, .PlayForLife(what))
+    }
     if p.get("cast_cost_modifier") is .Some(change) && !change.is_null() {
         only(change, "a permission with another price", "|mode|amount|")?
         let more = cost(at(change, "amount")?)? ?? fail Unsupported { what: "a permission that raises the cost by nothing" }
@@ -1767,9 +1933,42 @@ priv fn permitted_until(x: std.json.DocNode, for_owner: bool = false) -> cards.U
     fail Unsupported { what: "leave to play for a strange time" }
 }
 
+/// "Exile all cards from target player's hand and graveyard" at once.
+priv fn exile_from_zones(e: std.json.DocNode, all: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "exiling from several zones", "|type|destination|target|actor|")?
+    if r.may || r.later || r.scope.is_some() { fail Unsupported { what: "a choice of what to exile from several zones" } }
+    let parts = if tag(all) == "Or" { at(all, "filters")? } else { all }
+    let count = if tag(all) == "Or" { parts.len() } else { 1 }
+    let steps: Vec<cards.Do> = []
+    for i in 0..count {
+        let part = if tag(all) == "Or" { item(parts, i) } else { all }
+        let place = Place.Board
+        let f = filter(part, mut place, r, mut b)?
+        let what = b.add_filter(f)
+        let zones = match place {
+            .Board => zones_of([.Battlefield]), .Graveyard => zones_of([.Graveyard]), .Hand => zones_of([.Hand]), .Exile | .Stack | .Library | .Command => fail Unsupported { what: "exiling from another zone" },
+            .Several { zones } => zones,
+        }
+        for (zone, from) in [(state.Zone.Battlefield, cards.MoveOrigin.Field), (.Hand, .Hand), (.Graveyard, .Graveyard)] {
+            if zones & zones_of([zone]) != 0 { steps.push(cards.always(.MoveAll { what, from, to: .Exile })); zones &= ~zones_of([zone]) }
+        }
+        if zones != 0 { fail Unsupported { what: "exiling from another zone" } }
+    }
+    if steps.len() == 1 { add_step(mut r, steps[0].what) } else { add_step(mut r, .ExileTogether(b.effects(steps))) }
+}
+
+/// The record can leave out where a card returns from. These sentences say that it is in the graveyard.
+priv fn returns_from_graveyard(r: Reading) -> bool {
+    let words = std.text.ascii_lower_str(r.instruction)
+    if !r.is_trigger { return words.contains("activate only if this card is in your graveyard") }
+    words.starts_with("when ~ dies, return it to the battlefield ") || words.contains("when ~ dies this turn, return it to the battlefield ") ||
+        (words.contains("if this card is in your graveyard") && words.contains("return this card to the battlefield")) ||
+        (r.attaches == 1 && words.starts_with("when enchanted creature dies, return this card to the battlefield at the beginning of the next end step"))
+}
+
 /// "Search its controller's graveyard, hand, and library for all cards with the same name and exile them."
 priv fn names_three_zones(e: std.json.DocNode) -> bool {
-    mentions(e.get("target") ?? e, "InAnyZone") && mentions(e.get("target") ?? e, "SameNameAsParentTarget")
+    mentions(e.get("target") ?? e, "InAnyZone") && mentions(e.get("target") ?? e, "Library") && mentions(e.get("target") ?? e, "SameNameAsParentTarget")
 }
 /// Phase moves them all at once. The player searches, so those in hidden zones can be missed (CR 701.23b).
 priv fn sweep_by_name(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {

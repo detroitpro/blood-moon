@@ -2,8 +2,12 @@ namespace reader
 
 /// Only independently checked records go in this file. Candidate files are opened by `lab written`.
 pub const WRITTEN_PATH: str = "engine/reader/written/accepted.json"
+/// Cards that phase marks as misread and that play right all the same, each with the reason.
+pub const CHECKED_PATH: str = "engine/reader/written/checked.json"
+/// In place of a name: every card is taken as it is. Only for measurements that always play the same cards.
+priv const EVERY_CARD: str = "*"
 
-pub struct Written { priv rows: Map<str, str> }
+pub struct Written { priv rows: Map<str, str>, priv checked: Set<str> }
 pub struct WrittenProblem { pub why: str }
 
 pub fn Written.parse(bytes: [u8]) -> Written fails { std.json.Bad, WrittenProblem } {
@@ -18,7 +22,25 @@ pub fn Written.parse(bytes: [u8]) -> Written fails { std.json.Bad, WrittenProble
         require_written(f.value.is_array() && f.value.len() > 0, "expected one or more face entries for $name")?
         rows.insert(name, std.text.from_utf8_lossy(f.value.raw_bytes()))
     }
-    Written { rows }
+    Written { rows, checked: Set.new() }
+}
+/// Takes in the names of `checked.json`.
+pub fn Written.add_checked(mut w: Written, bytes: [u8]) fails { std.json.Bad } {
+    let doc = std.json.Doc.parse_bytes(bytes)?
+    let all = doc.root().fields()
+    while all.next(doc.root()) is .Some(f) { let _ = w.checked.insert(f.key_str().clone()) }
+}
+/// Whether somebody has looked at this card, which phase marks as misread.
+fn Written.is_settled(w: Written, name: str) -> bool { w.rows.get_view(name).is_some() || w.checked.contains(name) || w.checked.contains(EVERY_CARD) }
+
+/// A field that a settled card gets, so that `import.card` takes it in spite of phase's mark.
+priv const SETTLED: str = ",\"settled\":true}"
+fn settle(json: str) -> str { if json.ends_with(SETTLED) { json.clone() } else { "${json[0..json.trim_end().len() - 1]}$SETTLED" } }
+/// Phase marks the cards that it knows it reads wrongly. Four in ten of them play right all the same. A marked card plays only
+/// when somebody has looked at it.
+pub fn misread(card: std.json.DocNode) -> bool {
+    let marked = confirmed_misparse(card) || (card.get("other_face") is .Some(back) && confirmed_misparse(back))
+    marked && card.get("settled").is_none()
 }
 
 pub fn Written.names(w: Written) -> Vec<str> {
@@ -73,6 +95,26 @@ fn no_written_text(n: std.json.DocNode) fails { WrittenProblem } {
     }
 }
 
+/// A new face that an entry brings along: its name and its card types.
+@derive(Eq, Show) pub struct NewFace { pub name: str, pub kinds: Vec<str> }
+
+/// The second halves that the card file doesn't have. Their names can be chosen like all others (CR 201.4).
+pub fn Written.new_faces(w: Written) -> Vec<NewFace> fails { std.json.Bad } {
+    let out: Vec<NewFace> = []
+    for row in w.rows.values_view() {
+        if !row.contains("\"new\"") { continue }
+        let doc = std.json.Doc.parse(row)?
+        let faces = doc.root().elems()
+        while faces.next(doc.root()) is .Some(x) {
+            let .Some(half) = x.get("new") else { continue }
+            let .Some(line) = half.get("card_type") else { continue }
+            let .Some(all) = line.get("core_types") else { continue }
+            out.push(NewFace { name: text_in(half, "name"), kinds: [(if all.at(i) is .Some(k) { k.as_str() ?? "" } else { "" }) for i in 0..all.len()] })
+        }
+    }
+    out
+}
+
 /// A part of an entry that isn't used, because something else is read in its place.
 @derive(Eq, Show)
 pub struct Skipped {
@@ -101,6 +143,10 @@ pub fn mend_written(card: std.json.DocNode, entry: str, use_grammar: bool = true
 
 /// The same, and says which parts of the entry it left out.
 pub fn mend_written_telling(card: std.json.DocNode, entry: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { std.json.Bad, WrittenProblem } {
+    let json = mend_faces(card, entry, how, mut skipped)?
+    if misread(card) { settle(json) } else { json }
+}
+fn mend_faces(card: std.json.DocNode, entry: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { std.json.Bad, WrittenProblem } {
     let doc = std.json.Doc.parse(entry)?
     let root = doc.root()
     require_written(root.is_array() && root.len() > 0, "expected one or more face entries")?
@@ -108,7 +154,7 @@ pub fn mend_written_telling(card: std.json.DocNode, entry: str, how: Reading, mu
     let back: Option<std.json.DocNode> = .None
     let items = root.elems()
     while items.next(root) is .Some(x) {
-        written_fields(x, "|face|parts|all|misplaced|keep|fields|")?
+        written_fields(x, "|face|parts|all|misplaced|keep|fields|new|gone|")?
         match index_of(x, "face") {
             0 => { require_written(front.is_none(), "duplicate front face")?; front = .Some(x) }
             1 => { require_written(back.is_none(), "duplicate back face")?; back = .Some(x) }
@@ -116,6 +162,11 @@ pub fn mend_written_telling(card: std.json.DocNode, entry: str, how: Reading, mu
         }
     }
     let other = card.get("other_face")
+    if front is .Some(x) { require_written(x.get("new").is_none(), "only the second half can be new")? }
+    if back is .Some(x) && x.get("new") is .Some(half) {
+        let whole = mend_written_face(card, front, new_half(card, x, half)?, how, mut skipped)?
+        return split_card(whole)?
+    }
     require_written(back.is_none() || other.is_some(), "back face does not exist")?
     let joined = if other is .Some(n) {
         let behind: Vec<Skipped> = []
@@ -126,14 +177,78 @@ pub fn mend_written_telling(card: std.json.DocNode, entry: str, how: Reading, mu
     mend_written_face(card, front, joined, how, mut skipped)?
 }
 
+/// The record of a second half that the card file leaves out, or that it mixed up with another card's. The entry says its
+/// name, cost and types. It has no printed lines, so the parts name none, and the page shows only the picture.
+fn new_half(card: std.json.DocNode, src: std.json.DocNode, half: std.json.DocNode) -> str fails { WrittenProblem } {
+    require_written(paper(card), "excluded card type or digital text")?
+    let layout = text_in(card, "layout")
+    require_written(layout == "" || layout == "split", "a new half needs a split card, and this one is $layout")?
+    let instead = src.get("misplaced")
+    require_written(instead.is_none() || raw_written(instead) == "true", "misplaced must be true when present")?
+    require_written(card.get("other_face").is_some() == instead.is_some(), "a new half needs misplaced: true exactly when the file has another second face")?
+    require_written(src.get("all").is_none() && src.get("keep").is_none(), "a new half has no all and no keep")?
+    written_fields(half, "|name|mana_cost|card_type|")?
+    require_written(text_in(half, "name") != "" && text_in(half, "name") != text_in(card, "name"), "a new half needs a name of its own")?
+    require_written(field_written(half, "mana_cost")?.is_object() && field_written(half, "card_type")?.is_object(), "a new half needs its mana cost and its types")?
+    let parts = field_written(src, "parts")?
+    require_written(parts.is_array() && parts.len() > 0, "a new half needs its parts")?
+    let all: Vec<Part> = []
+    let items = parts.elems()
+    while items.next(parts) is .Some(p) {
+        written_fields(p, "|list|record|")?
+        let record = written_record(p)?
+        all.push(Part { list: list_written(p, "list")?, json: std.text.from_utf8_lossy(record.raw_bytes()) })
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    let said = half.fields()
+    while said.next(half) is .Some(f) { append(mut out, "${quote(f.key_str())}:${std.text.from_utf8_lossy(f.value.raw_bytes())}") }
+    append(mut out, "\"oracle_text\":\"\",\"face_index\":1")
+    // Who may play it, where it was printed and its picture are the same for both halves.
+    for key in ["scryfall_oracle_id", "legalities", "printings", "metadata"] {
+        if card.get(key) is .Some(x) { append(mut out, "${quote(key)}:${std.text.from_utf8_lossy(x.raw_bytes())}") }
+    }
+    if src.get("fields") is .Some(x) {
+        written_fields(x, WRITTEN_RULE_FIELDS)?
+        no_written_text(x)?
+        require_written(!unread(x), "fields include an unread sentinel")?
+        let more = x.fields()
+        while more.next(x) is .Some(f) { append(mut out, "${quote(f.key_str())}:${std.text.from_utf8_lossy(f.value.raw_bytes())}") }
+        if x.get("keywords").is_none() { append(mut out, "\"keywords\":[]") }
+    } else { append(mut out, "\"keywords\":[]") }
+    for list in LISTS {
+        let values = [p.json.clone() for p in all if p.list == list]
+        append(mut out, "${quote(list.key())}:[${std.text.join(values, ",")}]")
+    }
+    out.push_byte('}')
+    out.to_str() ?? "{}"
+}
+
+/// The card file has such a card as one with a single face.
+fn split_card(whole: str) -> str fails { std.json.Bad } {
+    let doc = std.json.Doc.parse(whole)?
+    let n = doc.root()
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) {
+        let key = f.key_str()
+        if key != "layout" && key != "face_index" { append(mut out, "${quote(key)}:${std.text.from_utf8_lossy(f.value.raw_bytes())}") }
+    }
+    append(mut out, "\"layout\":\"split\",\"face_index\":0")
+    out.push_byte('}')
+    out.to_str() ?? "{}"
+}
+
 fn mend_written_face(n: std.json.DocNode, proposal: Option<std.json.DocNode>, other: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { std.json.Bad, WrittenProblem } {
     let found = if how is .InGame { repairs(n, proposal.is_some()) } else { Repair {} }
     let .Some(src) = proposal else { return render(n, found.edits, other, found.warnings_read) }
     require_written(paper(n), "excluded card type or digital text")?
     let parts = field_written(src, "parts")?
-    require_written(parts.is_array() && parts.len() > 0, "parts must be a nonempty array")?
     let full = src.get("all")
     let whole = full.is_some() && raw_written(full) == "true"
+    // A whole face can have all of its lines in `keep` and `fields`.
+    require_written(parts.is_array() && (parts.len() > 0 || whole), "parts must be an array, and not an empty one without all: true")?
     require_written(full.is_none() || whole, "all must be true when present")?
     let correction = src.get("misplaced")
     require_written(correction.is_none() || (whole && raw_written(correction) == "true"), "misplaced requires all: true and must be true")?
@@ -163,12 +278,17 @@ fn written_span(p: std.json.DocNode, lines: [str]) -> (u64, u64, str) fails { Wr
     (first, last, text)
 }
 
-fn written_part(p: std.json.DocNode, printed: str) -> Part fails { WrittenProblem } {
-    let list = list_written(p, "list")?
+fn written_record(p: std.json.DocNode) -> std.json.DocNode from { p } fails { WrittenProblem } {
     let record = field_written(p, "record")?
     require_written(record.is_object() && record.len() > 0, "record must be a nonempty object")?
     require_written(!unread(record), "record includes an unread sentinel")?
     no_written_text(record)?
+    record
+}
+
+fn written_part(p: std.json.DocNode, printed: str) -> Part fails { WrittenProblem } {
+    let list = list_written(p, "list")?
+    let record = written_record(p)?
     let raw = std.text.from_utf8_lossy(record.raw_bytes())
     Part { list, json: "${raw[0..raw.len() - 1]},\"description\":${quote(printed)}}" }
 }
@@ -268,13 +388,51 @@ fn keep_records(n: std.json.DocNode, lines: [str], line: u64, has_fields: bool, 
         while items.next(old) is .Some(x) {
             if text_in(x, "description") == "" || !written_description_matches(x, lines[line], text_in(n, "name"), list) { continue }
             // An unread cost or permission can be in the entry's own `fields`.
-            if unread(x) { require_written(has_fields || only_keywords(lines[line], text_in(n, "name")), "kept line $line is unread in phase's record and needs a part")?; continue }
+            if unread(x) { require_written(has_fields || (only_keywords(lines[line], text_in(n, "name")) && has_keywords(n, lines[line])), "kept line $line is unread in phase's record and needs a part")?; continue }
             all.push(Part { list, json: std.text.from_utf8_lossy(x.raw_bytes()) })
             at.push(line)
         }
     }
 }
 
+/// Phase's records that an entry with kept lines loses: their words are no line of the card, so no kept line finds them.
+/// "Chapter 2", living metal, bushido and casualty are like that. The entry needs a part of its own for them, or says in `gone` why
+/// the card loses nothing.
+pub fn lost_records(card: std.json.DocNode, entry: str) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let doc = std.json.Doc.parse(entry)?
+    let items = doc.root().elems()
+    while items.next(doc.root()) is .Some(src) {
+        if src.get("keep").is_none() || text_in(src, "gone") != "" { continue }
+        let .Some(n) = (if index_of(src, "face") == 0 { Option.Some(card) } else { card.get("other_face") }) else { continue }
+        let .Some(parts) = src.get("parts") else { continue }
+        let lines = text_in(n, "oracle_text").split("\n")
+        for list in LISTS {
+            let .Some(old) = n.get(list.key()) else { continue }
+            // Parts in the same list can stand for it. Nobody but the writer knows.
+            let written: u64 = 0
+            for i in 0..parts.len() { if parts.at(i) is .Some(p) && text_in(p, "list") == list.key() { written += 1 } }
+            let strange: u64 = 0
+            // A part for a record that phase couldn't read stands for that one, and for no other.
+            let replaced: u64 = 0
+            for i in 0..old.len() {
+                let .Some(x) = old.at(i) else { continue }
+                if unread(x) { replaced += 1; continue }
+                let found = for k in 0..lines.len() { if text_in(x, "description") != "" && written_description_matches(x, lines[k], text_in(n, "name"), list) { break true } } else { false }
+                if !found { strange += 1 }
+            }
+            let free = if written > replaced { written - replaced } else { 0 }
+            if strange > free { out.push("${list.key()}: ${strange} of phase's ${old.len()} have words of their own, and $free parts stand for them") }
+        }
+    }
+    out
+}
+
+/// Whether phase knows as many keywords as this line says. One it couldn't read is nowhere in its record.
+fn has_keywords(n: std.json.DocNode, line: str) -> bool {
+    let known = match n.get("keywords") { .Some(all) => all.len(), .None => 0 }
+    known >= line.split(", ").len()
+}
 /// "Flying, haste" and "Equip {2}": no sentence and no ability with a cost.
 fn only_keywords(line: str, name: str) -> bool {
     let bare = written_line_key(line, name)
