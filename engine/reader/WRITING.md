@@ -146,3 +146,43 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `Choose` with `Opponent` and `selection: {"type":"Random"}`, or with `OtherPlayer`, names the player who is `ChosenPlayer` with `index` 0 afterwards.
 - A replacement of `Moved` with `ChooseOneOf` and only `PutCounter` branches is "enters with your choice of a counter".
 - `Dig.constraint` can be `DifferentPowers`. `ColorPairsAmong` counts the pairs of colours among objects that have exactly two. `CannotCastSpells` is mana for anything but spells.
+
+## Words for Unfinity
+
+Phase has some of these words and the importer added the rest. Phase often leaves out a part of a text here, such as "with a name sticker on it", and calls the record complete. Compare every line with the printed text, and write such a slot again with `correct: true`. The importer refuses a record whose text speaks of a stickered object when no filter in it says so.
+
+### Stickers and tickets
+
+- `PutSticker` puts a sticker on something: `count` (a number, or `{"type":"UpTo","max":N}`), `kind` (`Name`, `Art`, `Ability` or `PowerToughness`; without it any sticker), and `target`. A `Typed` target is not aimed at: the player chooses one of these permanents as the text gets there. `SelfRef` and `ParentTarget` are that object. The tickets are paid, unless there is `ticket_cost_payment: "without_paying"` with a `max_ticket_cost`.
+- `GivePlayerCounter` with `counter_kind: "Ticket"` is "you get {TK}".
+- `NameStickerLetterCount` is a number about name stickers. `stickers` is `{"type":"ThatSticker"}` for the one that the instruction before put on something, and only takes `letters: {"type":"UniqueVowels"}`. Or it is `{"type":"OnObject","scope":SCOPE}` for all name stickers on an object, such as `Source` or `Recipient`. Then `letters` is `Stickers` (how many stickers), `Letter` with a `letter` (how often it occurs), `AtLeast` or `AtMost` with `letters` (how many stickers have that many letters), or `BeginWithChosenLetter` (how many begin with the letter that a `Choose` with `choice_type: "Letter"` named before in the same text).
+- `StickerSizeTotal` with `stat: "Power"` or `"Toughness"` adds up what the power and toughness stickers on permanents you control say.
+- The filter property `Stickered` with an optional `kind` is "with a (name) sticker on it".
+- A `PutsSticker` trigger hears its player putting a sticker on something. `valid_card` is what gets it, and `sticker_kind` the kind. In its text the condition `StickerKindIs` with a `kind` asks about that sticker.
+- `GrantAllStickerAbilitiesOf` with a `source` filter is a modification of a static ability: the affected object has all abilities of the ability stickers on those objects.
+- `CastWithKeyword` with `{"StickerKicker": COST}` gives spells an additional cost, and for it their player may put a sticker on the permanent that the spell becomes.
+- `GenericManaInManaCost` is the generic mana in the mana cost of the spell that the trigger heard. `ObjectTypelineComponentCount` with a `scope` counts supertypes, card types and subtypes. The filter property `CreatureTypeCount` with a `comparator` and a `count` asks for the number of creature types.
+- A sticker sheet is an entry for its whole face with `all: true`. The first two lines are its ability stickers. A sticker that is only keywords has no part: put its line into `keep` and the keywords into `fields.keywords`, in the order of the lines. Two of the same keyword are two entries. Every other ability is a part with its line. The two lines with sizes go into `keep`. The record says nothing about ticket costs, because the printed lines have them.
+
+### Attractions
+
+- `OpenAttractions` with a plain number as `count`, `RollToVisitAttractions`, and `ClaimPrize` are effects. "If you do" after `ClaimPrize` is the condition `EffectOutcome` with `OptionalEffectPerformed`.
+- Triggers: `VisitAttraction` with `valid_card: {"type":"SelfRef"}` is a visit ability of an Attraction, and without `valid_card` it is "whenever you visit an Attraction". `OpensAttraction`, `ClaimsPrize`, and `RollToVisit` are about you. `die_result` on `RollToVisit` is the result of that roll.
+- `AttractionsVisitedThisTurn` is the number of Attractions you visited this turn.
+- `PhaseOutUntilVisitRoll` with a `target` phases it out until you roll a 3 or less while rolling to visit your Attractions. The filter property `NotPhasedOutWithSource` is "that hasn't been phased out with this".
+- The duration `UntilEndOfTurnOrAnyRollOfOne` ends at the end of the turn or as any player rolls a 1.
+
+### Dice
+
+- `NthDieThisTurn` with an `n` is a constraint of a `RolledDie` trigger. `DiceRolledThisTurn` is how many dice you rolled this turn, or with a `result` how many of them came up with it.
+- `StoreRolledDice` stores the results of the `RollDie` before it on the source. `RerollStoredDice` lets the player roll any number of them again. `StoredResultsAlike` is the most stored results that are the same.
+- `ExtraIgnoredDie` with a player as `target`: the next time they roll dice this turn, they roll one more, and you choose one to ignore.
+- The static mode `ChangesRolls` has a `type`: `RerollOncePerTurn` with a `cost`, `NudgeForCounter` (remove a +1/+1 counter for 1 up or down), `NudgeForLifeOncePerTurn` (pay 1 life for 1 up or down), or `ExchangeWithBaseSize` (exchange one result of six-sided dice with the base power or base toughness of the source). `affected` is `SelfRef`.
+- `RollForBaseSize` with `sides`, in the `execute` of a `Moved` replacement: roll twice as it enters, for its base power and its base toughness.
+
+### Other rules
+
+- The keyword `SpaceSculptor`. `ChooseSector` names a sector, and the filter property `InChosenSector` is "in the sector of your choice". `SectorsBlockApart` is "can be blocked this turn only by creatures in the same sector".
+- `Parade`: choose your creatures one at a time, and each gets +1/+1 for each one chosen before it.
+- `ExchangeTextBoxes` has two targets and lasts as long as the source is on the battlefield.
+- `CastNotedCard` in a trigger of `face_down_profile.triggers`: make a copy of the card under the source, and you may cast it, `without_paying_mana_cost`.
