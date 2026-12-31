@@ -275,6 +275,19 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `SeparateIntoPiles` with the `partition_subject` `EachPlayer` or `EachOpponent` lets every player make piles of their own permanents. The `chooser` is `Controller`, `OpponentOfTheirChoice`, or `OwningPlayer` with the `selection` `Random` and a `pile_count` of 3.
 - `Goad` lasts as long as you control the source with the `duration` `WhileControllingHost`.
 
+Part R's words for the open list:
+
+- `multi_target.max` can be `EventContextAmount` in a trigger, with a `min` of 0: "up to that many target creatures".
+- `repeat_while` can stand on a later instruction. Everything from there on repeats, and the targets before it are chosen once. For "any number of times" end with a `NoOp` that is `optional`, and use `EffectOutcome`. What is counted as "this way" starts again each time.
+- `ObjectsShareQuality` with the `subject` `TrackedSet` and the `quality` `Color` asks, right after a `Mill`, whether two of these cards have a color in common.
+- `distribute` works in a mode, and for the targets after another target. The amount can be an `IfThenElse`.
+- `Sacrifice` of `AttachedTo` is "enchanted permanent's controller sacrifices it".
+- `Choose` with `{"CreatureType": {"options": [...]}}` takes the eight types from Elemental to Treefolk, in that order.
+- The mana restriction `{"ChosenTypeOrAbility": {"creature": true}}` is for a creature spell of the chosen type and for abilities of creature sources of that type. With `false` it is any spell and any source of that type.
+- `PowerParity` is `ManaValueParity` for power.
+- Names for `Deed`: `PayLifeEntering` in a `Moved` replacement pays any amount of life, and `LifeLostEntering` is that amount. `DestroyAttached` has the object `to` and a `filter` for what is attached to it. `MoreOrLessOfEachKind` with `to`, and `CounterForEachKind` and `OneMoreOnEach` with a `filter`, ask about each kind of counter.
+- After `Bolster` the chosen creature is `TrackedSet` 0. After a `Discard` of one card, that card is `TrackedSet` 0.
+
 ## Words for Unfinity
 
 Phase has some of these words and the importer added the rest. Phase often leaves out a part of a text here, such as "with a name sticker on it", and calls the record complete. Compare every line with the printed text, and write such a slot again with `correct: true`. The importer refuses a record whose text speaks of a stickered object when no filter in it says so.
