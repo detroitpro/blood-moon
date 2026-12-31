@@ -50,7 +50,7 @@ Every card here has a corrected record in [misread-V-first.json](misread-V-first
 | Seasons Past | `ChooseObjectsIntoTrackedSet` in a graveyard, `distinct_property: "ManaValue"` | Any number of cards, all with different mana values. | CR 608.2d |
 | Serra Bestiary | `CantBeActivated` with `cost_contains: Tap` | Only abilities with the tap symbol in the cost, mana abilities too. | CR 602.5, ruling of 2004-10-04 |
 | Shifting Shadow | `GrantingObject` attached by a granted upkeep ability | The Aura that gave the ability is attached to the new creature. | CR 201.5, 701.3 |
-| Street Savvy | static `CanBlockAsThoughWithoutLandwalk` | Only the enchanted creature ignores landwalk as it blocks. The importer reads `IgnoreLandwalkForBlocking` for everybody and never looks at `affected`, so that word would be wrong here. | CR 509.1b |
+| Street Savvy | none any more | `IgnoreLandwalkForBlocking` now holds for the creatures in `affected`, so the record uses it and the card plays. | CR 509.1b |
 | Summoning Trap | `SpellsCounteredThisTurn` with `countered_by` | How many spells of a kind were countered this turn, by whom. | CR 701.6a |
 | Teferi's Realm | `ChooseOneOf` for another player with four branches; `PhaseOut` with scope `All` | That player names one of four kinds, and all nontoken permanents of it phase out. | CR 608.2d, 702.26 |
 | World War Hulk | `WithoutPayingManaCost` with `optional: true` | The next such spell may be free, or be paid for, with X as wanted. | CR 118.9, 601.2b |
