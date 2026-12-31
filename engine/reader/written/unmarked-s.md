@@ -2,10 +2,10 @@
 
 Two kinds of search, over all cards that we play and that carry no mark (24,845) and over the accepted ones.
 
-1. **Text against record.** Each printed line is held against the parts of the record that phase gave this line. About 230 pairs of words: a word in the text that needs a word in the record. Then counts and whole parts: how often "you control" and "opponent", how many "if" and how many conditions, amounts of damage, cards and life, size, colors and types of tokens, the mana, tap and untap part of a cost, the zone of an activated ability, whose turn, which damage, who does what in a trigger, how long an effect lasts.
+1. **Text against record.** Each printed line is held against the parts of the record that phase gave this line. More than 300 pairs of words: a word in the text that needs a word in the record. Then counts and whole parts: how often "you control" and "opponent", how many "if" and how many conditions, amounts of damage, cards and life, size, colors and types of tokens, the mana, tap and untap part of a cost, the zone of an activated ability, whose turn, which damage, who does what in a trigger, how long an effect lasts.
 2. **The compiled form.** The output of `lab card` for all 26,619 cards. I looked for references that can't point at anything: a player where an object has to be, something paid where nothing was, a result of an instruction that gives none.
 
-The first kind gave about 2,500 hits. I read them, except where a whole group had the same harmless reason. Few were real. A word that is in the text and nowhere in the record is very rare now, so more searches of this kind won't find much. The second kind found more for each hit.
+The first kind gave several thousand hits. Most of them were the card's own name or "this creature", and a second pass took those out. I read the rest. Few were real. A word that is in the text and nowhere in the record is very rare now, so more searches of this kind won't find much. The second kind found more for each hit.
 
 ## Wrong records, corrected in `unmarked-s-first.json`
 
@@ -47,4 +47,4 @@ Without a record, because phase's is right: Entangling Trap and Rebellion of the
 - **Tokens that are lent their own ability**: 18 cards, all with the same form and `entry_onset: WithEntry`. That is number 26 of the engine faults, and part W's list is complete.
 - **"Spells you control can't be countered"** with `Card`: five cards, now all named in number 29. With `StackSpell` the other two are right.
 - **"Creatures you attacked with this turn"** as a number: six cards, named in number 30. The ruling on Windbrisk Heights says that a creature counts once. "For each creature that attacked this turn" asks the creatures on the battlefield and is right.
-- **`ListSlot`**: I compiled all pairs. Number 16 has nine cards, number 28 has 22, with the kind of each pair.
+- **`ListSlot`**: I compiled all pairs. Number 16 has nine cards, number 28 has 24, with the kind of each pair.
