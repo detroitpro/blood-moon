@@ -975,7 +975,7 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
             for seat in players(who, r, s) { n += s.player(seat).damage_received.to_u64() }
             std.num.min(n, std.i32.MAX.to_u64()).to_i32()
         }
-        .DamageThisTurn { target, from_source, combat, max_per_player, by_their, excess } => turn_damage(s, target, from_source, combat, max_per_player, excess, r, by_their),
+        .DamageThisTurn { target, from_source, combat, max_per_player, by_their, excess, your_colours } => turn_damage(s, target, from_source, combat, max_per_player, excess, r, by_their, your_colours),
         .Descended => {
             let n: i32 = 0
             for h in s.happened() {
@@ -1765,6 +1765,7 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             if alone && [n for n in counts if n == max_n].len() > 1 { return false }
             ps.any({ seat => !s.player(seat).out && seat.n < 8 && counts[seat.n.to_u64()] == max_n })
         }
+        .HurtThemEver => r.eye.their != NOBODY && r.eye.source != state.NOTHING && s.has_used_ever(r.eye.source, HURT_EVER, .Player(r.eye.their)),
         .AttackingPlayerAlone => {
             let target_obj: state.Obj = match r.about {
                 .Object { object, .. } => if s.thing(object) == r.about { object } else { return false },
@@ -1881,14 +1882,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .Damage { amount, to, from } => {
             r.damaged.clear()
-            let n = count_of(t, s, amount, r)
-            let .Some(source) = dealing_object(t, s, r, from) else { amount_done(mut r, 0); return }
-            let hits = player_counts(t, s, hit_players(to, r, s), amount, mut r)
-            let all = [DamageEvent { source, on: s.thing(o), amount: n } for o in objects(to, r, s)]
-            for (seat, much) in hits { all.push(DamageEvent { source, on: .Player(seat), amount: much }) }
+            let .Some(all) = damage_events(t, s, amount, to, from, mut r) else { amount_done(mut r, 0); return }
             let wounds = damage_together(t, all, mut s)?
             count_wounds(t, s, wounds, step.track_objects, mut r)
         }
+        .DamageGroup(slots) => damage_group(t, slots, step.track_objects, mut r, mut s)?,
         .SourcesDeal { amount, sources, to } => {
             let all = every(t, s, sources, r.eye)
             let hits = for_all(t, s, all, amount, mut r)
@@ -1951,30 +1949,35 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 until, issuer: r.eye.source, controller: r.eye.you, seat: r.eye.you } })
         }
         .Prevent(plan) => {
-            let cards.Prevention { to, each, anyone, from, by_it, amount, combat, until, source, choose_source, once, report, part, by_colour } = t.prevention(plan)
+            let cards.Prevention { to, each, anyone, from, by_it, amount, combat, until, source, choose_source, once, report, part, by_colour, with_you, sources_now, but, destroys, keeps_whole, scope } = t.prevention(plan)
             let keyword: cards.PlayerKeyword = if by_colour { .ProtectionFrom(cards.remembered_colours(s.remembered(r.eye.source, .Colour)).to_u32()) } else { .None }
             if !host_still_there(s, until, r) { return }
             let left = if amount == cards.NO_AMOUNT { state.ALL_OF_IT } else { count_of(t, s, amount, r) }
-            let sources = damage_guard_sources(t, s, source, from, by_it, choose_source, r)?
+            // shortcut: "each creature blocking it" is each that blocks it now.
+            let sources = if sources_now != cards.NO_FILTER { [s.thing(o) for o in every(t, s, sources_now, r.eye)] }
+                else { damage_guard_sources(t, s, source, from, by_it, choose_source, r)? }
+            let not_from: state.Thing = if but is .Some(which) { let all = objects(which, r, s); if all.is_empty() { .Nothing } else { s.thing(all[0]) } } else { .Nothing }
             let on: Vec<state.Thing> = []
             // shortcut: "each creature" is each that is there now.
-            if anyone { on.push(.Nothing) } else if each != cards.NO_FILTER { for o in every(t, s, each, r.eye) { on.push(s.thing(o)) } } else {
+            if anyone || with_you { on.push(.Nothing) } else if each != cards.NO_FILTER { for o in every(t, s, each, r.eye) { on.push(s.thing(o)) } } else {
                 for o in objects(to, r, s) { on.push(s.thing(o)) }
                 for seat in hit_players(to, r, s) { on.push(.Player(seat)) }
             }
-            let issuer_was = if report is .Reflect {
+            let remembers = report is .Reflect || report is .EachSource(_)
+            let issuer_was = if remembers {
                 if s.object(r.eye.source).incarnation == r.incarnation { as_it_was(t, s, r.eye.source) } else { r.source_was }
             } else { state.NOT_SEEN }
             for f in sources { for x in on {
                 let seat = if until is .Untap && x is .Object { object, .. } { s.object(object).controller } else { r.eye.you }
                 state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left, combat, issuer: r.eye.source, until, seat, source, keyword, colour: colour_now(s, r),
-                    chosen_source: choose_source, once, report, issuer_incarnation: if report is .Reflect { r.incarnation } else { 0 },
-                    change: if part is .Prevent { .None } else { .Shield(part) },
-                    issuer_was, controller: if source == cards.NO_FILTER && report is .None { NOBODY } else { r.eye.you } } })
+                    chosen_source: choose_source, once, report, issuer_incarnation: if remembers { r.incarnation } else { 0 },
+                    side: if with_you { .You } else { .Anyone }, subject: if with_you { each } else { cards.NO_FILTER }, scope, covers_damage_event: once && (with_you || !(scope is .Any)),
+                    not_from, change: if destroys { .Destroy } else if keeps_whole { .KeepWhole } else if part is .Prevent { .None } else { .Shield(part) },
+                    issuer_was, controller: if source == cards.NO_FILTER && report is .None && !with_you && !destroys { NOBODY } else { r.eye.you } } })
             } }
         }
         .RedirectDamage(plan) => {
-            let cards.Redirection { from, by_it, source, choose_source, to, includes_controller, exact, side, subject, scope, combat, destination, redirect, once, limit } = t.redirection(plan)
+            let cards.Redirection { from, by_it, source, choose_source, to, includes_controller, exact, side, subject, scope, combat, destination, redirect, once, limit, until, optional } = t.redirection(plan)
             let left = if limit != cards.NO_AMOUNT {
                 std.num.min(count_of(t, s, limit, r), state.ALL_OF_IT - 1)
             } else { state.ALL_OF_IT }
@@ -2006,7 +2009,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 else { .Player(r.eye.you) }
             } else { .Nothing }
             for f in sources { for x in recipients {
-                state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left, combat,
+                state.commit(mut s, .Guard { guard: state.Guard { on: x, from: f, left, combat, until, optional, seat: r.eye.you,
                     issuer: r.eye.source, source, colour: colour_now(s, r), controller: r.eye.you, chosen_source: choose_source, once, change: route, side, subject, scope,
                     also_on, covers_damage_event: once && left == state.ALL_OF_IT } })
             } }
@@ -3153,7 +3156,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .SacrificeUnlessDiscard { who, what, count, discard } => sacrifice_unless_discard(t, who, what, count, discard, mut r, mut s)?,
         .DiscardWithoutSacrifice { who, what, discard } => discard_without_sacrifice(t, who, what, discard, mut r, mut s)?,
-        .Search { who, what, count, to, reveal, require_count, common_land_type, or_graveyard, face_down, by_controller, up_to, shuffle, include_hand_and_graveyard, .. } => {
+        .Search { who, what, count, to, reveal, require_count, common_land_type, or_graveyard, face_down, by_controller, up_to, shuffle, include_hand_and_graveyard, pick_zones, .. } => {
             r.moved = []
             let all = players(who, r, s)
             if all.len() == 0 { amount_done(mut r, 0); r.done = false; return }
@@ -3164,7 +3167,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             let empty: Vec<SearchGrant> = []
             let (control, grants) = if forbidden { (0u32, empty) } else { control_library_search(t, seat, library, mut s) }
             let zones: u32 = if include_hand_and_graveyard { if forbidden { 6 } else { 7 } } else if forbidden { 2 } else { 1 }
-            if or_graveyard && !forbidden {
+            // "Your graveyard, hand, and/or library": who leaves out the library doesn't shuffle it either (CR 701.23).
+            if pick_zones && !forbidden {
+                let .Number(areas) = Ask.next() ?? fail Paused { question: .Choose { seat, spell: r.eye.spell, of: .SearchThreeZones } } else { return }
+                zones = areas
+            } else if or_graveyard && !forbidden {
                 let .Number(areas) = Ask.next() ?? fail Paused { question: .Choose { seat, spell: r.eye.spell, of: .SearchZones } } else { return }
                 zones = areas
             }
@@ -3178,7 +3185,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 for o in s.own(library, .Graveyard) { if !s.object(o).token && fits_description(t, s, filter, o, eye, .None, .Some(r)) { fits.push(o) } }
             }
             // Matching cards in a public graveyard have to be found, those in hidden zones do not (CR 701.23b).
-            let grave_matches = if include_hand_and_graveyard { 0u32 } else { fits.len().to_u32() }
+            let grave_matches = if include_hand_and_graveyard && !pick_zones { 0u32 } else { fits.len().to_u32() }
             // "All cards with that name": what lies in the open has to be found, and only the hidden ones can be missed (CR 701.23b).
             let in_the_open: Vec<state.Obj> = if include_hand_and_graveyard && require_count { std.mem.replace(mut fits, []) } else { [] }
             if zones & 4 != 0 {

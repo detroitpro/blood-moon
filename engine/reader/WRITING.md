@@ -212,6 +212,14 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `StackAbility` with `single_target: true` as the `valid_source` of `BecomesTarget` is an ability that targets only it.
 - `PreventDamage.amount` can be `{"Half":"Down"}` or `{"AllBut":1}` with the lifetime `OneOpportunity`. `PlayerOrPermanentsControlledBy.permanent_type` can be a `Subtype`.
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
+- Damage in one sentence is one event, also with several recipients and amounts (CR 608.2f). A step with `sub_link: "SequentialSibling"`, or a text with ", then", keeps it apart, and `instruction_join: "ListSlot"` says that it belongs together.
+- `amount_filter` on a damage replacement is for damage of that amount only, and the `damage_modification` `AtLeastSourcePower` is for less than the power of this permanent. `EnchantedPlayer` can be the player in `damage_target_filter`.
+- What a permanent does after its own replacement prevented damage is in `execute`, and `EventContextAmount` is how much that was. `PreventionDamageAmount` with the `basis` `Offered` is how much it would have been. With the condition `WhenYouDo` it is an ability with its own targets.
+- After `PreventDamage`, the condition `PostReplacementDamageSourceMatchesFilter` with a `filter` asks for the source of the damage. `CreateDelayedTrigger` with the trigger `DamagePreventedOnce`, a `valid_source` and `prevented_this_way: true` hears it each time, and `TriggeringSource` is then that source.
+- The target `ControllerAndControlledPermanents` of `PreventDamage`, with a `permanent_type`, is one shield for you and for yours. A `damage_source_filter` with `DistinctFrom` or `CombatRelation` and the `ParentTarget` is about the other creatures, or about those that block it.
+- `AddTargetReplacement` with `consume_on_apply: true` and the event `DamageDone` or `Destroy` is about the next time only: `Destroy` instead of damage, or `RemoveAllDamage` instead of being destroyed.
+- `DealtDamageToSourceThisTurn` and `DealtDamageBySourceThisGame` are properties. Players that this has ever dealt damage to are the `player_filter` `OpponentDealtDamage` with the `window` `ThisGame`. `BlockedOrWasBlockedByThisTurn` with a `filter` is a property, and `SourceInBlockThisTurn` with `with` is the condition for the source. Both ask what the other creature was when it blocked or was blocked.
+- `ManaAbilityProduced` without a `valid_card` is about the creature that has the ability, also when its mana ability taps nothing. `EventContextAmount` is how much mana that ability made.
 - `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
 
 ## Words for Unfinity
@@ -293,9 +301,9 @@ Costs and mana:
 
 Facts that have to be remembered:
 
-- Of this turn: `CounterRemovedThisTurn`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`, `DealtDamageToSourceThisTurn`, `SourceInBlockThisTurn` with what it blocked or was blocked by (`with`), and `AttackedThisTurnBy`.
+- Of this turn: `CounterRemovedThisTurn`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`, and `AttackedThisTurnBy`.
 - Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with a `damage_kind`, and `SourceInBlockSince` with `ControllersLastUpkeep`.
-- Of the game: `DealtDamageBySourceThisGame`, also inside `PlayerMatching`, `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
+- Of the game: `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
 - As a spell was cast: `ControlledAsCast` with a `filter`. As it was blocked: `ControllerWhenLastBlocked`.
 - Who made or put something: `CreatedBySource` for a token, `CounterPutBySource` for a counter, `UsedToCraft` for the materials, and `Creator` as the scope of a number for the permanent that made this token.
 - `NoteNumber` with a `value` and later `NotedNumber`; `NotedCreatureTypeCount` for creature types.
@@ -328,7 +336,6 @@ Combat and damage:
 
 - `CanAttackAsThoughHaste`, `MayDivideCombatDamage` with `recipients`, `MayAssignUnblockedDamageToCreature`, `LethalDamageOnlyFromSingleSource`, `CanBlockAsThoughWithoutLandwalk`, `AttackOnlyIfDefenderControls`, `AttackTogether`. `exactly` on `MustBeBlocked` is a number of blockers.
 - `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle. `BandedWith` and `PairedWith` find the others.
-- `amount_filter` on a damage replacement is for damage of that amount only. `DamagePreventedOnce` with `prevented_this_way` hears each time that this shield prevents something.
 - `LifeReduced` as the event of a replacement, with `to_at_most: 0`, is for a life total that would become 0 or less. `TransformedThisWay` asks whether it then transformed.
 
 Triggers and conditions:
