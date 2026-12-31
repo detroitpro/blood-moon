@@ -737,6 +737,7 @@ was also checked against the official rulings for the card.
 | Sivvi's Valor | The damage goes to whoever controls the spell. It still comes from the same source (CR 614.9). |
 | Thunderkin Awakener | Its toughness is compared when it attacks and again on resolution. The returned card is sacrificed only if it is still the same permanent (CR 400.7, 608.2b, 603.7c). |
 | Combadge | The copy becomes a token. The trigger that it grants checks for the other creature twice (CR 603.4, 707.10f). |
+| Arcanum Wings | Both Auras change places at the same moment, and only if the new one can enchant the same creature (CR 702.65a). |
 | Artificer's Hex | It doesn't trigger if the Equipment isn't attached to a creature. The one that has it on resolution is destroyed (CR 603.4). |
 | Defensive Formation | The defending player divides the damage of each creature that attacks them, trample included (CR 510.1c). |
 | Ninja's Kunai | The Equipment deals the damage as it last was. Only its own controller can sacrifice it (CR 608.2h, 701.21a). |
@@ -744,6 +745,31 @@ was also checked against the official rulings for the card.
 | Serene Sleuth | One Clue after the other, then every creature stops being goaded by anybody (CR 701.15, 701.16a). |
 | Tyrannical Pitlord | The choice is made as it enters and holds for that creature only, also if the Pitlord has left (CR 400.7, 607.2d, 608.2h). |
 | Rowen | The card is revealed as it is drawn, and the trigger waits until the whole draw is done (CR 603.3, 701.20a). |
+
+## Batch 37
+
+The second writer drafted all 57 open records from the printed text before reading the first drafts. The two agree on every
+card in this list, and the rulings were read as well.
+
+| Card | Review decision |
+| --- | --- |
+| Balefang the Unslayable | The token belongs to the opponent who creates it, and it stays goaded as long as it is there (CR 111.2, 701.15). |
+| Goblin Goon | Both numbers are compared as attackers or blockers are declared (CR 508.1c, 509.1b). |
+| Welcome to the Fold | The toughness is looked at once, on resolution. A copy also remembers that madness was paid (CR 608.2h, 702.35a, 707.10). |
+| Wumpus Aberration | The target decides, and the creature enters under their control (CR 110.2a, 608.2d). |
+| Anthem of Rakdos | It triggers for each attacker, and its own damage is doubled too (CR 508.3, 614.1a). |
+| Meletis Charlatan | The spell's controller also controls the copy and may choose its targets (CR 707.10, 707.10c). |
+| Undergrowth | One of two shields, depending on the cost that was paid (CR 601.2b, 615.1a). |
+| Loxodon Peacekeeper | Its controller chooses only if several players are tied (CR 608.2d). |
+| Avenging Druid | Without a land the whole library is put into the graveyard (CR 608.2c, 701.20a). |
+| Nether Shadow | A card is above another one if it was put into the graveyard later. It is checked twice (CR 404.2, 603.4). |
+| Laccolith Rig | It is about the creature that became blocked, also if the Aura has moved since (CR 603.10, 608.2h). |
+| Blazing Torch | The Torch deals the damage, and the creature's ability has the target (CR 109.5, 608.2h). |
+| Mind Carver | Its bonus is one or the other, and one opponent with eight cards is enough (CR 102.3). |
+| Darigaaz, the Igniter | The colour is chosen after the payment, and the hand is counted right after it was revealed (CR 608.2c, 608.2d). |
+| Spoils of the Vault | If no card has the name, the whole library is exiled and each card costs one life (CR 201.4, 608.2h). |
+| Guinan, Ancient Advisor | The counters that were really put on creatures count, two on one creature too (CR 122.6, 608.2h). |
+| Overgrown Pest | A card with two faces, transforming or modal (CR 712.1). |
 
 ## Batch 21 independent review
 
