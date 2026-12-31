@@ -59,6 +59,15 @@ Keep the examples in [engine/rulebook](../engine/rulebook). Record the rule numb
 
 After a landing, get the supported face names with `lab cards dist/cards.json`. Remove names already seen in recordings or checked storms and names with a completed `lab cover` result. Pass the remaining list to `lab cover` from index zero through its length. Keep the result rows with the evidence for the next landing. `cast` confirms a completed announcement. `land is played` and `battlefield face` identify entries that have no cast to verify.
 
+## Cards that phase reads wrongly
+
+Phase marks a card whose text it reads wrongly with `metadata.confirmed_misparse`, and doesn't count it as supported. Its list with the sentence for each card is `crates/phase-ast/data/confirmed-misparses.toml` in the reference clone. The list comes from a check by models and is right about five times in six. Nothing on our side shows such a mistake: a recorded game agrees, because phase makes the same one.
+
+Until 2026-12-30 we overlooked the mark. `cards.misread` in `ratchet.txt` counts the cards that play from such a record and that nobody has looked at. It can only get smaller. A card leaves the count in one of two ways:
+
+- a record of our own in `engine/reader/written/accepted.json`, with `"correct": true` on the part that was wrong and two writers who agree;
+- a line in `engine/reader/written/checked.json` that says why it plays right all the same: `{"Card": "reason with the rule number"}`.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
