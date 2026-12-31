@@ -49,6 +49,8 @@ Read against text, rulings and rules on 189b243b with the compiled forms, and in
 | Boonweaver Giant, Runed Crown | You want a card from your hand or graveyard and keep your library as it is. Our search always takes all three zones and shuffles. | `.Search` with `include_hand_and_graveyard` (`resolve.blood`) has no question for the zones, as `or_graveyard` has. The same in Dark Supplicant, Gate to the Afterlife and Mishra, Artificer Prodigy, which play | CR 608.2d, 701.23b |
 | Skyseer's Chariot | The chosen name is that of a creature or artifact with a plain mana ability. That ability is free and has to cost two more. | `sources` and `simple_taps` in `mana.blood` never ask `ability_cost_change` | CR 113.6, 605.1a |
 
+Part V fixed all of these in 4661759d. Read again there, all five play right, and their reasons are in [checked-R.json](checked-R.json).
+
 They are numbers 78 to 81 of the fault list on the workbench, and the two words for part K are 82 and 83.
 
 ### Other cards that play with the same two shortcuts
