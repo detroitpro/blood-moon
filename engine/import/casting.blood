@@ -76,10 +76,41 @@ priv fn read_cast_costs(xs: std.json.DocNode, choice: cards.CostChoice, mut b: c
     cards.CastCosts { choice, prices: b.prices(prices) }
 }
 
+/// "You may sacrifice any number of creatures. This spell costs {2} less to cast for each": how much less.
+priv fn given_up_discount(n: std.json.DocNode) -> Option<u32> {
+    let .Some(how) = (n.get("mode") ?? n).get("ModifyCost") else { return .None }
+    let counted = how.get("dynamic_count") ?? how
+    let price = how.get("amount") ?? how
+    if tag(counted) != "FilteredTrackedSetSize" || text_in(how, "mode") != "Reduce" || has_field(how, "spell_filter") || tag(price) != "Cost" || size_in(price, "shards") != 0 ||
+        tag(n.get("affected") ?? n) != "SelfRef" || tag(n.get("condition") ?? n) != "AdditionalCostPaid" { return .None }
+    .Some(number_in(price, "generic").to_u32())
+}
+/// The optional cost of a spell that gets cheaper for each thing given up for it, when that is any number of them.
+priv fn any_number_cost(n: std.json.DocNode) -> Option<u32> {
+    let .Some(x) = n.get("additional_cost") else { return .None }
+    if tag(x) != "Optional" { return .None }
+    let data = x.get("data") ?? x
+    let .Some(paid) = data.get("cost") else { return .None }
+    let taps = tag(paid) == "EffectCost" && tag(paid.get("effect") ?? paid) == "SetTapState"
+    if yes(data, "repeatable") || !(number_in(paid, "count") == 4294967295 || text_in(paid, "count") == "any-number" || taps) { return .None }
+    let .Some(all) = n.get("static_abilities") else { return .None }
+    for i in 0..all.len() { if given_up_discount(item(all, i)) is .Some(less) { return .Some(less) } }
+    .None
+}
+
 priv fn cast_price_of(n: std.json.DocNode, mut b: cards.Book) -> cards.Price fails { Unsupported } {
     let p = price_of(n, mut b)?
     if p.dynamic != cards.NO_AMOUNT { fail Unsupported { what: "a dynamic additional casting cost" } }
+    if p.waterbend { return waterbend_price(p.mana)? }
     p
+}
+
+/// A waterbend cost next to a spell's own cost. Only this part can be paid by tapping (CR 701.67b).
+priv fn waterbend_price(mana: cards.Cost) -> cards.Price fails { Unsupported } {
+    if mana != (cards.Cost { generic: mana.generic, xs: mana.xs, ..cards.FREE }) || mana.xs > 1 || (mana.xs == 1 && mana.generic > 0) || mana.generic == 255 {
+        fail Unsupported { what: "a waterbend cost with other mana" }
+    }
+    cards.Price { mana, extra: cards.NO_EXTRA, bends: if mana.xs > 0 { 255 } else { mana.generic } }
 }
 
 priv fn spell_modes(list: std.json.DocNode, how: std.json.DocNode, words: std.json.DocNode, mut b: cards.Book) -> (cards.Modes, cards.ModeCosts) fails { Unsupported } {
@@ -428,7 +459,8 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             n.to_u32()
         } else { 0 }
     } else { fail Unsupported { what: "CastFromZone driver" } }
-    if how_long != "" || r.scope.is_some() { fail Unsupported { what: "CastFromZone with a duration or player scope" } }
+    if how_long != "" { fail Unsupported { what: "CastFromZone with duration $how_long" } }
+    if r.scope.is_some() { fail Unsupported { what: "CastFromZone with a player scope" } }
     let lands = cast_lands(e)?
     let extra_mana: Option<u32> = if has_field(e, "additional_cost") { .Some(b.add_cost(cost(at(e, "additional_cost")?)? ?? cards.FREE)) } else { .None }
     let alternative = if has_field(e, "alt_ability_cost") {
@@ -532,9 +564,11 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             if filters.len() != 2 { fail Unsupported { what: "cast with several filters" } }
             let first = item(filters, 0)
             let second = item(filters, 1)
-            let (linked, what) = if tag(first) == "ExiledBySource" { (first, second) } else { (second, first) }
-            if tag(linked) != "ExiledBySource" { fail Unsupported { what: "cast with a combined filter outside an exile batch" } }
-            offer.what = exiled_here(linked, r, offer.up_to)?
+            let (linked, what) = if tag(first) == "ExiledBySource" || (tag(first) == "TrackedSet" && tag(second) != "ExiledBySource") { (first, second) } else { (second, first) }
+            let shown = tag(linked) == "TrackedSet"
+            if shown && just_shown_zone(r) != .Some(Place.Exile) { fail Unsupported { what: "a limited cast from cards that weren't just exiled" } }
+            if tag(linked) != "ExiledBySource" && !shown { fail Unsupported { what: "cast with a combined filter outside an exile batch" } }
+            offer.what = if shown { .Moved } else { exiled_here(linked, r, offer.up_to)? }
             let place = Place.Stack
             offer.filter = b.add_filter(filter(what, mut place, r, mut b)?)
             if place != Place.Stack { fail Unsupported { what: "cast an exile batch filtered by another zone" } }
@@ -657,7 +691,7 @@ priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards
     if single_use && r.on_permanent && tag(target) == "And" {
         let spell_kinds = linked_exile_spell_kinds(target, r, mut b)?
         if cast_lands(e)? { fail Unsupported { what: "a linked spell permission that also plays lands" } }
-        add_step(mut r, .MayPlay { what: .LinkedExile, until, lands: false, free: yes(e, "without_paying_mana_cost"), spell_kinds, single_use })
+        add_step(mut r, .MayPlay { what: .LinkedExile, until, lands: false, free: yes(e, "without_paying_mana_cost"), spell_kinds, uses: if single_use { .One } else { .Any } })
         return
     }
     let what: cards.Ref = match tag(target) {
@@ -676,7 +710,7 @@ priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards
     let lands = cast_lands(e)?
     let free = yes(e, "without_paying_mana_cost")
     if bottom_on_grave && (lands || !free) { fail Unsupported { what: "a graveyard replacement on a paid cast or land play" } }
-    add_step(mut r, .MayPlay { what, until, lands, free, after: if bottom_on_grave { .Bottom } else { .Usual }, single_use })
+    add_step(mut r, .MayPlay { what, until, lands, free, after: if bottom_on_grave { .Bottom } else { .Usual }, uses: if single_use { .One } else { .Any } })
 }
 
 /// The legacy cast record encodes a graveyard replacement as a following move.

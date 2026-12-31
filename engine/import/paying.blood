@@ -197,6 +197,11 @@ priv fn paying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Rea
                     add_step(mut r, .ReduceNextSpell { what, amount: cards.NO_AMOUNT, grant: state.NEXT_PLUS_COUNTER.to_u32(), who })
                     return true
                 }
+                "ToHandAsItResolves" => {
+                    only(mod_, "ToHandAsItResolves", "|type|")?
+                    add_step(mut r, .ReduceNextSpell { what, amount: cards.NO_AMOUNT, grant: state.NEXT_TO_HAND.to_u32(), who })
+                    return true
+                }
                 other => fail Unsupported { what: "GrantNextSpellAbility $other" },
             }
         }
@@ -506,12 +511,18 @@ priv fn paying_static(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in_
             "" => .Anyone, "You" => .You,
             other => fail Unsupported { what: "IgnoreHexproof $other" },
         }
-        let what = on_board(at(n, "affected")?, r, mut b)?
+        // "Your opponents and permanents your opponents control with hexproof."
+        let affected = at(n, "affected")?
+        let parts = affected.get("filters") ?? affected
+        let players = tag(affected) == "Or" && parts.len() == 2 && is_player(item(parts, 0)) && text_in(item(parts, 0), "controller") == "Opponent"
+        if players && who != cards.Side.You { fail Unsupported { what: "hexproof of players that nobody has to respect" } }
+        let what = on_board(if players { item(parts, 1) } else { affected }, r, mut b)?
         let gate = if n.get("condition") is .Some(c) && !c.is_null() { condition(c, r, mut b)? } else { cards.ALWAYS }
-        out.statics.push(cards.Static { whose: .Anything, change: .IgnoreHexproof { what, side: who, suppress_ward: false }, only: gate })
+        out.statics.push(cards.Static { whose: .Anything, change: .IgnoreHexproof { what, side: who, suppress_ward: false, players }, only: gate })
         out.forbids = true
         return true
     }
+    if mode_node.get("SpendManaAsAnyColor") is .Some(how) { any_mana_static(n, how, r, mut out, mut b)?; return true }
     if mode_node.get("SuppressTriggers") is .Some(how) {
         only(n, "static", "|mode|affected|description|condition|")?
         only(how, "SuppressTriggers", "|source_filter|trigger_source_filter|events|")?
@@ -548,6 +559,7 @@ priv fn paying_static(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in_
         out.changes_costs = true
         return true
     }
+    if player_static(n, mode_node, r, mut out, mut b)? { return true }
     if text(mode_node) == "CantGainLife" && n.get("affected") is .Some(af) && !af.is_null() && is_player(af) {
         only(n, "static", "|mode|affected|description|condition|")?
         let side = side(af)?
@@ -681,7 +693,7 @@ priv fn zone_bit(name: str) -> u8 fails { Unsupported } {
 }
 
 priv fn forbid_who(who: str) -> cards.Side fails { Unsupported } {
-    match who { "AllPlayers" => .Anyone, "Opponents" => .Opponent, "Controller" => .You, "EnchantedPlayer" | "EnchantedCreatureController" => .HostController, other => fail Unsupported { what: "forbid who $other" } }
+    match who { "DefendingPlayer" => .Defender, "AllPlayers" => .Anyone, "Opponents" => .Opponent, "Controller" => .You, "EnchantedPlayer" | "EnchantedCreatureController" => .HostController, other => fail Unsupported { what: "forbid who $other" } }
 }
 priv fn forbid_when(when: str) -> u8 fails { Unsupported } {
     match when {
@@ -733,6 +745,7 @@ priv fn mana_limit_one(n: std.json.DocNode, mut b: cards.Book) -> cards.ManaLimi
             // Anything but spells: abilities, upkeep costs, special actions.
             "CannotCastSpells" => .NotSpellFrom(.Anywhere),
             "XCostOnly" => .XCostOnly,
+            "ColorlessCostOnly" => .ColourlessCostOnly,
             "UnlockDoor" => .UnlockDoor,
             "TurnPermanentFaceUp" => .TurnFaceUp,
             "SpellOfSourceChosenColor" => .ChosenColour,
@@ -813,6 +826,11 @@ priv fn mana_limit_one(n: std.json.DocNode, mut b: cards.Book) -> cards.ManaLimi
     if n.get("SpellWithKeywordKindFromZone") is .Some(x) {
         only(x, "mana restriction", "|kind|zone|")?
         if text_in(x, "kind") == "Flashback" && text_in(x, "zone") == "Graveyard" { return .HasFlashback(true) }
+        if text_in(x, "kind") == "Disturb" && text_in(x, "zone") == "Graveyard" {
+            // From the graveyard such a card can only be cast for its disturb cost (CR 702.146a).
+            let having = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.HasCastWay(.Disturb)]) })
+            return .All(b.mana_limits([.SpellFrom { zone: .Graveyard, not: false }, .Spell(having)]))
+        }
         fail Unsupported { what: "mana restriction keyword from zone" }
     }
     if n.get("Any") is .Some(all) {
@@ -966,4 +984,26 @@ priv fn grant_restriction_filter(n: std.json.DocNode, mut b: cards.Book) -> card
         return b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .Anyone, tests: b.tests([.Tribe(b.add_name(text(s)))]) })
     }
     fail Unsupported { what: "mana grant restriction ${keyword_name(n)}" }
+}
+
+/// "You may spend mana as though it were mana of any color", for everything, or for these spells and abilities (CR 609.4b).
+priv fn any_mana_static(n: std.json.DocNode, how: std.json.DocNode, r: Reading, mut out: Text, mut b: cards.Book) fails { Unsupported } {
+    only(n, "static", "|mode|affected|description|condition|active_zones|")?
+    only(how, "SpendManaAsAnyColor", "|spell_filter|activation_source_filter|concession|")?
+    let affected = at(n, "affected")?
+    let side: cards.Side = match tag(affected) {
+        "Controller" => .You,
+        // The abilities of what you control are activated by you alone.
+        "Player" => if has_field(how, "activation_source_filter") { .You } else { .Anyone },
+        other => fail Unsupported { what: "SpendManaAsAnyColor for $other" },
+    }
+    let types = match text_in(how, "concession") { "" | "AnyColor" => false, "AnyTypeOrColor" => true, other => fail Unsupported { what: "SpendManaAsAnyColor $other" } }
+    let spells = has_field(how, "spell_filter")
+    let abilities = has_field(how, "activation_source_filter")
+    let uses: u8 = if !spells && !abilities { 7 } else { (if spells { 1u8 } else { 0 }) | (if abilities { 2u8 } else { 0 }) }
+    let gate = if n.get("condition") is .Some(c) && !c.is_null() { condition(c, r, mut b)? } else { cards.ALWAYS }
+    let of_spells = if spells { spell_filter(at(how, "spell_filter")?, r, mut b)? } else { cards.NO_FILTER }
+    let of_abilities = if abilities { on_board(at(how, "activation_source_filter")?, r, mut b)? } else { cards.NO_FILTER }
+    out.statics.push(cards.Static { whose: .Anything, change: .AnyMana { side, spells: of_spells, abilities: of_abilities, uses, types }, only: gate })
+    out.rare.features |= cards.MANA_CONVERSION
 }
