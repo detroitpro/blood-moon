@@ -1961,3 +1961,14 @@ The records are in [open-x-tonight.json](open-x-tonight.json), and nobody else h
 - Basalt Golem: the creature that blocked wouldn't have been sacrificed, because the ability's controller doesn't control it (CR 701.21a).
 - Wizard's Spellbook: with a 20 no card would have been found, because the exile wasn't linked to the artifact inside a die roll (CR 607.2a).
 - Triumph of Saint Katherine: "put into your graveyard from the battlefield" never triggered. Zodiac Dragon, Enigma Sphinx, Brood of Cockroaches and Unquenchable Fury had the same fault on `main`.
+
+### Part Q's 57 cards of `round-next` (233cb66a), read by part X
+
+How: from the printed texts I wrote down what I expect before I saw the records, then read the compiled forms and the engine's rules behind each new word. For Sakashima the Impostor and The Aetherspark there was no expectation, only the text. No full second record was written, so this is one reading of the forms and not two records that agree.
+
+- 55 are right as they are.
+- **Temporal Extortion** was wrong in that lab: every player is asked, in turn order. Repaired by part Q with a test. I read the repair, not its new form.
+- **Voltaic Visionary**: the version of part Q turned the card back when a second exiled card is played in the same turn. The back face doesn't have the ability (CR 712.8e). Part U's rule stays instead.
+- **Eunuchs' Intrigues** and **Goblin War Cry**: "can't block" changes no characteristics, so it is also for creatures that come later (CR 611.2c). Both of us had it that way, each on their own.
+- **Aid from the Cowl**: a permanent card that isn't put onto the battlefield can go to the bottom too (official ruling).
+- A card that gets jump-start, embalm or unearth, leaves the graveyard and comes back in the same turn keeps it. That is wrong by CR 400.7, rare, and marked in the code.
