@@ -1688,7 +1688,7 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
 | the other 29 | Both the same. | |
 
-Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+Enduring Renewal and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Gathering Stone compiles since part L's round, and it is settled. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
 
 ## Part X: 25 older records of old-x.json
 
@@ -1912,14 +1912,32 @@ Read in part P's lab of fc56fd32, with their rulings and the code of what they g
 
 Read in my lab of 0832027d. All are right: Aetherspouts, Bladegraft Aspirant, Cleansing, Cloud, Delaying Shield, Dwarven Mauler, Fervent Champion, Gaze of the Gorgon, Glyph of Doom, Graveyard Trespasser, Helitrooper, Kopala, Read the Runes, Strong Back, Venomous Breath.
 
-## Part R: part X's first batch
+## Part Q's 173 records, the first half
 
-Read in part X's lab of 819e1520, with the rulings. Fourteen versions of my own are in second-r-x.json, written before I opened part X's.
+Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. In Forth Eorlingas! the later trigger says `DamageDone` without a `valid_target`: "to one or more players" is one trigger in all (CR 603.2c). These four aren't settled:
 
-| Card | Decision | Rule |
+| Card | What is wrong | Rule |
 | --- | --- | --- |
-| the fifteen records | Part X's. Mine say the same, and Dance of the Manse and Out of Time have better words in part X's. | |
-| Etched Slith | Right. With Doubling Season its second ability should trigger once for each counter. | ruling |
-| Step Between Worlds, Turtles in Time | Wrong: one player shuffles and draws before the next one decides. All decide and shuffle first. | ruling |
-| Zenos yae Galvus | Wrong: "as this creature transforms" is no trigger and doesn't use the stack. | text |
-| the other 30 from phase's record | Right. | |
+| Firemane Commando | "Another player" is a teammate too, and the record says an opponent. | CR 102.3 |
+| Kinzu of the Bleak Coven | The token is made also when the card couldn't be exiled. "If you do" asks for both, the life and the exile. | CR 608.2c |
+| Come Back Wrong | The record is right. The engine asks before the move whether it was a creature, so a land that was a creature for the turn comes back too. The text asks for a creature card in the graveyard. | CR 109.2a |
+| Chandra, Heart of Fire | The record is right. In a search of the graveyard and the library for any number of cards, the engine asks for at least as many as fit in the graveyard. | CR 701.23b |
+
+## Part X's first batch of open cards: 15 records and 33 cards from phase's record
+
+Part X wrote the 15 records. Part R wrote 14 of them from the printed text before it opened part X's, and for Champion of the Weird it had written down only its reading. All 15 are right and settled. Two of them play right but for something in the engine that isn't the record's:
+
+- Etched Slith: "when you do" triggers once for each counter that was put on it, and the engine triggers once in all (ruling, CR 603.2c).
+- Clockspinning: a permanent without a counter still brings the question whether to put one or to take one. It changes nothing.
+
+Of the 33 cards that play from phase's record 30 are right. Part R found three wrong:
+
+| Card | What was wrong | Rule | Now |
+| --- | --- | --- | --- |
+| Step Between Worlds | One player shuffled and drew before the next one decided. All decide first. | ruling, CR 101.4 | repaired in the importer |
+| Turtles in Time | The same. | ruling, CR 101.4 | repaired in the importer |
+| Zenos yae Galvus | Its back face chooses an opponent as it transforms. Ours was a trigger that players could respond to. | CR 603.6d | refused until the engine can do something as a permanent transforms |
+
+## Part R: seven of part Q's cards again, after their repair
+
+Read in part Q's lab of 7e84a50a, with their rulings. Colossal Grave-Reaver, Deadly Cover-Up, Myrkul's Edict, Gluntch, Bold Plagiarist, Hordewing Skaab and Fiery Annihilation are right now. Fork in the Road and Jarad's Orders show what they find. Orvar isn't in that lab.
