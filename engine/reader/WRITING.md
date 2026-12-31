@@ -67,6 +67,8 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
 - For a card that is put onto the battlefield attached to something, give the `ChangeZone` the field `enters_attached_to`: `SelfRef`, `AttachedTo` or `TriggeringSource`. Phase's own record often leaves this out.
+- For an ability from a certain source ("an ability from an artifact source"), give the `StackAbility` the field `source_filter`, with a filter for that source. The importer reads the common words itself.
+- "Pay {R} any number of times" is a `Mana` cost with `"repeat": "AnyNumber"`, and what follows counts it as `RepeatedPaymentCount`.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
 - `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
