@@ -851,6 +851,12 @@ shares its rule with Steam Vines. The two agree on every card in this list.
 | Three Wishes | The look lasts as long as the cards are exiled, longer than the permission to play them (CR 406.3). |
 | Vampiric Embrace | The enchanted creature gets the counter, not the one that died. |
 
+## Settled when the engine could play them
+
+Both drafts said the same, and only the engine was missing something: Squee, Dubious Monarch; Liesa, Shroud of Dusk;
+Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 21); The Golden Throne; Aether Revolt
+(batch 23).
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
