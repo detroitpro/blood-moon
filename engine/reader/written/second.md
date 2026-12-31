@@ -1688,7 +1688,7 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
 | the other 29 | Both the same. | |
 
-Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+Enduring Renewal and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Gathering Stone compiles since part L's round, and it is settled. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
 
 ## Part X: 25 older records of old-x.json
 
@@ -1896,7 +1896,7 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 
 ## Part Q's 173 records, the first half
 
-Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. These four aren't:
+Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. In Forth Eorlingas! the later trigger says `DamageDone` without a `valid_target`: "to one or more players" is one trigger in all (CR 603.2c). These four aren't settled:
 
 | Card | What is wrong | Rule |
 | --- | --- | --- |
