@@ -1792,3 +1792,13 @@ My own 74 versions are in second-r-l2.json, written before I opened part L's. Th
 Goblin Assassin of part L's older records stays open. In its compiled form the player who controls the Goblin that entered sacrifices for each tails, whoever flipped it. Also all players have to flip before anybody sacrifices (CR 101.4), and nobody wins or loses this flip (ruling). Myr Superion and Tolaria are right.
 
 The four that waited, Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought, are right in part L's lab of 03e6bc59. All 74 are settled.
+
+## Part R: 20 records of part T's table, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sin Prodder | Part X's. In mine the damage went to the controller of Sin Prodder, and not to the opponent who put the card into the graveyard. | text |
+| Aether Rift | Part X's. The card returns from the graveyard, so it has to have arrived there. | text |
+| Ashnod's Cylix, Codie, Crabomination, Druid of the Emerald Grove, Etrata, Indomitable Creativity, Itazura, Lady Loki, Memories Returning, Moonlight Bargain, Stench of Evil, Swindler's Scheme, Sword-Point Diplomacy, Tempt with Immortality, The Parting of the Ways, Trepanation Blade | Mine. | |
+| Invasion of Alara | Open. If nobody casts one of the two cards, the one that isn't put into the hand has to go to the bottom too. `BottomOthers` with `all` does that now, and a lab has to compile it first. | text |
+| Umori, the Collector | Not written. The engine has no rule for companion yet, and the record left the word out. | CR 702.139 |
