@@ -103,6 +103,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `PropertyAggregate` with `source: {"type": "TrackedSet"}` for a sum or maximum over the cards actually moved by the immediately preceding instruction. It uses each object's characteristics before the move. `ParentTargetSlot.index` still refers to the announced target by its zero-based position after the tracked group changes.
 - Use `DuringPlayersTurn` with `Controller`, `Opponent`, or `TriggeringPlayer` to compare the named player with the active player.
 - Use `ToggleTapState` with the battlefield filter as `target` when everything in the group switches tapped state together. The group is determined before any changes and a stun counter can replace untapping.
+- `SetTapState` and `ToggleTapState` take `player` when the text says that another player taps ("they tap all lands"). Triggers on "whenever you tap" ask for it. A choice with `target_chooser` needs no `player`: who chooses is who taps.
 
 - To choose one permanent from earlier targets as a spell resolves, use `ChooseFromZone` with `zone: "Battlefield"`, `candidate_source: "ParentTargets"`, and `count: 1`. The following instruction uses `ParentTarget` for the selection. Repeat the choice when the instructions allow the same permanent to receive two different counters.
 - For a choice from permanents that just entered, use `candidate_source: "Tracked"`. The choice uses the actual arrivals and excludes objects that have since left.
