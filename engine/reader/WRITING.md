@@ -416,6 +416,10 @@ Costs and mana:
 - What mana may be spent on: `AbilityActivationOf` a card type, `SpellFilterOrClassLevel`. `when_spent` on `Mana` is the trigger for the spell it is spent on.
 - `SpendManaAsAnyColor.input_type` limits it to mana of one color, and `only_granted: true` to abilities that this permanent got from something else.
 - `GrantReplacement` with a `replacement` and a `duration` is a replacement for a while: for mana with `ProduceMana` as its event, where `only` limits it to `Colored` mana, or for a draw. As a modification it is an ability of what is affected. `RemoveReplacement` with the same record takes one away. `CreateDrawReplacement` is for the next draw only.
+- `CollectEvidence` with the `amount` `ManaValueOfTargets` is a cost as high as the total mana value of the targets, and each step that aims has the `target_constraints` `WorthTheEvidence`.
+- `GrantPlayerAction` with the `timing` `ManaAbility` lets a player pay 1 life for {C} for a while. `activation_mana_payment_restriction: "ConvokeAnyMana"` lets creatures be tapped for the mana of an ability, as long as that is all generic.
+- `FirstSpellHasAssist` as a modification gives assist to the first spell of each turn. `AssistUsed` asks whether another player paid for the spell that a trigger is about.
+- `mana_spend_concession` on `GainActivatedAbilitiesOfTarget`, with `input_type: "Blue"` and `permission: "AnyColor"`, is for the abilities it gives.
 
 Facts that have to be remembered:
 
@@ -435,6 +439,8 @@ Moving cards:
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
 - `TopmostInGraveyard` is a property.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
+- `BecomeCopy` as an entry replacement takes a card from a graveyard when its `target` has `InZone`. With `two_from_graveyards: true` two cards are exiled, and it enters as one of them with counters for the power of the other.
+- `ExileUpToX` as an entry replacement exiles up to X cards that fit its `filter`, for `counters` +1/+1 counters each.
 
 Changes and durations:
 
@@ -444,6 +450,8 @@ Changes and durations:
 - An exception to a copy can have a `condition`: `CopiedObjectMatchesFilter` or `WasEmbalmed`. `KeepColor` and `SetStartingLoyalty` are exceptions too.
 - `chosen_color` and `chosen_creature_type` on `Token` give the token what was chosen before.
 - `only_during_next_turn` on `ProhibitActivity` starts the ban with that turn.
+- `and_triggered: true` on `GrantAllActivatedAbilitiesOf` gives the triggered abilities too.
+- For one card each there is a `Deed`: `JoinBlock`, `PeaceTalks`, `PlayFromTheirHand`, `CounterAndStrip`, `DrawWithHelper`, `TwinWithGear`, and `ChangeWords`, where `to` is the new creature type and `never` one that can't be chosen.
 
 Combat and damage:
 
@@ -451,6 +459,8 @@ Combat and damage:
 - `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle.
 - `amount_filter` on a damage replacement is for damage of that amount only. `DamagePreventedOnce` with `prevented_this_way` hears each time that this shield prevents something.
 - `LifeReduced` as the event of a replacement, with `to_at_most: 0`, is for a life total that would become 0 or less. `TransformedThisWay` asks whether it then transformed.
+- As modifications: `DivideCombatDamage` (divided as its controller chooses among the defending player and their creatures), `AssignUnblockedDamageToCreature`, `OneSourceKills` (only damage from one source in one turn destroys it), and `StaysForOwnTriggers` (triggered abilities can't make their controller sacrifice or exile it).
+- `AttackYou` and `ActivateAbilities` are activities of `ProhibitActivity`. `redirection: true` with the `recipient` `Creature` on a ban of prevention also stops damage from being dealt to something else.
 
 Triggers and conditions:
 
@@ -463,3 +473,6 @@ Triggers and conditions:
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `LeavesBattlefield` with a `destination_constraint` `OneOf` hears only moves to these zones. `Command` is one of them.
+- `dynamic_min_choices` and `dynamic_max_choices` on `modal`, both `CostXPaid`, with `allow_repeat_modes: true`, are "choose X". `chooser: Opponent` on `modal` lets an opponent choose the mode.
+- `HasAnotherActivatedAbility` is a property. `SharesQuality` `Color` with the `reference` `LastSpellCastThisTurn` compares with the last spell of the turn.
