@@ -486,7 +486,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             else { .LandPlays { who } }
         }
         // How many creatures dealt damage is another count, and `damage_history_amount` knows it.
-        "DamageDealtThisTurn" if text_in(q, "aggregate") != "Count" && q.get("source") is .Some(x) && (tag(x) == "Typed" || tag(x) == "Or" || tag(x) == "And") => damage_by_kind(q, r, mut b)?,
+        "DamageDealtThisTurn" if text_in(q, "aggregate") != "Count" && !has_field(q, "damage_kind") && q.get("source") is .Some(x) && (tag(x) == "Typed" || tag(x) == "Or" || tag(x) == "And") => damage_by_kind(q, r, mut b)?,
         "DamageDealtThisTurn" => damage_history_amount(q, r)?,
         "GreatestExiledManaValueThisTurn" if r.on_permanent => { only(q, kind, "|type|")?; .GreatestExiled }
         "DescendedThisTurn" => { only(q, "DescendedThisTurn", "|type|")?; .Descended },
@@ -601,9 +601,12 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             let player = at(q, "player")?
             if r.secret {
                 only(player, "a secret number", "|type|aggregate|")?
+                let target: Option<u32> = if r.last is .Some(k) && k.1 == 1 && r.targets[k.0.to_u64()].what is .Player(_) { .Some(k.0) } else { .None }
                 return match (tag(player), text_in(player, "aggregate")) {
                     ("Controller", "") => .SecretNumber { yours: true },
                     ("AllPlayers", "Max") => .SecretNumber { yours: false },
+                    ("ScopedPlayer", "") if r.scope is .Some(_) => .SecretNumberOf(.Their),
+                    ("Target", "") if target is .Some(_) => .SecretNumberOf(.Target(target ?? 0)),
                     (whose, how) => fail Unsupported { what: "a secret number of $whose $how" },
                 }
             }
@@ -657,7 +660,14 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         "HighestSpeed" => { only(q, "HighestSpeed", "|type|")?; .HighestSpeed }
         "UnlockedDoors" => { only(q, kind, "|type|player|")?; if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the unlocked doors of another" } }; .UnlockedDoors }
         "PartySize" => { only(q, kind, "|type|player|")?; if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the party of another" } }; .Party }
-        "BasicLandTypeCount" => { only(q, kind, "|type|controller|")?; if text_in(q, "controller") != "You" { fail Unsupported { what: "land types of another" } }; .Domain }
+        "BasicLandTypeCount" => {
+            only(q, "a number of basic land types", "|type|controller|")?
+            match text_in(q, "controller") {
+                "You" => .Domain,
+                "ScopedPlayer" | "TriggeringPlayer" if has_that_player(r) => .DomainOf(.ThatPlayer),
+                other => fail Unsupported { what: "land types of $other" },
+            }
+        }
         "PreventionDamageAmount" if r.prevented => {
             only(q, "how much damage was prevented", "|type|basis|")?
             match text_in(q, "basis") { "" => .PreventedDamage, "Offered" => .Event, other => fail Unsupported { what: "prevented damage by $other" } }
@@ -719,13 +729,21 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if !(what is .It || what is .Itself) { fail Unsupported { what: "last-known counters of an object other than the departure subject" } }
             .CountersOn { what, kind: cards.PLUS }
         }
-        "EventContextAmount" => { only(q, "EventContextAmount", "|type|")?; context_amount(r, b)? }
+        "EventContextAmount" => { only(q, "EventContextAmount", "|type|")?; that_many(r, mut b)? }
+        "TargetCountOfSpell" => {
+            only(q, "the number of targets of a spell", "|type|")?
+            if !r.is_trigger || r.event != "spell" || r.delayed || r.reflex { fail Unsupported { what: "the number of targets of another spell" } }
+            b.count_targets()
+            .TargetsOfCast
+        }
         "DamageDealtByPreviousEffect" | "ActualCardsDrawnByPreviousEffect" => previous_total(q, r)?,
         "TriggerAmount" if r.is_trigger && !r.reflex && !r.delayed => {
             only(q, "the original trigger amount", "|type|")?
             .Event
         }
         "CostXPaid" => { only(q, "CostXPaid", "|type|")?; x_paid(r)? }
+        "NotedNumber" if r.noted => { only(q, kind, "|type|")?; .PaymentX }
+        "AdditionalCostPaymentCount" => { only(q, kind, "|type|")?; .KickerCount }
         "RepeatedPaymentCount" if r.paid_repeatedly => { only(q, "RepeatedPaymentCount", "|type|")?; .Event }
         "LifePaidToActivate" if r.other == "activated_ability" => { only(q, kind, "|type|")?; .Event }
         "LifePaidThisWayByPlayer" => {
@@ -894,14 +912,18 @@ priv fn context_amount(r: Reading, b: cards.Book) -> cards.Amount fails { Unsupp
     if !r.is_trigger { return .Before }
     // Paying fixed mana does not replace the trigger's amount, and neither does giving a keyword.
     if r.effects.is_empty() || before_result(r) is .Some(.Pay { .. }) || before_result(r) is .Some(.Lend { .. }) {
-        // Neither event says a number.
-        if r.heard is .Some(.Casts) || r.heard is .Some(.TapsForMana) { fail Unsupported { what: "that much, about a spell that is cast or mana that is made" } }
+        // A spell that is cast says no number. A mana ability says how much mana it made.
+        if r.heard is .Some(.Casts) { fail Unsupported { what: "that much, about a spell that is cast" } }
         return .Event
     }
     match before_result(r) {
+        // "You draw that many cards and it deals that much damage": both speak of the event. A trigger that a static ability grants has no text here.
+        .Some(.Draw { count, .. }) if b.amount(count) is .Event && (r.instruction == "" || r.instruction.contains("that many cards and ")) => .Event,
+        // Paying fixed mana does not replace the trigger's amount, and neither does giving a keyword.
+        .Some(.Pay { .. } | .Lend { .. }) => .Event,
         // "You gain that much life and attacking player loses that much life": both mean the same number.
         .Some(.GainLife { amount, .. } | .LoseLife { amount, .. }) if b.amount(amount) is .Event => .Event,
-        .Some(.PayEnergy(_) | .Discard { .. } | .DiscardAll { .. } | .RollDie { .. } | .FlipCoins { .. } | .ChooseRandomNumber { .. } | .SacrificeSome { .. } |
+        .Some(.PayEnergy(_) | .PayLife(_) | .Discard { .. } | .DiscardAll { .. } | .RollDie { .. } | .FlipCoins { .. } | .ChooseRandomNumber { .. } | .SacrificeSome { .. } |
             .BottomFromHand { .. } | .TuckAll { .. } | .MoveAll { .. } | .MoveTracked { .. } |
             .MoveLinkedExile(_) | .ShuffleMatching { .. } | .ShuffleZones { .. } | .TakeCounters { .. } | .TakeAnyCounters { .. } | .MoveCounters { .. }) => .Before,
         _ => fail Unsupported { what: "that much, after another effect" },
@@ -912,7 +934,8 @@ priv fn previous_amount(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> c
     let channel = text_in(n, "channel")
     let by = text_in(n, "aggregate")
     let step = before_result(r)
-    if channel == "Excess" && by == "" && step is .Some(.Damage { .. }) { return .Excess }
+    if channel == "Excess" && by == "" && r.reflex && r.passes_excess { return .Event }
+    if channel == "Excess" && by == "" && (step is .Some(.Damage { .. }) || step is .Some(.DamageOver { .. })) { return .Excess }
     if channel != "" && channel != "Total" { fail Unsupported { what: "PreviousEffectAmount on channel $channel" } }
     if by != "" {
         match step {
@@ -921,8 +944,8 @@ priv fn previous_amount(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> c
             _ => fail Unsupported { what: "an aggregate of a result without per-player amounts" },
         }
     }
-    // The mana produced before the bonus does not change how many counters the activation used.
-    if r.counter_cost && r.effects.all({ effect => effect.what is .AddMana(_) }) { return .Before }
+    // What was made before doesn't change how many counters the activation used.
+    if r.counter_cost && r.effects.all({ effect => !effect.what.reports_amount() }) { return .Before }
     if r.reflex && r.passes_result && channel == "" { return .Event }
     if step is .Some(effect) && effect.reports_amount() { return .Before }
     fail Unsupported { what: "PreviousEffectAmount without a preceding result" }
@@ -1192,7 +1215,7 @@ priv fn damage_history_amount(q: std.json.DocNode, r: Reading) -> cards.Amount f
         for word in ["channel", "window", "aggregate", "group_by"] { if has_field(q, word) { fail Unsupported { what: "earlier damage by your sources with $word" } } }
         if tag(quality) != "HasColor" { fail Unsupported { what: "earlier damage by sources with ${tag(quality)}" } }
         let your_colours = std.EnumTag.tag(colour(text_in(quality, "color"))?).to_u32()
-        return .DamageThisTurn { target: .None, from_source: false, combat: historical_combat(text_in(q, "damage_kind"))?, max_per_player: false, your_colours: 1u32 << your_colours }
+        return .DamageByColours { colours: 1u32 << your_colours, combat: historical_combat(text_in(q, "damage_kind"))? }
     }
     only(src, "an earlier damage source", "|type|")?
     let from_source = match tag(src) {
@@ -1398,7 +1421,7 @@ priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<c
         }
         fail Unsupported { what: "a number about the defending player outside its event" }
     }
-    only(p, kind, if kind == "DeclaredPlayer" { "|type|group|" } else { "|type|" })?
+    only(p, kind, if kind == "DeclaredPlayer" { "|type|group|" } else if kind == "ChosenPlayer" { "|type|index|" } else { "|type|" })?
     let who: cards.Ref = match kind {
         "Controller" => .You,
         "ScopedPlayer" if means_each(r) => .Their,
@@ -1419,6 +1442,7 @@ priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<c
             .Target(k.0)
         }
         "SourceChosenPlayer" => .ChosenOpponent,
+        "ChosenPlayer" if number_or(p, "index") == .Some(0) && chose_player(r) => .PickedOpponent,
         "RecipientController" => .RecipientController,
         other => fail Unsupported { what: "a number about $other" },
     }
@@ -1497,10 +1521,18 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if kind == "Recipient" && !r.reflex && !r.delayed && r.recipient is .Some(what) &&
         (what is .Target(_) || what is .Itself || what is .It || what is .Host) { return what }
     if kind != "" && kind == r.amount_on { return .Affected }
+    // "Counter target spell if its mana value is 2 or less", and "whenever a player casts a spell, ... its mana value".
+    if kind == "Recipient" && !r.reflex && !r.delayed && tag(q) == "ObjectManaValue" {
+        if r.condition_target is .Some((n, false)) { return .Target(n) }
+        if r.last.is_none() && r.event == "spell" { return .It }
+        // "That player sacrifices enchanted permanent unless they pay {X}, where X is its mana value."
+        if r.last.is_none() && r.on_permanent && r.attaches == 1 { return .Host }
+        if r.last is .Some((slot, 1u32)) && !(r.targets[slot.to_u64()].what is .Player(_)) && std.text.ascii_lower_str(r.instruction).contains("its mana value") { return .Target(slot) }
+    }
     if kind == "Recipient" && r.last is .Some(k) && k.1 == 1 && r.effects.len() > r.branch_start {
         let earlier = r.effects[r.effects.len() - 1].what
         match earlier {
-            .Counter(.Target(n)) | .CounterToExile(.Target(n)) | .Destroy { what: .Target(n), .. } => { if n == k.0 { return .Target(n) } }
+            .Counter(.Target(n)) | .CounterToExile(.Target(n)) | .Destroy { what: .Target(n), .. } | .Exile { what: .Target(n), .. } => { if n == k.0 { return .Target(n) } }
             _ => {}
         }
     }
@@ -1537,7 +1569,7 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if !r.delayed && !r.reflex && (kind == "Anaphoric" || kind == "Demonstrative" || kind == "CostPaidObject") {
         if measured_sacrifice(r, b) is .Some(what) { return what }
         if kind == "CostPaidObject" && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Discard { who, count, up_to, .. } {
-            if !up_to && !(who is .EachPlayer || who is .EachOpponent || who is .Targets { .. }) && b.amount(count) == cards.Amount.Fixed(1) { return .Sacrificed }
+            if !up_to && !(who is .EachPlayer || who is .EachOpponent || who is .AllButYou || who is .Targets { .. }) && b.amount(count) == cards.Amount.Fixed(1) { return .Sacrificed }
             fail Unsupported { what: "measuring a discard without one fixed card" }
         }
     }
@@ -1550,7 +1582,7 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if kind == "CostPaidObject" {
         if nothing_paid(r) { return .It }
         if !r.is_trigger || r.reflex || r.effects.len() > 0 { return .Paid }
-        fail Unsupported { what: "${tag(q)} of $kind" }
+    fail Unsupported { what: "${tag(q)} of $kind" }
     }
     // "Choose a creature you control, then draw cards equal to its total toxic value."
     if (kind == "Target" || kind == "Anaphoric") && r.last is .None && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Pick { plan } && b.pick_plan(plan).most == 1 { return .Picked }
@@ -1564,6 +1596,7 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
         if sizeless && kind != "Target" && r.event == "object" && !r.about_itself { return .It }
         if r.last is .Some(k) { if k.1 == 1 { return .Target(k.0) } } else if kind != "Target" && r.about_itself { return .Itself } else if kind != "Target" && (r.event == "object" || r.event == "spell") { return .It }
     }
+    if kind == "Recipient" && r.compares && !r.delayed && !r.reflex { return .Affected }
     fail Unsupported { what: "${tag(q)} of $kind" }
 }
 /// The step before moved the one card that was chosen on resolution.
@@ -1598,7 +1631,7 @@ priv fn measured_sacrifice(r: Reading, b: cards.Book) -> Option<cards.Ref> {
                 return if what is .Itself || what is .It || what is .Other || what is .Host || what is .Target(_) { .Some(.Sacrificed) } else { .None }
             }
             .SacrificeSome { who, count, .. } => {
-                return if !(who is .EachPlayer || who is .EachOpponent || who is .Targets { .. }) && b.amount(count) == cards.Amount.Fixed(1) { .Some(.Sacrificed) } else { .None }
+                return if !(who is .EachPlayer || who is .EachOpponent || who is .AllButYou || who is .Targets { .. }) && b.amount(count) == cards.Amount.Fixed(1) { .Some(.Sacrificed) } else { .None }
             }
             .GainLife { .. } | .LoseLife { .. } | .Draw { .. } => {},
             _ => return .None,
@@ -1614,6 +1647,8 @@ priv fn player_named(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsup
         "TriggeringPlayer" => .ThatPlayer,
         "TriggeringObjectOwner" if r.is_trigger && r.event == "object" => { only(n, "the owner of what the trigger is about", "|type|")?; .ItsOwner }
         "DefendingPlayer" if r.is_trigger => .Defending,
+        "OriginalController" => { only(n, "the controller of the text", "|type|")?; .You }
+        "EachDamagedPlayer" if r.keeps_attackers && r.effects.is_empty() => { only(n, "the players dealt damage", "|type|")?; .Kept }
         "ScopedPlayer" => {
             if r.scope is .Some(who) { return who }
             if r.faced { return .Their }
