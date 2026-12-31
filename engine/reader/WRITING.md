@@ -223,6 +223,12 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `choice_count` on `RevealHand` is how many cards may be chosen from the hand. `enter_with_counters` also works on the `ChangeZone` after a search of the library.
 - `TopOfLibraryCastPermission` takes an `extra_cost` with the mode `Additional`, `timing_permission: "AsThoughHadFlash"` and `grants_permanent`. `timing_permission` also goes with a `CastWithoutManaCost` in `casting_options`. `ExileCastPermission` with `play_mode: "Look"` and `look: true` only lets its controller look at the cards exiled with it.
 - A player who chooses among more than two things is a `ChooseOneOf` with a `chooser`. Only a text that says so is a villainous choice.
+- `BeginTurn` as the event of a replacement with an `execute` is "if you would begin your turn, you may skip that turn instead. If you do, ...". `ChoosePermanent` with a `filter`, as a permanent enters, is a choice that `IsSourceChosenObject` finds later, also after its source was sacrificed for it.
+- `Choose` with `CardName` takes the `chooser` `TargetPlayer`. An ability that something else gives has no words that say which names are allowed, so its record needs `any_name: true`.
+- After cards were shown, `TargetMatchesFilter` is about the shown card when the target is a player, and `DiscardCard` with `ParentTarget` discards that card. `PayLife` in `unless_pay` can be a number from the game, such as the mana value of that card.
+- `phase_in` with a filter on `PhaseOut` with the scope `All` phases both sets at the same moment. The static mode `CantPhaseIn` is only for all permanents.
+- `ChooseFromZone` with the `zone` `Hand` and `{"Each":"Opponents"}` as `zone_owner` and `chooser`: each of them chooses from their own hand. `count` on `TopmostInGraveyard` with `among: ["Card"]` is "one of the top two cards".
+- `GainControlAll` takes the `recipient` `ChosenPlayer` after a choice of an opponent.
 
 ## Words for Unfinity
 
@@ -336,7 +342,7 @@ Changes and durations:
 Combat and damage:
 
 - `CanAttackAsThoughHaste`, `MayDivideCombatDamage` with `recipients`, `MayAssignUnblockedDamageToCreature`, `LethalDamageOnlyFromSingleSource`, `CanBlockAsThoughWithoutLandwalk`, `AttackOnlyIfDefenderControls`, `AttackTogether`. `exactly` on `MustBeBlocked` is a number of blockers.
-- `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle. `BandedWith` and `PairedWith` find the others.
+- `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle.
 - `amount_filter` on a damage replacement is for damage of that amount only. `DamagePreventedOnce` with `prevented_this_way` hears each time that this shield prevents something.
 - `LifeReduced` as the event of a replacement, with `to_at_most: 0`, is for a life total that would become 0 or less. `TransformedThisWay` asks whether it then transformed.
 
@@ -345,9 +351,9 @@ Triggers and conditions:
 - `batched_across: "AllObjects"` with `batched` triggers once for counters on several permanents.
 - `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid`, with `ManaSpentOnPayment` and its `colors`. `EnergyGained`, `LoseControl`, `TargetsChosen`, `RandomEvent` and `SpellCastOrLoyaltyActivated` are triggers too.
 - `Regenerated` with `regenerated_this_way: true` in a delayed trigger hears only the shield of this ability.
-- `RevealedCardMatches` with a `filter` asks about the card just revealed. `ChosenColorIs`, `PlayerIsPoisoned` and `DuringExtraTurn` ask what they say. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
+- `RevealedCardMatches` with a `filter` asks about the card just revealed. `PlayerIsPoisoned` asks what it says. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
 - `CastWithVariant` finds spells cast in one way, such as `Flashback` or `Teamwork`. `TappedForCost` asks whether this creature was tapped to pay it.
 - `NoRepeatThisTurn` with `shared: true` keeps one list for several triggers of a card.
-- Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
-- `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName`, `HasNonManaActivatedAbility` and `DoubleFaced` are properties.
+- Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn` for some permanents only, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
+- `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNonManaActivatedAbility` and `DoubleFaced` are properties.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
