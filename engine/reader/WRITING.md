@@ -501,3 +501,4 @@ Triggers and conditions:
 - The cost `{"type":"Mana","cost":{"type":"ManaCostOf","object":{"type":"AttachedTo"}}}` of an ability is what the enchanted creature costs, and the `activator_filter` `EnchantedCreatureController` lets only its controller pay it.
 - `CastFromZone` with `"source_pool":{"type":"Sideboard"}` casts from among the cards that the player owns outside the game.
 - `ExileFromTopUntil` with `rest`: `ShuffleIntoLibrary` or `BottomRandom` is what becomes of the other cards that were exiled on the way.
+- The cost `Exile` with `"count":4294967293` (any number, at least one) and `"total_mana_value":{"type":"Ref","qty":{"type":"Variable","name":"X"}}` exiles permanents, and X is their total mana value.
