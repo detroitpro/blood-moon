@@ -191,9 +191,38 @@ priv fn do_emblem(who: cards.Ref, card: u32, until: cards.Until, r: Resolving, m
     for seat in players(who, r, s) { state.commit(mut s, .Emblem { card: card.to_u16(), seat, until, by: if until is .NextTurnEnd { seat } else { r.eye.you } }) }
 }
 
+/// Whether a new Aura token with this card can be attached to `h`.
+priv fn can_wear(t: cards.Book, s: state.State, card: u16, h: state.Obj, r: Resolving) -> bool {
+    let .Some(id) = t.card(card).spell else { return true }
+    let .Permanent(filter) = t.target(t.spell(id).targets, 0).what else { return false }
+    let hl = look(t, s, h)
+    let maybe_prot = hl.special_prot || (hl.keywords.bits & cards.Keywords.of([.FromWhite, .FromBlue, .FromBlack, .FromRed, .FromGreen]).bits) != 0
+    if !maybe_prot { return fits_filter(t, s, filter, h, Eye { you: r.eye.you, source: r.eye.source, spell: r.eye.spell }) }
+    let probe = s.twin()
+    let dummy = stage_token(card, r.eye.you, mut probe)
+    !is_protected(t, probe, h, dummy, true) && fits_filter(t, probe, filter, h, Eye { you: r.eye.you, source: dummy, spell: dummy })
+}
+/// "For each Rat you control, create a Role token attached to that Rat." Nobody notices anything before all are there.
+@cold priv fn tokens_for_each(t: cards.Book, card: u16, tapped: bool, hosts: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.created = []
+    let all: Vec<state.Obj> = []
+    for h in every(t, s, hosts, r.eye) {
+        if !can_wear(t, s, card, h, r) { continue }
+        for batch in rewrite_token_batches(t, s, [TokenBatch { seat: r.eye.you, parts: [TokenPart { card, count: 1, origin: .Some(0) }] }])? {
+            for part in batch.parts {
+                let staged = [stage_token(part.card, batch.seat, mut s) for _ in 0..part.count]
+                for o in enter_tokens(t, staged, tapped, mut s, Map.new(), if part.card == card { h } else { state.NOTHING })? { all.push(o) }
+            }
+        }
+    }
+    for o in all { r.created.push(s.thing(o)) }
+    r.done = !all.is_empty()
+    arrived(t, all, mut s, true)
+}
 /// Makes tokens at the same moment, with any calculated size fixed before they enter.
 priv fn make_tokens(t: cards.Book, spec: cards.TokenCreation, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let cards.TokenCreation { who, card, count, tapped, attacking, power, toughness, plus_on_entry, enters_blocking, blocking, has_attach, attach_to } = spec
+    let cards.TokenCreation { who, card, count, tapped, attacking, power, toughness, plus_on_entry, enters_blocking, blocking, has_attach, attach_to, attach_each } = spec
+    if attach_each != cards.NO_FILTER { tokens_for_each(t, card.to_u16(), tapped, attach_each, mut r, mut s)?; return }
     r.created = []
     let attach_host = state.NOTHING
     if has_attach {
@@ -201,21 +230,7 @@ priv fn make_tokens(t: cards.Book, spec: cards.TokenCreation, mut r: Resolving, 
         let hosts = objects(attach_to, r, s)
         if hosts.is_empty() { return }
         let h = hosts[0]
-        if s.object(h).zone != state.Zone.Battlefield { return }
-        let p = t.card(card.to_u16())
-        if p.spell is .Some(id) {
-            let .Permanent(filter) = t.target(t.spell(id).targets, 0).what else { return }
-            let hl = look(t, s, h)
-            let maybe_prot = hl.special_prot || (hl.keywords.bits & cards.Keywords.of([.FromWhite, .FromBlue, .FromBlack, .FromRed, .FromGreen]).bits) != 0
-            if maybe_prot {
-                let probe = s.twin()
-                let dummy = stage_token(card.to_u16(), r.eye.you, mut probe)
-                let legal = !is_protected(t, probe, h, dummy, true) && fits_filter(t, probe, filter, h, Eye { you: r.eye.you, source: dummy, spell: dummy })
-                if !legal { return }
-            } else if !fits_filter(t, s, filter, h, Eye { you: r.eye.you, source: r.eye.source, spell: r.eye.spell }) {
-                return
-            }
-        }
+        if s.object(h).zone != state.Zone.Battlefield || !can_wear(t, s, card.to_u16(), h, r) { return }
         attach_host = h
     }
     let sizes: Vec<(state.Seat, u32, Option<i32>, Option<i32>, u32)> = []
@@ -325,6 +340,27 @@ priv fn check_ascend(t: cards.Book, mut s: state.State) -> bool {
     any
 }
 
+/// Gives an enduring story to whoever controls a storied permanent and three or more artifacts, legendary permanents or Sagas
+/// (CR 702.195a).
+@cold
+priv fn check_stories(t: cards.Book, mut s: state.State) -> bool {
+    if !traits(t, s).has_ascend { return false }
+    let any = false
+    for k in 0..s.seats() {
+        let seat = state.Seat { n: k }
+        if s.player(seat).story || s.player(seat).out { continue }
+        let mine = [o for o in s.battlefield() if s.object(o).controller == seat]
+        if !mine.any({ o => marked(t, s, o, .Storied) }) { continue }
+        let told: u64 = 0
+        for o in mine {
+            let e = Eye { you: seat, source: o, spell: o }
+            if is(t, s, o, .Artifact) || is_legendary(t, s, o) || has_type(t, s, o, printed(t, s, o), t.saga(), e, false) { told += 1 }
+        }
+        if told >= 3 { state.commit(mut s, .BeginStory { seat }); any = true }
+    }
+    any
+}
+
 /// Sentinel trigger text for the built-in speed increase triggered ability (CR 702.179d).
 pub const SPEED_TRIGGER: u32 = 4294967294
 
@@ -406,7 +442,7 @@ priv fn sync_day_night(t: cards.Book, mut s: state.State) -> bool {
         let p = t.card(s.face_for_transforming(o))
         if !p.shape.double_faced() || p.other == cards.NO_CARD { continue }
         let wrong = if dn == 2 { !p.is_back && marked(t, s, o, .Daybound) } else { p.is_back && marked(t, s, o, .Nightbound) }
-        if wrong { flip.push((o, p.other)) }
+        if wrong && !(t.bars() && is_barred(t, s, o, .Transformed, state.NOTHING)) { flip.push((o, p.other)) }
     }
     if flip.len() == 0 { return false }
     for (o, card) in flip { state.commit(mut s, .Face { object: o, card }) }

@@ -1,0 +1,120 @@
+/// "Creatures you control have 'This creature can't block.'" is the same as "Creatures you control can't block." Phase keeps
+/// the quoted ability inside the one that gives it, and this takes it out when it is only about the permanent that gets it.
+namespace reader
+
+fn holds_grant(n: std.json.DocNode) -> bool {
+    let raw = n.raw_bytes()
+    std.bytes.find(raw, 0, raw.len(), std.bytes.of_str("\"GrantStaticAbility\"")) != raw.len()
+}
+
+/// The record with these abilities taken out of their quotes, or nothing when it has none.
+pub fn flatten(record: std.json.DocNode) -> Option<str> {
+    if !holds_grant(record) { return .None }
+    let changed = false
+    let all = flat(record, "", mut changed)
+    if changed { .Some(all) } else { .None }
+}
+
+fn flat(n: std.json.DocNode, key: str, mut changed: bool) -> str {
+    if !holds_grant(n) { return std.text.from_utf8_lossy(n.raw_bytes()) }
+    let parts: Vec<str> = []
+    if n.raw_bytes()[0] == '{' {
+        let fields = n.fields()
+        while fields.next(n) is .Some(f) {
+            let name = f.key_str()
+            parts.push("${quote(name)}:${if name == "static_abilities" { flat_list(f.value, text_in(n, "type"), mut changed) } else { flat(f.value, name, mut changed) }}")
+        }
+        return "{${std.text.join(parts, ",")}}"
+    }
+    let items = n.elems()
+    while items.next(n) is .Some(x) { parts.push(flat(x, key, mut changed)) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+/// The static abilities of a card or a token can each be their own. Those that an effect lends stay together.
+fn flat_list(all: std.json.DocNode, inside: str, mut changed: bool) -> str {
+    let out: Vec<str> = []
+    let items = all.elems()
+    while items.next(all) is .Some(x) {
+        let whom = ""
+        let yours = false
+        if x.get("affected") is .Some(a) {
+            whom = std.text.from_utf8_lossy(a.raw_bytes())
+            yours = text_in(a, "controller") == "You" || text_in(a, "type") == "SelfRef"
+        }
+        if !holds_grant(x) || whom == "" || text_in(x, "mode") != "Continuous" { out.push(flat(x, "", mut changed)); continue }
+        let kept: Vec<str> = []
+        let apart: Vec<str> = []
+        let worn: Vec<str> = []
+        let .Some(changes) = x.get("modifications") else { continue }
+        let steps = changes.elems()
+        while steps.next(changes) is .Some(m) {
+            if worn_rule(m, x) is .Some(rule) { changed = true; worn.push(rule); continue }
+            let .Some(own) = own_rule(m, yours, inside == "GenericEffect") else { kept.push(flat(m, "", mut changed)); continue }
+            changed = true
+            if own.get("modifications") is .Some(inner) && text_in(own, "mode") == "Continuous" {
+                let each = inner.elems()
+                while each.next(inner) is .Some(one) { kept.push(std.text.from_utf8_lossy(one.raw_bytes())) }
+            } else if own.get("mode") is .Some(mode) {
+                let named = text_in(mode, "Other")
+                let rule = if named != "" && !named.contains(" ") && inside == "GenericEffect" { quote(named) } else { std.text.from_utf8_lossy(mode.raw_bytes()) }
+                if inside == "GenericEffect" { kept.push("{\"type\":\"AddStaticMode\",\"mode\":$rule}") } else { apart.push(rule) }
+            }
+        }
+        let gate = if x.get("condition") is .Some(c) { ",\"condition\":${std.text.from_utf8_lossy(c.raw_bytes())}" } else { "" }
+        let says = ",\"description\":${quote(text_in(x, "description"))}"
+        if !kept.is_empty() {
+            let fields: Vec<str> = []
+            let old = x.fields()
+            while old.next(x) is .Some(f) {
+                let name = f.key_str()
+                fields.push("${quote(name)}:${if name == "modifications" { "[${std.text.join(kept, ",")}]" } else { std.text.from_utf8_lossy(f.value.raw_bytes()) }}")
+            }
+            out.push("{${std.text.join(fields, ",")}}")
+        }
+        for rule in apart {
+            // "Each other player" means other than who controls the permanent that got the ability.
+            let whose = if rule == "\"UntapsDuringEachOtherPlayersUntapStep\"" { ",\"granted\":true" } else { "" }
+            out.push("{\"mode\":$rule,\"affected\":$whom$whose$gate$says}")
+        }
+        for rule in worn { out.push("{\"mode\":\"Continuous\",$rule$gate$says}") }
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The quoted ability, when it is about nothing but the permanent that has it. What it says about "you" is about the
+/// controller of that permanent, so then the ones that get it have to be yours.
+priv fn own_rule(m: std.json.DocNode, yours: bool, lent: bool) -> Option<std.json.DocNode> {
+    if text_in(m, "type") != "GrantStaticAbility" || text_in(m, "origin") != "" { return .None }
+    let .Some(rule) = m.get("definition") else { return .None }
+    let .Some(about) = rule.get("affected") else { return .None }
+    if text_in(about, "type") != "SelfRef" { return .None }
+    for field in ["condition", "per_player_condition", "active_zones", "attack_defended"] {
+        if rule.get(field) is .Some(x) && !x.is_null() && !(x.len() == 0 && text_in(rule, field) == "") { return .None }
+    }
+    if rule.get("characteristic_defining") is .Some(x) && (x.as_bool() ?? false) { return .None }
+    let said = std.text.from_utf8_lossy(rule.raw_bytes())
+    let of_you = said.contains("\"You\"") || said.contains("\"Controller\"") || said.contains("\"Opponent\"")
+    if of_you && !yours { return .None }
+    // What an effect gives is counted once, but an ability goes on counting (CR 608.2h, 611.3a).
+    if lent && said.contains("Dynamic") { return .None }
+    .Some(rule)
+}
+
+/// "As long as enchanted permanent is an Equipment, it has 'Equipped creature has flying'": then the creature that wears this
+/// one Equipment has flying. With more than one Equipment each would give it again, so this is only for the enchanted one.
+fn worn_rule(m: std.json.DocNode, giver: std.json.DocNode) -> Option<str> {
+    if text_in(m, "type") != "GrantStaticAbility" || text_in(m, "origin") != "" { return .None }
+    let .Some(whom) = giver.get("affected") else { return .None }
+    let .Some(rule) = m.get("definition") else { return .None }
+    let .Some(about) = rule.get("affected") else { return .None }
+    let item = std.text.from_utf8_lossy(whom.raw_bytes())
+    if !item.contains("{\"type\":\"EnchantedBy\"}") || !item.contains("{\"Subtype\":\"Equipment\"}") || text_in(rule, "mode") != "Continuous" { return .None }
+    let .Some(tests) = about.get("properties") else { return .None }
+    let .Some(kinds) = about.get("type_filters") else { return .None }
+    if tests.len() != 1 || kinds.len() != 1 || !std.text.from_utf8_lossy(tests.raw_bytes()).contains("{\"type\":\"EquippedBy\"}") { return .None }
+    if rule.get("condition") is .Some(c) && !c.is_null() { return .None }
+    let .Some(changes) = rule.get("modifications") else { return .None }
+    let wearer = typed(quote("Creature"), "", "{\"type\":\"HasAttachment\",\"filter\":$item}")
+    .Some("\"affected\":$wearer,\"modifications\":${std.text.from_utf8_lossy(changes.raw_bytes())}")
+}
