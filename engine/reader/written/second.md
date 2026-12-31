@@ -1568,3 +1568,15 @@ Not settled, although one version compiles: Monastery Raid (cast for its mana co
 One settled record changed. Reviving Vapors counted the mana value only if the card arrived in the hand. The text doesn't ask that: you gain life equal to that card's mana value, wherever it went (CR 608.2c). Without that word it plays.
 
 Five cards of the list play from phase's record and need none of ours: Maular, the Next Evolution; The Everforger; Urza's Engine; Shelkin Brownie; Wall of Caltrops. So do Standard Bearer, Coalition Flag and Word of Command.
+
+## Part X: 31 more records of open-x.json
+
+Part R read them second, with its own versions of 24 written before it opened mine. Its notes come with its own branch. 31 are in accepted.json.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sevinne, the Chronoclasm | Mine, with part R's correction: the card has to be yours. Before, a spell cast from an opponent's graveyard counted too. | text, CR 404.2 |
+| Krang & Shredder | Mine, but asked only once. The window for one spell already leaves the choice, so `optional` is gone. | CR 608.2d |
+| the other 29 | Both the same. | |
+
+Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate and Telling Time wait for the second reader. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
