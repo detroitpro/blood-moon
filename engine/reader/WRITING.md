@@ -502,3 +502,4 @@ Triggers and conditions:
 - `CastFromZone` with `"source_pool":{"type":"Sideboard"}` casts from among the cards that the player owns outside the game.
 - `ExileFromTopUntil` with `rest`: `ShuffleIntoLibrary` or `BottomRandom` is what becomes of the other cards that were exiled on the way.
 - The cost `Exile` with `"count":4294967293` (any number, at least one) and `"total_mana_value":{"type":"Ref","qty":{"type":"Variable","name":"X"}}` exiles permanents, and X is their total mana value.
+- `WaitWithCounters` with a `counter_type` and a `cost_reduction` comes after a card was exiled with such counters: one is removed in each of your upkeeps, and when the last one goes you may cast the card for that much less.
