@@ -239,6 +239,8 @@ priv struct Reading {
     actor_side: Option<cards.Side> = .None
     /// These steps are followed for one of the targets after the other, and "that" is the one they are about.
     each_target: bool = false
+    /// This is what happens when nobody pays, and `pays_for_each` reads the payment and the repetition around it.
+    unless_body: bool = false
     /// Inside an option another player picked: only what names that player is theirs to choose.
     facing: bool = false
     /// `ChangeZone` with `origin: "Hand"`: a filter without `InZone: Hand` still means cards in hand.
@@ -348,6 +350,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if a.get("condition") is .Some(x) && is_reflexive(x) && !r.reflex { when_you_do(a, mut r, mut b)?; return }
     if a.get("effect") is .Some(x) && x.get("retarget") is .Some(how) && tag(how) == "RetargetEachCopyToIterationMember" { return copies_for_each_member(a, mut r, mut b)? }
     if searches_for_note(a) { return search_for_note(a, mut r, mut b)? }
+    if is_paid_for_each(a, r) { return pays_for_each(a, activated, mut r, mut b)? }
     if yes(a, "for_each_target") && !r.each_target { return for_each_target(a, mut r, mut b)? }
     if has_field(a, "for_each_object") && !r.each_target { return for_each_object(a, activated, mut r, mut b)? }
     if has_field(a, "for_each_player") && !r.facing { return for_each_player(a, mut r, mut b)? }
@@ -705,8 +708,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     r.condition_target = .None
     // What a delayed trigger will do can't have been done or not done now.
     if (r.only is .Done || r.only is .NotDone) && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Later(_) && a.get("condition") is .Some(x) && !x.is_null() { fail Unsupported { what: "if you did it, later" } }
-    let is_simultaneous = text_in(a, "repeat_timing") == "SimultaneousInstances" && a.get("repeat_for") is .Some(rf) && !rf.is_null()
-    let repeat = if is_simultaneous { cards.NO_AMOUNT } else { repetition(a, r, mut b)? }
+    let is_simultaneous = !r.unless_body && text_in(a, "repeat_timing") == "SimultaneousInstances" && a.get("repeat_for") is .Some(rf) && !rf.is_null()
+    let repeat = if is_simultaneous || r.unless_body { cards.NO_AMOUNT } else { repetition(a, r, mut b)? }
     r.in_repeat = repeat != cards.NO_AMOUNT
     let floor = r.branch_start
     let when = r.only
@@ -1004,7 +1007,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if how == "AdditionalCostPaid" && !r.on_permanent && !has_field(check, "subject") && when is .When(id) {
         for i in before..r.targets.len() { r.targets[i].only = id }
     }
-    if a.get("unless_pay") is .Some(x) && !x.is_null() {
+    if a.get("unless_pay") is .Some(x) && !x.is_null() && !r.unless_body {
         if next is .Some(then) && !then.is_null() && is_performed(then.get("condition") ?? then) {
             // Recover (CR 702.59): pay -> yes branch (`sub_ability`), decline -> no branch (main step).
             unless(x, mut r, mut b)?
@@ -1059,6 +1062,13 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             fail Unsupported { what: "choosing a defender inside another instruction" }
         }
         r.effects.insert_copy(start, cards.always(.ChooseDefender)) ?? ()
+    }
+    if r.in_repeat && r.effects.len() == start + 1 && r.effects[start].what is .CopySpell { what, copier, count: one, loan, may_retarget, casualty_loyalty } && b.amount(one) is .Fixed(1) {
+        // "Copy it twice": that many copies are made by one instruction, and the target is chosen once (CR 707.10).
+        let step = r.effects[start]
+        r.effects[start] = cards.Do { what: .CopySpell { what, copier, count: repeat, loan, may_retarget, casualty_loyalty }, only: when, ..step }
+        r.in_repeat = false
+        r.only = when
     }
     if r.in_repeat {
         if r.effects.len() == start || r.targets.len() != before { fail Unsupported { what: "repeat_for with an empty instruction or new targets" } }
@@ -1423,7 +1433,7 @@ priv fn repetition(a: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
         return cards.NO_AMOUNT
     }
     if timing != "" && timing != "Sequential" { fail Unsupported { what: "repeat_for with $timing timing" } }
-    if r.may || !(r.only is .Always || r.only is .When(_) || r.only is .Done || r.only is .NotDone) || r.several.is_some() || yes(a, "forward_result") || (a.get("distribute") is .Some(x) && !x.is_null()) {
+    if r.may || !(r.only is .Always || r.only is .When(_) || r.only is .Done || r.only is .NotDone || r.only is .Otherwise) || r.several.is_some() || yes(a, "forward_result") || (a.get("distribute") is .Some(x) && !x.is_null()) {
         fail Unsupported { what: "repeat_for with a conditional instruction, variable targets, or shared results" }
     }
     if r.scope.is_some() && mentions(count, "ScopedPlayer") { fail Unsupported { what: "repeat_for with a separate count for each player" } }
@@ -2143,13 +2153,15 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
         watch_announced_object(e, when, mut r, mut b)?
         return
     }
-    if kind == "WheneverEvent" || kind == "WhenNextEvent" {
+    // "At this turn's next end of combat, destroy all creatures that it blocked this turn": a step, and no event that somebody causes.
+    let next_step = kind == "WhenNextEvent" && !has_field(when, "or_trigger") && text_in(when.get("trigger") ?? when, "mode") == "Phase" && mentions(at(e, "effect")?, "AnaphoricTarget")
+    if (kind == "WheneverEvent" || kind == "WhenNextEvent") && !next_step {
         if kind == "WhenNextEvent" && text_in(when.get("trigger") ?? when, "mode") == "Regenerated" { regeneration_watch(e, when, mut r, mut b)?; return }
         if has_field(e, "capture_amount") { fail Unsupported { what: "a saved quantity in an event watch" } }
         later_event(e, when, group, mut r, mut b)?
         return
     }
-    let phase = if kind == "NextTurnsUpkeep" { "Upkeep" } else if kind == "AtNextMainPhaseThisTurn" { "Main" } else { text_in(when, "phase") }
+    let phase = if kind == "NextTurnsUpkeep" { "Upkeep" } else if kind == "AtNextMainPhaseThisTurn" { "Main" } else if next_step { text_in(at(when, "trigger")?, "phase") } else { text_in(when, "phase") }
     let what = at(e, "effect")?
     // "When that creature leaves the battlefield": one certain permanent, whoever controls it by then.
     let departs = kind == "WhenLeavesPlayFiltered"
@@ -2165,8 +2177,14 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     let owner_turn = false
     let after_creation = false
     let step_target: u32 = 0
-    let this_turn = text_in(when, "gate") == "ThisTurn" || kind == "AtNextMainPhaseThisTurn" || kind == "AtBeginningOfAddedPhase" || (departs && text_in(when, "lifetime") == "ThisTurn")
+    let this_turn = text_in(when, "gate") == "ThisTurn" || kind == "AtNextMainPhaseThisTurn" || kind == "AtBeginningOfAddedPhase" || next_step || (departs && text_in(when, "lifetime") == "ThisTurn")
     let moment: cards.Moment = match kind {
+        "WhenNextEvent" => {
+            only(when, "the next step of a kind", "|type|trigger|lifetime|")?
+            only(at(when, "trigger")?, "the next step of a kind", "|mode|phase|damage_kind|trigger_zones|")?
+            if main_phase || (text_in(when, "lifetime") != "" && text_in(when, "lifetime") != "ThisTurn") { fail Unsupported { what: "the next step of a kind, on other terms" } }
+            .Step { step, yours: false }
+        }
         "NextTurnsUpkeep" => {
             only(when, "the next turn's upkeep", "|type|exclude_current_turn|")?
             if !yes(when, "exclude_current_turn") { fail Unsupported { what: "the next turn's upkeep with unclear timing" } }
@@ -2267,7 +2285,7 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     if capture == cards.NO_AMOUNT && !(moment is .Dies) && mentions(what, "EventContextAmount") { fail Unsupported { what: "that many, at a later time" } }
     // What it speaks of is kept: the target, the tokens that were made, or what was moved.
     let names: Vec<str> = []
-    for name in ["ParentTarget", "OriginalParentTarget", "LastCreated", "TrackedSet", "TriggeringSource"] { if mentions(what, name) { names.push(name.clone()) } }
+    for name in ["ParentTarget", "OriginalParentTarget", "LastCreated", "TrackedSet", "TriggeringSource", "AnaphoricTarget"] { if mentions(what, name) { names.push(name.clone()) } }
     // "2 damage for each of those cards that are still exiled": the cards are kept, and counted then.
     if yes(e, "uses_tracked_set") && !names.contains("TrackedSet") && mentions(what, "FilteredTrackedSetSize") { names.push("TrackedSet") }
     // What was given up as a cost, when the later instruction is about that card and nothing else (CR 400.7j, 608.2k).
@@ -2293,6 +2311,8 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     // A trigger that the later instruction makes speaks of the same object.
     if names.len() == 2 && names[1] == "OriginalParentTarget" && !mentions(at(what, "effect")?, "OriginalParentTarget") && what.get("sub_ability") is .Some(then) &&
         tag(then.get("effect") ?? then) == "CreateDelayedTrigger" { names.truncate(1) }
+    // "Tap each creature that was blocked by one of those. It doesn't untap": the second instruction is about what the first one has tapped.
+    if names.contains("AnaphoricTarget") && tag(at(what, "effect")?) == "SetTapState" && !mentions(at(what, "effect")?, "TrackedSet") { names.retain { x => x != "TrackedSet" } }
     if names.len() > 1 { fail Unsupported { what: "something later, about two things" } }
     if moment is .Dies {
         let who = at(when, "filter")?
@@ -2537,7 +2557,7 @@ priv fn step_objects(e: cards.Effect) -> StepObjects {
         .Token { .. } | .SizedToken(_) | .TokenGroup { .. } | .Copy { .. } | .CopyAttackerForOtherOpponents { .. } => .Created,
         .Lend { what: .Created, .. } | .Pump { what: .Created, .. } | .PutCounters { what: .Created, .. } => .KeepCreated,
         .Lend { what: .Picked, .. } | .Pump { what: .Picked, .. } | .PutCounters { what: .Picked, .. } |
-        .GainControl { what: .Picked, .. } | .Tap(.Picked) | .Untap(.Picked) | .Goad { what: .Picked } |
+        .GainControl { what: .Picked, .. } | .GiveControl { what: .Picked, .. } | .Tap(.Picked) | .Untap(.Picked) | .Goad { what: .Picked } |
         // Somebody guesses something about the chosen card, and then it is still that card.
         .GuessValue { .. } => .KeepPicked,
         .Reveal { .. } | .Find { reveal: true, .. } | .LookAtTop { .. } | .ShowHand { .. } | .ExileTop { face_down: false, .. } | .RevealUntil { rest: .Stay, .. } => .Shown,
@@ -2550,6 +2570,7 @@ priv fn step_objects(e: cards.Effect) -> StepObjects {
         .TapAll { .. } | .PumpAll { .. } | .ScaleSize { all: .Some(_), .. } | .LendAll { .. } |
         .PutCountersAll { .. } | .GoadAll { .. } | .GainControlAll { .. } | .DamageAll { .. } | .DoubleAll { .. } => .AffectedGroup,
         .Pick { .. } | .ChooseCouple { .. } | .SecretPicks { .. } => .Picked,
+        .PayForEach { each, .. } => if each != cards.NO_FILTER { .Picked } else { .Announced },
         .OneCard(.LendRandomCard) => .Moved,
         .Tap(.Host) | .Untap(.Host) | .GainControl { what: .Host, .. } | .Lend { what: .Host, .. } |
         .Pump { what: .Host, .. } | .PutCounters { what: .Host, .. } => .Attachment,
