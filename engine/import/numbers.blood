@@ -5,6 +5,8 @@ priv fn amount(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amou
     let x = worked_out(n, r, mut b)?
     b.add_amount(x)
 }
+/// The last targets are permanents, and not spells or players.
+priv fn aims_at_permanents(r: Reading) -> bool { if r.last is .Some(k) { k.1 > 0 && r.targets[k.0.to_u64()].what is .Permanent(_) } else { false } }
 /// A number of objects to choose, with zero also legal when the number is an upper bound.
 priv fn count_limit(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.AmountId, bool) fails { Unsupported } {
     if tag(n) != "UpTo" { return (amount(n, r, mut b)?, false) }
@@ -219,6 +221,12 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             }
             .CreatedCount
         }
+        "ObjectCount" if tag(q.get("filter") ?? q) == "ParentTarget" && aims_at_permanents(r) => {
+            // "If one or more of the chosen permanents are still on the battlefield, ... that many."
+            only(q, "how many of the targets are left", "|type|filter|")?
+            let .Some((first, count)) = r.last else { fail Unsupported { what: "how many of the targets are left, without targets" } }
+            .StillThere(if count == 1 { .Target(first) } else { .Targets { first, count } })
+        }
         "ObjectCount" => {
             only(q, "ObjectCount", "|type|filter|")?
             let wanted = at(q, "filter")?
@@ -267,11 +275,22 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         }
         "DistinctColorsAmong" => {
             only(q, "DistinctColorsAmong", "|type|source|")?
-            let source = at(q, "source")?
+            let named = at(q, "source")?
+            let with_spells = tag(named) == "AnyOf"
+            let source = if with_spells { item(at(named, "sources")?, 0) } else { named }
+            if with_spells {
+                // "The number of colors among permanents you control and spells you've cast this turn."
+                only(named, "DistinctColorsAmong source", "|type|sources|")?
+                let all = at(named, "sources")?
+                if all.len() != 2 { fail Unsupported { what: "colours among ${all.len()} sources" } }
+                let journal = item(all, 1)
+                only(journal, "colours of spells", "|type|journal|scope|")?
+                if tag(journal) != "TurnJournal" || tag(at(journal, "journal")?) != "SpellsCast" || text_in(journal, "scope") != "Controller" { fail Unsupported { what: "colours among something else that happened" } }
+            }
             only(source, "DistinctColorsAmong source", "|type|filter|")?
             if tag(source) != "Objects" { fail Unsupported { what: "colours among ${tag(source)}" } }
             let (what, zone) = in_place(at(source, "filter")?, r, mut b)?
-            .ColoursAmong { what, zone }
+            .ColoursAmong { what, zone, with_spells }
         }
         "ColorPairsAmong" => {
             only(q, kind, "|type|filter|")?
@@ -461,7 +480,21 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
                 only(q, "SpellsCast", "|type|scope|window|")?
                 return .CastLastTurn(match text_in(q, "scope") { "All" => .EachPlayer, "Controller" => .You, "Opponents" => .EachOpponent, "ScopedPlayer" => { if r.scope is .None { fail Unsupported { what: "the spells of nobody" } }; .Their }, other => fail Unsupported { what: "SpellsCast for $other" } })
             }
-            only(q, "SpellsCast", "|type|scope|filter|")?
+            only(q, "SpellsCast", "|type|scope|filter|from_zones|")?
+            if has_field(q, "from_zones") {
+                // "If you've cast a spell this turn from anywhere other than your hand."
+                let zones = at(q, "from_zones")?
+                let origins: u32 = 0
+                for i in 0..zones.len() {
+                    origins |= 1u32 << std.EnumTag.tag(match text(item(zones, i)) {
+                        "Graveyard" => state.Zone.Graveyard, "Library" => state.Zone.Library, "Exile" => state.Zone.Exile, "Command" => state.Zone.Command, "Hand" => state.Zone.Hand,
+                        other => fail Unsupported { what: "spells cast from $other" },
+                    }).to_u32()
+                }
+                if origins == 0 { fail Unsupported { what: "spells cast from nowhere" } }
+                let .Happened { did, who, what, before_event: false, origins: 0 } = this_turn(.Cast, scoped(q, r)?, q.get("filter"), r, mut b)? else { fail Unsupported { what: "spells cast from two kinds of zones" } }
+                return .Happened { did, who, what, origins }
+            }
             if std.text.ascii_lower_str(r.instruction).contains("cast another") && !mentions(q, "Another") {
                 fail Unsupported { what: "a spell count missing its source exclusion" }
             }
@@ -472,6 +505,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if !r.cast_event || r.event != "spell" { fail Unsupported { what: "the number of spells before a non-cast event" } }
             this_turn(.Cast, scoped(q, r)?, q.get("filter"), r, mut b, true)?
         }
+        "BendTypesThisTurn" => { only(q, kind, "|type|")?; .BendsThisTurn }
         "CardsDrawnLastTurn" | "OpponentSpellsCastSinceLastTurn" => {
             only(q, kind, "|type|player|")?
             let player = at(q, "player")?
@@ -503,7 +537,13 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             } else { .CounterKindsAmong(on_board(filter, r, mut b)?) }
         }
         "LandsPlayedThisTurn" => {
-            only(q, "LandsPlayedThisTurn", "|type|player|")?
+            only(q, "LandsPlayedThisTurn", "|type|player|from_zones|")?
+            if has_field(q, "from_zones") {
+                let zones = at(q, "from_zones")?
+                for zone in ["Graveyard", "Library", "Exile"] { if !has_word(q, "from_zones", zone) { fail Unsupported { what: "lands played from only some zones" } } }
+                if tag(at(q, "player")?) != "Controller" || has_word(q, "from_zones", "Hand") || zones.len() > 4 { fail Unsupported { what: "lands that somebody else played from some zones" } }
+                return .Happened { did: .LandFromElsewhere, who: .You, what: cards.NO_FILTER }
+            }
             let (who, how) = measured_player(at(q, "player")?, r)?
             if how is .Some(how) { .AcrossPlayers { who, value: b.add_amount(.LandPlays { who: .Their }), how } }
             else { .LandPlays { who } }
@@ -720,7 +760,11 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             .CommanderSpellCasts
         }
         "HighestSpeed" => { only(q, "HighestSpeed", "|type|")?; .HighestSpeed }
-        "UnlockedDoors" => { only(q, kind, "|type|player|")?; if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the unlocked doors of another" } }; .UnlockedDoors }
+        "UnlockedDoors" => {
+            only(q, kind, "|type|player|quality|")?
+            if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the unlocked doors of another" } }
+            match text_in(q, "quality") { "" => .UnlockedDoors, "Name" => .UnlockedDoorNames, other => fail Unsupported { what: "unlocked doors with a different $other" } }
+        }
         "PartySize" => { only(q, kind, "|type|player|")?; if tag(at(q, "player")?) != "Controller" { fail Unsupported { what: "the party of another" } }; .Party }
         "BasicLandTypeCount" => {
             only(q, kind, "|type|controller|")?
@@ -759,6 +803,9 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             if tag(at(q, "filter")?) != "SelfRef" || !r.on_permanent { fail Unsupported { what: "activations of something else" } }
             .Happened { did: .Activated, who: .Anyone, what: b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Itself]) }) }
         }
+        // "For each spell or ability that caused one or more players to guess or to group cards or permanents into a pile this turn."
+        "GroupingsThisTurn" => { only(q, kind, "|type|")?; .Groupings }
+        "NotedCreatureTypeCount" => { only(q, kind, "|type|scope|")?; .NotedTypes(measured_thing(q, r, b)?) }
         "LoyaltyAbilitiesActivatedThisTurn" => {
             only(q, kind, "|type|player|")?
             if tag(at(q, "player")?) != "Controller" || r.scope.is_some() { fail Unsupported { what: "loyalty abilities of another player" } }
@@ -806,10 +853,11 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             .Event
         }
         "CostXPaid" => { only(q, "CostXPaid", "|type|")?; x_paid(r)? }
+        "NotedNumber" if r.on_permanent && !r.is_trigger && !r.noted && r.effects.is_empty() => { only(q, kind, "|type|")?; .DevouredCreatureCount }
         "NotedNumber" if r.noted => { only(q, kind, "|type|")?; .PaymentX }
         "NotedNumber" if r.on_permanent && !r.entering => { only(q, kind, "|type|")?; .ChosenNumber }
         "AdditionalCostPaymentCount" => { only(q, kind, "|type|")?; .KickerCount }
-        "RepeatedPaymentCount" if r.paid_repeatedly => { only(q, "RepeatedPaymentCount", "|type|")?; .Event }
+        "RepeatedPaymentCount" | "TimesCostPaidThisResolution" if r.paid_repeatedly => { only(q, kind, "|type|")?; .Event }
         "LifePaidToActivate" if r.other == "activated_ability" => { only(q, kind, "|type|")?; .Event }
         "LifePaidThisWayByPlayer" => {
             only(q, kind, "|type|")?
@@ -881,6 +929,18 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             only(q, kind, "|type|relation|")?
             if text_in(q, "relation") != "CrewedSource" { fail Unsupported { what: "how many creatures ${text_in(q, "relation")}" } }
             .CrewedByThisTurn
+        }
+        "CardsCycled" => {
+            only(q, kind, "|type|scope|window|name|")?
+            if text_in(q, "scope") == "Controller" && text_in(q, "window") == "ThisGame" && has_field(q, "name") {
+                let name = text_in(q, "name")
+                // Phase writes it in small letters, and then no card has that name.
+                if name == "" || name == std.text.lower(name) { fail Unsupported { what: "cycled cards with a name in small letters" } }
+                return .CycledEver { name: b.add_name(name) }
+            }
+            if has_field(q, "name") { fail Unsupported { what: "cycled cards with a name in another window" } }
+            if text_in(q, "scope") != "Controller" || text_in(q, "window") != "ThisTurn" { fail Unsupported { what: "CardsCycled by ${text_in(q, "scope")} in ${text_in(q, "window")}" } }
+            .Happened { did: .Cycled, who: .You, what: cards.NO_FILTER }
         }
         "AttractionsVisitedThisTurn" => { only(q, kind, "|type|")?; .AttractionsVisited }
         "DiceRolledThisTurn" => {
@@ -1002,6 +1062,8 @@ priv fn context_amount(r: Reading, b: cards.Book) -> cards.Amount fails { Unsupp
         .Some(.Pay { .. } | .Lend { .. }) => .Event,
         // "You gain that much life and attacking player loses that much life": both mean the same number.
         .Some(.GainLife { amount, .. } | .LoseLife { amount, .. }) if b.amount(amount) is .Event => .Event,
+        // "Create a token. Put a number of counters on it equal to the damage dealt."
+        .Some(.Token { .. } | .SizedToken(_)) if r.instruction.contains("the damage dealt") => .Event,
         .Some(.OneCard(.CounterForEachColour { .. })) => .Before,
         .Some(.PayEnergy(_) | .PayLife(_) | .Discard { .. } | .DiscardAll { .. } | .RollDie { .. } | .FlipCoins { .. } | .ChooseRandomNumber { .. } | .SacrificeSome { .. } |
             .BottomFromHand { .. } | .TuckAll { .. } | .MoveAll { .. } | .MoveTracked { .. } |
@@ -1112,14 +1174,19 @@ priv fn players_who(f: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards
         }
         "OpponentDealtDamage" => {
             only(f, "PlayerCount", "|type|kind|relation|source|window|min_sources|")?
-            if has_field(f, "source") || has_field(f, "min_sources") { fail Unsupported { what: "OpponentDealtDamage by source" } }
+            if has_field(f, "min_sources") { fail Unsupported { what: "OpponentDealtDamage by several sources" } }
             let win = text_in(f, "window")
-            if win != "" && win != "ThisTurn" { fail Unsupported { what: "OpponentDealtDamage $win" } }
+            if win != "" && win != "ThisTurn" && win != "LastTurn" { fail Unsupported { what: "OpponentDealtDamage $win" } }
+            if has_field(f, "source") {
+                let combat = match text_in(f, "kind") { "" | "Any" => false, "CombatOnly" => true, other => fail Unsupported { what: "OpponentDealtDamage $other" } }
+                if has_field(f, "relation") && tag(at(f, "relation")?) != "Opponent" { fail Unsupported { what: "OpponentDealtDamage by source to other players" } }
+                return .OpponentsHurtBy { by: on_board(at(f, "source")?, r, mut b)?, combat }
+            }
             let dmg_kind: u32 = match text_in(f, "kind") { "" | "Any" => 0, "CombatOnly" => 1, "NonCombatOnly" => 2, other => fail Unsupported { what: "OpponentDealtDamage $other" } }
             let rel: u32 = if f.get("relation") is .Some(rr) && !rr.is_null() {
                 match tag(rr) { "Opponent" => 0, "All" => 1, "Controller" => 2, other => fail Unsupported { what: "OpponentDealtDamage relation $other" } }
             } else { 0 }
-            return .OpponentsDealtDamage { kind: dmg_kind, relation: rel }
+            return .OpponentsDealtDamage { kind: if win == "LastTurn" { dmg_kind + 4 } else { dmg_kind }, relation: rel }
         }
         "ControlsCount" | "PlayerAttribute" => {}
         _ => fail Unsupported { what: "PlayerCount of $kind" },
@@ -1305,6 +1372,8 @@ priv fn known_in_history(f: cards.Filter, did: cards.Did, b: cards.Book) -> bool
                 match b.test(tests, i) {
                     .Permanent | .Another | .Itself | .Token | .NotToken | .Owned(_) => {},
                     .Colour(_) | .NoColour(_) | .IsSpell if did is .Cast => {},
+                    // The engine asks what it is now, or what its card says when it is gone, for one type as for several.
+                    .Tribe(_) | .NotTribe(_) | .Subtype(_) | .NotSubtype(_) if did is .Entered => {},
                     .IsSpell if did is .CounteredBy => {},
                     _ => return false,
                 }
@@ -1615,6 +1684,8 @@ priv fn measured_player(p: std.json.DocNode, r: Reading) -> (cards.Ref, Option<c
             if r.condition_target is .Some((n, true)) { return (.Target(n), .None) }
             // Phase writes this for "their hand" of the player who faces the choice.
             if r.faced && r.last.is_none() { return (.Their, .None) }
+            // Half of a player's life: the one whom the instruction is about.
+            if r.last.is_none() && r.number_about is .Some(who) { return (who, .None) }
             let .Some(k) = r.last else { fail Unsupported { what: "a number about a player without a target" } }
             if k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) { fail Unsupported { what: "a number about a player with another kind of target" } }
             .Target(k.0)
@@ -1727,13 +1798,15 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if kind == "Recipient" && r.last is .Some(k) && k.1 == 1 && r.effects.len() > r.branch_start {
         let earlier = r.effects[r.effects.len() - 1].what
         match earlier {
-            .Counter(.Target(n)) | .CounterToExile(.Target(n)) | .Destroy { what: .Target(n), .. } | .Exile { what: .Target(n), .. } => { if n == k.0 { return .Target(n) } }
+            .Counter(.Target(n)) | .CounterToExile(.Target(n)) | .Destroy { what: .Target(n), .. } | .Exile { what: .Target(n), .. } | .Sacrifice(.Target(n)) | .TheirSacrifice(.Target(n)) => { if n == k.0 { return .Target(n) } }
             _ => {}
         }
     }
     // "Put that card onto the battlefield. It deals damage equal to its power": what came down, as it is there (CR 608.2h).
     if (kind == "Anaphoric" || kind == "Demonstrative") && !r.delayed && !r.reflex && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .RevealUntil { to: .Field, .. } { return .Moved }
     if (kind == "Anaphoric" || kind == "Demonstrative") && (shows(r) || shown_and_put_away(r)) { return .Moved }
+    // "Return that card to the battlefield. If you do, discard cards equal to that creature's toughness": as it is now.
+    if (kind == "Anaphoric" || kind == "Demonstrative") && r.delayed && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .PutOntoField { .. } { return .Moved }
     // "Reveal the top card. You draw cards equal to its power and you gain life equal to its toughness."
     if kind == "Anaphoric" && r.effects.len() >= r.branch_start + 2 && r.effects[r.effects.len() - 1].what is .Draw { .. } && r.effects[r.effects.len() - 2].what is .Reveal { .. } { return .Moved }
     // "Tap enchanted creature. It deals damage to you equal to its power."
@@ -1765,6 +1838,8 @@ priv fn measured_thing(q: std.json.DocNode, r: Reading, b: cards.Book) -> cards.
     if kind == "Anaphoric" && r.on_permanent && r.event == "" && r.last.is_none() && !r.delayed && !r.reflex && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .PutCounters { what: .Itself, .. } { return .Itself }
     // "Exile a card from your graveyard. Counters equal to that card's mana value."
     if kind == "Demonstrative" && !r.delayed && !r.reflex && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Exile { what: .Picked, .. } { return .Moved }
+    // "Until you exile a nonland card. ... damage equal to that card's mana value", also with a target for the damage.
+    if kind == "Demonstrative" && !r.delayed && !r.reflex && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .ExileThrough { keep_all: false, .. } { return .Moved }
     // The object chosen just before on resolution, also when it was returned to the hand since.
     if kind == "Target" && r.last.is_none() && just_amassed(r) { return .Moved }
     if kind == "ChosenObject" && !r.delayed && !r.reflex && r.effects.len() > r.branch_start && (r.effects[r.effects.len() - 1].what is .Pick { .. } || r.effects[r.effects.len() - 1].what is .ToHand(.Picked)) { return .Picked }
@@ -1873,6 +1948,7 @@ priv fn player_named(n: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsup
             if r.last is .Some(k) && k.1 == 1 && r.targets[k.0.to_u64()].what is .Player(_) { .Target(k.0) } else { fail Unsupported { what: "the library of ParentTarget" } }
         }
         "OriginalController" => { only(n, "the controller of the text", "|type|")?; .You }
+        "ChosenPlayer" if chose_player(r) && number_or(n, "index") == .Some(0) => { only(n, "the player who was chosen", "|type|index|")?; .PickedOpponent }
         "EachDamagedPlayer" if r.keeps_attackers && r.effects.is_empty() => { only(n, "the players dealt damage", "|type|")?; .Kept }
         "ScopedPlayer" => {
             if r.scope is .Some(who) { return who }

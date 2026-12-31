@@ -28,6 +28,15 @@ priv fn choose_player_copies(e: std.json.DocNode, mut r: Reading, mut b: cards.B
     add_step(mut r, .CopyPlayerChoices { what, left, loan, second })
 }
 
+/// "If another opponent controls one that the spell could target, choose one of those": the condition of the trigger is part of
+/// how the instruction picks (CR 603.4).
+priv fn needs_another(does: cards.SpellId, mut b: cards.Book) -> Option<cards.ConditionId> {
+    if does.at == 0 { return .None }
+    let steps = b.spell(does).effects
+    for i in 0..steps.count { if b.effect(steps, i).what is .CopySpellForOtherTargets { only, picks: .OneOfAnother, .. } { return .Some(b.add_condition(.CouldAimElsewhere(only))) } }
+    .None
+}
+
 /// Reads an effect of this part. False when it isn't one.
 priv fn copying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     match tag(e) {
@@ -117,7 +126,7 @@ priv fn copy_spell_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b
     let casualty_loyalty = yes(e, "starting_loyalty_from_casualty_sacrifice") || loyalty_of_casualty(e)
     let target = at(e, "target")?
     if mentions(target, "ExiledBySource") { fail Unsupported { what: "CopySpell of exiled card" } }
-    let what = if r.other == "activated_ability" && tag(target) == "ParentTarget" && r.last.is_none() {
+    let what = if r.other == "activated_ability" && (tag(target) == "ParentTarget" || tag(target) == "TriggeringSource") && r.last.is_none() {
         only(target, "the activated ability to copy", "|type|")?
         cards.Ref.Other
     } else { about(target, group, mut r, mut b)? }
@@ -192,7 +201,7 @@ priv fn change_targets_effect(e: std.json.DocNode, group: u64, mut r: Reading, m
 
 /// "Copy it, then you may cast the copy without paying its mana cost" (CR 707.12).
 priv fn cast_copy_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
-    only(e, "CastCopyOfCard", "|type|target|cost|count|if_able|")?
+    only(e, "CastCopyOfCard", "|type|target|cost|count|if_able|constraint|")?
     if r.scope.is_some() { fail Unsupported { what: "CastCopyOfCard with player scope" } }
     let target = at(e, "target")?
     let what: cards.Ref = match tag(target) {
@@ -207,13 +216,24 @@ priv fn cast_copy_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
         // "Copy the exiled card": the card that belongs to this permanent (CR 607.2a).
         // It can also have been exiled a moment ago: "exile a card at random. Then copy each card exiled with this".
         "ExiledBySource" if r.on_permanent && (r.effects.len() == r.branch_start || r.effects[r.effects.len() - 1].what is .Exile { .. }) => { only(target, "the exiled card", "|type|")?; .LinkedExile }
+        // "Copy those exiled cards": the ones that were exiled to pay for this ability.
+        "CostPaidObject" if r.on_permanent && !r.is_trigger && !r.may && r.effects.is_empty() => {
+            only(target, "the cards exiled as a cost", "|type|")?
+            add_step(mut r, .NameExiled { what: cards.NO_FILTER })
+            .Moved
+        }
+        // "Copy each exiled card you own with a kick counter on it": all of them, and each copy can be cast.
+        "Typed" if !r.may && r.only == cards.If.Always => {
+            add_step(mut r, .NameExiled { what: chosen_zone_filter(target, Place.Exile, r, mut b)? })
+            .Moved
+        }
         other => fail Unsupported { what: "CastCopyOfCard of $other" },
     }
-    // "Copy that card. You may cast the copy", for its own cost.
-    let own_cost = tag(at(e, "cost")?) == "SelfManaCost"
-    let mana = if own_cost { cards.FREE } else { cost(at(e, "cost")?)? ?? cards.FREE }
-    let free = !own_cost && mana == cards.FREE
-    let alternative: cards.OfferCost = if free || own_cost { .Printed } else { .Mana(b.add_cost(mana)) }
+    // "Copy that card. You may cast the copy", for its own cost. "You may cast the copies" and nothing about their cost: each is paid for.
+    let printed = tag(at(e, "cost")?) == "SelfManaCost"
+    let mana = if printed { cards.FREE } else { cost(at(e, "cost")?)? ?? cards.FREE }
+    let free = mana == cards.FREE && !printed
+    let alternative: cards.OfferCost = if free || printed { .Printed } else { .Mana(b.add_cost(mana)) }
     let count: u32 = if e.get("count") is .Some(c) && !c.is_null() {
         if tag(c) != "Fixed" { fail Unsupported { what: "CastCopyOfCard with variable count" } }
         let n = small_number(c, "value")?
@@ -222,6 +242,14 @@ priv fn cast_copy_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
     } else { 0 }
     // CR 707.12a: casting each copy is optional, unless the text says "cast them if able" (CR 118.8c).
     r.may = !yes(e, "if_able")
+    if has_field(e, "constraint") {
+        // "You may cast any number of spells with total mana value 6 or less from among the copies."
+        let limit = at(e, "constraint")?
+        only(limit, "a limit for the copies", "|type|comparator|value|")?
+        if tag(limit) != "TotalManaValue" || text_in(limit, "comparator") != "LE" || !free || count != 0 || !r.may { fail Unsupported { what: "another limit for the copies" } }
+        add_step(mut r, b.offer_cast(cards.CastOffer { what, free, count: count.to_u16(), copied: .OfTheCard, alternative, up_to: true, share: .Together, value: b.add_amount(.Fixed(number_in(limit, "value")?.to_i32())) }))
+        return
+    }
     add_step(mut r, b.offer_cast(cards.CastOffer { what, free, count: count.to_u16(), copied: .OfTheCard, alternative }))
 }
 
@@ -356,6 +384,18 @@ priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fa
                 } else {
                     fail Unsupported { what: "entering as a copy with more than two counter additions" }
                 }
+            } else if tag(m) == "AddKeyword" && (m.get("keyword") ?? m).get("Vanishing") is .Some(times) {
+                // "Except it has vanishing 3 if that creature doesn't have vanishing."
+                only(m, "vanishing for a copy", "|type|keyword|if_absent|")?
+                if !yes(m, "if_absent") || until != cards.Until.Always || out.vanishing != 0 { fail Unsupported { what: "vanishing for every copy" } }
+                let both: Vec<cards.Trigger> = []
+                let entry = token_vanishing(times, mut both, mut b)?
+                let .Fixed(count) = b.amount(entry.counters) else { fail Unsupported { what: "vanishing without a number" } }
+                if count < 1 || count > 255 { fail Unsupported { what: "vanishing with so many counters" } }
+                let first = b.triggers(both).first
+                out.vanishing = count.to_u8()
+                out.vanishes = b.add_loan(cards.Loan { trigger: first + 1 })
+                let _ = b.add_loan(cards.Loan { trigger: first + 2 })
             } else if has_field(m, "condition") {
                 let c = at(m, "condition")?
                 only(c, "an exception for an embalmed creature", "|type|")?

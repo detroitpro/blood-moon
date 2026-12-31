@@ -99,7 +99,7 @@ priv fn draw_cards(t: cards.Book, seat: state.Seat, count: u32, mut s: state.Sta
     if object == state.NOTHING { state.commit(mut s, .DrewFromEmpty { seat }); return false }
     // Each draw is a separate event (CR 121.2). A revealed draw can be tested by its characteristics.
     let planar = s.planar_controller().is_some()
-    let reveal_draw = planar && command_rule(t, s, .RevealDraws)
+    let reveal_draw = (planar && command_rule(t, s, .RevealDraws)) || (t.opens_draws() && draws_openly(t, s, seat))
     if reveal_draw || (planar && active_play_rules(t, s, seat).any({ rule => rule.rule.access is .RevealTop })) {
         state.commit(mut s, .RevealCard { card: s.card_of(object) })
     }
@@ -216,6 +216,8 @@ priv fn act(t: cards.Book, mut s: state.State, mut spare: Vec<Play>) -> bool nee
                 suspend_from_hand(t, object, seat, mut s)?
             } else if way == FORETELL || way == PLOT {
                 prepare_spell(t, object, seat, way, mut s)?
+            } else if way == DROP {
+                discard(t, [object], false, mut s)?
             } else if way == COMPANION {
                 take_companion(t, object, seat, mut s)?
             } else if way == END_EFFECT {
@@ -281,14 +283,16 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
     // Asked once: the format doesn't change, and hardly any game is of this one (CR 904).
     let teams = s.archenemy().is_some()
     while true {
-        empty_pools(t, mut s)
+        if t.burns_mana() { empty_pools_burning(t, mut s)? } else { empty_pools(t, mut s) }
         let turn = s.turn()
         let active = turn.active
         let to = if again { state.Step.Cleanup }
             else if skip_combat { next_segment(.Main2, .EndCombat, mut s) }
             else { next_segment(following(t, s, turn.step), turn.step, mut s) }
         again = false
-        if turn.step == state.Step.EndCombat && !skip_combat { state.commit(mut s, .CombatOver); state.commit(mut s, .Expire { until: .EndOfCombat, seat: active }) }
+        if turn.step == state.Step.EndCombat && !skip_combat { state.commit(mut s, .CombatOver); state.commit(mut s, .Expire { until: .EndOfCombat, seat: active })
+            if s.has_something_until(.ItsCombat) { state.commit(mut s, .Expire { until: .ItsCombat, seat: active }); for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .ItsCombat, seat }) } }
+        }
         skip_combat = false
         if s.skips().len() > 0 || t.has_step_skips() {
             while to != state.Step.Untap {
@@ -315,10 +319,11 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         let end_steps = turn.end_steps + (if to == state.Step.End { 1 } else { 0 })
         let later_mains = turn.later_mains + (if to is .Main2 && turn.later_mains < 255 { 1 } else { 0 })
         state.commit(mut s, .Now { turn: state.Turn { step: to, drawn_in_step: 0, combats, end_steps, later_mains, ..s.turn() } })
-        if !s.permits().is_empty() && (to is .End || to is .Upkeep) {
+        if (!s.permits().is_empty() || !s.guards().is_empty()) && (to is .End || to is .Upkeep) {
             let over: cards.Until = if to is .End { .YourEndStep } else { .YourUpkeep }
-            if s.permits().any({ p => p.until == over }) { state.commit(mut s, .Expire { until: over, seat: active }) }
+            if s.permits().any({ p => p.until == over }) || s.guards().any({ g => g.until == over }) { state.commit(mut s, .Expire { until: over, seat: active }) }
         }
+        if to is .Upkeep && s.has_something_until(.YourUpkeep) { for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .YourUpkeep, seat }) }; state.commit(mut s, .Expire { until: .YourUpkeep, seat: active }) }
         after_event(t, mut s)
         let active_in = !s.player(active).out
         if to == state.Step.Main1 && teams && s.archenemy() == .Some(active) && active_in { set_top_scheme(t, active, mut s) }
@@ -371,6 +376,34 @@ priv fn cleanup_hand(t: cards.Book, seat: state.Seat, mut s: state.State) needs 
     if hand.len() <= maximum || (!s.guards().is_empty() && player_has_rule(s, seat, .NoHandLimit)) { return }
     let count = (hand.len() - maximum).to_u32()
     if (Ask.next() ?? fail Paused { question: .Discard { seat, hand: [o for o in hand], count } }) is .Cards(chosen) { discard(t, chosen, false, mut s)? }
+}
+
+/// What each player has in their pool, when a card asks how much of it gets lost.
+priv fn unspent_mana(t: cards.Book, s: state.State) -> Vec<u32> {
+    if !t.burns_mana() { return [] }
+    let out: Vec<u32> = [s.player(state.Seat { n }).mana.total() for n in 0..s.seats()]
+    for m in s.special_mana() { out[m.seat.n.to_u64()] += m.count.to_u32() }
+    out
+}
+/// "A player losing unspent mana causes that player to lose that much life", and two of these cost no more than one. Mana that turned
+/// into another kind isn't lost.
+priv fn burn_lost_mana(t: cards.Book, before: Vec<u32>, mut s: state.State) needs { Ask } fails { Paused } {
+    if before.is_empty() || !s.battlefield().any({ o => burns_mana(t, s, o) }) { return }
+    let now = unspent_mana(t, s)
+    for n in 0..s.seats() {
+        let i = n.to_u64()
+        if before[i] > now[i] { let _ = lose_life(t, state.Seat { n }, before[i] - now[i], mut s)? }
+    }
+}
+@cold priv fn empty_pools_burning(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    let before = unspent_mana(t, s)
+    empty_pools(t, mut s)
+    burn_lost_mana(t, before, mut s)?
+}
+priv fn burns_mana(t: cards.Book, s: state.State, source: state.Obj) -> bool {
+    let all = t.statics_of(s.card_of(source))
+    if !(for i in all.first..all.first + all.count { if t.static_of(i).change is .BurnsMana { break true } } else { false }) { return false }
+    !(traits(t, s).silences && look(t, s, source).silent)
 }
 
 /// Empties mana pools as a step ends, applying any `KeepMana` retention or transformation rules (CR 500.4).
@@ -477,6 +510,7 @@ priv fn untap(t: cards.Book, mut s: state.State, previous_active: Option<state.S
     if able.len() > 0 {
         let heard = anyone_hears(t, s, cards.When.Untaps.bit() | cards.When.LosesCounters.bit())
         let news: Vec<News> = []
+        if t.has_untap_prices() { pay_to_untap(t, active, mut able, mut news, mut s) }
         for object in able {
             let n = untap_or_remove_stun(t, object, mut s)
             if heard && n is .Some(one) { news.push(one) }
