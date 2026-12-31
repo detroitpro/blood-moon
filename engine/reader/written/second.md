@@ -1463,3 +1463,12 @@ Part M's records are in open-m.json (50729fdd), my independent ones in [second-r
 | all others | The same rules. | |
 
 The 57 other cards of the round are right as well: 40 newly play against the base, and 17 played there already. Read against text and rulings, and for Discordant Dirge, Snort, Vexing Arcanix and Phyrexian Grimoire in the engine code.
+
+## Part R: part X's 16 records from the open list (67185a06)
+
+My own versions are in `second-r-x.json`, written before I opened `open-x.json`. All 16 of part X's records stay.
+
+- **Same rules in both (14):** Fell Shepherd, Finest Hour, Gandalf, Greymond, Grudge Keeper, Ill-Timed Explosion, Jenson Carthalion, Knollspine Dragon, Koya, Swashbuckler Extraordinaire, Trenzalore Clocktower, Truth or Consequences. Manabond and Wolf of Devil's Breach say the same too, but the importer refuses my wording.
+- **Mindblade Render:** part X is right. It triggers once for the whole combat damage event. My version would have triggered once for each Warrior.
+- **Fatal Grudge:** needs part T's `scope_timing`. In part T's lab it compiles to what the text says.
+- **Knollspine Dragon** with an empty hand: the engine lets the player discard no cards, and the draw follows.
