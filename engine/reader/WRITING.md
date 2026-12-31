@@ -211,6 +211,22 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `PreventDamage.amount` can be `{"Half":"Down"}` or `{"AllBut":1}` with the lifetime `OneOpportunity`. `PlayerOrPermanentsControlledBy.permanent_type` can be a `Subtype`.
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
 - `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
+- For "for each of them", put `for_each_target: true` or a `for_each_object` on the instruction that is done for each: a filter, or `{"type":"LastCreated"}` for the tokens just made. Inside, `ParentTarget` is the one whose turn it is. After a step that moves something else, say `CurrentTarget` and `CurrentTargetController`.
+- `ChangeTargets` with a `new_target` lets the player choose, but only something of that kind. `ReselectTargetsAtRandom` picks by chance, never what `forbidden` describes, and with `include_last_copy` also for the copy just made. With `multi_target` and `target_choice_timing: "Resolution"` the spells are chosen on resolution.
+- `attacker` on `ForceBlock` is the attacker that has to be blocked: a `ParentTargetSlot`, or `EachAttacker`.
+- `OriginalParentTarget`, inside a later ability, is still the object of the ability that made it, or all of them if it moved several. `LinkedAbilityTarget` is the player who was the target of the other ability of the same card, also after the permanent left.
+- A payment with cards is `unless_pay` with `MoveCardPayment`: `from`, `destination`, `position`, `filter`, `chooser`, and a `count`. A `RemoveCounter` with a `target` is a cost too, also in `PayCost`. Its `counter_type` can be `AnyOf` two kinds, and its `target` can have suspended cards. An `Exile` of `all` cards of a graveyard can always be paid.
+- `Choose` an `Opponent` with `secret: true` and `persist: true` as something enters, and reveal that player with the cost `RevealChosenPlayer`. After that `SourceChosenPlayer` is that player.
+- `NoteNumber` with a `value`, then `CreateEmblem` for this turn with a rule that compares with `NotedNumber`: the number stays, and what fits is asked again.
+- Durations: `UntilNextStepOf` with a `player` and the `step` `Untap` or `Upkeep`, `UntilEndOfNextStepOf` for the whole upkeep, and `UntilTargetLeavesPlay` with the `index` of the target.
+- `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle. `CouldProduceMana` with `types_of` compares with what another land could make.
+- `LookAtFaceDown` has one `target` or a `filter` for all of them. `ReorderGraveyard` lets the player choose the order, or with `order: "Random"` chance. `BottommostInGraveyard` is a property. `Fateseal` has a `count`.
+- For "reveal until, then put the revealed cards on the bottom", use `RevealUntil` with the `matched_disposition` `RevealOnly` and end with `ChangeZoneAll` of `LastRevealed` to the bottom. In between, `Demonstrative` is the card that was found.
+- `WhenNextEvent` can have an `or_trigger` besides its `trigger`: one delayed trigger for whichever comes first.
+- `starting_with: "You"` with `player_scope` `All` and `TargetOnly` is a public choice by each player in turn. `distinct: true` lets nobody choose what was chosen before, and `NotScopedPlayer` is a permanent that the chooser doesn't control.
+- `EachDamagedPlayer` in a batched trigger for damage is every player who was hit at that moment.
+- `SeparateIntoPiles` with the `partition_subject` `EachPlayer` or `EachOpponent` lets every player make piles of their own permanents. The `chooser` is `Controller`, `OpponentOfTheirChoice`, or `OwningPlayer` with the `selection` `Random` and a `pile_count` of 3.
+- `Goad` lasts as long as you control the source with the `duration` `WhileControllingHost`.
 
 ## Words that the engine still lacks
 
@@ -221,10 +237,6 @@ Targets and the stack:
 - `target_chooser` on an ability is the player who picks its targets: `Opponent`, `TriggeringPlayer`, or `EventObjectController` for the controller of the object of the event.
 - `source_filter` on `StackAbility` describes the source of the ability that is the target. `TargetedBy` with a `filter` finds a spell or ability that such an object targets.
 - `by` on `CantBeTargeted` says by what. `CanTargetOnly` with a `filter` is a spell or ability that can have no other target. `IgnoreShroudFor` lets one player target it anyway.
-- `ChangeTargets` with a `new_target` changes the target to that one. `ReselectTargetsAtRandom` picks new ones by chance, and never what `forbidden` describes.
-- `attacker` on `ForceBlock` is the attacker that has to be blocked: a `ParentTargetSlot`, or `EachAttacker`.
-- `OriginalParentTarget`, inside a later ability, is still the object of the ability that made it, or all of them if it moved several.
-- `LinkedAbilityTarget` is the player who was the target of the other ability of the same card, also after the permanent left.
 - `announced_x` on an ability is the amount that {X} has. Nobody chooses it. `min_x_value: 1` is for an {X} that can't be 0.
 - A comparison between the targets is a `SharesQuality` among the properties of the target, with the `relation` `DoesNotShare` for different names.
 
@@ -232,12 +244,11 @@ Costs and mana:
 
 - `cost_contains` on `CantBeActivated` is for abilities with that symbol in their cost: `{"type":"Tap"}`. `without_cost` on an `AbilityActivated` trigger is the opposite.
 - `distinct_property: "Name"` on a cost asks for different names, and `single_graveyard: true` takes all cards from one graveyard. The `relation` `SharesWithEach` compares with each of the paid objects.
-- `SetTapState` with `EnchantedBy` as a cost taps the enchanted creature. `RevealChosenPlayer` as a cost reveals the player who was chosen in secret.
+- `SetTapState` with `EnchantedBy` as a cost taps the enchanted creature.
 - `end_cost` and `end_payer` on `CreateDelayedTrigger`: that player may pay at any time they have priority, and the delayed trigger is gone (CR 116.2c). `ignore` on a static ability has a `cost` too, and the effect doesn't apply to that player for the turn (CR 116.2d).
 - `cost_adjustment` with a `mode`, an `amount` and a `condition` makes one ability or one copy cheaper. `ReduceKeywordCost` with a `keyword` changes what that keyword costs. `ReduceActionCost` with an `action` such as `TurnFaceUp` and the `mode` `Reduce` or `Raise` is for special actions.
-- `ManaCostOf` an `object` is its mana cost, as a price or as the mana that is made. `ManaSymbolCount` with a `symbol` (`Hybrid`, `Phyrexian`) or a color counts symbols in a mana cost, and `ManaSymbolsInActivationCost` those in the cost of an ability.
+- `ManaCostOf` an `object` is its mana cost, as a price or as the mana that is made. `ManaSymbolCount` with the `symbol` `Hybrid` counts those symbols in a mana cost, and `ManaSymbolsInActivationCost` those in the cost of an ability.
 - `ManaSpentToCast` with the `metric` `FromSource` counts mana from sources that fit. `AlternativeCostManaFrom` with a `filter` says what may make the mana for the other price.
-- `CouldProduceMana` with `types_of` compares with what another land could make.
 - What mana may be spent on: `AbilityActivationOf` a card type, `SpellFilterOrClassLevel`. `when_spent` on `Mana` is the trigger for the spell it is spent on.
 - `SpendManaAsAnyColor.input_type` limits it to mana of one color, and `only_granted: true` to abilities that this permanent got from something else.
 - `GrantReplacement` with a `replacement` and a `duration` is a replacement for a while: for mana with `ProduceMana` as its event, where `only` limits it to `Colored` mana, or for a draw. As a modification it is an ability of what is affected. `RemoveReplacement` with the same record takes one away. `CreateDrawReplacement` is for the next draw only.
@@ -249,7 +260,7 @@ Facts that have to be remembered:
 - Of the game: `DealtDamageBySourceThisGame`, also inside `PlayerMatching`, `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
 - As a spell was cast: `ControlledAsCast` with a `filter`. As it was blocked: `ControllerWhenLastBlocked`.
 - Who made or put something: `CreatedBySource` for a token, `CounterPutBySource` for a counter, `UsedToCraft` for the materials, and `Creator` as the scope of a number for the permanent that made this token.
-- `NoteNumber` with a `value` and later `NotedNumber`; `NotedCreatureTypeCount` for creature types.
+- `NoteNumber` for something that isn't a rule of this turn, and `NotedCreatureTypeCount` for creature types.
 - `DraftNote` with a `note` (`Name`, `Player`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. Without a draft it is 0 or nothing.
 
 Moving cards:
@@ -257,11 +268,10 @@ Moving cards:
 - `attach_to` on `ChangeZone`, `CopyTokenOf` and `RevealUntil`: it enters attached to exactly that object.
 - `MatchEachFilter` takes at most one card for each of its filters. It is the `selection_constraint` of `SearchLibrary`, `SearchZones` and `ChangeZone`, and the `constraint` of `ChooseFromZone` and `Dig`. `target_constraints` is only for targets.
 - `enter_with_counters` also works on the `ChangeZone` after a search. `enters_tapped` and `enters_with_counters` on a permission are for the permanent that is cast with it.
-- `RemainingTracked` is what the last choice left of a group. `NotScopedPlayer` is everybody but the player whose turn it is to choose.
+- `RemainingTracked` is what the last choice left of a group.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
-- `TopmostInGraveyard` and `BottommostInGraveyard` are properties. `ReorderGraveyard` puts a graveyard in another order.
-- `SeparateIntoPiles` with the `partition_subject` `EachPlayer` lets every player make piles of their own things. `pile_count` is for three piles, and `selection` `Random` for one by chance. `chosen_pile_effect` and `unchosen_pile_effect` are the only names for what happens to a pile, and `ParentTarget` in them is that pile.
+- `TopmostInGraveyard` is a property.
 - `scope_timing: "SimultaneousInstances"` with a `player_scope`: each player chooses in turn order, then everything moves at once (CR 101.4).
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
@@ -272,20 +282,19 @@ Changes and durations:
 - `GrantAllActivatedAbilitiesOf` with a `source` can take only one `kind`, all but one with `except_kind`, or none for mana with `except_mana`. `GrantAllTriggeredAbilitiesOf` is the same for triggers.
 - An exception to a copy can have a `condition`: `CopiedObjectMatchesFilter` or `WasEmbalmed`. `KeepColor` and `SetStartingLoyalty` are exceptions too.
 - `chosen_color` and `chosen_creature_type` on `Token` give the token what was chosen before.
-- Durations: `UntilNextStepOf` and `UntilEndOfNextStepOf` with a `player` and a `step`, `UntilTargetLeavesPlay` with the `index` of the target. `only_during_next_turn` on `ProhibitActivity` starts the ban with that turn.
-- `for_each_object` on an instruction does it and what follows once for each object.
+- `only_during_next_turn` on `ProhibitActivity` starts the ban with that turn.
 
 Combat and damage:
 
 - `CanAttackAsThoughHaste`, `MayDivideCombatDamage` with `recipients`, `MayAssignUnblockedDamageToCreature`, `LethalDamageOnlyFromSingleSource`, `CanBlockAsThoughWithoutLandwalk`, `AttackOnlyIfDefenderControls`, `AttackTogether`. `exactly` on `MustBeBlocked` is a number of blockers.
-- `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle. `BandedWith` and `PairedWith` find the others.
+- `BandedWith` and `PairedWith` find the others.
 - `amount_filter` on a damage replacement is for damage of that amount only. `DamagePreventedOnce` with `prevented_this_way` hears each time that this shield prevents something.
 - `LifeReduced` as the event of a replacement, with `to_at_most: 0`, is for a life total that would become 0 or less. `TransformedThisWay` asks whether it then transformed.
 
 Triggers and conditions:
 
 - `batched_across: "AllObjects"` with `batched` triggers once for counters on several permanents.
-- `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid`, with `ManaSpentOnPayment` and its `colors`. `EnergyGained`, `LoseControl`, `TargetsChosen`, `RandomEvent` and `SpellCastOrLoyaltyActivated` are triggers too.
+- `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid`, with `ManaSpentOnPayment` and its `colors`. `EnergyGained`, `LoseControl`, `TargetsChosen`, and `RandomEvent` are triggers too.
 - `Regenerated` with `regenerated_this_way: true` in a delayed trigger hears only the shield of this ability.
 - `RevealedCardMatches` with a `filter` asks about the card just revealed. `ChosenColorIs`, `PlayerIsPoisoned` and `DuringExtraTurn` ask what they say. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
 - `CastWithVariant` finds spells cast in one way, such as `Flashback` or `Teamwork`. `TappedForCost` asks whether this creature was tapped to pay it.
