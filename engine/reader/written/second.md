@@ -708,7 +708,40 @@ No card is read in two different ways. The records differ only in the words for 
 | Obscura Interceptor | The second part triggers when it has connived, so its target is chosen only then (CR 603.12, 701.50b). |
 | Bronze Cudgels | Each resolution of this ability this turn counts, this one and copies included. The size is set once (CR 608.2h, 611.2c). |
 | Evolving Door | The number of colours is read from the sacrificed creature as it last was. The exiled card is cast for its cost while the ability resolves (CR 608.2g, 608.2h). |
+| Unblinking Observer | From a graveyard a card with disturb can only be cast for that cost, so mana for "a disturb cost" is mana for such a card there (CR 106.6, 702.146a). |
+| Heartseeker, Hold for Ransom | The ability belongs to the creature, and the name in it means the permanent that grants it (CR 109.5, 201.5). |
 | Biomantic Mastery | The two targets are different players. Each number is counted right before its draw (CR 115.3, 608.2c). |
+
+## Batch 36
+
+The second writer drafted all 60 records from the printed text before reading the first drafts. Each decision
+was also checked against the official rulings for the card.
+
+| Card | Review decision |
+| --- | --- |
+| Kodama of the Center Tree | X is the number of Spirits right before it died, so it counts itself (CR 603.10a, 702.46a). |
+| Become Brutes | One Role for each creature that is still a legal target (CR 608.2b, 608.2c). |
+| Kami of Jealous Thirst | The reduction is the whole cost, the black mana included (CR 118.7). |
+| Nick Fury, Spymaster | The creature is put onto the battlefield attacking, so it was never declared as an attacker (CR 508.4). |
+| Ghostfire Blade | The discount is known only after the target is chosen (CR 601.2c, 601.2f, 602.2b). |
+| Dreams of Steel and Oil | Both choices are made while it resolves, and one is made even if the other is impossible (CR 608.2c, 608.2d). |
+| Psychogenic Probe | Every shuffle after the start of the game comes from a spell or ability, also of an empty library (CR 701.24a). |
+| Soul of Emancipation | A legal target that wasn't destroyed still brings its controller an Angel (CR 608.2b, 608.2c). |
+| Keen-Eared Sentry | An opponent who has already ventured this turn can't venture again. The instruction then does nothing (CR 101.2, 101.3). |
+| Woodcaller Automaton | The land takes the size that the Automaton has on resolution, or had when it was last there (CR 608.2h). |
+| Cultivator Drone | The mana can pay a cost with {C} in it for a spell or an ability (CR 106.6, 107.4c). |
+| Nivea, Beloved Battlemage | The creature is removed from combat also if it was untapped already (CR 506.4, 608.2d). |
+| Swallow Whole | A copy puts the counter on the creature that was tapped for the original (CR 707.10). |
+| Tolabow, Loch Rascal | The rule about deck building has no effect in a game (CR 903.5). |
+| Sivvi's Valor | The damage goes to whoever controls the spell. It still comes from the same source (CR 614.9). |
+| Thunderkin Awakener | Its toughness is compared when it attacks and again on resolution. The returned card is sacrificed only if it is still the same permanent (CR 400.7, 608.2b, 603.7c). |
+| Combadge | The copy becomes a token. The trigger that it grants checks for the other creature twice (CR 603.4, 707.10f). |
+| Artificer's Hex | It doesn't trigger if the Equipment isn't attached to a creature. The one that has it on resolution is destroyed (CR 603.4). |
+| Defensive Formation | The defending player divides the damage of each creature that attacks them, trample included (CR 510.1c). |
+| Ninja's Kunai | The Equipment deals the damage as it last was. Only its own controller can sacrifice it (CR 608.2h, 701.21a). |
+| Treacherous Link | The damage goes to the creature's controller at that moment (CR 614.9). |
+| Serene Sleuth | One Clue after the other, then every creature stops being goaded by anybody (CR 701.15, 701.16a). |
+| Rowen | The card is revealed as it is drawn, and the trigger waits until the whole draw is done (CR 603.3, 701.20a). |
 
 ## Batch 21 independent review
 
