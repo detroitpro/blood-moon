@@ -6,10 +6,10 @@ reading what they compile to. Nothing was built or played, so each situation bel
 
 ## Progress
 
-| Cards | Read | Our record is wrong | Our data has no word for the text | Phase's part stays wrong | The importer is wrong | Without a finding |
+| Cards | Read | Our record is wrong | Our data has no word for the text | Phase's part stays wrong | The importer or the engine is wrong | Without a finding |
 | --- | --- | --- | --- | --- | --- | --- |
 | With phase's mark | 109 of 109 | 4 | 0 | 1 | 0 | 104 |
-| The others | 897 of 897 | 18 | 3 | 1 | 2 | 873 |
+| The others | 897 of 897 | 18 | 3 | 1 | 3 | 872 |
 
 That is all of the 1,006 records that were accepted when I began. The eight that I accepted myself are not in it.
 
@@ -49,6 +49,7 @@ Most played first. The number is the card's place among the 1,006 accepted cards
 | 577 Precipitous Drop | -5/-5 instead of -2/-2. | -2/-2 always, and -5/-5 as well. | You have completed a dungeon: a 7/7 dies. | CR 613.4c |
 | 603 Infernal Kirin | The same. | The same. The card can't be played yet for another reason. | The same. | CR 701.20a |
 | 610 Angrath, Minotaur Pirate | +2: 1 damage to the player and each creature. | Two steps, so two times damage is dealt. | You control The Red Terror: it gets two counters instead of one. | CR 608.2c, 120.3 |
+| 612 Deepway Navigator | You attacked with three or more Merfolk. | The record is right. The engine counts attacks (`Happened`), not creatures. | Two combat phases with the same two Merfolk: the bonus applies. | CR 508.1 |
 | 633 Combine Guildmage | From one creature onto another target creature. | Phase's second ability stays: `Another` means another than the Guildmage, not than the first target. Phase's Simic Guildmage has it too. | You can't move a counter onto the Guildmage, and you can choose the same creature twice. | CR 115.3 |
 | 665 Distended Mindbender | The player reveals their hand. | As Cabal Therapy. | The same. | CR 701.20a |
 | 738 Volition Reins | Untap the enchanted permanent, without a target. | A target. | The Aura was put onto the battlefield without being cast, and the permanent has shroud: it stays tapped. | CR 115.1 |
@@ -82,4 +83,5 @@ where it can be read as all permanents instead of the target.
 | A target that the text doesn't have | 3: Zariel, Volition Reins, The Aesir Escape Valhalla |
 | Two events instead of one, or only one of two cards | 2: Angrath, Suspend Aggression |
 | Another action than the text says | 1: Shape Anew |
+| The engine counts the wrong thing | 1: Deepway Navigator |
 | Our data has no word for it | 3: Rowan Kenrith, Shaile, Flowering Lumberknot |
