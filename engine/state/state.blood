@@ -379,6 +379,7 @@ pub struct Rider {
     pub uses_left: u8 = 0
     pub spent: bool = false
     pub front_only: bool = false
+    pub back_only: bool = false
     pub any_mana: u8 = 0
     /// If specified, at least one of these types must be on the spell being cast.
     pub spell_kinds: u32 = 0
@@ -405,6 +406,10 @@ pub struct Rider {
     pub what: cards.FilterId = cards.NO_FILTER
     pub source: Thing = .Nothing
     pub while_source: bool = false
+    pub while_yours: bool = false
+    pub until_next: bool = false
+    /// Whose turn ends it, when that isn't the player who has it.
+    pub ends_for: Option<Seat> = .None
     pub on_top: bool = false
     /// 1 + the number of the amount that a spell costs less.
     pub less: u32 = 0
@@ -493,6 +498,8 @@ pub struct NextDiscount {
     pub named: u32 = cards.NOT_CHOSEN
     pub called: u32 = cards.NOT_CHOSEN
     pub lands: bool = false
+    /// Only from these zones, one bit each. 0 for any.
+    pub zones: u8 = 0
 }
 /// A control effect from a resolved spell or ability (CR 613.1b, 613.7).
 @derive(Copy, Eq, Show, bind.Pack, Traced) priv struct ControlEffect {
@@ -968,7 +975,7 @@ pub enum Change {
     Unprepare { object: Obj }
     Permit { permit: Permit }
     /// The newest permission for this card gets one more term. `group` is for a limit that several cards share.
-    PermitTerm { card: Thing, term: cards.PermitTerm, source: Thing, group: u32 }
+    PermitTerm { card: Thing, term: cards.PermitTerm, source: Thing, group: u32, by: Seat }
     /// The card isn't on top of the library any more.
     EndTopPermits { card: Thing }
     /// One spell of this type was cast with the permissions of this group.
@@ -1214,6 +1221,10 @@ pub fn State.starting_deck(s: State, seat: Seat) -> u32 {
     n
 }
 
+/// The cards of the deck as the game began, with the commander (CR 702.139b).
+pub fn State.starting_cards(s: State, seat: Seat) -> Vec<Obj> { [Obj { n } for n in 0..s.sideboard_first if s.objects[n.to_u64()].owner == seat] }
+/// The companions that were revealed and are still outside the game.
+pub fn State.companions(s: State) -> Vec<Obj> { [r.on for r in s.remembered if r.memo is .Companion && s.is_outside_game(r.on)] }
 pub fn State.outside_game(s: State, seat: Seat) -> Vec<Obj> {
     [Obj { n } for n in s.sideboard_first..s.sideboard_end if s.objects[n.to_u64()].owner == seat && s.is_outside_game(Obj { n })]
 }
@@ -1724,7 +1735,8 @@ pub fn commit(mut s: State, change: Change) {
         }
         .RoomDoors { object, doors, physical } => designate_room(mut s, object, doors, physical),
         .RoomCopyFace { object, before, after } => update_room_copies(mut s, object, before, after),
-        .PermitTerm { card, term, source, group } => {
+        .PermitTerm { card, term, source, group, by } => {
+            if term is .UntilNext { s.permits.retain { p => !p.until_next || p.source != source || p.card == card } }
             for i in 0..s.permits.len() {
                 let at = s.permits.len() - 1 - i
                 if s.permits[at].card != card { continue }
@@ -1738,6 +1750,10 @@ pub fn commit(mut s: State, change: Change) {
                     .OnePerType => Permit { per_type: true, use_group: group, ..p },
                     .Then(trigger) => Permit { then: trigger + 1, source, ..p },
                     .WhileSource => Permit { while_source: true, source, ..p },
+                    .WhileYouControl => Permit { while_source: true, while_yours: true, source, ..p },
+                    .OtherFace => Permit { back_only: true, ..p },
+                    .UntilNext => Permit { until_next: true, source, ..p },
+                    .UntilTheirTurn => Permit { ends_for: .Some(by), ..p },
                     .WhileOnTop => Permit { on_top: true, ..p },
                 }
                 break
@@ -2429,6 +2445,8 @@ pub fn commit(mut s: State, change: Change) {
                     let ending = s.turn.extra_turn_mark
                     s.delayed.retain { d => (ending == 0 || d.turn_mark != ending) && (d.until != cards.Until.YourTurn || !same_team(format, d.ability.controller, active)) }
                 }
+                // "Until your next turn, you may play that card" (CR 500.7, 611.2a).
+                if !s.permits.is_empty() { s.permits.retain { p => p.until != cards.Until.YourTurn || !same_team(format, p.ends_for ?? p.seat, active) } }
                 if s.goaded.len() > 0 { s.goaded.retain { g => g.lasts() || !same_team(format, g.by, active) } }
                 if s.bans.len() > 0 { s.bans.retain { ban => !(ban.until_turn_begins && ban.until is .Some(seat) && same_team(format, seat, active)) } }
                 if s.attack_orders.len() > 0 { s.attack_orders.retain { a => a.until != cards.Until.YourTurn || !same_team(format, a.by, active) } }
@@ -2595,7 +2613,7 @@ priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<V
     s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat && !global) }
     s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat && !global) }
     let format = s.format
-    s.permits.retain { p => p.until != until || (!global && (if until is .YourEndStep || until is .YourUpkeep { !same_team(format, p.seat, seat) } else { p.seat != seat })) }
+    s.permits.retain { p => p.until != until || (!global && (if until is .YourEndStep || until is .YourUpkeep { !same_team(format, p.seat, seat) } else { (p.ends_for ?? p.seat) != seat })) }
     if until is .EndOfCombat && s.permits.len() > 0 {
         let now = s.turn.number
         s.permits.retain { p => p.until != cards.Until.NextTurnCombat || p.since >= now || !same_team(format, p.seat, seat) }
@@ -2993,6 +3011,10 @@ priv fn give_to(mut s: State, object: Obj, seat: Seat) {
         s.handovers.push(Handover { object: s.thing(object), from: s.objects[i].controller, to: seat })
     }
     s.objects[i].controller = seat
+    if !s.permits.is_empty() {
+        let source = s.thing(object)
+        s.permits.retain { p => !p.while_yours || p.source != source || p.seat == seat }
+    }
     if !s.goaded.is_empty() { s.goaded.retain { g => g.object != object || g.held.is_none() || g.held == .Some(seat) } }
     if s.tracks_control && s.objects[i].zone == Zone.Battlefield {
         let x = s.objects[i]
