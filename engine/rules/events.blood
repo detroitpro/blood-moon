@@ -70,7 +70,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     let g = t.trigger(k)
     // On a permanent, "when you cast this" speaks of the spell it was.
     if g.on != n.on || (g.in_combat && !n.in_combat) || (g.outside_combat && n.in_combat) { return }
-    let counted = if g.counts is .Each { 1u32 } else if g.counts is .Players { 1u32 << n.who.n } else if g.counts is .Number || g.counts is .Among(_) || n.object == state.NOTHING { n.amount } else { let p = printed(t, s, n.object); if g.counts is .Kinds { p.kinds.bits } else { mana_value(p).to_u32() } }
+    let counted = if g.counts is .Each { 1u32 } else if g.counts is .Players { 1u32 << n.who.n } else if g.counts is .Number || g.counts is .Together || g.counts is .Among(_) || n.object == state.NOTHING { n.amount } else { let p = printed(t, s, n.object); if g.counts is .Kinds { p.kinds.bits } else { mana_value(p).to_u32() } }
     if g.first_crew && n.had != 0 { return }
     if g.each_main {
         if n.step != std.EnumTag.tag(state.Step.Main1).to_u8() && n.step != std.EnumTag.tag(state.Step.Main2).to_u8() { return }
@@ -118,6 +118,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.on is .RevealsDraw && n.other != s.thing(o) { return }
     if (g.on is .LosesControl || g.on is .GainsControl) && !on_side(s, n.others_seat, g.others_side, e) { return }
     if g.on is .Activates && activated_otherwise(g, n) { return }
+    if g.on is .CardExiled && !exiled_as_asked(s, g.reach, n, x.controller) { return }
     if g.attack != cards.AttackTarget.Any && (!sees_attack(t, s, g.attack, n.other) || !on_side(s, other_seat, g.defender, e)) { return }
     if g.attack_condition != cards.ALWAYS && g.on != cards.When.Exerts {
         let r = Resolving { eye: Eye { their: other_seat, ..e }, about, who: n.who, other: n.other, incarnation: x.incarnation, ..resolving_static(s, o, x) }
@@ -154,7 +155,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     if g.on is .ClassLevel && g.reach > 0 && n.amount != g.reach.to_u32() { return }
     if g.on is .HurtBy && g.others_side != cards.Side.Anyone && !on_side(s, n.others_seat, g.others_side, e) { return }
     if g.on is .Targeted && ((g.by_spell && !n.is_spell) || (g.by_ability && n.is_spell) || !on_side(s, n.others_seat, g.others_side, e)) { return }
-    if g.on is .Targeted && g.whose == cards.Whose.Itself && traits(t, s).forbids && (k == WARD2_TRIGGER || is_ward_trigger(t, g)) && ward_suppressed(t, s, o) { return }
+    if g.on is .Targeted && g.whose == cards.Whose.Itself && (traits(t, s).forbids || t.takes_ward()) && (k == WARD2_TRIGGER || is_ward_trigger(t, g)) && (ward_suppressed(t, s, o) || has_lost_ward(t, s, o)) { return }
     if n.extra_block && g.other == cards.NO_FILTER { return }
     if g.other != cards.NO_FILTER {
         if n.other is .Object { object, .. } { if !fits_filter(t, s, g.other, object, e) { return } }
@@ -168,7 +169,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
         for i in 0..heard.abilities.len() {
             let a = heard.abilities[i].ability
             if a.source == o && a.text == k && a.group == group && heard.abilities[i].giver == giver && (!g.per_defender || a.other == n.other) &&
-                (g.on != .GetsCounters || a.about == about) && (!g.by_source_controller || a.who == event_player) &&
+                (g.on != .GetsCounters || g.counts is .Together || a.about == about) && (!g.by_source_controller || a.who == event_player) &&
                 (!g.by_source || (if g.on is .Attacks { a.who == n.who } else { a.about == about })) {
                 if g.counts is .Kinds || g.counts is .Players { heard.abilities[i].ability.amount = (heard.abilities[i].ability.amount.to_u32() | counted).to_i32() }
                 else if g.counts is .HighestValue { heard.abilities[i].ability.amount = std.num.max(heard.abilities[i].ability.amount, counted.to_i32()) }
@@ -365,8 +366,13 @@ priv fn add_counters(t: cards.Book, object: state.Obj, kind: cards.Counter, coun
     }
 }
 
-priv fn add_counters_together(t: cards.Book, all: [(state.Obj, u32)], kind: cards.Counter, by: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
-    if all.len() == 1 { add_counters(t, all[0].0, kind, all[0].1, mut s, true, .Some(by))?; return }
+/// Puts these counters on all of them at once. Gives how many there were.
+priv fn add_counters_together(t: cards.Book, all: [(state.Obj, u32)], kind: cards.Counter, by: state.Seat, mut s: state.State) -> u32 needs { Ask } fails { Paused } {
+    if all.len() == 1 {
+        let had = s.counters(all[0].0, kind)
+        add_counters(t, all[0].0, kind, all[0].1, mut s, true, .Some(by))?
+        return s.counters(all[0].0, kind) - had
+    }
     let events: Vec<Proposal> = []
     let indexes: Map<state.Obj, u64> = Map.new()
     for (object, amount) in all {
@@ -377,7 +383,9 @@ priv fn add_counters_together(t: cards.Book, all: [(state.Obj, u32)], kind: card
             events.push(Proposal { on: .Counters, seat: s.object(object).controller, actor: .Some(by), object, counter: kind, amount })
         }
     }
-    let _ = put_counter_events(t, events, by, mut s)?
+    let n: u32 = 0
+    for one in put_counter_events(t, events, by, mut s)? { n += one }
+    n
 }
 
 /// Decide every placement from the same board, then process replacements for the combined event.
@@ -552,6 +560,7 @@ priv fn after_damage(t: cards.Book, wounds: [Wound], mut s: state.State) needs {
                 kinds: from.kinds, incarnation: from.incarnation, colours: from.colours, other: w.on, detail })
         }
     }
+    if t.history() & cards.Did.HurtEver.bit() != 0 { note_hurt_ever(wounds, mut s) }
     if t.history() & cards.Did.DealtExcess.bit() != 0 {
         for w in wounds {
             if w.excess == 0 { continue }
@@ -767,7 +776,9 @@ priv fn move_with_components(t: cards.Book, all: [state.Obj], to: state.Zone, mu
         if s.has_mutation(object) { mutations.push((object, plan_mutation_move(s, object, zone, position, by)?)) }
         else if s.meld_part(object) != state.NOTHING { plans.push((object, plan_meld_move(s, object, s.meld_part(object), zone, position, by)?)) }
     }
-    apply_moves(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans, resolved_spell, library, mutations)
+    let notices = apply_moves(t, all, to, mut s, sacrificed, destinations, from_top, positions, plans, resolved_spell, library, mutations)
+    notices.by = by
+    notices
 }
 
 priv struct LibraryMoves {
@@ -808,6 +819,9 @@ priv struct MoveNotices {
     grave: Vec<(state.Obj, state.Zone)>
     library: Vec<state.Obj>
     before: Vec<(state.Obj, state.Thing)>
+    exiled: Vec<ExiledCard> = []
+    /// Whose spell or ability moves them, if one does.
+    by: Option<state.Seat> = .None
 }
 
 priv fn move_group(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s: state.State, sacrificed: bool = false, destinations: [state.Zone] = [], from_top: u32 = 1, positions: [u32] = [], melds: [(state.Obj, state.MeldMove)] = [], resolved_spell: bool = false, layout: LibraryMoves = LibraryMoves {}, mutations: [(state.Obj, state.MutationMove)] = [], discarded: [state.Obj] = []) {
@@ -882,6 +896,7 @@ priv fn apply_moves(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s
         }
     }
     let kinds_then = [without_size(t, s, o).kinds for o in all]
+    let exiled: Vec<ExiledCard> = if (fallback is .Exile || destinations.any({ zone => zone is .Exile })) && anyone_hears(t, s, cards.When.CardExiled.bit()) { exiled_cards(s, all, fallback, destinations, kinds_then) } else { [] }
     let modified: Vec<bool> = if t.history() & cards.Did.ModifiedDied.bit() == 0 { [] } else { [s.object(o).zone == state.Zone.Battlefield && is_modified(t, s, o, Eye { you: s.object(o).controller, source: o, spell: o }) for o in all] }
     for step in 0..all.len() {
         if step == layout.shuffle_before { for seat in layout.shuffle_seats { state.commit(mut s, .Shuffle { seat }); tell_shuffle(t, seat, mut s) } }
@@ -928,13 +943,14 @@ priv fn apply_moves(t: cards.Book, all: [state.Obj], fallback: state.Zone, mut s
             i += 1
         }
     }
-    MoveNotices { heard, grave, library, before }
+    MoveNotices { heard, grave, library, before, exiled }
 }
 
 priv fn finish_moves(t: cards.Book, all: [state.Obj], notices: MoveNotices, discarded: [state.Obj], mut s: state.State) {
     after_departing(t, notices.heard, all, mut s, notices.before)
     if !discarded.is_empty() { note_discards(t, discarded, mut s) }
     grave_arrivals(t, notices.grave, notices.library, mut s)
+    if !notices.exiled.is_empty() { exile_arrivals(t, notices.exiled, notices.by, mut s) }
     if discarded.is_empty() { after_event(t, mut s) }
 }
 
@@ -1093,6 +1109,7 @@ priv fn arrived(t: cards.Book, all: Vec<state.Obj>, mut s: state.State, created:
     // Look at all of them before anything is written, see `declare_attackers`.
     let kinds = [look(t, s, object).kinds for object in all]
     if asked { for i in 0..all.len() { state.commit(mut s, .Note { did: .Entered, object: all[i], seat: s.object(all[i]).controller, kinds: kinds[i] }) } }
+    if t.history() & cards.Did.EnteredFaceDown.bit() != 0 { for object in all { if s.is_face_down(object) { note_face(t, .EnteredFaceDown, object, s.object(object).controller, mut s) } } }
     // A token made by resolving a permanent spell copy entered but wasn't created (CR 608.3f).
     if created && (t.history() & cards.Did.CreatedToken.bit()) != 0 {
         for i in 0..all.len() {
@@ -1456,6 +1473,10 @@ priv fn let_go(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused }
     }
     if !hand.is_empty() { move_all(t, hand, .Hand, mut s)? }
     enter(t, back, state.NOTHING, false, mut s)?
+}
+/// Whether an effect took ward from it, in whatever form (CR 702.21).
+@cold priv fn has_lost_ward(t: cards.Book, s: state.State, o: state.Obj) -> bool {
+    t.takes_ward() && s.boosts().any({ b => b.on == o && b.loan != cards.NO_LOAN && t.loan(b.loan).walks & cards.LOSES_WARD != 0 })
 }
 /// Whether trigger `g` is a Ward trigger (CR 702.21a: targeted by opponent -> counter unless they pay).
 priv fn is_ward_trigger(t: cards.Book, g: cards.Trigger) -> bool {
