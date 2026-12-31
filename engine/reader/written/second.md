@@ -983,7 +983,7 @@ Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` aga
 
 ## Part R: batches 42 and 43
 
-The first drafts are in [batch-42.json](batch-42.json) and [batch-43.json](batch-43.json), the independent second ones in [second-42.json](second-42.json) and [second-43.json](second-43.json). The two say the same rules for 87 of the 92 cards. The first drafts often use words of their own, so the accepted form is the second one, which keeps to phase's words. Cards that need a new word aren't accepted: see [needs-r.md](needs-r.md). The five differences:
+The first drafts are in [batch-42.json](batch-42.json) and [batch-43.json](batch-43.json), the independent second ones in [second-42.json](second-42.json) and [second-43.json](second-43.json). Only the record of Tourach's Chant was changed after the comparison. The two say the same rules for 87 of the 92 cards. The first drafts often use words of their own, so the accepted form is the second one, which keeps to phase's words. Cards that need a new word aren't accepted: see [needs-r.md](needs-r.md). The five differences:
 
 | Card | Who was right | Rule | Reason |
 | --- | --- | --- | --- |
@@ -994,3 +994,20 @@ The first drafts are in [batch-42.json](batch-42.json) and [batch-43.json](batch
 | Vexing Arcanix | Second | CR 608.2c | The ruling of 2004-10-04: with an empty library nothing happens. The first draft deals 2 damage then. |
 
 In three pairs the words could be read in two ways, and both writers mean the same. Common Cause: the creatures share one colour and can have others too. Krovikan Vampire: every fitting creature card comes back, also one that died after the ability triggered. Kai Winn, Faithless Leader: two triggers, one for the spell and one for the ability.
+
+## Part R: batches 44 and 45
+
+The first drafts are in [batch-44.json](batch-44.json) and [batch-45.json](batch-45.json), the independent second ones in [second-44.json](second-44.json) and [second-45.json](second-45.json). 70 of the 71 pairs say the same rules. 28 cards are accepted, and the others need a new word: see [needs-r.md](needs-r.md). For Hungering Yeti the rules are the same too, but its record was written again after the comparison: the first form compiled to a permission that only works on the battlefield.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| North Star | Second | CR 609.4b | "For one spell this turn" is a spell of the player's choice. The first draft gives it to the next one. |
+
+Four points that both writers read the same way, and that are easy to miss:
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Search the City | CR 608.2c | The check for an empty exile comes after "then", so it also happens when no card was put into a hand. The extra turn needs the sacrifice. |
+| Wojek Apothecary | CR 615.11 | Each creature gets a shield of its own as the ability resolves. Creatures that come later get none. |
+| Ogre Enforcer | CR 704.5g, 704.5h | Only the check for lethal damage is about a single source. Deathtouch still destroys it. |
+| Sundering Titan | CR 608.2d | The rulings of 2020-08-07: a land with two basic types can be chosen twice, and your own lands have to be chosen if there is no other. |
