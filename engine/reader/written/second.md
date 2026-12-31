@@ -939,6 +939,39 @@ Phase wrote one sentence of each as a static ability that changes nothing, and w
 | Unable to Scream | None. | CR 708.7 |
 | Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
 
+## Part K's combat drafts
+
+The first drafts are in [combat-2.json](combat-2.json), the independent second ones in [second-n-2.json](second-n-2.json). There are 107 second records. Three of them are not fully independent, because a lookup showed pieces of still older drafts: Norn's Decree, Rampaging Geoderm and Nemesis Phoenix. 75 pairs compile to the same rules. Fourteen cards had an accepted record already, and the lead settled five more in the meantime (see above). Those records stay. In fourteen more pairs only the words differ: Anowon, the Ruin Thief, Capricopian, General Jarkeld, Nemesis Phoenix, Path of Mettle, Rampaging Geoderm, Rite of Replication, Sab-Sunen, Luxa Embodied, Spellbinding Soprano, Tahngarth, First Mate, The Muckslinger Gang, Ursine Monstrosity, Valgavoth, Terror Eater and Winter, Misanthropic Guide. The others are settled like this.
+
+| Card | Preferred | Rule | Decision |
+| --- | --- | --- | --- |
+| Balduvian Warlord | First | CR 506.4, 509.1h | The creature leaves combat before it blocks again. Otherwise it would block both attackers. |
+| Dimir Strandcatcher | Second | CR 111.6 | Only cards count, and a token isn't a card. Only opponents count as attacked. |
+| Hero's Uncle | First | CR 608.2c | Who doesn't search doesn't shuffle. |
+| Hollow Warrior | First | CR 509.1d | The cost is for the creature that blocks, and not for each attacker it blocks. |
+| Ib Halfheart, Goblin Tactician | Both | CR 608.2h | The first draft takes the blockers from the history of this combat, because the attacker is gone. "Blocking" is added, so that a creature that an effect took out of combat isn't hit. |
+| Mirkwood Trapper | Second | CR 508.3e | Phase's own record of the first ability is right, so only the second one is written. |
+| Outmaneuver | Second | CR 510.1c | The text has no choice: the creatures assign their damage as though they weren't blocked. |
+| Predatory Focus | Second | CR 611.2c | The rulings: whoever chooses it can't have any creature deal damage to blockers, and it also applies to creatures that come later. |
+| Razorfield Ripper | First | CR 702.151b | While it is attached it isn't a creature. The record needs that static ability. |
+| Rigo, Streetwise Mentor | Second | CR 508.3e, 603.2c | It triggers once for each player or planeswalker that is attacked like this. |
+| Shredder, Shadow Master | First | CR 603.7 | The effect for the copies already sacrifices them at the end of combat. |
+| The Beamtown Bullies | Second | CR 400.7 | It could be read only in this form. What follows is about the new permanent, and the importer sees that now. |
+
+Parts L and M accepted 25 of these cards at the same time, from the drafts of batches 20 to 34. For 20 of them that record stays: it says the same in other words, or better, as for Nelly Borca and Norn's Decree, which now trigger once for each player who controls some of the creatures (CR 603.2c). For five the record of this list is used:
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Azula, Ruthless Firebender | CR 608.2c | The counters come also when no card was discarded for this ability: "then" isn't "if you do". |
+| Crosis, the Purger | CR 701.20a | The hand is revealed to all players, not only to the one who controls the ability. |
+| Dimir Strandcatcher | CR 508.3d | Only opponents count as attacked. |
+| Huatli, Warrior Poet | CR 120.4, 608.2h | Only creatures that were dealt damage can't block, not each target. |
+| Ib Halfheart, Goblin Tactician | CR 509.1g | Only creatures that still block are dealt damage. |
+
+Three more drafts from the same file are accepted without an independent second record, because phase's own shorter records were in use and wrong: Cemetery Illuminator (phase loses that the spell has to share a card type with an exiled card), One with the Multiverse (it also casts from the top of the library for free) and Zefram Cochrane, Warp Pioneer (only on its controller's own turns). They were checked against the card texts after reading the drafts.
+
+Both writers had the same fault in No Quarter: the importer compared the power of a creature with its own. The accepted record is the same, and the importer compares the two creatures of the block now (CR 509.3d).
+
 ## Four records that phase's own record met later
 
 | Card | Decision | Rule |
@@ -1028,6 +1061,20 @@ Each second record was written from the printed text before the first draft was 
 | Flamescroll Celebrant | Equivalent. The other side also forbids loyalty abilities for the turn. | CR 606.2 |
 | Path of Mettle | Equivalent. The two creatures are counted as they attack, not again as the ability resolves. A creature that was put onto the battlefield attacking can't be the one chosen at random. | CR 508.3, 508.4; rulings of 2018-01-19 |
 | Ruthless Radrat, Thrill-Kill Disciple | Equivalent. A squad cost can be something other than mana, and is paid as often as you like. | CR 702.157 |
+| Goldwardens' Gambit; Reckless Crew | Second. Everything is chosen first and moves at once, so one Equipment can't go to two tokens. The first draft attaches them one after the other. | Rulings of both cards; CR 608.2f |
+| Helm of Kaldra | Equivalent. If an effect makes a second token, one of them gets all three Equipment. | CR 608.2d |
+| Pit Automaton; Dynaheir, Invoker Adept | Equivalent. The trigger waits for the next such ability of this turn and copies it once. Mana abilities don't count. | CR 603.7b, 707.10 |
+| Verrak, Warped Sengir | Second. It asks who activated the ability. The first draft asks whose source it is. | CR 602.2 |
+| Agrus Kos, Eternal Soldier | Equivalent. An ability that names it more than once still targets only it. | CR 115.9c |
+| Dark Sphere; Forcefield | Equivalent. The source is chosen as the ability resolves, and the shield is used up by one event. What isn't prevented is dealt. | CR 609.7, 615.7 |
+| Hyperion, Supreme Hero | Equivalent. It counts for you and for each Hero you control, and for each source on its own. | CR 615.1, 616.1 |
+| The Ur-Sphinx | Equivalent. One card of each owner, in any order, during the resolution. | CR 608.2g |
+| Gale, Waterdeep Prodigy | Equivalent. The card is a target, and its cost is paid. Two triggers stand for the two types. | CR 601.2, 608.2g |
+| Chandra, Fire of Kaladesh | Equivalent. All damage it dealt this turn counts. She comes back under her owner's control. | CR 608.2h, 712.11a |
+| The Eleventh Doctor | Equivalent. The card isn't revealed before it is exiled, and it only gains suspend if it had none. | CR 702.62 |
+| Savior of Ollenbock | First. All exiled cards come back together. My first version chose one of them as a target. | CR 603.6c, 702.149c |
+| Aegis of the Legion | Equivalent. The trigger comes when the mentor ability resolves, whichever mentor ability of that creature it is. | CR 702.134c |
+| Jolly Gerbils | Equivalent. A spell gives its gift as it resolves, and a permanent when its trigger resolves. | CR 702.174c |
 | Curse of Surveillance; Sivriss, Nightmare Speaker; Stardew Valley; Ingenious Mastery; Liege of the Tangle; Chandra, Pyromaster; Gandalf, Westward Voyager; Capricious Hellraiser; Rosheen, Roaring Prophet; Lethal Throwdown; Sigardian Zealot; Storm of Forms; Brad Boimler, Eager Ensign; Lim-Dûl's Hex; Freelance Muscle; Skyship Weatherlight; Starfleet Communicator; Lumbering Megasloth; Arbiter of the Ideal; Choice of Damnations; Dream Halls; Pia Nalaar, Chief Mechanic; Stitcher Geralf; Wurmquake; Glimpse the Cosmos; Risen Executioner; Neyam Shai Murad; Shackles of Treachery; Ecstatic Beauty; Smelting Vat; Tunnel Vision; Mitotic Manipulation; Teferi's Reproach; Hurkyl, Master Wizard | Equivalent. Only the form of the record differs. | |
 
 ## Four of part N's eight first drafts

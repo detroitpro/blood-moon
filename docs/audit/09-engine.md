@@ -50,7 +50,7 @@ Those four milestones ended with 8,017 cards, and 297 of 300 games with all of t
 
 ## Since then
 
-**On the evening of 2026-12-29 we play 28,975 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
+**On the evening of 2026-12-29 we play 29,132 of the 33,517 cards that a paper format allows.** What came in that day, part by part of [the map](../PLAN.md#the-map-what-every-other-card-needs): numbers, conditions and "which objects" that work in every place; casting from other places; replacement effects whose order the player chooses; face-down cards, dice, Rooms and Classes; mana that is only for some things; copies; and up to six players with commanders. Before each merge every recorded game is played again: 5,138 of 5,780 agree, and no merge may make one of them worse. The other 642 stop at a mistake of phase, at a question that the two ask in another order, or at a card that we refuse again since the game was recorded. New next to that are [170 tests from the official rules](12-rule-examples.md) and [55 groups of official rulings](13-card-rulings.md). They found mistakes that no comparison with phase could show, because phase makes some of them too.
 
 Before that day:
 
@@ -216,6 +216,17 @@ The fixed-deck game 9619884 still reached 196,016 permanents with Blood 0.0.27 a
 
 Large crew payments now check each helper against one index of the turn's crew history. They record helpers in choice order and advance the version for each helper as before. In two runs of the same fixed deck, the best thread CPU time for answer 1738 fell from 4.475 s to 187 ms. Answer 1778 was then the longest, at 957 ms in the faster run for that answer. The game still finished in 1,784 answers. The median paired ratio in 24 ordinary-play rounds was 0.994.
 
+In random game 8008433 a Vehicle that counts permanents of its own name copies itself each turn, until 500 of them are in play. The filter check built a whole `Resolving` for every permanent it looked at, whether or not a test needed it. It is built in a function of its own now. One run of each build, `bb77504d` and `ebab8783`, with the same cards and the same decks, on a busy machine:
+
+| Permanents | Answers over 1 ms in both | Median before | Median now |
+| --- | ---: | ---: | ---: |
+| 100 to 199 | 176 | 19.3 ms | 7.5 ms |
+| 200 to 299 | 179 | 69.0 ms | 25.6 ms |
+| 300 to 399 | 100 | 175 ms | 68.1 ms |
+| 400 to 499 | 77 | 249 ms | 110 ms |
+
+**Open:** the time still grows with the square of the board, because each of these Vehicles counts all the others for its own condition. Remembering that count for the length of one pass over the board would make it linear. It is only right when the condition reads nothing that the pass itself changes.
+
 ## The performance reviews
 
 Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milestone 1A on 2026-12-29, each alone and with prototypes. **Both gave 7 out of 10, "pass with fixes", and both found the same two main problems.** Every row below was checked against the code and measured again here.
@@ -239,7 +250,7 @@ Neon (`gemini-4-neon`) and Astra (`gpt-6.3-astra`) reviewed the speed of milesto
 
 ## What isn't covered
 
-- **The other 19,320 faces.** About 2,700 of them phase can't play either. The rest is a long tail: no single thing that is missing would add more than about 100 cards.
+- **The faces that are still missing.** The [plan](../PLAN.md) says what they need.
 - **One effect that changes what another applies to in the same layer** (CR 613.8). It is done for card types, and in no other layer.
 - More than two players: the others go on when one leaves, but "the opponent" is always the only one, and there is no table for it.
 - Mana from several colours for a generic cost: the engine chooses which stays in the pool.

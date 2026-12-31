@@ -1,6 +1,6 @@
 # What batches 20 and 25 to 34 still need
 
-271 cards have a first draft and aren't accepted. For 194 of them there is a second record too, in [open-l.json](open-l.json). It was written without looking at the first draft, and it doesn't compile yet. The 77 cards with a star have no second record so far, mostly because the same mechanism is missing. Part L builds in the order of this list. 16 more cards compile in its working branch and aren't in the list.
+270 cards have a first draft and aren't accepted. For 193 of them there is a second record too, in [open-l.json](open-l.json). It was written without looking at the first draft, and it doesn't compile yet. The 77 cards with a star have no second record so far, mostly because the same mechanism is missing. Part L builds in the order of this list.
 
 The number behind a name is its batch.
 
@@ -67,7 +67,7 @@ The number behind a name is its batch.
 
 ## Small gaps
 
-16 cards that only miss a condition, a number or a word somewhere: Jason Bright, Glowing Prophet (25); Yavimaya Bloomsage (26); Seal of the Guildpact (29); Happily Ever After (31); Arni Brokenbrow (33); Druidic Satchel (27); Skeletal Swarming (33); Takeno, Samurai General (34)*; The First Tyrannic War (28); Megatron, Tyrant (28)*; Hyperion, Supreme Hero (33); Demonfire (32)*; Marath, Will of the Wild (32)*; Inventive Iteration (26)*; Jorn, God of Winter (29)*; Flotsam (31)*.
+15 cards that only miss a condition, a number or a word somewhere: Jason Bright, Glowing Prophet (25); Yavimaya Bloomsage (26); Seal of the Guildpact (29); Happily Ever After (31); Arni Brokenbrow (33); Druidic Satchel (27); Skeletal Swarming (33); Takeno, Samurai General (34)*; The First Tyrannic War (28); Megatron, Tyrant (28)*; Demonfire (32)*; Marath, Will of the Wild (32)*; Inventive Iteration (26)*; Jorn, God of Winter (29)*; Flotsam (31)*.
 
 ## Mechanisms for one card
 
