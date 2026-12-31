@@ -1896,11 +1896,11 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the las
 
 ## Part R: 27 cards of part M's round that play from phase's record
 
-Read in part M's lab of 7f182dd3, with their rulings. 26 are right.
+Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twilight Diviner is since part M's repair.
 
 | Card | Decision | Rule |
 | --- | --- | --- |
-| Twilight Diviner | Wrong when several creatures enter at once: its controller chooses which of them the token copies, and the form takes the first. Refused until a form can say that. | text |
+| Twilight Diviner | Right since 4d7c0b72: its controller chooses which of the creatures the token copies. One that is gone can't be chosen while others are there. | text, CR 608.2h |
 | Kathril, Aspect Warper | Right. It doesn't give a counter for a variant such as hexproof from one color. | ruling |
 | Channel Harm, Comeuppance, Consulate Crackdown, Kotis | Right. | |
 
