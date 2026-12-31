@@ -1777,3 +1777,5 @@ My own 74 versions are in second-r-l2.json, written before I opened part L's. Th
 | the other 62 | Both the same, or another form with the same effect. Part L's go in. | |
 
 Goblin Assassin of part L's older records stays open. In its compiled form the player who controls the Goblin that entered sacrifices for each tails, whoever flipped it. Also all players have to flip before anybody sacrifices (CR 101.4), and nobody wins or loses this flip (ruling). Myr Superion and Tolaria are right.
+
+The four that waited, Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought, are right in part L's lab of 03e6bc59. All 74 are settled.
