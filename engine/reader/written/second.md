@@ -1549,3 +1549,18 @@ Found on the way, by reading the engine:
 Part R read all of them second, with its own versions written first, and kept them. Its notes and versions are on t3/part-r (second-r-x.json). 37 are in accepted.json. Sizzling Soloist is agreed too, but it needs words of part U and stays in [open-x.json](open-x.json) until those are in.
 
 One changed afterwards. Carrionette's text exiles the card and the creature in one instruction, and mine moved one after the other. Now it uses part R's `ExileTogether`. An ability that triggers once for "one or more cards put into exile", as on Ketramose, the New Dawn, would have triggered twice (CR 603.2c).
+
+## Part X: the older records of mechanisms.md, read again
+
+Of the 952 cards in the list, 472 had records that nobody had settled. Every version of each was tried with the lab up-lab-d936442c. Where a first and a second version exist, I am the third reader: I read the compiled form against the printed text and the rulings. I saw both versions before I decided, so this is a check and no third independent writing.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Dragonlord's Prerogative, Otherworldly Escort, Rocket Launcher, Sarkhan's Whelp, Soulquake, Mungha Wurm | The first version. The second says the same in words that the importer doesn't know. | text |
+| I Call on the Ancient Magics | The second. A search for "a card" has to find one if there is one, and the first left that open. | CR 701.23d |
+| Quantum Reduction | The first. The second adds a change of +0/+0 that isn't in the text. | text |
+| Aphetto Dredging, Selective Snare, Penumbra Umbra | Part U's first and part T's second version. Part W's versions of the first two say the same in words that the importer doesn't know. | text |
+| Sycorax Commander | Both. Phase's record plays today and is wrong: it asks for a target player and counts that player's hand. Each opponent faces the choice, with their own hand. | CR 701.55b |
+| the other 30 | The second. The first says the same in older words, or has the same form. | text |
+
+Not settled, although one version compiles: Monastery Raid (cast for its mana cost, the two cards could never be played), I Call for Slaughter (the scheme got haste and not the Devils) and Fyndhorn Druid ("blocked this turn" is about blocking, and the Druid has to have been blocked). The first two are written again in [old-x.json](old-x.json).
