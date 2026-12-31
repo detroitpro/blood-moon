@@ -16,4 +16,7 @@
 - Shyft gets one colour and not several, for the same reason as Prismwake Merrow. The record is in [unmarked-u-first.json](unmarked-u-first.json).
 - Goblin Snowman can aim at every creature. It has to be one that it is blocking (`CombatRelation` with `SubjectIsBlocker`, as in Serene Master). The record is in [unmarked-u-first.json](unmarked-u-first.json).
 - `SameNameAsParentTarget` on a trigger without a target is accepted and matches nothing. For "with the same name" as the creature of the event it has to be `SharesQuality` with `Name` and `TriggeringSource`.
+- Taniwha phases out one land of its controller's choice, as a target. It has to be all of them (CR 702.26). `PhaseOut` with a description is read as a target, except for "all permanents". Teferi's Realm had the same fault. The record is in [unmarked-u-first.json](unmarked-u-first.json).
+- Sphinx's Decree forbids the spells from now until the end of its caster's next turn. It has to be only during the next turn of each opponent (CR 611.2a). The same in Azor, the Lawbringer. The record is in [unmarked-u-first.json](unmarked-u-first.json).
+- Tinder Wall can aim at every creature and not only at one it is blocking. It is on the list of part T.
 - Can't Quite Recall also has a rule for building decks. No part of the record holds it, and nothing checks it.
