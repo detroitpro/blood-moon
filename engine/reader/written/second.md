@@ -1367,3 +1367,17 @@ Against a ruling, and reported:
 | --- | --- | --- |
 | Scaleguard Sentinels | A copy of the spell also gets the counter because its player controlled a Dragon while the original was cast. Number 98 in the list of engine faults, together with eight cards from before. | CR 707.10, ruling of 2015-02-25 |
 | Adrestia | It asks whether a creature that crewed it is an Assassin now. It has to have been one as it was tapped. | ruling of the card |
+
+## Part R: part K's round of 93ed5788
+
+Part K's records are in open-k.json (93ed5788), my independent ones in [second-r-k.json](second-r-k.json), committed before I opened theirs. The 34 settled records are in accepted.json on the branch t3/part-r-k, directly on top of part K's commit.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Ral, Monsoon Mage | Part K, corrected. On the back, the first and the third loyalty ability had no `AsSorcery`. The engine only looks at that, so they could be used at any time. | CR 606.3 |
+| Cosima, God of the Voyage | Part K. The cards are drawn before it comes back, because the counters are gone as it leaves exile. The number is the same. | CR 608.2h, 122.2 |
+| Chiss-Goria, Forge Tyrant; The Holodeck | Part K. Affinity counts your artifacts, and the card has to be one that you own. Mine were too wide. | CR 702.41a |
+| Transmutation Font | The same record. The lab that I had is older than part K's last fix and still refuses it. | CR 201.2b |
+| all others | The same rules. | |
+
+Of the 39 other cards that newly play one is wrong, and reported: Harvest Mage makes one mana, whatever the land would have made. The importer accepts `"amount": 1` with `ControllerChoosesColor` and then forgets it (`engine/import/changes.blood`), so two mana of the chosen color come from a land that makes two.
