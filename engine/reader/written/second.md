@@ -1911,3 +1911,15 @@ Read in part P's lab of fc56fd32, with their rulings and the code of what they g
 ## Part R: 15 cards of the table of part T that play from phase's record since part T's rules
 
 Read in my lab of 0832027d. All are right: Aetherspouts, Bladegraft Aspirant, Cleansing, Cloud, Delaying Shield, Dwarven Mauler, Fervent Champion, Gaze of the Gorgon, Glyph of Doom, Graveyard Trespasser, Helitrooper, Kopala, Read the Runes, Strong Back, Venomous Breath.
+
+## Part R: part X's first batch
+
+Read in part X's lab of 819e1520, with the rulings. Fourteen versions of my own are in second-r-x.json, written before I opened part X's.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| the fifteen records | Part X's. Mine say the same, and Dance of the Manse and Out of Time have better words in part X's. | |
+| Etched Slith | Right. With Doubling Season its second ability should trigger once for each counter. | ruling |
+| Step Between Worlds, Turtles in Time | Wrong: one player shuffles and draws before the next one decides. All decide and shuffle first. | ruling |
+| Zenos yae Galvus | Wrong: "as this creature transforms" is no trigger and doesn't use the stack. | text |
+| the other 30 from phase's record | Right. | |
