@@ -92,6 +92,8 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
             "UntilEndOfTurn" => .EndOfTurn, "" | "Permanent" => .Always,
             "UntilEndOfYourNextTurn" => .NextTurnEnd,
             "WhileHostOnBattlefield" | "UntilHostLeavesPlay" => .HostLeaves, "WhileControllingHost" => .WhileControllingHost, "WhileHostTapped" => .WhileHostTapped,
+            "WhileTheyAreMonarch" if r.heard is .Some(.BecomesMonarch) => .WhileMonarch,
+            "WhileAttached" if r.heard is .Some(.Attached) => .WhileAttached,
             other => fail Unsupported { what: "$kind $other" },
         }
         if until.needs_host() && !r.on_permanent { fail Unsupported { what: "gaining control while a nonpermanent stays" } }
@@ -124,8 +126,12 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
     only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|prevention_duration|lifetime|")?
     let all_of_them = match tag(at(e, "recipient_scope")?) { "Single" => false, "All" => true, other => fail Unsupported { what: "PreventDamage for $other" } }
     let combat = match text_in(e, "scope") { "CombatDamage" => true, "AllDamage" => false, other => fail Unsupported { what: "PreventDamage of $other" } }
+    let words = b.prevention_words()
+    let worded = words != "" && !has_field(e, "damage_source_filter")
+    if worded && words.contains("and/or permanents") { fail Unsupported { what: "one shield for a player and their permanents" } }
     let n = at(e, "amount")?
-    let all = text(n) == "All"
+    let part = prevented_part(n)?
+    let all = text(n) == "All" || part != cards.Quantity.Prevent
     let how_much = if all { cards.NO_AMOUNT } else if e.get("amount_dynamic") is .Some(x) && !x.is_null() { amount(x, r, mut b)? } else if n.get("Next") is .Some(k) { b.add_amount(.Fixed((k.as_i64() ?? fail Unsupported { what: "PreventDamage of an unclear amount" }).to_i32())) } else { fail Unsupported { what: "PreventDamage of an unclear amount" } }
     let (from, by_it, source, choose_source) = if has_field(e, "damage_source_filter") {
         let source = at(e, "damage_source_filter")?
@@ -133,8 +139,11 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
             tag(item(fs, 0)) == "ParentTargetSlot" && item(fs, 0).get("index").and_then({ move n => n.as_u64() }) == .Some(r.targets.len()) {
             (prevention_target_source(source, group, mut r, mut b)?, true, cards.NO_FILTER, false)
         } else { damage_filter(source, group, mut r, mut b)? }
+    } else if worded && !words.contains("divided as you choose") {
+        let (source, choose) = worded_source(words, r, mut b)?
+        (cards.Ref.Itself, false, source, choose)
     } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
-    let says = std.text.ascii_lower_str(description)
+    let says = if worded { words } else { std.text.ascii_lower_str(description) }
     let lifetime = if has_field(e, "lifetime") { tag(at(e, "lifetime")?) }
         else if choose_source && all && says.contains("the next time") { "OneOpportunity" }
         else { "Continuous" }
@@ -144,8 +153,24 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
         other => fail Unsupported { what: "prevention with lifetime $other" },
     }
     let to = at(e, "target")?
-    let aimed = choose_source && tag(to) == "Any" && !all_of_them
-    if aimed && !says.contains("damage to any target") { fail Unsupported { what: "chosen source prevention with an unclear recipient" } }
+    if part != cards.Quantity.Prevent && (!once || all_of_them || tag(to) != "Controller") { fail Unsupported { what: "prevention of a part under other terms" } }
+    let some = (choose_source || worded) && tag(to) == "Any" && !all_of_them
+    let aimed = some && says.contains(" to any target")
+    // "All damage that would be dealt this turn": nobody is named, or only your creatures.
+    let yours = some && worded && says.contains("would deal to creatures you control")
+    if some && !aimed && !yours && !(worded && all && (says.contains("would deal this turn") || says.contains("would be dealt this turn by"))) { fail Unsupported { what: "chosen source prevention with an unclear recipient" } }
+    if yours {
+        let each = b.add_filter(.Is { all_of: cards.Kinds.of([.Creature]).bits, none_of: 0, side: .You, tests: b.tests([]) })
+        return b.prevent_damage(cards.Prevention { to: .You, each, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once })
+    }
+    if all_of_them && !all && tag(to) == "Any" && worded && says.contains("to any number of targets, divided as you choose") {
+        if r.targets.len() > 0 || r.divided != cards.NO_AMOUNT || r.in_modes || r.may || combat || !(until is .EndOfTurn) || !is_steady(b, how_much) { fail Unsupported { what: "divided damage prevention under other terms" } }
+        r.divided = how_much
+        r.several = .Some((0, MOST_TARGETS.to_u32()))
+        let _ = about(to, group, mut r, mut b, true)?
+        r.several = .None
+        return .ShareShields
+    }
     if all_of_them && !all && tag(to) == "Any" { fail Unsupported { what: "divided damage prevention" } }
     if all_of_them && tag(to) == "Player" { return b.prevent_damage(cards.Prevention { to: .EachPlayer, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once }) }
     // "All damage", and nobody is named: then it's about everything. With a number it's a target.
@@ -153,7 +178,20 @@ priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Read
     // "The next 1 damage that would be dealt by this", to whomever.
     if !aimed && (all_of_them || all || by_it || source != cards.NO_FILTER) && tag(to) == "Any" { return b.prevent_damage(cards.Prevention { to: .You, each: cards.NO_FILTER, anyone: true, from, by_it, amount: how_much, combat, until, source, choose_source, once }) }
     let on: cards.Ref = if tag(to) == "Controller" { .You } else { about(to, group, mut r, mut b, true)? }
-    b.prevent_damage(cards.Prevention { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once })
+    b.prevent_damage(cards.Prevention { to: on, each: cards.NO_FILTER, anyone: false, from, by_it, amount: how_much, combat, until, source, choose_source, once, part })
+}
+
+/// "Prevent half that damage, rounded down" and "prevent all but 1 of that damage", as what is left. `.Prevent` is all of it.
+priv fn prevented_part(n: std.json.DocNode) -> cards.Quantity fails { Unsupported } {
+    if n.get("Half") is .Some(way) {
+        only(n, "a part of the damage", "|Half|")?
+        return .Half { round_up: match text(way) { "Up" => false, "Down" => true, _ => fail Unsupported { what: "damage fraction rounding" } } }
+    }
+    let .Some(rest) = n.get("AllBut") else { return .Prevent }
+    only(n, "a part of the damage", "|AllBut|")?
+    let kept = rest.as_u64() ?? std.u64.MAX
+    if kept > std.u32.MAX.to_u64() { fail Unsupported { what: "prevention of all but an unclear amount" } }
+    .AtMost(kept.to_u32())
 }
 
 /// Accept the duration written by phase and the one used by reader records.
@@ -1145,10 +1183,14 @@ priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book)
                 fail Unsupported { what: "damage to a permanent with a source restriction" }
             }
             out.side = replacement_side(tag(at(p, "player")?), .Anyone)?
-            let kind = text_in(p, "permanent_type")
+            let kind = if (p.get("permanent_type") ?? p).get("Subtype").is_some() { "" } else { text_in(p, "permanent_type") }
             if kind != "" {
                 let .Some(k) = kind_named(kind) else { fail Unsupported { what: "damage to $kind" } }
                 out.subject = b.add_filter(.Is { all_of: cards.Kinds.of([k]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+            }
+            if p.get("permanent_type") is .Some(whose) && whose.get("Subtype") is .Some(word) {
+                only(whose, "damage to permanents of a type", "|Subtype|")?
+                out.subject = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([if cards.subtype_kinds(text(word)) != 0 { .Subtype(b.add_name(text(word))) } else { .Tribe(b.add_name(text(word))) }]) })
             }
         } else {
             fail Unsupported { what: "damage replacement of another recipient" }
