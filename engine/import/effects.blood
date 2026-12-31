@@ -34,6 +34,7 @@ priv fn read_damage_players(e: std.json.DocNode, r: Reading) -> cards.Ref fails 
             .Target(n)
         }
         "AllExcept" => opponents_except_target(at(e, "player_filter")?, r)?,
+        "ScopedPlayer" if r.scope is .Some(.Their) || r.actor is .Some(.Their) => .Their,
         other => fail Unsupported { what: "damage to players $other" },
     }
 }
@@ -201,7 +202,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             r.last = .None
             r.named_subject = .Some(what)
         }
-        if r.may { add_step(mut r, .Decide) }
+        if r.may { add_step(mut r, .Decide) } else { r.only_named = r.only == cards.If.Always }
         return
     }
     if kind == "TargetSlots" {
@@ -272,7 +273,13 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, b.offer_cast(cards.CastOffer { from, filter: which, free: true, count: count.to_u32(), up_to: true }))
         return
     }
-    if kind == "GiftDelivery" { add_step(mut r, gift_delivery(e, mut b)?); return }
+    if kind == "GiftDelivery" { add_step(mut r, gift_delivery(e, mut b)?); add_step(mut r, .KeywordDone(.GivesGift)); return }
+    if kind == "Mentored" {
+        only(e, kind, "|type|")?
+        if r.effects.is_empty() || !(r.effects[r.effects.len() - 1].what is .PutCounters { what: .Target(0), .. }) { fail Unsupported { what: "a mentor without its counter" } }
+        add_step(mut r, .KeywordDone(.Mentors))
+        return
+    }
     if kind == "HideawayConceal" && r.hideaway {
         only(e, "Hideaway", "|type|target|grantee|")?
         if !r.is_trigger || !r.about_itself || tag(at(e, "target")?) != "ParentTarget" ||
@@ -655,6 +662,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     if n == EACH_OPPONENT { fail Unsupported { what: "a choice by an opponent who wasn't targeted" } }
                     .Target(n)
                 }
+                "AnOpponent" if r.scope.is_none() => { add_step(mut r, .ChooseAnOpponent {}); .PickedOpponent }
                 other => fail Unsupported { what: "choice by $other" },
             }
             let what = text_in(e, "choice_type")
@@ -708,6 +716,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if who == cards.Ref.You { .Choose(of) } else { .ChooseFor { who, of } }
             }
         }
+        "DrawTheGame" => { only(e, kind, "|type|")?; .DrawGame }
+        "NoteGreatestManaValue" => {
+            only(e, kind, "|type|")?
+            if r.scope.is_some() || !(before_result(r) is .Some(.Discard { .. })) { fail Unsupported { what: "the greatest mana value among cards that weren't discarded" } }
+            r.effects[r.effects.len() - 1].track_objects = true
+            .NoteGreatestOwners
+        }
+        "BidLife" => life_bid(e, group, mut r, mut b)?,
         "OpponentGuess" => {
             only(e, kind, "|type|guesser|subject|")?
             let about_it = at(e, "subject")?
@@ -774,6 +790,9 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let target = at(e, "target")?
             if tag(target) == "Typed" && text_in(target, "controller") == "You" && size_in(target, "type_filters") == 1 &&
                 has_word(target, "type_filters", "Permanent") && size_in(target, "properties") == 0 {
+                .PhaseOutAll(on_board(target, r, mut b)?)
+            } else if tag(target) == "Typed" && text_in(target, "controller") == "TargetPlayer" && r.their.is_some() && !r.later && !has_field(e, "multi_target") {
+                // "All nonland permanents they control phase out", about the player who is already a target.
                 .PhaseOutAll(on_board(target, r, mut b)?)
             } else { .PhaseOut(about(target, group, mut r, mut b)?) }
         }
@@ -1243,6 +1262,18 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 }
                 .CountersFromPicks { count: n.to_u32(), kind }
             }
+            else if tag(t_) == "TrackedSetFiltered" {
+                // "Put four time counters on each of those cards that has suspend."
+                only(t_, "counters on some of the cards moved", "|type|id|filter|caused_by|")?
+                let last = r.effects.len()
+                if last <= r.branch_start || r.scope.is_some() || r.later || !r.effects[r.branch_start..].any({ step => step.what.keeps_moved() }) || number_in(t_, "id") != 0 {
+                    fail Unsupported { what: "counters on some of the cards moved, and none were" }
+                }
+                let place = Place.Exile
+                let what = b.add_filter(filter(at(t_, "filter")?, mut place, r, mut b)?)
+                add_step(mut r, .NarrowMoved(what))
+                .PutCounters { what: .Moved, count: amount(at(e, "count")?, r, mut b)?, kind }
+            }
             else if is_ref_target(t_) || (kind == cards.TIME && (tag(t_) == "CostPaidObject" || tag(t_) == "TriggeringSource" || tag(t_) == "SelfRef")) {
                 .PutCounters { what: about(t_, group, mut r, mut b)?, count: amount(at(e, "count")?, r, mut b)?, kind }
             }
@@ -1476,7 +1507,17 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "ChangeZoneAll" if names_three_zones(e) => sweep_by_name(e, group, mut r, mut b)?,
         "ChangeZoneAll" => {
-            if has_field(e, "library_position") { add_step(mut r, move_into_library(e, r, mut b)?); return }
+            if has_field(e, "library_position") {
+                // "Put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom of your library in a random order."
+                let last = r.effects.len()
+                if tag(at(e, "target")?) == "TrackedSet" && last > r.branch_start && r.effects[last - 1].what is .MoveTracked { what, from: .Exile, to: .Hand, yours: false, group: .Moved } {
+                    if !yes(e, "random_order") || text_in(e, "origin") != "Exile" || fixed_library_position(at(e, "library_position")?)? != 0 { fail Unsupported { what: "the rest of a group, somewhere else" } }
+                    r.effects[last - 1].what = .MatchingToHandRestBottom(what)
+                    return
+                }
+                add_step(mut r, move_into_library(e, r, mut b)?)
+                return
+            }
             only(e, kind, "|type|origin|destination|target|enter_tapped|face_down|actor|enters_under|")?
             let act = actor_of(e, r)?
             let prev_actor = r.actor

@@ -142,10 +142,57 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `repeat_while` on the first instruction repeats the whole text while the condition is true afterwards: `EventOutcomeWon` for a clash, or `EffectOutcome` with `OptionalEffectPerformed` for "if you do".
 - `PlayFromExile.play_window` with a `condition` is a permission that can only be used while that is true. `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
 - `GraveyardCastPermission.grants_permanent` lists changes for the permanent that was played like this.
+- `ExileCastPermission` with `who: "EachPlayer"`, `frequency: "OncePerTurn"` and `timing: "TheirTurnOnly"` is a permission each player has once in their own turn. `when_used` is what happens when somebody uses it.
+- `GrantCastingPermission` with `Foretold` turns a card just exiled face down and makes it foretold. Its `cost` is `SelfManaCostReduced`, or 0 for only the card's own foretell cost. The filter `Foretold` finds such cards.
 - `ModifyCost.dynamic_count` can be `TargetCountOfSpell`, with a `filter` for only some targets.
 - `Choose` with `Opponent` and `selection: {"type":"Random"}`, or with `OtherPlayer`, names the player who is `ChosenPlayer` with `index` 0 afterwards.
 - A replacement of `Moved` with `ChooseOneOf` and only `PutCounter` branches is "enters with your choice of a counter".
 - `Dig.constraint` can be `DifferentPowers`. `ColorPairsAmong` counts the pairs of colours among objects that have exactly two. `CannotCastSpells` is mana for anything but spells.
+- `BidLife` with `bidders` and an `opening_bid` (a number or `"Any"`) lets the high bidder lose that much life. That player is `ChosenPlayer` with `index` 0 afterwards, and `EventOutcomeWon` is true if it is the controller.
+- An optional `ChangeZone` from `Hand` to `Battlefield` with `player_scope: All`, `starting_with: "You"` and `repeat_while: "AnyPlayerDid"` goes round until nobody puts a card down.
+- A mandatory `Moved` replacement of `SelfRef` can do something as it enters: `Mill`, `ChangeZone` from a graveyard to exile, `PutCounter` on something else, `Choose` with `chooser: "AnOpponent"`, or a hand reveal for each opponent followed by `Choose` with `RevealedNonlandName`.
+- `SeparateIntoPiles` also takes `Graveyard` (you separate, an opponent chooses) and `TrackedSet` (an opponent separates the cards just exiled, you choose). `CastFromZone` in `Play` mode as `chosen_pile_effect` plays the pile for free.
+- An `Attached` trigger hears what becomes attached: `valid_card` is the Aura or Equipment, `valid_target` what it is attached to, which is `ParentTarget` in the text. The duration `ForAsLongAs` `RecipientMatchesFilter` `AttachedTo` ends when it moves on.
+- `ForAsLongAs` `IsMonarch` of the `TriggeringPlayer` belongs to a `BecomeMonarch` trigger. `UntilNextTurnOf` the `Target` gives a target player words such as `CantLoseLife` until their own next turn.
+- `ExileCastPermission.cost: "WithoutPayingManaCost"` plays the cards for free. The filter `ExiledBy` with `controller: "You"` finds cards that a spell or ability of yours exiled. `GraveyardCastPermission.cost_increase` is an amount of generic mana more.
+- In a price for casting a spell, `SharesQuality` with the `reference` `CastingSpell` compares with that spell.
+- A target player with conditions is an `And` of `PlayerMatching`, with a `ControlsCount`, a `PlayerAttribute` or `OpponentOfTriggeringPlayer` each. The conditions have to be true on resolution too.
+- `NoteGreatestManaValue` after a discard notes who discarded a card with the greatest mana value, and `PreviousEffectAmount` is that value. `player_scope: NotedPlayers` is those players, and `ControllerIsNoted` asks for you.
+- What follows an `optional` instruction only happens if the player did it. For "You may ... . Then ...", give the next instruction `sub_link: "SequentialSibling"`. An `else_ability` replaces everything that follows, so repeat in it what happens either way.
+- `EffectOutcome` with `OptionalEffectPerformed` can be a part of an `And` or `Not`.
+- `RevealUntil` with `kept_destination: "LibraryTop"` and `rest_destination: "Graveyard"` moves nothing if the card isn't found, and `OptionalEffectPerformed` says whether it was.
+- `Dig.constraint` `TotalManaValue` can compare with an amount. `PutCounterAll` with `TrackedSetFiltered` puts counters on some of the cards just moved.
+- `ObjectCreatureTypeCount` and `ToxicValue` measure one creature. `ObjectCountDistinct` knows `ManaCost`. `HasActivatedAbility` with `except_mana` is a property, and so is `OnlyWhile` with a `condition`: nothing fits while it isn't true.
+- A `Vote` trigger hears that players finished voting. `Voters` as `player_scope` or in `PlayerCount` is the opponents with a vote for a `choice` of `Yours` or `Another`, and `and_you` adds you. A `Shuffled` trigger hears a player shuffling their library.
+- `EntersWithMoreCounters` with `target: SelfRef` in a trigger of the spell itself gives the permanent more counters as it enters.
+- `SpendManaAsAnyColor` as a static mode is "you may spend mana as though it were mana of any color". `spell_filter` and `activation_source_filter` limit it. With neither it is for every cost.
+- `IgnoreHexproof` with `bypass_beneficiary: "You"` is for one player. Its `affected` can be an `Or` of the opponents and their permanents, in this order.
+- `DrawTheGame` ends the game in a draw. `CouldProduceMana` with a `color` or `Colorless` asks what a land could make.
+- `Dig` with `keep_count: 0` and a `player_scope` of `All` looks at the top cards of each library, and does nothing else.
+- `ToHandAsItResolves` as the `modifier` of `GrantNextSpellAbility` returns the next such spell to hand.
+- `SearchZones` with `zones: ["Graveyard","Hand","Library"]` and `zone_selection: "AnySubset"` lets the player choose where to search.
+- `ModifyCost.maximum_reduction` is the most that a `dynamic_count` can take off.
+- `AddKeyword` with `Lifelink` or `Deathtouch` works for spells on the stack too.
+- `VoteCount` can still be read in the instructions after a `Vote`. Give the choices a `NoOp` each when nothing happens for one vote alone.
+- `for_each_player` with a `DamageAll` that says `simultaneous: true` deals each player and their permanents as much as the amount is for that player, all at once.
+- In a trigger for `Attached`, `EventObject` is the attachment and `EventTarget` what it is attached to now.
+- `EventTime` around a condition asks only once. For "Whenever ..., if ..." leave it out: that is asked again on resolution (CR 603.4).
+- `NameTopCards` with `players: All` lets each player in turn order name a card, then all top cards are revealed together. A player whose card has the name they chose puts it into their hand, the others go to the bottom.
+- `TakeFromNeighbour` with a `filter` follows a `Choose` `Labeled` with `Left` and `Right`: each player takes one from the next player on that side.
+- `MoveCounters` with `mode: "Move"` and `selection: "OneOfEachKindNotOnTarget"` moves one counter of each kind the target lacks. `selection: "AnyNumber"` lets the player choose how many of each kind, and `minimum: 1` makes it at least one in all.
+- `Dig.constraint` `AtRandom` takes the cards that fit at random. `LandsAfterTapped` puts the chosen lands onto the battlefield after the other chosen cards, tapped.
+- `when_used` and `frequency: "OncePerTurn"` also work for `TopOfLibraryCastPermission`. `GraveyardCastPermission.alt_cost` is the price instead of the mana cost.
+- `SurveilledThisTurn` as a property finds a card in a graveyard that was put there by surveilling this turn. `RegeneratedThisTurn` with the scope `Source` counts how often a permanent regenerated.
+- The constraint `NthDrawThisStep` with `n: 1` on a `Drawn` trigger is the first card drawn in each draw step.
+- `PropertyAggregate` can sum over `Targets` ("total mana value of the targets") and over `CostPaidObjects` (what was discarded, sacrificed or exiled as the price).
+- `AdditionalCostPaymentCountFor` with `origin: "Sacrifice"` counts how often an additional sacrifice was paid. With `origin: "Squad"` and an `additional_cost` that is `repeatable`, given through `fields`, a squad can cost something else than mana.
+- `Ward` takes `CollectEvidence` as its price.
+- An `Attach` `selection` `at_resolution` with `count: "one_each"` lets you attach up to one of the group to each permanent of `target`, all at once.
+- A trigger for `AbilityActivated` takes an `And` of `ActivatedAbilityIsNonMana` and one of `PermanentSacrificedToActivate`, `ActivatedAbilityIsExhaust`, `LifePaidToActivate` or `ManaSpentToActivateAtLeast` with `minimum: 4`. `LifePaidToActivate` is also the amount. `CopySpell` of `ParentTarget` copies that ability, also in a `WhenNextEvent`.
+- `StackAbility` with `single_target: true` as the `valid_source` of `BecomesTarget` is an ability that targets only it.
+- `PreventDamage.amount` can be `{"Half":"Down"}` or `{"AllBut":1}` with the lifetime `OneOpportunity`. `PlayerOrPermanentsControlledBy.permanent_type` can be a `Subtype`.
+- `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
+- `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
 
 ## Words for Unfinity
 
