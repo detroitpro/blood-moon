@@ -66,6 +66,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 
 ## Reusable rule records
 
+- A trigger at the beginning of the second main phase has the `phase` `SecondMain`. `PostCombatMain` is every main phase but the first (CR 505.1a, 505.1b).
 - When all players choose before anything moves (CR 101.4), give the step `player_scope` and `scope_timing: "SimultaneousInstances"`. The step is a `ChangeZone` with `target_choice_timing: "Resolution"`, or a `TargetOnly` for a choice that a later step uses as `TrackedSet` 0. No player learns the choice of another one before their own. A second `TargetOnly` with `same_choice: true` belongs to the choice before it.
 - A target that is an `Or` of a permanent and a card with `InZone` `Hand` is one choice between the board and the player's own hand. It can only be exiled.
 - After such a choice of hand cards, `Reveal` with `TrackedSet` 0 shows them, and a `ChangeZone` to the battlefield with `TrackedSetFiltered` moves those that fit `filter`; `lowest: "ManaValue"` leaves only the lowest of these. `ShuffleRestOfHand` shuffles all cards that weren't chosen into the libraries of their owners.
