@@ -90,3 +90,12 @@ line of Arcane Savant, Caller of the Untamed and Volatile Chimera happens before
 - A paragraph that starts with `TargetOnly` takes over the condition of the paragraph before it. `TargetOnly` makes no step, so the next
   step looks back at the wrong one (`goes_on` in `chain`). With Flesh // Blood fused and a condition on the counters, Blood would deal no damage
   when Flesh's card is gone. The draft of Flesh has no condition for that reason.
+
+## A random card from all of Magic, and "Partner—King and Queen"
+
+- The King of Grixis and The Queen of Wolves have records in `accepted.json` with words that nobody has built yet. Commander doesn't
+  allow either card.
+- `{"Partner": {"type": "KingAndQueen"}}` is their own partner group. Phase writes the general partner for it, as it does for
+  "Survivors" and "Father & son".
+- `RandomCard` with a `filter`, as a `target`, is a card chosen at random from all cards that fit. `CreateCardCopy` makes a copy of its
+  `target` that `CastFromZone` of `LastCreated` can cast.
