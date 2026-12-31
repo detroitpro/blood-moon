@@ -774,6 +774,7 @@ The most played cards first, only where no test said it yet. Every card in these
 | Maze of Ith | The creature is still attacking after it was untapped. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
 | Emry, Lurker of the Loch | An artifact land can't be played this way. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
 | Second Harvest | Every token is copied, without its counters. | [staple four](../../engine/rulebook/staple_rulings_four_tests.blood) |
+| Watchdog, Snow Fortress, Hunting Kavu and 17 more | A creature that attacks a planeswalker isn't attacking the player. Phase leaves that out of its data, and the importer reads it from the text now. | [open rulings three](../../engine/rulebook/open_rulings_three_tests.blood) |
 
 ### Checked casting games
 
