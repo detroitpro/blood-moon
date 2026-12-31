@@ -8,6 +8,8 @@ One card restarts the game (Karn Liberated, CR 728). One card starts a game insi
 
 ## Restarting (CR 728)
 
+**Built** in `engine/state/restart.blood` and `engine/rules/restart.blood`. A second card restarts the game too, and leaves some permanents on the battlefield. Both are one effect.
+
 A new `State` is made from the old one: every card goes back to its owner's deck, except those the effect leaves out (CR 728.2, 728.5). The deal, the mulligans and the commander rules are those of any new game, with the controller of the effect as the first player (CR 728.1a).
 
 The one new thing is the rest of the effect. It is carried out after the mulligans and before the first untap step (CR 728.4), so it has to survive a whole deal. The state needs one entry for it: the ability, and the cards it left in exile.
