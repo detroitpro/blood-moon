@@ -282,7 +282,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `ChangeZoneAll` from exile with `enters_under: "You"` and `ExiledBySource` puts all cards exiled with the permanent onto the battlefield under your control. No link is needed, and what a replacement effect of the permanent exiled counts too.
 - `WasCast` and the condition of an entry know the zone `Library` too, and `ZoneChangeObjectMatchesFilter` takes the filter `Any`.
 - `Behold` with `action: "ExileChosen"` as an additional cost exiles the card, and `ExiledBySource` in a later ability is that card.
-- `Deed` `PayAnyLife` is "pay any amount of life", and `PreviousEffectAmount` is how much. `LookThenSacrifice`, `ReturnFromExile` and `DismissAll` are for one card each.
+- `Deed` `PayAnyLife` is "pay any amount of life", and `PreviousEffectAmount` is how much. `LookThenSacrifice`, `ReturnFromExile` and `DismissAll` are for one card each. `ReturnFromExile` with `yours: true` puts the card under the control of the player whose ability it is, for a text that names nobody (CR 110.2a).
 - `ConvokedCreatureCount` is how many creatures were tapped to convoke the spell that this permanent was.
 - A step about "when you cast that spell" may stand after the step that casts it. The importer puts the trigger first.
 - `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
