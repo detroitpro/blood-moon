@@ -1593,3 +1593,17 @@ Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own be
 | the other 20 | Mine. Part R found nothing wrong. | |
 
 Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
+
+## Part T: 31 records of open-T.json
+
+Part X read all 33 that compile. 32 are right, 31 are in accepted.json, and Monument to Perfection was there already in the same meaning. Their words are in `import/pay_for_each.blood`, `import/paired_deeds.blood`, `import/at_once.blood` and `import/players.blood`.
+
+| Cards | How part X read them |
+| --- | --- |
+| Toolcraft Exemplar, Skull Rend, Insatiable Appetite, Pippin's Bravery, Peregrination, Adarkar Valkyrie, Thunderblade Charge, First Responder | It wrote its own version first, and the compiled form is the same. |
+| Porphyry Nodes, Drop of Honey, Purging Scythe, Quarantine Field | Its own version came first with the same idea, in words that no lab knew. |
+| the other 19 | Not independent: it read the record, the rule and the compiled form against the text and the rulings. |
+
+Triton Tactics was wrong: at the end of combat the two targets stayed tapped, and not the creatures that they had blocked. In a delayed text `TrackedSet` is what the trigger remembers. After `SetTapState` with `All` it now means the creatures that were just tapped (CR 608.2c). The record is the same as before, and it stays in [open-T.json](open-T.json) until part X has read the new form.
+
+Known and harmless: with Noble Heritage the counters go down player by player, and only something that counts events would notice. In Ezuri's Predation nobody is asked which token fights which creature, because the tokens are alike.
