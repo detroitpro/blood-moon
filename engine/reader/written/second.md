@@ -1685,10 +1685,23 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | Card | Decision | Rule |
 | --- | --- | --- |
 | Sevinne, the Chronoclasm | Mine, with part R's correction: the card has to be yours. Before, a spell cast from an opponent's graveyard counted too. | text, CR 404.2 |
-| Krang & Shredder | Mine, but asked only once. The window for one spell already leaves the choice, so `optional` is gone. | CR 608.2d |
+| Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
 | the other 29 | Both the same. | |
 
 Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+
+## Part X: 25 older records of old-x.json
+
+Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own before it opened mine, and 8 of those compile. The other eight it read against the text and the rulings. 25 are in accepted.json. All of this is by reading and compiling, without games.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Rite of Ruin | Mine: the six orders of the three types, one of them chosen on resolution. | text, CR 608.2d |
+| Holistic Wisdom | Mine: whether the card shares a type is asked on resolution, because the text says "if it shares". | CR 608.2c |
+| Tourach's Chant, Thelon's Chant, Nature's Wrath | Both the same, and they stay with one known gap: "a player puts" means the player who puts the permanent onto the battlefield. The engine only knows who controls it, so an effect that puts it down under somebody else's control picks the wrong player. | rulings of Thelon's Chant and Nature's Wrath |
+| the other 20 | Mine. Part R found nothing wrong. | |
+
+Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
 
 ## Part R: 21 records of open-R.json, read by part X
 
