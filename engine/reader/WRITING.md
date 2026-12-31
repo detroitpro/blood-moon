@@ -28,6 +28,24 @@ four lists. Omit `at` and `from`, account for each printed line,
 and use `keep` for line numbers represented by retained fields such as keywords.
 Use `fields` to revise those top-level rule fields when needed.
 
+## A second half that the card file leaves out
+
+The file has the cards with aftermath as cards with one face. The entry of such a card brings the second half along:
+
+```json
+{"First Half": [{"face": 1,
+  "new": {"name": "Second Half", "mana_cost": {"type": "Cost", "generic": 1, "shards": ["Blue"]},
+          "card_type": {"supertypes": [], "core_types": ["Sorcery"], "subtypes": []}},
+  "fields": {"keywords": ["Aftermath"]},
+  "parts": [{"list": "abilities", "record": {}}]}]}
+```
+
+`new` holds the name, the mana cost and the types, and nothing else. There is no printed text, so a part has no `line`, and `all`, `keep` and
+`correct` have no meaning here. The card becomes a split card (CR 709), and who may play it, its picture and its printings are those of the first
+half. When the file has another card's face in this place, the entry says `"misplaced": true`, and otherwise that is refused.
+The first half can have an entry of its own in the same list, in the usual form.
+Take the name, cost and types from the official card, because no check here can see that they are wrong. A second writer writes them again.
+
 ## Checking a draft
 
 Run `lab written CARDS.json FILE` to check anchors and see which cards are complete and
@@ -66,6 +84,8 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `Team` for the controller and their teammates. It can be a typed object filter's `controller`, the player for a turn total, or the player scope of a repeated instruction. In individual games it selects just the controller.
 - Use `SearchLibrary.target_player` with a `Player` filter when the target searches their own library. A following `Shuffle` with that player refers to the same target.
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
+- For an ability from a certain source ("an ability from an artifact source"), give the `StackAbility` the field `source_filter`, with a filter for that source. The importer reads the common words itself.
+- "Pay {R} any number of times" is a `Mana` cost with `"repeat": "AnyNumber"`, and what follows counts it as `RepeatedPaymentCount`.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
 - `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
@@ -194,14 +214,23 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
 - `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
 
+- `target_chooser` on an ability is the player who picks its targets: `Opponent`, `TriggeringPlayer`, or `EventObjectController` for the controller of the object of the event. `ControlledByAnotherPlayerThan` with a `reference` to `TriggeringSource` is the property for "another player controls".
+- `TargetedBy` with a `StackAbility` filter and its `source_filter` finds what an ability of such a source targets. `PairedWith` with the `object` `ParentTargetSlot` is the creature paired with a target, and `BandedWith` with the `subject` `Source` is the rest of its band.
+- `TargetCountOfSpell` in a trigger for casting is the number of targets that spell was given (CR 115.9a). `Investigate` takes a `player`, and `ManifestDread` a `target`, for somebody else who does it.
+- `Choose` with `choice_type: "Opponent"` and later `enters_under: "ChosenPlayer"` puts a card onto the battlefield under that opponent's control. `Choose` with `Colors` is for one or more colors.
+- `TopmostInGraveyard` alone is the topmost card that fits. With `among: ["Card"]` it is the top card, and only if it fits.
+- `ChangeZonesTogether` with two `moves` to the top of a library (`SelfRef`, then `ParentTarget`), followed by `ShuffleOwnersOfMovedCards`, shuffles both in at once.
+- `choice_count` on `RevealHand` is how many cards may be chosen from the hand. `enter_with_counters` also works on the `ChangeZone` after a search of the library.
+- `TopOfLibraryCastPermission` takes an `extra_cost` with the mode `Additional`, `timing_permission: "AsThoughHadFlash"` and `grants_permanent`. `timing_permission` also goes with a `CastWithoutManaCost` in `casting_options`. `ExileCastPermission` with `play_mode: "Look"` and `look: true` only lets its controller look at the cards exiled with it.
+- A player who chooses among more than two things is a `ChooseOneOf` with a `chooser`. Only a text that says so is a villainous choice.
+
 ## Words that the engine still lacks
 
 The records already use these words, and the importer refuses them until somebody builds the rule. [needs.md](written/needs.md) lists the cards for each. There is one word for one thing: look here and there before you make a new one, and change this list when a builder chooses another word.
 
 Targets and the stack:
 
-- `target_chooser` on an ability is the player who picks its targets: `Opponent`, `TriggeringPlayer`, or `EventObjectController` for the controller of the object of the event.
-- `source_filter` on `StackAbility` describes the source of the ability that is the target. `TargetedBy` with a `filter` finds a spell or ability that such an object targets.
+- `source_filter` on `StackAbility` describes the source of the ability that is the target.
 - `by` on `CantBeTargeted` says by what. `CanTargetOnly` with a `filter` is a spell or ability that can have no other target. `IgnoreShroudFor` lets one player target it anyway.
 - `ChangeTargets` with a `new_target` changes the target to that one. `ReselectTargetsAtRandom` picks new ones by chance, and never what `forbidden` describes.
 - `attacker` on `ForceBlock` is the attacker that has to be blocked: a `ParentTargetSlot`, or `EachAttacker`.
