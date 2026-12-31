@@ -1,0 +1,238 @@
+/// More instructions that one card has: guesses, coins, piles, and copies that somebody chooses for.
+namespace rules
+
+priv fn may(seat: state.Seat, r: Resolving) -> bool needs { Ask } fails { Paused } {
+    (Ask.next() ?? fail Paused { question: .May { seat, spell: r.eye.spell } }) is .Yes
+}
+
+/// "Reveal the top card of your library. You may cast it for nothing if its mana value isn't greater than this number. A land may come onto the
+/// battlefield tapped. If the card is still on top, draw a card."
+priv fn show_the_top(t: cards.Book, worth: cards.AmountId, one: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let top = top_of(s, you, 1)
+    if top.is_empty() { return }
+    let (o, card) = (top[0], s.thing(top[0]))
+    state.commit(mut s, .RevealCard { card: s.card_of(o) })
+    let _ = play_offered(t, cards.CastOffer { what: .Moved, free: true }, true, you, [card], r.eye, mut s, amount(t, s, worth, r))?
+    if s.thing(o) == card && printed(t, s, o).is(.Land) && may(you, r)? { enter(t, [o], state.NOTHING, true, mut s)? }
+    let still = top_of(s, you, 1)
+    if !still.is_empty() && s.thing(still[0]) == card { do_effect(t, cards.always(.Draw { who: .You, count: one }), mut r, mut s)? }
+}
+
+/// Secret votes for one of two words. For each first word its voter chooses one of their creatures, and you gain control of it for good.
+/// For each second word each of your creatures gets a counter (CR 701.38).
+priv fn council_of_two(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let ballots: Vec<state.Ballot> = []
+    for (seat, optional) in vote_turns(t, s, r.eye.you, false) {
+        if declines_vote(s, seat, r.eye.spell, optional)? { continue }
+        let .Number(n) = Ask.next() ?? fail Paused { question: .Choose { seat: decides_vote(s, seat), spell: r.eye.spell, of: .Label(2) } } else { return }
+        ballots.push(state.Ballot { seat, spell: r.eye.spell, choice: n, object: state.NOTHING })
+    }
+    for ballot in ballots { state.commit(mut s, .Vote { ballot }) }
+    voting_finished(t, mut s)
+    state.commit(mut s, .ClearBallots)
+    let chosen: Vec<state.Obj> = []
+    for seat in apnap(s) {
+        for ballot in ballots {
+            if ballot.seat != seat || ballot.choice != 0 { continue }
+            if one_of(seat, own_creatures(t, s, seat), s, r)? is .Some(o) && !chosen.contains(o) { chosen.push(o) }
+        }
+    }
+    for object in chosen {
+        if can_change_control(s, object) { state.commit(mut s, .GiveTo { object, seat: r.eye.you, until_end_of_turn: false }) }
+        state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: cards.SPARES_OWNER_LOAN, until: .Always, seat: s.object(object).owner, source: r.eye.source } })
+    }
+    let aid = [b for b in ballots if b.choice == 1].len().to_u32()
+    if aid > 0 { let _ = add_counters_together(t, [(o, aid) for o in own_creatures(t, s, r.eye.you)], cards.PLUS, r.eye.you, mut s)? }
+}
+
+/// "Look at the top cards. Put one into your hand and the rest into your graveyard. You gain life equal to the greatest power among creature
+/// cards put into your graveyard this way."
+priv fn take_one_and_taste(t: cards.Book, count: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let seen = top_of(s, you, count)
+    if seen.is_empty() { return }
+    let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: seen.clone(), able: seen.clone(), least: 1, most: 1, to: .Hand, others: .Some(.Graveyard) } } else { return }
+    move_all(t, top, .Hand, mut s)?
+    move_all(t, rest, .Graveyard, mut s)?
+    let best: i32 = 0
+    for o in rest { if s.object(o).zone is .Graveyard && printed(t, s, o).is(.Creature) { best = std.num.max(best, printed(t, s, o).power.to_i32()) } }
+    if best > 0 { gain_life(t, you, best.to_u32(), mut s)? }
+}
+
+/// "Choose a card name. Target opponent guesses whether a card with that name is in your hand. You may reveal your hand. If you do and they
+/// guessed wrong, draw a card." Yes is the guess that it is there.
+priv fn guess_the_hand(t: cards.Book, one: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let them = players(.Target(0), r, s)
+    if them.is_empty() { return }
+    let you = r.eye.you
+    let .Number(name) = Ask.next() ?? fail Paused { question: .Choose { seat: you, spell: r.eye.source, of: .CardName, names: t.allowed_names(.CardName) } } else { return }
+    let wanted = std.text.lower(t.card_name(name))
+    state.commit(mut s, .Remember { remembered: state.Remembered { on: r.eye.source, memo: .CardName, what: name }, by: you })
+    let guessed = may(them[0], r)?
+    if !may(you, r)? { return }
+    let hand = s.own(you, .Hand).to_vec()
+    for o in hand { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let there = hand.any({ o => matches_name(t, s, o, printed(t, s, o), node_table.Text { n: 0 }, wanted) })
+    if there != guessed { do_effect(t, cards.always(.Draw { who: .You, count: one }), mut r, mut s)? }
+}
+
+/// "Search for three of these cards and reveal them. If the three have different names, one of them at random goes to your hand."
+priv fn three_and_one_by_chance(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    if search_forbidden(t, s, you, you) { return }
+    searching_library(t, you, you, mut r, mut s)
+    let fits = library_matches(t, s, you, search_limit(t, s, you), what, r.eye, r)
+    let .Cards(found) = Ask.next() ?? fail Paused { question: .Search { seat: you, cards: fits, most: std.num.min(3, fits.len().to_u32()), least: 0, sharing: .None, search_view: .None } } else { return }
+    for o in found { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let names: Vec<node_table.Text> = []
+    for o in found { let name = printed(t, s, o).name; if !names.contains(name) { names.push(name) } }
+    if found.len() == 3 && names.len() == 3 { move_all(t, [found[state.random_below(mut s, 3).to_u64()]], .Hand, mut s)? }
+    shuffled_library(t, you, mut r, mut s)
+}
+
+/// "If this creature is suspected, you may suspect one of the other creatures. If you do, this creature is no longer suspected" (CR 701.60).
+priv fn pass_suspicion(t: cards.Book, others: cards.Ref, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let able: Vec<state.Obj> = [o for o in objects(others, r, s) if s.object(o).zone is .Battlefield && o != r.eye.source]
+    if able.is_empty() || !may(r.eye.you, r)? { return }
+    let .Some(o) = one_of(r.eye.you, able, s, r)? else { return }
+    if has(t, s, o, .CantBecomeSuspected) { return }
+    state.commit(mut s, .Mark { object: o, flag: state.SUSPECTED, on: true })
+    if itself(r, s) is .Some(me) { state.commit(mut s, .Mark { object: me, flag: state.SUSPECTED, on: false }) }
+}
+
+/// "Return any number of these cards with total power N or less from your graveyard to the battlefield." They are chosen one after the other, and
+/// return together.
+priv fn return_by_power(t: cards.Book, what: cards.FilterId, limit: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let left = amount(t, s, limit, r)
+    let chosen: Vec<state.Obj> = []
+    while true {
+        let able = [s.thing(o) for o in s.own(you, .Graveyard) if !s.object(o).token && !chosen.contains(o) && fits_filter(t, s, what, o, r.eye) && printed(t, s, o).power.to_i32() <= left]
+        if able.is_empty() { break }
+        let one = choose_things(you, r.eye.spell, able, 0, 1, [o for o in chosen])?
+        if one.is_empty() { break }
+        let .Object { object, .. } = one[0] else { break }
+        chosen.push(object)
+        left -= printed(t, s, object).power.to_i32()
+    }
+    if !chosen.is_empty() { enter(t, chosen, state.NOTHING, false, mut s)? }
+    r.done = !chosen.is_empty()
+}
+
+/// "Draw a card, then each other player may draw a card." Something happens for each card drawn this way (CR 603.12).
+priv fn draw_around(t: cards.Book, one: cards.AmountId, each: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let drawn: u32 = 0
+    for seat in voters(s, r.eye.you, false) {
+        if seat != r.eye.you && !may(seat, r)? { continue }
+        let before = s.own(seat, .Library).len()
+        r.each_done = [seat]
+        do_effect(t, cards.always(.Draw { who: .DidIt, count: one }), mut r, mut s)?
+        if s.own(seat, .Library).len() < before { drawn += 1 }
+    }
+    for _ in 0..drawn { do_effect(t, cards.always(.Trigger(each)), mut r, mut s)? }
+}
+
+/// "Flip a coin. If you win, destroy the first target. If you lose, destroy the second one unless you pay and repeat this."
+priv fn flip_again(t: cards.Book, price: u32, step: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    while true {
+        let won = state.flip_coin(mut s)
+        if anyone_hears(t, s, cards.When.FlippedCoin.bit()) { tell(t, News { on: .FlippedCoin, object: state.NOTHING, who: you, amount: if won { 1 } else { 0 } }, mut s) }
+        if won { destroy(t, step, objects(.Target(0), r, s), false, mut r, mut s)?; return }
+        if can_pay_now(t, s, you, t.cost(price)) && may(you, r)? { pay(t, you, t.cost(price), state.NOTHING, mut s)?; continue }
+        destroy(t, step, objects(.Target(1), r, s), false, mut r, mut s)?
+        return
+    }
+}
+
+/// "It deals an amount of damage of your choice to you and target creature. The damage can't be prevented": one event for both (CR 120.4).
+priv fn damage_of_choice(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Number(amount) = Ask.next() ?? fail Paused { question: .Number { seat: r.eye.you, spell: r.eye.spell, most: MOST_BID, only: [], purpose: .Casting } } else { return }
+    let hit = objects(.Target(0), r, s)
+    let .Some(source) = dealing_object(t, s, r, .Itself) else { return }
+    if amount == 0 || hit.is_empty() { return }
+    do_effect(t, cards.always(.ForbidPrevention { from_source: true }), mut r, mut s)?
+    let _ = damage_together(t, [DamageEvent { source, on: .Player(r.eye.you), amount }, DamageEvent { source, on: s.thing(hit[0]), amount }], mut s)?
+}
+
+/// "That source's controller loses that much life unless they sacrifice that many permanents."
+priv fn give_or_lose(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seats = players(.OtherController, r, s)
+    if r.event <= 0 || seats.is_empty() { return }
+    let n = r.event.to_u32()
+    let seat = seats[0]
+    let able = [o for o in s.battlefield() if s.object(o).controller == seat && can_be_sacrificed(t, s, o)]
+    if able.len() >= n.to_u64() && !cant_force_sacrifice(t, s, seat, r.eye.you) && may(seat, r)? {
+        move_all(t, choose_to_sacrifice(seat, able, n, false)?, .Graveyard, mut s, true)?
+        return
+    }
+    let _ = lose_life(t, seat, n, mut s)?
+}
+
+/// "Separate all creatures that player controls into two piles. Only creatures in the pile of their choice can attack this turn" (CR 700.3).
+/// What comes later is in no pile, so it can't attack either.
+priv fn split_attackers(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = r.who
+    if seat == NOBODY { return }
+    let all = own_creatures(t, s, seat)
+    if !all.is_empty() {
+        let .Piles { top, rest } = Ask.next() ?? fail Paused { question: .Arrange { seat: r.eye.you, cards: all, to_graveyard: false, partition: true } } else { return }
+        let .Number(n) = Ask.next() ?? fail Paused { question: .Number { seat, spell: r.eye.spell, most: 2, only: [1, 2], purpose: .Pile(PilePair { first: top.clone(), second: rest.clone() }) } } else { return }
+        for o in (if n == 1 { top } else { rest }) { state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: cards.IN_PILE_LOAN, seat: r.eye.you, source: r.eye.source } }) }
+    }
+    state.commit(mut s, .ForbidCast { ban: state.Ban { seat, what: cards.NO_FILTER, until: .None, since: s.turn().number, attack: true, but_pile: true } })
+}
+
+/// "Each of these is sacrificed by its controller."
+priv fn sacrifice_each(t: cards.Book, what: cards.FilterId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    move_all(t, [o for o in every(t, s, what, r.eye) if can_be_sacrificed(t, s, o) && (s.object(o).controller == r.eye.you || !cant_force_sacrifice(t, s, s.object(o).controller, r.eye.you))], .Graveyard, mut s, true)?
+}
+
+/// "Target player activates a mana ability of each land they control. Then that player loses all unspent mana and you add the mana lost this way."
+priv fn drain_lands(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seats = players(.Target(0), r, s)
+    if seats.is_empty() { return }
+    let seat = seats[0]
+    let done: Vec<state.Obj> = []
+    while true {
+        // An ability of one land can untap or give away another one, so the abilities are read again each time.
+        let taps = [x for x in mana_sources(t, s, seat) if x.source != state.NOTHING && !done.contains(x.source) && s.object(x.source).zone is .Battlefield && is(t, s, x.source, .Land) && x.ability != HELPS && x.ability != DELVED]
+        if taps.is_empty() { break }
+        let land = taps[0].source
+        let ways = [x for x in taps if x.source == land]
+        let way = if ways.len() == 1 { ways[0] } else {
+            let .Taps(chosen) = Ask.next() ?? fail Paused { question: .Pay { seat, cost: cards.Cost { generic: 1, coloured: cards.NO_MANA }, sources: ways.clone(), life: 0, exact: true } } else { return }
+            if chosen.is_empty() { ways[0] } else { chosen[0] }
+        }
+        done.push(land)
+        tap_for_mana(t, way, mut s)?
+    }
+    let lost = s.player(seat).mana
+    // Mana with a restriction is lost too. What you add is only of the same colours.
+    for m in s.special_mana() { if m.seat == seat { let c = std.EnumTag.tag(m.colour); lost.of[c] = std.num.min(lost.of[c].to_u32() + m.count.to_u32(), 255u32).to_u8() } }
+    state.commit(mut s, .EmptyPoolFor { seat, retain: 0, into: 0, lost: true })
+    for c in 0..cards.COLOURS { for _ in 0..lost.of[c] { state.commit(mut s, .AddMana { seat: r.eye.you, colour: cards.colour_at(c) }) } }
+}
+
+/// "You may pay this and sacrifice one of these that is attached to it."
+priv fn pay_and_sacrifice(t: cards.Book, price: u32, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.done = false
+    let you = r.eye.you
+    let able = [o for o in every(t, s, what, r.eye) if s.object(o).controller == you && s.object(o).host == r.eye.source && can_be_sacrificed(t, s, o)]
+    if able.is_empty() || !can_pay_now(t, s, you, t.cost(price)) || !may(you, r)? { return }
+    let .Some(o) = one_of(you, able, s, r)? else { return }
+    pay(t, you, t.cost(price), state.NOTHING, mut s)?
+    r.gone = numbers_of(t, s, [o])
+    move_all(t, [o], .Graveyard, mut s, true)?
+    r.done = true
+}
+
+/// "For each other attacking creature you control, create a token that's a copy of that Aura attached to that creature" (CR 303.4g).
+priv fn aura_for_each(t: cards.Book, plan: cards.TokenCopyId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    for o in own_creatures(t, s, r.eye.you) {
+        if o == r.eye.source || !attacks(s, o) { continue }
+        r.about = s.thing(o)
+        do_effect(t, cards.always(.Copy { plan }), mut r, mut s)?
+    }
+}
