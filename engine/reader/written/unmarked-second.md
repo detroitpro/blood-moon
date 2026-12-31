@@ -15,3 +15,10 @@ The names come from the tables in `unmarked.md` on t3/part-r (commit 0f95d554), 
 37 of the 42 are accepted. Five wait for a word: Mannichi and Reverse the Polarity (`SwitchPowerToughness` until end of turn), Spike Cannibal (`MoveCounters` with `selection: All`), Taniwha (`PhaseOut` with `scope`), Yavimaya Dryad (a found card with `enters_under: TargetPlayer`).
 
 Sycorax Commander is accepted and still has to wait: number 49 of the engine faults. I read its record as part R does.
+
+## Five more (part R's list of 2026-12-31)
+
+Breaching Dragonstorm, Blizzard Brawl, Flayer of the Hatebound, Fend Off and Federation Resupply. Again names only, and mine were committed before I read part R's. **All five say the same rule in both records, and all five are accepted.** Only the form differs:
+
+- Federation Resupply: part R's is the better one. It names the subtypes and nothing else, as the card does.
+- Blizzard Brawl: the condition is on the instruction in mine and in the effect in part R's. Both compile to one look as the spell resolves.
