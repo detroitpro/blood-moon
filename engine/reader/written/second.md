@@ -1826,3 +1826,13 @@ My own versions are in second-r-x.json. They were compiled in part L's lab of 03
 | Samite Elder, Éowyn, Fearless Knight | Part X's. Mine looked at the colors again later. | ruling |
 | Discover the Impossible, Aspiring Champion | Part X's. Mine never compiled. | |
 | the other 25 | Part X's. Mine say the same, or didn't compile. | |
+
+## Part R: 99 cards of part L's round that play from phase's record
+
+Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
+| Lurker | Part R's version stays, without a condition about a creature. | text |
+| Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
