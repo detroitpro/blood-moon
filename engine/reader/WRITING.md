@@ -176,3 +176,13 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `for_each_player` with a `DamageAll` that says `simultaneous: true` deals each player and their permanents as much as the amount is for that player, all at once.
 - In a trigger for `Attached`, `EventObject` is the attachment and `EventTarget` what it is attached to now.
 - `EventTime` around a condition asks only once. For "Whenever ..., if ..." leave it out: that is asked again on resolution (CR 603.4).
+- `NameTopCards` with `players: All` lets each player in turn order name a card, then all top cards are revealed together. A player whose card has the name they chose puts it into their hand, the others go to the bottom.
+- `TakeFromNeighbour` with a `filter` follows a `Choose` `Labeled` with `Left` and `Right`: each player takes one from the next player on that side.
+- `MoveCounters` with `mode: "Move"` and `selection: "OneOfEachKindNotOnTarget"` moves one counter of each kind the target lacks. `selection: "AnyNumber"` lets the player choose how many of each kind, and `minimum: 1` makes it at least one in all.
+- `Dig.constraint` `AtRandom` takes the cards that fit at random. `LandsAfterTapped` puts the chosen lands onto the battlefield after the other chosen cards, tapped.
+- `when_used` and `frequency: "OncePerTurn"` also work for `TopOfLibraryCastPermission`. `GraveyardCastPermission.alt_cost` is the price instead of the mana cost.
+- `SurveilledThisTurn` as a property finds a card in a graveyard that was put there by surveilling this turn. `RegeneratedThisTurn` with the scope `Source` counts how often a permanent regenerated.
+- The constraint `NthDrawThisStep` with `n: 1` on a `Drawn` trigger is the first card drawn in each draw step.
+- `PropertyAggregate` can sum over `Targets` ("total mana value of the targets") and over `CostPaidObjects` (what was discarded, sacrificed or exiled as the price).
+- `AdditionalCostPaymentCountFor` with `origin: "Sacrifice"` counts how often an additional sacrifice was paid. With `origin: "Squad"` and an `additional_cost` that is `repeatable`, given through `fields`, a squad can cost something else than mana.
+- `Ward` takes `CollectEvidence` as its price.

@@ -1004,4 +1004,39 @@ Each second record was written from the printed text before the first draft was 
 | Caravan Vigil | Equivalent. A player who doesn't put the card onto the battlefield gets it in their hand, and the library is shuffled in both cases. | CR 608.2c |
 | Ghouls' Night Out | Equivalent. You choose for each graveyard, and the cards enter together. | CR 101.4, 608.2c |
 | Surestrike Trident | Equivalent. The creature deals the damage. The Equipment is only unattached for the cost. | CR 113.7, 602.2b |
+| Angrath, Minotaur Pirate | First. The power of a creature that wasn't destroyed counts too, as it is now. My first version only counted the destroyed ones. | Rulings of 2018-01-19 |
+| The Muckslinger Gang | Equivalent. The bonus also counts in the hand, the library, the graveyard and exile, and for creature spells. | CR 604.1, 611.3 |
+| Toralf, God of Fury | Equivalent. The creature deals the damage, and the Hammer goes back to its owner's hand. | CR 113.7 |
+| Goldberry, River-Daughter | Equivalent. One counter of each kind that Goldberry doesn't have moves. "One or more" is asked for each kind. | CR 122.5 |
+| The Fourth Doctor | Equivalent. "When you do" is a trigger of its own, about the card that was played. | CR 603.12 |
+| Avacyn's Judgment | Second, with a correction: any number of targets can also be none. | CR 115.1, 601.2d |
+| Axebane Ferox | Equivalent. A ward cost can be the collecting of evidence. | CR 702.21a |
+| Eye of Duskmantle | Equivalent. Only cards that surveil put there count, and paying life is the only way to cast them. | Rulings of 2024-02-02 |
+| Hew the Entwood | Equivalent. The lands enter after the other cards, and tapped. | CR 608.2c |
+| Doom Foretold | First. The player whose upkeep it is sacrifices. In my first version its controller did. | CR 701.21a |
+| Wiretapping | Equivalent. Only the first card of a draw step triggers it, not the first card of the turn. | CR 504.1 |
+| Conundrum Sphinx | Equivalent. All names are chosen before a card is shown. | CR 101.4, 201.4 |
+| Devouring Greed | Second. "That much" is the life that was lost, also when something changed it. | CR 608.2c |
+| Getaway Barrel | Equivalent. Nobody chooses the creature card. | CR 701.20 |
+| Order of Succession | Equivalent. Nobody is a target, and everything changes hands at once. | CR 115.10a, 608.2f |
+| Song of Inspiration | Equivalent. The mana value is added up before the cards move. | CR 608.2h |
+| Spiny Starfish | Equivalent. A shield that was used counts, one that was only made doesn't. | CR 701.19 |
+| Nahiri's Wrath | Equivalent. The mana value of all discarded cards is remembered with the spell, so a copy has it too. | CR 608.2h, 707.10 |
+| The Weaver King | First. You choose the cards, and every way from a library to the graveyard counts, not only milling. | CR 608.2d |
+| All Suns' Dawn, Rogues' Gallery | Equivalent. There is one optional target for each colour, and a card has to have that colour as the spell resolves too. | Rulings of 2004-12-01; CR 608.2b |
+| Blinding Powder | Equivalent. The creature has the ability, and the Equipment is unattached for the cost. | CR 602.2b |
+| Flamescroll Celebrant | Equivalent. The other side also forbids loyalty abilities for the turn. | CR 606.2 |
+| Path of Mettle | Equivalent. The two creatures are counted as they attack, not again as the ability resolves. A creature that was put onto the battlefield attacking can't be the one chosen at random. | CR 508.3, 508.4; rulings of 2018-01-19 |
+| Ruthless Radrat, Thrill-Kill Disciple | Equivalent. A squad cost can be something other than mana, and is paid as often as you like. | CR 702.157 |
 | Curse of Surveillance; Sivriss, Nightmare Speaker; Stardew Valley; Ingenious Mastery; Liege of the Tangle; Chandra, Pyromaster; Gandalf, Westward Voyager; Capricious Hellraiser; Rosheen, Roaring Prophet; Lethal Throwdown; Sigardian Zealot; Storm of Forms; Brad Boimler, Eager Ensign; Lim-Dûl's Hex; Freelance Muscle; Skyship Weatherlight; Starfleet Communicator; Lumbering Megasloth; Arbiter of the Ideal; Choice of Damnations; Dream Halls; Pia Nalaar, Chief Mechanic; Stitcher Geralf; Wurmquake; Glimpse the Cosmos; Risen Executioner; Neyam Shai Murad; Shackles of Treachery; Ecstatic Beauty; Smelting Vat; Tunnel Vision; Mitotic Manipulation; Teferi's Reproach; Hurkyl, Master Wizard | Equivalent. Only the form of the record differs. | |
+
+## Four of part N's eight first drafts
+
+The first drafts are in [part-n-first.json](part-n-first.json), my independent ones in [second-n.json](second-n.json). All four compile to the same rules and are accepted.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Elvish Refueler | Equivalent. "You haven't activated an exhaust ability this turn" is a part of the permission itself. | CR 702.177b |
+| Arcanum Wings | Equivalent. If the Aura from the hand can't enchant the creature, nothing is exchanged. | CR 701.12, 702.65 |
+| Gather Specimens | Equivalent. It changes who controls creatures as they enter, whichever way they come, also tokens. | CR 614.1a, 616.1 |
+| Shaman's Trance | Equivalent. Other players' cards count as cards in your graveyard, so flashback can be used too. | CR 609.4a |
