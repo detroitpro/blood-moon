@@ -1539,3 +1539,29 @@ Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Trans
 | Tsabo's Web, Ravager Wurm | CR 113.1a, 605.1a | Only printed abilities count. A land that was given an activated ability by something else counts too. |
 | Blinding Beam | Its ruling, CR 611.2c | Creatures of other players that untap in that untap step have to stay tapped too. |
 | Descendants' Fury, Endemic Plague, Pyre of Heroes | CR 608.2h | The creature types of the sacrificed creature are read from its card. Types that an effect gave it or took from it are missing. |
+
+## Part X: part R's first round of 82 open cards
+
+Part R's records are in [open-R.json](open-R.json) (9b2040d9), my independent ones in [second-x-r.json](second-x-r.json), committed before I opened theirs (2ea99777). Both sets compile with the lab up-lab-5eaa4b7f, so I compared the compiled forms: 44 are the same, 31 are the same rules written another way, and 7 can play differently (the first seven of the table).
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sadistic Sacrament | Mine. With `"target_player": ParentTarget` the engine lets the target player look through the library and choose the cards. It has to be the spell's controller, and the importer only does that for a target that stands in the search itself. | CR 701.23a, 608.2c |
+| Desperate Measures | Mine. Part R's trigger asks whether it was still a creature. It only has to be that permanent, and to be put into a graveyard from the battlefield. | CR 700.4 |
+| Incite | Part R. Mine gave the creature a keyword, and an effect that takes away all abilities would have ended it. Having to attack isn't an ability. | CR 113.12, 613.11 |
+| Long River Lurker | Part R. "Other Frogs" are permanents with that type, not only creatures. I had kept phase's line. | CR 109.2 |
+| Myojin of Cryptic Dreams | Part R, corrected. It said only "cast from a hand". You have to cast it, and it has to be your hand (`controller` and `owner`). Mine lacked the second half. | text |
+| The Eagles Are Coming! | Part R. It counts what arrived in the hand, tokens too. Mine also counted a commander that goes to the command zone instead. | CR 903.9b, ruling of the card |
+| Momentum Rumbler | Part R. Mine asked in addition whether it is still a creature. | CR 603.4 |
+| Ad Nauseam | Part R. The life is lost before the card goes to the hand, the text has it the other way round. Nothing can happen in between, so it plays the same. | CR 608.2c |
+| Exponential Growth | Part R. +X/+0 each time, with the power it has by then. | CR 701.10b |
+| all others | The same rules. | |
+
+The 82 settled records are in accepted.json. No code belongs to this round, so no other card changes.
+
+Found on the way, by reading the engine:
+
+| What | Cards | Rule |
+| --- | --- | --- |
+| "Can't be blocked this turn" is a keyword in the engine (`CantBeBlocked` in a loan). A later effect that takes away all abilities ends it, and it shouldn't. | every card with these words, here Niko Aris and Long River Lurker | CR 113.12 |
+| The importer doesn't take the condition `CastFromZone` for counters on entering. `WasCast` with zone, controller and owner is the same and works. | 10 other Myojins and Patched Plaything are refused for it | |
