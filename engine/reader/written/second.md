@@ -1859,3 +1859,11 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 | Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
 | Lurker | Part R's version stays, without a condition about a creature. | text |
 | Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
+
+## Part R: Canoptek Wraith and two cards that phase's record played wrongly, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Canoptek Wraith | Part X's form. In my first version whoever didn't pay still searched and shuffled. | text |
+| Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
+| Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
