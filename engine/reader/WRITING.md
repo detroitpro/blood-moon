@@ -715,6 +715,7 @@ Triggers and conditions:
 - `SpendManaAsAnyColor` with `input_type` and `output_type` is one color as one other. The `mana_spend_permission` `ColorlessAsAnyColor` of a permission is for that card.
 - `Behold` as a cost with the `action` `ChooseOrWarped`: "choose a creature you control or a warped creature card you own in exile".
 - `SpendManaAsAnyColor` with the `input_type` `White` and `"other_mana":"Colorless"`: all other mana counts only as colorless. The `affected` `OwnNonlandCardsElsewhere` with `SetColor` white is "spells you control and nonland cards you own that aren't on the battlefield".
+- `SpendManaAsAnyColor` with `"one_spell": true` in the statics of a `CreateEmblem` with a duration is "for one spell this turn, you may spend mana as though it were mana of any type". The player says for which spell.
 
 Words for a few cards each:
 
