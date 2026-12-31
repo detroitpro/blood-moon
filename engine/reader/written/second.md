@@ -1852,11 +1852,11 @@ Shadow of Mortality and Roiling Horror, which part X repaired in 85cfd2c5, are r
 
 ## Part R: 99 cards of part L's round that play from phase's record
 
-Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
+Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the last one is since its repair.
 
 | Card | Decision | Rule |
 | --- | --- | --- |
-| Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
+| Owlbear Cub | Right since part L's repair (ce17dda1), read in the lab of f8bf24c3: the card attacks the player who is attacked. Phase's record leaves out whom. | CR 508.4 |
 | Lurker | Part R's version stays, without a condition about a creature. | text |
 | Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
 
@@ -1867,3 +1867,21 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 | Canoptek Wraith | Part X's form. In my first version whoever didn't pay still searched and shuffled. | text |
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
+
+## Part R: 27 cards of part M's round that play from phase's record
+
+Read in part M's lab of 7f182dd3, with their rulings. 26 are right.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Twilight Diviner | Wrong when several creatures enter at once: its controller chooses which of them the token copies, and the form takes the first. Refused until a form can say that. | text |
+| Kathril, Aspect Warper | Right. It doesn't give a counter for a variant such as hexproof from one color. | ruling |
+| Channel Harm, Comeuppance, Consulate Crackdown, Kotis | Right. | |
+
+## Part R: 23 cards of part P's round that play from phase's record
+
+Read in part P's lab of fc56fd32, with their rulings and the code of what they give to cards in other zones. All are right: seven that give miracle, cycling or dredge to cards in a hand or a graveyard, three with encore, one each with warp and mayhem, and ten that give types to spells and to cards that aren't on the battlefield.
+
+## Part R: 15 cards of the table of part T that play from phase's record since part T's rules
+
+Read in my lab of 0832027d. All are right: Aetherspouts, Bladegraft Aspirant, Cleansing, Cloud, Delaying Shield, Dwarven Mauler, Fervent Champion, Gaze of the Gorgon, Glyph of Doom, Graveyard Trespasser, Helitrooper, Kopala, Read the Runes, Strong Back, Venomous Breath.
