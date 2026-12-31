@@ -582,3 +582,4 @@ Words for a few cards each:
 - `Choose` with `secret: true`, `persist: true` and three `options` of `CreatureType`. `RevealChosenType` is the cost that reveals it.
 - Properties `PrepareSpell` and `WasPlayed`, the keyword kind `Modular`, and `DistinctFrom` the `GrantingObject` in a trigger that an Equipment gives.
 - `CastCopyOfCard` with the cost `SelfManaCost`: the copy costs what the card costs. `ManifestDread` takes `repeat_for`, and `TrackedSet` afterwards is all of those creatures.
+- `AsEachPlayer` with `does`: each player in turn follows that ability as though they controlled it, and `Controller` in it is that player.
