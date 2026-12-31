@@ -1961,4 +1961,3 @@ The records are in [open-x-tonight.json](open-x-tonight.json), and nobody else h
 - Basalt Golem: the creature that blocked wouldn't have been sacrificed, because the ability's controller doesn't control it (CR 701.21a).
 - Wizard's Spellbook: with a 20 no card would have been found, because the exile wasn't linked to the artifact inside a die roll (CR 607.2a).
 - Triumph of Saint Katherine: "put into your graveyard from the battlefield" never triggered. Zodiac Dragon, Enigma Sphinx, Brood of Cockroaches and Unquenchable Fury had the same fault on `main`.
-- Ob Nixilis, Captive Kingpin: three creatures that deal 1 damage each would have counted as three losses of exactly 1 life (ruling).

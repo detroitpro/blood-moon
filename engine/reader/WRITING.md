@@ -633,4 +633,3 @@ Words for a few cards each:
 - `Deed` `BecomeOneThatLeft` with `from: "EventObjects"`, `kinds` and `until: "EndOfTurn"`: this creature may become a copy of one of the cards that the trigger is about.
 - `ShieldForPay` with `cost` and `amount` after an effect with one target: "until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage to it".
 - `Sacrifice` with `player: EventTargetController` in a delayed trigger: the controller of that creature sacrifices it, and not the controller of the ability.
-- A trigger on `PlayCard` with `play_origin_qualifier: "ExiledWithSource"` is about cards that this permanent has exiled. `life_amount: ["EQ", 1]` is "exactly 1 life".
