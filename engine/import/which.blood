@@ -105,7 +105,13 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             for i in 0..r.effects.len() - r.branch_start {
                 match r.effects[r.effects.len() - 1 - i].what {
                     .DetachAndRememberHost(_) => return .Moved,
-                    .Tap(.Moved) | .Untap(.Moved) => {},
+                    .Tap(.Moved) | .Untap(.Moved) | .PutCounters { what: .Host, .. } | .Lend { what: .Host, .. } => {},
+                    // The last thing that is known about the source is what it was attached to.
+                    .Sacrifice(.Itself) => return .Host,
+                    .Destroy { what: .Target(k), .. } if i == 0 => {
+                        r.effects.insert_copy(r.effects.len() - 1, cards.always(.RememberHost(.Target(k)))) ?? ()
+                        return .Picked
+                    }
                     _ => break,
                 }
             }
@@ -115,6 +121,8 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
         "EventTarget" => { if r.other == "target" || r.other == "partner" || r.other == "attack_target" { return .Other }; if r.other == "source" { return if r.about_itself { .Itself } else { .It } }; if r.other == "aim" { return if r.about_itself { .Itself } else { .It } } }
         "AttackedPlayerOrPlaneswalker" => { if r.other == "attack_target" { return .Other } }
         "TriggeringSource" => {
+            // "Whenever one or more creatures you control attack, they gain ...": all of them.
+            if r.keeps_attackers && r.event == "" && !r.about_itself { return .Kept }
             if r.die_result && !r.is_trigger && r.last is .Some(k) && k.1 == 1 { return .Target(k.0) }
             if r.other == "source" || r.other == "partner" || r.other == "aim" { return .Other }
             // Without an event, a preceding instruction can supply the named spell or permanent.
@@ -125,6 +133,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
             // Phase writes "it" for the spell also where the card speaks of itself.
             if r.event == "spell" && lasting { fail Unsupported { what: "a lasting effect on a spell" } }
             if r.delayed && !r.dies { return .Kept }
+            if r.is_trigger && r.event == "" && !r.about_itself && !r.delayed && !r.reflex { fail Unsupported { what: "an object in a trigger about a player" } }
             // A die has no object, and what told somebody to roll it isn't remembered.
             if r.heard is .Some(.RolledDie) { fail Unsupported { what: "what caused a roll" } }
             if r.on_permanent { return .It }
@@ -193,6 +202,7 @@ priv fn about(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
                 std.text.ascii_lower_str(r.instruction).contains("on the other") {
                 return .UnpickedTargets { first, count }
             }
+            if kind == "ParentTarget" && r.wants_player && !r.delayed && (r.has_moved || shows(r) || r.parent_host) && player_before(r) is .Some(who) { return who }
             if kind == "ParentTarget" && r.effects.len() > r.branch_start &&
                 r.effects[r.effects.len() - 1].what is .Pick { plan } && (b.pick_plan(plan).from_group.is_some() || b.pick_plan(plan).explicit_choice) {
                 return .Picked
@@ -627,7 +637,7 @@ priv fn require(n: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Book
     }
     if !zones_already_read && n.get("properties") is .Some(all) { for i in 0..all.len() { property(item(all, i), mut x, r, mut b)? } }
     // Among spells "card" means any of them. A copy is one as well (CR 112.1a, 707.10). A token that goes to a graveyard is no card (CR 108.2b).
-    if r.spells && x.place is .Stack && !mentions(n, "NonToken") && !mentions(n, "RepresentedByCard") { x.tests.retain { asked => !(asked is .NotToken) } }
+    if (r.spells || x.tests.contains(.IsSpell)) && x.place is .Stack && !mentions(n, "NonToken") && !mentions(n, "RepresentedByCard") { x.tests.retain { asked => !(asked is .NotToken) } }
     // "Another" alongside SharesQuality excludes the compared object, not an unrelated source.
     let share_ref: Option<cards.SharedWith> = .None
     for t_ in x.tests { if t_ is .Shares { with, .. } { share_ref = .Some(with); break } }
@@ -690,6 +700,14 @@ priv fn side_in(n: std.json.DocNode, r: Reading) -> cards.Side fails { Unsupport
 /// `Reading.their` when it is about each opponent, and not about a target.
 priv const EACH_OPPONENT: u32 = 4294967295
 /// Whether a trigger's text can still speak of the player it is about.
+/// The player that a text named before it moved or showed cards: "look at their library. Then that player shuffles".
+priv fn player_before(r: Reading) -> Option<cards.Ref> {
+    if r.their is .Some(k) && k != EACH_OPPONENT && r.targets[k.to_u64()].what is .Player(_) { return .Some(.Target(k)) }
+    if r.last is .Some((k, 1u32)) && r.targets[k.to_u64()].what is .Player(_) { return .Some(.Target(k)) }
+    if has_that_player(r) { .Some(.ThatPlayer) } else { .None }
+}
+/// "Put that card onto the battlefield instead": the card that the replaced search finds.
+priv fn replaces_found(r: Reading) -> bool { !r.effects.is_empty() && r.effects[r.effects.len() - 1].what is .Search { to: .Hand, .. } }
 priv fn has_that_player(r: Reading) -> bool { r.is_trigger && !r.delayed && !r.reflex && r.other != "source" }
 priv fn instruction_players(r: Reading) -> Option<cards.Ref> {
     if r.scope.is_some() { return r.scope }
@@ -876,7 +894,11 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         }
         "SameNameAsParentTarget" => {
             only(p, kind, "|type|")?
-            if r.on_permanent && r.last is .None { .Shares { by: .Name, with: .On } } else {
+            if r.last is .None && r.is_trigger {
+                // "With the same name as that creature" is about the trigger. Without one there is nothing to compare with.
+                if r.about_itself || !(r.event == "object" || r.event == "spell") { fail Unsupported { what: "$kind without a target" } }
+                .Shares { by: .Name, with: .Trigger }
+            } else if r.on_permanent && r.last is .None { .Shares { by: .Name, with: .On } } else {
                 let .Some(k) = r.last else { fail Unsupported { what: "$kind without a target" } }
                 if k.1 != 1 { fail Unsupported { what: "$kind of several targets" } }
                 .SameNameAsTarget(k.0)
@@ -908,7 +930,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "CardTypeCount" => { only(p, kind, "|type|comparator|count|")?; let (than, more) = comparator(p)?; .CardTypes { than, n: number_in(p, "count")?.to_i32() + more } }
         "BlockingSource" => { only(p, kind, "|type|")?; .BlockingSource }
         "BlockStatus" => { only(p, kind, "|type|status|")?; match text_in(p, "status") { "Blocked" => .Blocked, "" | "Unblocked" => .Unblocked, other => fail Unsupported { what: "$kind $other" } } }
-        "OtherThanTriggerObject" => { only(p, kind, "|type|")?; if !r.is_trigger { fail Unsupported { what: "$kind outside a trigger" } }; .OtherThanTrigger }
+        "OtherThanTriggerObject" => { only(p, kind, "|type|")?; if !r.is_trigger || (r.event == "" && !r.about_itself) { fail Unsupported { what: "$kind outside a trigger about an object" } }; .OtherThanTrigger }
         "HasTargets" => { only(p, kind, "|type|")?; .HasTargets }
         "HasSingleTarget" => { only(p, kind, "|type|")?; .SingleTarget }
         "TargetsOnly" => { only(p, kind, "|type|filter|")?; targets_only_test(at(p, "filter")?, r, mut b)? }
@@ -1027,7 +1049,7 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "Stickered" => { only(p, kind, "|type|kind|")?; .Stickered(sticker_kind(text_in(p, "kind"))?) }
         // "A card", and not a token (CR 111.6). A copy of a spell never gets to another zone (CR 704.5e).
         "RepresentedByCard" => { only(p, kind, "|type|")?; .NotToken }
-        "Another" => if r.exclude_recipient { .NotAffected } else if r.others is .Some(others) && x.place == Place.Board { others } else { .Another },
+        "Another" => if r.exclude_recipient { .NotAffected } else if r.others is .Some(others) && (x.place == Place.Board || others is .NotGivenUp) { others } else { .Another },
         "OtherThanEarlierTargets" => .OtherTarget,
         "DifferentTargetFromSlot" => {
             only(p, kind, "|type|index|")?
@@ -1088,7 +1110,12 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "IsSourceChosenObject" => { only(p, kind, "|type|")?; .ChosenForSource }
         "IsChosenColor" => { only(p, kind, "|type|chosen_by|")?; if text_in(p, "chosen_by") != "" && text_in(p, "chosen_by") != "SourceLinked" { fail Unsupported { what: "$kind by ${text_in(p, "chosen_by")}" } }; .OfChosenColour }
         "IsChosenCreatureType" => { only(p, kind, "|type|")?; .OfChosenTribe }
-        "IsChosenCardType" => { only(p, kind, "|type|")?; .OfChosenCardType }
+        "IsChosenCardType" => {
+            only(p, kind, "|type|")?
+            // "Choose creature or land" as two words isn't a choice of a card type, and nothing would ever fit.
+            if b.labels().len() > 0 { fail Unsupported { what: "a chosen card type that was asked as a word" } }
+            .OfChosenCardType
+        }
         "HasSupertype" => match text_in(p, "value") { "Legendary" => .Legendary, "Basic" => .Basic, "Snow" => .Snow, other => fail Unsupported { what: "supertype $other" } },
         "IsCommander" => { only(p, kind, "|type|")?; .Commander }
         "PowerExceedsBase" => {
@@ -1475,6 +1502,7 @@ priv fn keyword_kind(word: str, not: bool, mut b: cards.Book) -> cards.Test fail
         "Foretell" => .HasForetell,
         "Suspend" => .HasSuspend,
         "Unearth" => .HasUnearth,
+        "Rampage" => .HasRampage,
         "Kicker" => .HasKicker,
         "LevelUp" => .HasLevelUp,
         "Toxic" => .HasToxic,
@@ -1524,6 +1552,8 @@ priv fn filter_of_side(n: std.json.DocNode, side: cards.Side, r: Reading, mut b:
 priv fn others_in_spell(kind: str, e: std.json.DocNode, r: Reading) -> Option<cards.Test> {
     let group = kind == "PumpAll" || kind == "PutCounterAll" || kind == "DestroyAll" || kind == "BounceAll" ||
         (kind == "SetTapState" && tag(e.get("scope") ?? e) == "All") || (kind == "GenericEffect" && !has_field(e, "target"))
+    if !r.on_permanent && kind == "ChangeZoneAll" && text_in(e, "origin") == "Graveyard" && r.last.is_none() && r.effects.len() > r.branch_start &&
+        r.effects[r.effects.len() - 1].what is .SacrificeSome { .. } { return .Some(.NotGivenUp) }
     if r.on_permanent || !group { return .None }
     if r.last is .Some((slot, 1u32)) { return .Some(.NotTarget(slot)) }
     if r.last.is_none() && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .PumpAll { what, .. } { return .Some(.Not(what)) }
