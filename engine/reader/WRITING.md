@@ -90,7 +90,10 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `UnattachAll` with a specific attachment and `Any` for whatever it is attached to. For a group of attachments, give the attachment filter and the host.
 - For a card that is put onto the battlefield attached to something, give the `ChangeZone` the field `attach_to`: `SelfRef`, `AttachedTo`, `TriggeringSource`, or a described permanent, which its player chooses then. `CopyTokenOf` and `RevealUntil` have it too, also with `LastCreated`. Phase's own record often leaves this out. `enters_attached_to` is the older word.
 - For an ability from a certain source ("an ability from an artifact source"), give the `StackAbility` the field `source_filter`, with a filter for that source. The importer reads the common words itself.
-- "Pay {R} any number of times" is a `Mana` cost with `"repeat": "AnyNumber"`, and what follows counts it as `RepeatedPaymentCount`.
+- "Red permanents and spells are colorless sources of damage" is a static ability with the mode `{"type": "ColorlessDamageSources", "colors": ["Red"]}`. "Players can't play lands with a name originally printed in a set" is the mode `CantPlayLand` with `Land` and `OriginallyPrintedIn` in `affected`.
+- `SharesQuality` with `CreatureType`, `CostPaidObject` and the relation `SharesWithEach` compares with both creatures that were tapped for the ability. `SeparateIntoPiles` with `TrackedSet` can be made by the `Controller`, with `AnOpponent` as `chooser`.
+- "Gets -X/-Y, where Y is X or its toughness minus 1, whichever is smaller" is the modification `WeakenBy` with `value`. In a filter of an Aura, `controller` can be `EnchantedPlayer` for the controller of the enchanted creature, and `DefendingPlayer` for the player it attacks.
+- "Pay {R} any number of times" is a `Mana` cost with `"repeat": "AnyNumber"`, and what follows counts it as `RepeatedPaymentCount`. "Pay {R} up to three times" is an `optional` `PayCost` with `repeat_for` 3, and the text after it has the condition `WhenYouDo`.
 - Use `PreviousEffectAmount` for the number of cards actually discarded. Use `ObjectManaValue` with `Recipient` for a stat bonus that reads its own target.
 - Use `DamageAll` with the creature filter and `player_filter: {"type": "TargetPlayer"}` when one damage event affects both the announced player and creatures connected to them.
 - `PreventDamage` accepts an end-of-combat deadline or the beginning of the effect controller's next turn. Put the same deadline on each step of a two-way shield.
@@ -664,6 +667,17 @@ Triggers and conditions:
 - `WheneverEvent` with an `expiry` `ForAsLongAs` `SourceIsTapped` is a delayed trigger that ends as the source untaps or leaves. Use `OriginalParentTarget` for the target in what it does.
 - `NotOwnedByController` is the property of a spell or permanent whose player doesn't own it.
 - The deed `RaidTheTop`, in a trigger for a creature that damages a player: its controller exiles the top card of that player's library face down, and may play it with mana of any type.
+- `unless_pay` next to `for_each_object`, `for_each_target` or a `repeat_for` with `SimultaneousInstances` asks for each of them, and everything that isn't paid for happens at once (CR 608.2c). The payer can be `AllPlayers` for "unless any player pays".
+- `Choose` with `choice_type: "TwoPlayers"` as something enters: `SourceChosenPlayer` is the first of them and `SourceSecondChosenPlayer` the second. `FirstBasicLandType` and then `BasicLandType` are two different basic land types. `IsChosenLandType` finds the first of them, or a chosen `LandType`. `PlaneswalkerType` goes with `IsChosenPlaneswalkerType`.
+- The cost `ExileAndPayManaCost` exiles a card from your graveyard and pays what that card costs. The cost `ManaDynamic` with a `printed` {X} can depend on the only target when that is a spell. An additional cost can be any number of +1/+1 counters, and then `ModifyCost` counts `CountersRemovedAsCost`.
+- `PayCost` takes a `Composite` of mana, life and a sacrifice, two of them at once.
+- `WheneverEvent` with `kept: "IsOne"` hears only events about the targets of the text, and with `HurtByOne` only events about something that one of these targets damaged this turn. After `SetTapState` with `All` in a delayed text, `TrackedSet` is what was just tapped.
+- `Ward` can be `OneOf` with two prices in `data`.
+- A mana ability can start with something else than its mana: a choice, a reveal, a question. Write it as an activated ability, and `import/mana_text.blood` finds out that it doesn't use the stack.
+- The static mode `{"LastsAfterLeaving": ...}` holds a `CreateEmblem` with the rules that go on for the turn in which the permanent leaves. An emblem that is given as something enters, with the `pool` `Persistent`, is about the cards which that permanent exiles.
+- The static mode `SparesLastLoyalty` leaves the planeswalkers in `affected` one loyalty counter. The trigger mode `TargetsChosen` hears every choice of targets, once for each spell or ability.
+- `CopyTokenOf` with a `source_filter` for cards in a graveyard makes a token for each of them. `MaximumX` takes a number that is counted, like the lands you control. The duration `WhileHostTappedAndNoWeaker` of `GainControl` ends when the source untaps or is weaker.
+- `GroupingsThisTurn` is how many spells and abilities made somebody guess or make piles. `NotedCreatureTypeCount` belongs to the instruction `NoteType`. A target `PlayerMatching` with `controller: "Opponent"` and `DealtDamageBySourceThisGame` is an opponent whom the source has damaged before.
 
 Words for a few cards each:
 
