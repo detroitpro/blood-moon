@@ -1524,6 +1524,12 @@ The next 13 (5a112e83) stay too. Ten compile to the same rules: Infernal Harvest
 | Gathering Stone, The Deck of Many Things, Enduring Renewal | Part X. The importer refuses both versions. Read against the text: they say the same. | |
 | all others | The same rules. | |
 
+## Part R: the 134 cards that newly play with part M's 3c3f64c2
+
+They play with phase's record or an older one of ours. I read each compiled form against the printed text, and the engine code where a form leaves something open: counts of life lost, X as a spell is cast, sacrifices by each opponent, choices from a hand, discards of a whole hand, and mana that can only be made as an instant.
+
+133 are right. **Dihada, Binder of Wills is wrong:** her second ability counts the cards that go to the graveyard, and `.Take` only counts the cards that were taken (`before_moves` gets `top` and not `rest`). So she never makes a Treasure (CR 608.2c).
+
 ## Part X: part T's round b55b6254
 
 48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
