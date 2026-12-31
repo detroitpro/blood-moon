@@ -1422,6 +1422,41 @@ Part V's records are in [open-v.json](open-v.json) (4661759d), my independent on
 
 Read against text, rulings and engine as well, and right: Brine Hag, Callous Giant, Curse of Bloodletting, Eerie Interference, Endure, Fear, Fire, Foes!, Feint, Garruk, Veiled Butcher, Kill-Suit Cultist, Lulu, Vengeful Hollyphant, Phyrexian Vindicator, Pyramids, Safe Passage, Sewers of Estark, Shadowbane, Shimmer, Souls of the Faultless, Take the Bait, Terrifying Presence, The Fallen. Thirteen of them play from records that were accepted before.
 
+
+
+## Part X: part T's round b55b6254
+
+48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
+
+29 pairs compile to the same rules. For 14 more only the form differs. I was wrong in four, part T in six. Three couldn't be compared by the lab program that I had, and there both say the same.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Golgothian Sylex | Second | CR 701.21a, 109.5 | Each player sacrifices all of their own. With `controller: "You"` in the `count`, everybody sacrifices as many as the controller of the Sylex has. It has to be `ScopedPlayer`. |
+| City in a Bottle | Second | CR 701.21a, 109.5 | The same `count`. It doesn't play yet: the ban on playing lands can't ask for a name. |
+| Chef's Kiss | Second | CR 115.9c | The ruling: a spell with several targets that are all the same permanent or player is legal. `HasSingleTarget` counts each of them (CR 115.9a), and `TargetsOnly` already asks for just one. |
+| Emissary of Grudges | Second | CR 608.2c, 115.1 | Any spell or ability can be the target. Whether the chosen player controls it, and whether it targets you or yours, is asked on resolution, as for Stalking Leonin. |
+| Complicate | Neither, phase's record | CR 118.12a | Settled before: the spell's controller is asked first. The reason is in checked.json, so our record is gone again. |
+| Search for Survivors | Second | CR 608.2c | "Otherwise" belongs to the same question. As a second condition it would be asked again after the card moved. It doesn't play yet. |
+| Coffin Queen | First | CR 603.7c | The delayed trigger is about the creature that was put onto the battlefield, so it needs `OriginalParentTarget`. |
+| Tidal Flats | First | CR 509.1g | Only creatures that are blocking it now. With the scope `ThisCombat` one that was removed from combat counts too. |
+| Unleash the Inferno | First | CR 120.10, 603.12 | The ruling: there is no excess damage of 0. My record triggered without any. |
+| Boltbender | First | CR 115.7d | "Other" was missing in my record. |
+| Gimli, Mournful Avenger | First, equivalent with two players | CR 102.3 | A teammate's creature is one you don't control. |
+
+Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Transformations, Etched Host Doombringer, Grip of Amnesia, Krovikan Vampire, Menacing Ogre, Multiple Choice, Portent Tracker, Repeated Reverberation, Stalking Leonin, Stronghold Gambit, Worldpurge. Pollen Lullaby has the same words on both sides. Turf War and Nicol Bolas, Dragon-God say the same and don't play yet. The compiled forms of Pollen Lullaby and Descendants' Fury still have to be read once with a lab program built from b55b6254, because mine was one commit older.
+
+### Right in the record, wrong in the engine
+
+| Card | Rule | What happens |
+| --- | --- | --- |
+| Goblin Charbelcher (phase's record) | CR 608.2c | The question whether the revealed land is a Mountain is asked about the target of the damage, so the damage is never doubled for a revealed Mountain. In the importer, a step of damage between the reveal and the condition hides the reveal. |
+| Stalking Leonin, Emissary of Grudges | Rulings of both cards, CR 607.2d | Whoever gains control of it can pay "Reveal the player you chose". Only the player who chose can. |
+| Laquatus's Champion, Soul Scourge | Ruling of Laquatus's Champion, CR 607.2 | The player is only remembered when the first ability resolves. While it is still on the stack, the target of it gains the life too. |
+| Soulfire Eruption, Kaboom!, Divergent Transformations | Rulings of the three cards, CR 101.4 | The controller orders all targets freely. They have to go in turn order, and only the order within one player's targets is free. |
+| Tsabo's Web, Ravager Wurm | CR 113.1a, 605.1a | Only printed abilities count. A land that was given an activated ability by something else counts too. |
+| Blinding Beam | Its ruling, CR 611.2c | Creatures of other players that untap in that untap step have to stay tapped too. |
+| Descendants' Fury, Endemic Plague, Pyre of Heroes | CR 608.2h | The creature types of the sacrificed creature are read from its card. Types that an effect gave it or took from it are missing. |
 ## Part R: part L's round of 172e4abf
 
 127 new records and 8 rewritten ones. My independent versions are in [second-r-l.json](second-r-l.json): 102 that compile. For the other 32 I wrote a version too, but with words that the importer doesn't take, so there I compared part L's compiled form with my reading of the text. Ob Nixilis, the Adversary has no version of mine; I only read part L's form.
@@ -1615,3 +1650,42 @@ Found on the way, by reading the engine:
 | --- | --- | --- |
 | "Can't be blocked this turn" is a keyword in the engine (`CantBeBlocked` in a loan). A later effect that takes away all abilities ends it, and it shouldn't. | every card with these words, here Niko Aris and Long River Lurker | CR 113.12 |
 | The importer doesn't take the condition `CastFromZone` for counters on entering. `WasCast` with zone, controller and owner is the same and works. | 10 other Myojins and Patched Plaything are refused for it | |
+
+
+
+## Part X: the 38 records of open-x.json
+
+Part R read all of them second, with its own versions written first, and kept them. Its notes and versions are on t3/part-r (second-r-x.json). 37 are in accepted.json. Sizzling Soloist is agreed too, but it needs words of part U and stays in [open-x.json](open-x.json) until those are in.
+
+One changed afterwards. Carrionette's text exiles the card and the creature in one instruction, and mine moved one after the other. Now it uses part R's `ExileTogether`. An ability that triggers once for "one or more cards put into exile", as on Ketramose, the New Dawn, would have triggered twice (CR 603.2c).
+
+## Part X: the older records of mechanisms.md, read again
+
+Of the 952 cards in the list, 472 had records that nobody had settled. Every version of each was tried with the lab up-lab-d936442c. Where a first and a second version exist, I am the third reader: I read the compiled form against the printed text and the rulings. I saw both versions before I decided, so this is a check and no third independent writing.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Dragonlord's Prerogative, Otherworldly Escort, Rocket Launcher, Sarkhan's Whelp, Soulquake, Mungha Wurm | The first version. The second says the same in words that the importer doesn't know. | text |
+| I Call on the Ancient Magics | The second. A search for "a card" has to find one if there is one, and the first left that open. | CR 701.23d |
+| Quantum Reduction | The first. The second adds a change of +0/+0 that isn't in the text. | text |
+| Aphetto Dredging, Selective Snare, Penumbra Umbra | Part U's first and part T's second version. Part W's versions of the first two say the same in words that the importer doesn't know. | text |
+| Sycorax Commander | Both. Phase's record plays today and is wrong: it asks for a target player and counts that player's hand. Each opponent faces the choice, with their own hand. | CR 701.55b |
+| the other 30 | The second. The first says the same in older words, or has the same form. | text |
+
+Not settled, although one version compiles: Monastery Raid (cast for its mana cost, the two cards could never be played), I Call for Slaughter (the scheme got haste and not the Devils) and Fyndhorn Druid ("blocked this turn" is about blocking, and the Druid has to have been blocked). The first two are written again in [old-x.json](old-x.json).
+
+One settled record changed. Reviving Vapors counted the mana value only if the card arrived in the hand. The text doesn't ask that: you gain life equal to that card's mana value, wherever it went (CR 608.2c). Without that word it plays.
+
+Five cards of the list play from phase's record and need none of ours: Maular, the Next Evolution; The Everforger; Urza's Engine; Shelkin Brownie; Wall of Caltrops. So do Standard Bearer, Coalition Flag and Word of Command.
+
+## Part X: 31 more records of open-x.json
+
+Part R read them second, with its own versions of 24 written before it opened mine. Its notes come with its own branch. 31 are in accepted.json.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sevinne, the Chronoclasm | Mine, with part R's correction: the card has to be yours. Before, a spell cast from an opponent's graveyard counted too. | text, CR 404.2 |
+| Krang & Shredder | Mine, but asked only once. The window for one spell already leaves the choice, so `optional` is gone. | CR 608.2d |
+| the other 29 | Both the same. | |
+
+Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
