@@ -1812,3 +1812,7 @@ My own versions are in second-r-x.json. They were compiled in part L's lab of 03
 | Heart-Shaped Herb | Part X's. In mine a sacrificed token made nobody the monarch, because the second "if you do" asked about the return. | text |
 | Bison Whistle | Part X's. Mine says the same in words that don't compile. | |
 | Gathering Stone | Both the same. | ruling |
+
+## Part X: Monument to Perfection finds only the lands that it names
+
+The settled record corrected the second ability only. For the first one phase's record was used, and its search had no condition, so it found any card. Part X and part M wrote that ability independently and in the same words: a basic, Sphere, or Locus land card. The player may fail to find one (CR 701.23b). No other card that plays has an empty search from phase's record.
