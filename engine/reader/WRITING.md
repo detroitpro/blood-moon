@@ -750,7 +750,7 @@ Words for a few cards each:
 
 Words of part W's evening:
 
-- The trigger `Foretell`, and `ChangesZoneAll` with the destination `Library` for cards that go into a library from another zone. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
+- The trigger `Foretell`. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
 - `counted_targets` with a filter, on a trigger for `SpellCast`: `TargetCountOfSpell` is then the number of its different targets like that.
 - A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSourceController` is its controller.
 - `Owner` as the player of `RevealUntil` is the owner of the source. `AddAllLandTypes` gives every land type.
