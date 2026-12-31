@@ -4,7 +4,13 @@
 The form is in [WRITING.md](../WRITING.md#a-second-half-that-the-card-file-leaves-out). A second writer writes them again from the official card, with the name, the mana cost and the types, and
 `lab written CARDS.json aftermath-first.json SECOND.json` compares. That comparison sees a different cost, type or name too.
 
-Until a card's record is in `accepted.json`, 25 of them play with half their text. Insult and Refuse are refused because of their first half, and Indulge because of a mark in its accepted record.
+The second writer (part T) wrote all 28 from the printed text before opening the first file: [aftermath-second.json](aftermath-second.json).
+Name, cost and types are the same in both and on the official card. The compiled halves are the same for 21. The other seven were settled for the first file, which is now in `accepted.json`:
+
+- **Claim**: the second file spelled out a change of toughness by nothing. It means the same.
+- **Insult**, **Refuse** and **Indulge**: the second file has only the second halves. The first halves of the first file were read against the card and are right.
+- **Rags** and **Struggle**: the importer doesn't read the words of the second file. The effect is the same.
+- **Start**: the loader joined it with the playtest card that has the same name and the same text, so both records were refused. Halves now belong together only by their oracle id, which also gives Bind and Smelt back their own card.
 
 What was decided on the way:
 
