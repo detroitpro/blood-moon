@@ -74,6 +74,17 @@ Until 2026-12-30 we overlooked the mark. `cards.misread` in `ratchet.txt` counts
 
 Phase's file has the cards with aftermath only up to their first half. Such a card gets the other half from a record of ours: [a second half that the card file leaves out](../engine/reader/WRITING.md#a-second-half-that-the-card-file-leaves-out).
 
+## The importer drops nothing without a word
+
+A field or a word that the importer doesn't know is refused, and the card doesn't play. Two things keep it that way:
+
+- Every reader lists the fields it knows (`only` in `engine/import`), refuses a word it doesn't expect, and never lets a default stand for "I don't know": `number_in` and `fixed` refuse what isn't a number. [`shape.blood`](../engine/import/shape.blood) looks at the whole card once before that. It knows which fields each word can have, and what phase writes twice has to be the same both times.
+- `lab drops dist/cards.json` finds what still slips through. It takes every record that we play, changes one field, word, number, flag or list at a time into something nobody knows, and prints each change that the importer accepts: `same` when it never looked there, `other` when it took the unknown for something it knows. A place is `owner.field`, with a card for an example. `lab drops dist/cards.json PART OF` does one part of the cards, so that several can run side by side.
+
+The last six lines count the places, one for each kind of change. They can only get smaller. On 2026-12-31, over all cards: 14 of 4,744 places take an extra field, 132 of 11,882 an unknown value, 27 of 1,811 an unknown word, 19 of 263 another number, 24 of 188 the other flag, and none of 157 a longer list.
+
+What is left was read once. Most of it is a second copy of something we do read (an ability next to its keyword, the size of a token that has a name), or an id that phase fills in during a game. After a new kind of record, run it for the cards you added and read what is new.
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
