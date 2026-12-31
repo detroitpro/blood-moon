@@ -1896,7 +1896,7 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 
 ## Part Q's 173 records, the first half
 
-Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. These four aren't:
+Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. In Forth Eorlingas! the later trigger says `DamageDone` without a `valid_target`: "to one or more players" is one trigger in all (CR 603.2c). These four aren't settled:
 
 | Card | What is wrong | Rule |
 | --- | --- | --- |
