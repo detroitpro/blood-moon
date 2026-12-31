@@ -10,7 +10,8 @@ priv fn entry_counts(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> card
         for i in 0..all.len() {
             let x = item(all, i)
             if x.kind() != std.json.Kind.Array || x.len() != terms { fail Unsupported { what: "entering with unclear counters" } }
-            let asks_card = terms == 3 && has_field(item(x, 0), "properties")
+            // "If a Hero enters this way": the card says so before it enters.
+            let asks_card = terms == 3 && (has_field(item(x, 0), "properties") || mentions(item(x, 0), "Subtype"))
             let if_kind: Option<cards.Kind> = if terms == 3 && !asks_card { .Some(entry_kind(item(x, 0))?) } else { .None }
             let before = if asks_card { entry_card(item(x, 0), r, mut b)? } else { cards.NO_FILTER }
             with.push(cards.EntryCount { kind: counter_kind(text(item(x, terms - 2)), mut b)?, amount: amount(item(x, terms - 1), r, mut b)?, if_kind, before })
@@ -19,10 +20,15 @@ priv fn entry_counts(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> card
     b.entry_counts(with)
 }
 
-/// A test on the one card that is moved, for something that its mana cost says.
+priv fn only_subtype(n: std.json.DocNode) -> bool {
+    !has_field(n, "properties") && size_in(n, "type_filters") == 1 && n.get("type_filters") is .Some(all) && item(all, 0).get("Subtype").is_some()
+}
+
+/// A test on the one card that is moved, for something that its mana cost says, or for a subtype: "if it's a Spacecraft".
 priv fn entry_card(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
-    let all = at(n, "properties")?
-    if all.len() != 1 || tag(item(all, 0)) != "HasXInManaCost" { fail Unsupported { what: "counters for an entrant with other properties" } }
+    if n.get("properties") is .Some(all) {
+        if all.len() != 1 || tag(item(all, 0)) != "HasXInManaCost" { fail Unsupported { what: "counters for an entrant with other properties" } }
+    } else if !only_subtype(n) && (size_in(n, "type_filters") != 1 || !says_only(n, "|type|type_filters|")) { fail Unsupported { what: "counters for an entrant with other terms" } }
     let place = Place.Stack
     let f = filter(n, mut place, r, mut b)?
     if place != Place.Stack { fail Unsupported { what: "counters for an entrant from another place" } }
@@ -163,10 +169,18 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
         }
         return
     }
+    if tag(e) == "ChangeZoneAll" {
+        only(e, "exiling all of them for a while", "|type|origin|destination|target|")?
+        if text_in(e, "destination") != "Exile" || text_in(e, "origin") != "" || !r.on_permanent || r.scope.is_some() { fail Unsupported { what: "a lasting move of a group" } }
+        add_step(mut r, .HoldAll(on_board(at(e, "target")?, r, mut b)?))
+        return
+    }
     only(e, "ChangeZone", "|type|origin|destination|target|")?
     if text_in(e, "destination") != "Exile" || text_in(e, "origin") != "" || !r.on_permanent { fail Unsupported { what: "a lasting move from the battlefield" } }
     let what = about(at(e, "target")?, group, mut r, mut b)?
-    let on_field = match what { .Target(n) | .Targets { first: n, .. } => r.targets[n.to_u64()].what is .Permanent(_), .Picked => true, _ => false }
+    let on_field = match what { .Target(n) | .Targets { first: n, .. } => r.targets[n.to_u64()].what is .Permanent(_), .Picked => true,
+        // A creature that blocks, is blocked or deals damage is on the battlefield as the ability triggers.
+        .It | .Other => r.is_trigger && r.last.is_none() && (match r.heard { .Some(.Blocks) | .Some(.BlockedBy) | .Some(.BecomesBlocked) | .Some(.HitsPlayer) | .Some(.Hits) | .Some(.HurtBy) => true, _ => false }), _ => false }
     if !on_field { fail Unsupported { what: "a lasting move of something outside the battlefield" } }
     if duration == "UntilOpponentBecomesMonarch" { add_step(mut r, .HoldUntilOpposingMonarch(what)) }
     else { add_step(mut r, .Hold(what)) }
@@ -473,6 +487,7 @@ priv fn skipped_section(e: std.json.DocNode, group: u64, mut r: Reading, mut b: 
         let scope = text_in(e, "scope")
         match (tag(step), scope) {
             ("CombatPhase", "next_occurrence") => .Combat,
+            ("CombatPhase", "all_of_next_turn") => .CombatsNextTurn,
             ("Step", "next_occurrence" | "this_turn") => {
                 let at: state.Step = match text_in(step, "data") {
                     "Untap" => .Untap, "Draw" => .Draw, other => fail Unsupported { what: "skipping step $other" },
@@ -1153,8 +1168,8 @@ priv fn move_replacement(x: std.json.DocNode, mut b: cards.Book, attaches: u8 = 
     if text_in(step, "kind") != "Spell" { fail Unsupported { what: "replacement that is not a single move" } }
     let change: cards.EventChange = match tag(e) {
         "ChangeZone" if text_in(e, "destination") == "Exile" && tag(target) == "SelfRef" => {
-            only(e, "replacement destination", "|type|destination|target|")?
-            .ExileInstead
+            only(e, "replacement destination", "|type|destination|target|enter_with_counters|")?
+            if has_field(e, "enter_with_counters") { exile_with_counters(at(e, "enter_with_counters")?, mut b)? } else { .ExileInstead }
         }
         "PutAtLibraryPosition" if tag(subject) == "SelfRef" && (tag(target) == "SelfRef" || tag(target) == "ParentTarget") => {
             only(e, "replacement library position", "|type|target|count|position|")?
@@ -1226,8 +1241,17 @@ priv fn self_shuffle_replacement(x: std.json.DocNode) -> bool fails { Unsupporte
 }
 
 /// A damage replacement uses the same amount operations and can restrict either side of the damage.
-priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
-    only(x, "damage replacement", "|event|mode|description|damage_modification|shield_kind|valid_card|damage_source_filter|damage_target_filter|combat_scope|condition|redirect_target|execute|prevention_application_scope|amount_filter|")?
+/// The number that is added to the damage, when it isn't a plain one. Otherwise there is none.
+priv fn extra_damage(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.AmountId fails { Unsupported } {
+    let .Some(change) = x.get("damage_modification") else { return cards.NO_AMOUNT }
+    if tag(change) != "Plus" || !(change.get("value") is .Some(value) && tag(value) == "Ref") { return cards.NO_AMOUNT }
+    only(change, "damage plus a number", "|type|value|")?
+    amount(at(change, "value")?, r, mut b)?
+}
+
+priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book, counted: bool = false, for_now: bool = false) -> cards.Replacement fails { Unsupported } {
+    let also = if for_now { "|expiry" } else { "" }
+    only(x, "damage replacement", "$also|event|mode|description|damage_modification|shield_kind|valid_card|damage_source_filter|damage_target_filter|combat_scope|condition|redirect_target|execute|prevention_application_scope|amount_filter|")?
     let mode = at(x, "mode")?
     only(mode, "replacement mode", "|type|")?
     let optional = match tag(mode) { "Mandatory" => false, "Optional" => true, other => fail Unsupported { what: "damage replacement $other" } }
@@ -1261,7 +1285,7 @@ priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book)
             only(value, "damage fraction", "|numerator|denominator|rounding|")?
             if number_in(value, "numerator")? != 1 || number_in(value, "denominator")? != 2 { fail Unsupported { what: "damage prevention of another fraction" } }
             .Half { round_up: match text_in(value, "rounding") { "Up" => false, "Down" => true, _ => fail Unsupported { what: "damage fraction rounding" } } }
-        } else {
+        } else if counted { .Plus(1) } else {
             quantity_change(change)?
         }
     }

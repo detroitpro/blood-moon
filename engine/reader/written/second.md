@@ -1422,6 +1422,8 @@ Part V's records are in [open-v.json](open-v.json) (4661759d), my independent on
 
 Read against text, rulings and engine as well, and right: Brine Hag, Callous Giant, Curse of Bloodletting, Eerie Interference, Endure, Fear, Fire, Foes!, Feint, Garruk, Veiled Butcher, Kill-Suit Cultist, Lulu, Vengeful Hollyphant, Phyrexian Vindicator, Pyramids, Safe Passage, Sewers of Estark, Shadowbane, Shimmer, Souls of the Faultless, Take the Bait, Terrifying Presence, The Fallen. Thirteen of them play from records that were accepted before.
 
+
+
 ## Part X: part T's round b55b6254
 
 48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
@@ -1469,6 +1471,8 @@ Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Trans
 | all others | The same rules. | |
 
 What an instruction for one card does is only in the engine code, so I read those functions against the rulings. Wrong there, and reported to part L: Boreas Charger, Sphinx Ambassador, Signal the Clans and Auratouched Mage (no shuffle when nothing is searched), Queen Kayla bin-Kroog (cards that went to exile instead), Vortex Elemental (when it is gone already), Stick Together (a player who can't be made to sacrifice), Bell Borca, Spectral Sergeant (after a change of control), Thieves' Auction (an Aura that can't enter can be chosen again later).
+
+Read again after part L's fixes (45319a62): all nine are right, and so are Helm of Obedience and Explosion of Riches. Left for later: in Explosion of Riches every player should choose before anybody draws, and Auratouched Mage offers too many Auras when it is gone already.
 
 ## Part R: part M's round of 14edaa17
 
@@ -1518,6 +1522,109 @@ Part M's records are in open-m.json (50729fdd), my independent ones in [second-r
 
 The 57 other cards of the round are right as well: 40 newly play against the base, and 17 played there already. Read against text and rulings, and for Discordant Dirge, Snort, Vexing Arcanix and Phyrexian Grimoire in the engine code.
 
+## Part R: part X's 16 records from the open list (67185a06)
+
+My own versions are in `second-r-x.json`, written before I opened `open-x.json`. All 16 of part X's records stay.
+
+- **Same rules in both (14):** Fell Shepherd, Finest Hour, Gandalf, Greymond, Grudge Keeper, Ill-Timed Explosion, Jenson Carthalion, Knollspine Dragon, Koya, Swashbuckler Extraordinaire, Trenzalore Clocktower, Truth or Consequences. Manabond and Wolf of Devil's Breach say the same too, but the importer refuses my wording.
+- **Mindblade Render:** part X is right. It triggers once for the whole combat damage event. My version would have triggered once for each Warrior.
+- **Fatal Grudge:** needs part T's `scope_timing`. In part T's lab it compiles to what the text says.
+- **Knollspine Dragon** with an empty hand: the engine lets the player discard no cards, and the draw follows.
+
+The next nine (32f2cbba) stay too: Carrionette, Emergent Sequence, Livio, Xathrid Gorgon, Induced Amnesia, Tamiyo Meets the Story Circle, Lockjaw, Martha Jones, Sizzling Soloist (with part U's words). Six compile to the same rules. The other three:
+
+- **Emergent Sequence:** part X also takes away other creature types, as "becomes a Fractal creature" says. That is the better one.
+- **Induced Amnesia:** the same number, counted in two ways.
+- **Carrionette:** the text exiles both in one instruction. My version does that with `ExileTogether`, and part X's exiles one after the other. Both give the same result in every case that I could think of.
+
+The next 13 (5a112e83) stay too. Ten compile to the same rules: Infernal Harvest, Mutable Explorer, Split the Party, Staff of Eden, Telemin Performance, Thieves' Tools, Underrealm Lich, Weathered Runestone, Ghostly Dancers, Worlds Within Worlds (with part T's words). The other three:
+
+- **Phantom Steed:** part X is right. "The exiled card" is no target, and mine would have made it one.
+- **Kheru Mind-Eater:** part X is right. Mine left out that its controller may look at the cards.
+- **Synthetic Destiny:** the same number, counted in two ways.
+
+## Part R: part X's next 34 records from the open lists (22547a61)
+
+23 from the tables of parts L and W, ten counters on entering, and the first line of Sothera, the Supervoid. My own versions of the 24 are in [second-r-x.json](second-r-x.json), written before I opened part X's. For the ten counters I only looked at the condition, the kind and the number.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sevinne, the Chronoclasm | Part X, with one more word. "From your graveyard" needs `Owned` by you in both filters. Without it a spell that you cast from an opponent's graveyard counts too. | text |
+| Guidelight Pathmaker | Part X. Mine didn't shuffle after a card went to the hand. | CR 701.23 |
+| Campfire | Part X. Mine had no word for all commanders of the command zone. A player has at most two, so two picks are enough. | CR 903.3 |
+| Rashmi and Ragavan | Part X. Mine isn't taken by the importer. The Treasure comes first there and the exile after it, which is one instruction in the text. | CR 608.2c |
+| Krang & Shredder | Part X. Mine left out that the whole ability is optional. It plays the same: a window for up to one spell can also stay empty. | |
+| Coin of Fate (04a3b250) | Part X. Mine isn't taken by the importer. A card exiled as a cost counts as exiled with the artifact. | CR 601.2h |
+| Telling Time (04a3b250) | Part X. Right with three, two and one card. It waits for a word of part L, and one look with a second choice would say it more plainly. | ruling |
+| Gathering Stone, The Deck of Many Things, Enduring Renewal | Part X. The importer refuses both versions. Read against the text: they say the same. | |
+| all others | The same rules. | |
+
+## Part R: the 134 cards that newly play with part M's 3c3f64c2
+
+They play with phase's record or an older one of ours. I read each compiled form against the printed text, and the engine code where a form leaves something open: counts of life lost, X as a spell is cast, sacrifices by each opponent, choices from a hand, discards of a whole hand, and mana that can only be made as an instant.
+
+133 are right. **Dihada, Binder of Wills is wrong:** her second ability counts the cards that go to the graveyard, and `.Take` only counts the cards that were taken (`before_moves` gets `top` and not `rest`). So she never makes a Treasure (CR 608.2c).
+
+## Part R: part M's next 30 records (open-m2.json at 6600492a)
+
+My own versions are in [second-r-m.json](second-r-m.json), written before I opened part M's. 19 of them compile with part M's lab of 87df9be2. The compiled forms are the same, or say the same rules, for all but two.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Maddening Imp | Changed. "Each of those creatures" are the ones the active player controlled as the ability resolved. Part M's end step looks again and would also destroy a creature that came after combat. And "only before combat" ends with the first main phase, while `BeforeAttackersDeclared` still allows the beginning of combat. | CR 603.7c, 506.1 |
+| Impact Resonance | Part M, with X as the most targets. Every target has to get at least 1 damage. | ruling, CR 601.2d |
+| Reap, Emrakul's Evangel, Grime Gorger, Maddening Hex, Mysterio, Shape of the Wiitigo, Specter of Mortality | Part M. Mine used words that the importer doesn't have. | |
+| Agitator Ant, Radiant Lotus | Part M, by reading only: that lab refuses both. | |
+| Cosmic Cube, Kiora, Sovereign of the Deep, Perception Bobblehead, Velomachus Lorehold, Flamehold Grappler, Splinter, the Mentor, Insidious Dreams | Phase's record is right, as part M says in checked.json. | |
+
+The instructions of single cards in `listed_deeds.blood` follow the texts and rulings. One small thing: in Mist of Stagnation a player may untap fewer permanents than they have cards in the graveyard, also when every permanent is tapped and they would have to choose them.
+
+## Part R: part X's 26 records from the older list (old-x.json at 19a6bc13)
+
+My own versions of the 18 new ones are in [second-r-x.json](second-r-x.json), written before I opened part X's; 8 of them compile with up-lab-d936442c. The other 8 are older records of one writer, read against text and rulings.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Swindler's Scheme | Wrong in both versions. After the counter, `TrackedSet` is the countered spell's card (`.Counter` sets `r.moved`), so the opponent is offered that card out of the graveyard and not the revealed one. It needs a word for "the revealed card" after another instruction. | CR 608.2c |
+| Tourach's Chant, Thelon's Chant, Nature's Wrath | Part X, with one difference that the engine can't tell yet: "that player" is who puts the permanent onto the battlefield, and the trigger only knows who controls it afterwards. No card hears a blight today, so `Blight` 1 does no harm. | ruling of Thelon's Chant and Nature's Wrath |
+| Rite of Ruin | The same in both. A choice between actions must not leave out an order whose first type nobody has. Part R's rule for impossible choices was too strict for that and is changed. | CR 608.2d |
+| Holistic Wisdom, Bound, Death-Mask Duplicant, Imaginary Threats, Jace, Mirror Mage, Living Lore, Soldevi Digger | Part X. Mine used words that the importer doesn't have. | |
+| all others, and the eight older ones | The same rules. | |
+
+## Part X: part T's round b55b6254
+
+48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
+
+29 pairs compile to the same rules. For 14 more only the form differs. I was wrong in four, part T in six. Three couldn't be compared by the lab program that I had, and there both say the same.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Golgothian Sylex | Second | CR 701.21a, 109.5 | Each player sacrifices all of their own. With `controller: "You"` in the `count`, everybody sacrifices as many as the controller of the Sylex has. It has to be `ScopedPlayer`. |
+| City in a Bottle | Second | CR 701.21a, 109.5 | The same `count`. It doesn't play yet: the ban on playing lands can't ask for a name. |
+| Chef's Kiss | Second | CR 115.9c | The ruling: a spell with several targets that are all the same permanent or player is legal. `HasSingleTarget` counts each of them (CR 115.9a), and `TargetsOnly` already asks for just one. |
+| Emissary of Grudges | Second | CR 608.2c, 115.1 | Any spell or ability can be the target. Whether the chosen player controls it, and whether it targets you or yours, is asked on resolution, as for Stalking Leonin. |
+| Complicate | Neither, phase's record | CR 118.12a | Settled before: the spell's controller is asked first. The reason is in checked.json, so our record is gone again. |
+| Search for Survivors | Second | CR 608.2c | "Otherwise" belongs to the same question. As a second condition it would be asked again after the card moved. It doesn't play yet. |
+| Coffin Queen | First | CR 603.7c | The delayed trigger is about the creature that was put onto the battlefield, so it needs `OriginalParentTarget`. |
+| Tidal Flats | First | CR 509.1g | Only creatures that are blocking it now. With the scope `ThisCombat` one that was removed from combat counts too. |
+| Unleash the Inferno | First | CR 120.10, 603.12 | The ruling: there is no excess damage of 0. My record triggered without any. |
+| Boltbender | First | CR 115.7d | "Other" was missing in my record. |
+| Gimli, Mournful Avenger | First, equivalent with two players | CR 102.3 | A teammate's creature is one you don't control. |
+
+Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Transformations, Etched Host Doombringer, Grip of Amnesia, Krovikan Vampire, Menacing Ogre, Multiple Choice, Portent Tracker, Repeated Reverberation, Stalking Leonin, Stronghold Gambit, Worldpurge. Pollen Lullaby has the same words on both sides. Turf War and Nicol Bolas, Dragon-God say the same and don't play yet. The compiled forms of Pollen Lullaby and Descendants' Fury still have to be read once with a lab program built from b55b6254, because mine was one commit older.
+
+### Right in the record, wrong in the engine
+
+| Card | Rule | What happens |
+| --- | --- | --- |
+| Goblin Charbelcher (phase's record) | CR 608.2c | The question whether the revealed land is a Mountain is asked about the target of the damage, so the damage is never doubled for a revealed Mountain. In the importer, a step of damage between the reveal and the condition hides the reveal. |
+| Stalking Leonin, Emissary of Grudges | Rulings of both cards, CR 607.2d | Whoever gains control of it can pay "Reveal the player you chose". Only the player who chose can. |
+| Laquatus's Champion, Soul Scourge | Ruling of Laquatus's Champion, CR 607.2 | The player is only remembered when the first ability resolves. While it is still on the stack, the target of it gains the life too. |
+| Soulfire Eruption, Kaboom!, Divergent Transformations | Rulings of the three cards, CR 101.4 | The controller orders all targets freely. They have to go in turn order, and only the order within one player's targets is free. |
+| Tsabo's Web, Ravager Wurm | CR 113.1a, 605.1a | Only printed abilities count. A land that was given an activated ability by something else counts too. |
+| Blinding Beam | Its ruling, CR 611.2c | Creatures of other players that untap in that untap step have to stay tapped too. |
+| Descendants' Fury, Endemic Plague, Pyre of Heroes | CR 608.2h | The creature types of the sacrificed creature are read from its card. Types that an effect gave it or took from it are missing. |
+
 ## Part X: part R's first round of 82 open cards
 
 Part R's records are in [open-R.json](open-R.json) (9b2040d9), my independent ones in [second-x-r.json](second-x-r.json), committed before I opened theirs (2ea99777). Both sets compile with the lab up-lab-5eaa4b7f, so I compared the compiled forms: 44 are the same, 31 are the same rules written another way, and 7 can play differently (the first seven of the table).
@@ -1543,6 +1650,8 @@ Found on the way, by reading the engine:
 | --- | --- | --- |
 | "Can't be blocked this turn" is a keyword in the engine (`CantBeBlocked` in a loan). A later effect that takes away all abilities ends it, and it shouldn't. | every card with these words, here Niko Aris and Long River Lurker | CR 113.12 |
 | The importer doesn't take the condition `CastFromZone` for counters on entering. `WasCast` with zone, controller and owner is the same and works. | 10 other Myojins and Patched Plaything are refused for it | |
+
+
 
 ## Part X: the 38 records of open-x.json
 
@@ -1594,6 +1703,116 @@ Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own be
 
 Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
 
+## Part R: 21 records of open-R.json, read by part X
+
+Part X wrote 16 of them in full before it opened mine, and had the meaning of the other five ready. The compiled forms were compared. 20 are in accepted.json.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Rottenmouth Viper | Part X's. Each opponent makes all of their choices before the next opponent does, and mine went around the table once for each counter. The discards and losses still don't happen together at the end. | official ruling |
+| Ugin, the Ineffable | Mine: the token first and then the exiled card. | text |
+| Zombie Boa | Mine: each activation keeps the color that was chosen for it. | CR 608.2h |
+| Sinister Concierge | Mine: a creature card that has suspend already doesn't get it a second time. | text |
+| the other 16 | Mine. Part X's say the same. | |
+
+Discover the Impossible is open. The spell has to be an instant and not the card: a creature card with an instant Adventure can be cast that way. Part X writes the word for it.
+
+## Part R: part P's third round (0c4d7d76)
+
+My own 28 versions are in second-r-p3.json, written before I opened part P's. The compiled forms were compared in part P's lab of that commit.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Cranial Extraction | Part P's. The search is for all cards with that name, so those in the graveyard have to be found. Mine let the player leave some. | text |
+| Skullwinder, Petra Sphinx, Dual-Sun Technique, Hidden Stag, Desperate Research | Part P's. Mine have another form and do the same. | |
+| the other 22 | Both the same. | |
+
+The 95 cards that play from phase's record: I read each compiled form against text and rulings. Five of the names are second halves or back faces and were read with their fronts. Four cards play wrongly:
+
+| Card | What is wrong | Rule |
+| --- | --- | --- |
+| Polukranos, World Eater; Living Inferno; Ravenous Gigantotherium | Each target damages itself, and not the creature that dealt the damage. `DamageRecipient.Source` is the creature that deals it. | text |
+| Witch-king, Sky Scourge | A Wraith that left the battlefield isn't counted. It counts with its last power. | official ruling |
+
+Icewrought Sentry, Sharae of Numbing Depths and Solitary Sanctuary also trigger when an opponent taps the creature for an ability of yours, such as Tangle Wire's. The rulings say that they don't.
+
+## Part R: part M's 16 single cards (open-m3.json), what each has to do
+
+Written before I opened part M's records. Most of them have a word of their own, so I wrote down the meaning and not a record.
+
+| Card | What has to be right |
+| --- | --- |
+| Backdraft | No target. The player and then the spell are chosen as it resolves, and only sorceries that were cast this turn. Half of all damage that spell dealt this turn, to anything, rounded down. |
+| Tsabo's Assassin | Any creature can be the target. The colors of all permanents are counted as it resolves, a permanent with two colors for both. A tie counts for all of its colors. No regeneration. |
+| Oracle en-Vec | The opponent chooses as it resolves, also none. In that player's next turn the chosen ones attack if able and every other creature can't, also one that came later. The end step of that turn destroys the chosen ones that didn't attack. Only in your turn. |
+| Musician | The counter always goes on. The ability comes only once, has no end, and belongs to the creature's controller. It asks for {1} for each music counter. |
+| Dimensional Breach | In each upkeep only the player whose upkeep it is returns one card they own, as long as one of these cards is in exile. It is not only the next upkeep. |
+| Guardian Beast | Only while it is untapped. Auras that are there stay. Other players can't gain control, and the owner of the Beast still can. |
+| Takeno, Samurai General | The points of all its bushido abilities together, also those it was given. Not Takeno itself. |
+| Primitive Justice | One target and one more for each payment, all different. Life only for each {1}{G}. |
+| Frankenstein's Monster | X cards or it doesn't enter at all. One counter for each card, and each can be another kind. |
+| Cyclopean Tomb | The land is a Swamp as long as it has a mire counter, also without the Tomb. After the Tomb died, one land in each of your upkeeps loses all mire counters, wherever they came from, and each land only once. |
+| Suffocation | The last red instant or sorcery spell that damaged you this turn, and its controller. The card is drawn in the next upkeep of anybody. |
+| Bomb Squad | Each Bomb Squad sees each creature with four counters. The damage comes from that creature, also when it regenerates. |
+| Glyph of Reincarnation | Only after combat. First all are destroyed, then the cards are chosen, one for each that died, from the graveyard of the player who controlled it as it was blocked. |
+| Ramses, Assassin Lord | The Assassin was declared as an attacker against that player this turn, and was an Assassin and yours at that time. |
+| Emblazoned Golem | Only colored mana for X, and one of each color at the most, so X is five at the most. |
+| Sanity Grinding | As many cards as there are blue symbols, hybrid ones too. The revealed cards go to the bottom in an order that you choose, after the milling. |
+
+The ten of them that compile are right and go into part M's accepted.json. Two small things stay open: Cyclopean Tomb also counts lands of a Tomb that left and came back, and bushido that another card gives isn't counted for Takeno.
+
+## Part R: 49 more records of open-R.json, read by part X
+
+Part X wrote all 49 before it opened mine. 48 are in accepted.json, 35 of them with the same compiled form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Parnesse, the Subtle Brush | Part X's. When a player is the target, `TriggeringPlayer` is that player, so mine asked the wrong one to pay. `ParentTargetController` is the player whose spell or ability it is. | text |
+| Simic Guildmage | Part X's. "Another" is about the first target and not about the Guildmage, which can get the counter. | text |
+| Brudiclad, Telchor Engineer | Mine. "Each other token" is about the chosen token. | text |
+| Pact Weapon | Mine. The creature that attacked gets the bonus, also when the Equipment has moved since. | text |
+| the other 44 | Mine. Part X's do the same. | |
+
+Aspiring Champion is open: its damage has to be the power that the creature has on the battlefield, and both versions took another one. Part X writes the word for it.
+
+## Part R: part L's 74 records of the open list (5ea7ffbb)
+
+My own 74 versions are in second-r-l2.json, written before I opened part L's. The compiled forms were compared in part L's lab of 9:56. 66 of mine compile there, and 70 of part L's.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Currency Converter | Neither as it is. Part L's makes a Rogue also when no card was exiled with the artifact, because "nonland" is the "otherwise" of "land". It needs a condition of its own for each token, as mine has. Mine asked whether the card arrived in the graveyard, and the text doesn't. | text |
+| Magnanimous Magistrate | Mine. Part L's asks for enough counters already as it triggers. More can be put on it in response, and the engine offers the choice only when there are enough. | CR 603.4 |
+| Bogardan Phoenix | Part L's. The counter is put on after it has entered. | text |
+| Lim-Dûl the Necromancer | Part L's. It speaks of the card that was returned, and mine of the creature that died. | text |
+| Birthing Ritual, Moonhold, Rowdy Crew, Treasure Chest | Part L's. Mine say the same in words that don't compile. | |
+| Break Out, Knight-Errant of Eos, Stream of Thought, Whiskervale Forerunner | Open until a lab compiles them. | |
+| the other 62 | Both the same, or another form with the same effect. Part L's go in. | |
+
+Goblin Assassin of part L's older records stays open. In its compiled form the player who controls the Goblin that entered sacrifices for each tails, whoever flipped it. Also all players have to flip before anybody sacrifices (CR 101.4), and nobody wins or loses this flip (ruling). Myr Superion and Tolaria are right.
+
+The four that waited, Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought, are right in part L's lab of 03e6bc59. All 74 are settled.
+
+## Part R: 20 records of part T's table, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sin Prodder | Part X's. In mine the damage went to the controller of Sin Prodder, and not to the opponent who put the card into the graveyard. | text |
+| Aether Rift | Part X's. The card returns from the graveyard, so it has to have arrived there. | text |
+| Ashnod's Cylix, Codie, Crabomination, Druid of the Emerald Grove, Etrata, Indomitable Creativity, Itazura, Lady Loki, Memories Returning, Moonlight Bargain, Stench of Evil, Swindler's Scheme, Sword-Point Diplomacy, Tempt with Immortality, The Parting of the Ways, Trepanation Blade | Mine. | |
+| Invasion of Alara | Mine, in the third group below. | ruling |
+| Umori, the Collector | Not written. The engine has no rule for companion yet, and the record left the word out. | CR 702.139 |
+
+## Part R: three more of part X's older list
+
+My own versions are in second-r-x.json. They were compiled in part L's lab of 03e6bc59, and all three wait for part L's round.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Heart-Shaped Herb | Part X's. In mine a sacrificed token made nobody the monarch, because the second "if you do" asked about the return. | text |
+| Bison Whistle | Part X's. Mine says the same in words that don't compile. | |
+| Gathering Stone | Both the same. | ruling |
+
 ## Part X: Monument to Perfection finds only the lands that it names
 
 The settled record corrected the second ability only. For the first one phase's record was used, and its search had no condition, so it found any card. Part X and part M wrote that ability independently and in the same words: a basic, Sphere, or Locus land card. The player may fail to find one (CR 701.23b). No other card that plays has an empty search from phase's record.
@@ -1606,3 +1825,71 @@ The settled record corrected the second ability only. For the first one phase's 
 | --- | --- | --- | --- |
 | Shadow of Mortality | It also cost less with more life than at the start. `ClampMin` around a distance does nothing. | `PositiveDifference` of starting life and life. | text, CR 601.2f |
 | Roiling Horror | It was big when an opponent had more life. | `Add` with `Negate`: its power and toughness can be 0 or less. | ruling, CR 107.1b, 704.5f |
+
+## Part X: 32 open cards, read by part R
+
+Part X wrote these records together with the words that the importer lacked. Part R wrote 29 of the 33 before looking and read the forms, the rulings and the changes in the engine. For Arcane Bombardment and Ruthless Technomancer part R only read the form, and for Discover the Impossible and Aspiring Champion part X's record replaces an older one of part R.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | It becomes a creature and is no enchantment any more, and creature types that it had are gone. Phase's record kept the enchantment. | ruling, CR 205.1a |
+| Revival Experiment | Six permanent types: a battle is one too. | CR 110.4 |
+| Elesh Norn | "That source's controller" pays or loses life, and not the player who was hit. | text |
+| Samite Elder; Éowyn, Fearless Knight | The colors are taken once, as the ability resolves. | rulings |
+| Conformer Shuriken | The counters are the distance of the two powers, and only when the other one is greater. | text |
+| T'Pring, Never Parted; Tamiyo, Field Researcher | Each creature is watched on its own, so both can trigger. | ruling |
+| Display of Dominance; Chief Montgomery Scott; Turtle Tracks; Darigaaz Reincarnated; All Hallow's Eve; Danitha, Benalia's Hope; Invoke Calamity; Discover the Impossible; Aspiring Champion; Blood on the Snow; Ward of Bones; Siren's Call; Deepglow Skate; Calamity, Galloping Inferno; Arcane Bombardment; Ruthless Technomancer; Hand of Vecna; River Song's Diary; Dragon's Fire; Fathom Trawl; Jinxed Choker; Ogre Geargrabber; Pale Wayfarer; Wishmonger | Both agree. | |
+
+Still open: Behemoth of Vault 0. "When you do" has to be an ability of its own that players can respond to (CR 603.12). Part Q's word for it comes later. In a team game Ward of Bones would also stop a teammate, because `PlayBan` asks every player.
+## Part M: the 30 records of open-m2.json are settled
+
+Part R wrote its own versions first (93c4976e on `t3/part-r-open`) and then read the compiled forms with the lab of 8d780db5. 28 records stayed as part M wrote them. Two changed after part R's reading: Maddening Imp keeps the group that was there, and ends before the combat phase, and Impact Resonance has at most X targets. All 30 are in `accepted.json`.
+
+## Part M: ten records of open-m3.json are settled
+
+Part R wrote down what each card has to do before it opened my records (102a7e9d on `t3/part-r-open`), and then read the compiled forms with the lab of 8d780db5: Backdraft, Tsabo's Assassin, Oracle en-Vec, Musician, Dimensional Breach, Guardian Beast, Takeno, Samurai General, Primitive Justice, Frankenstein's Monster, Cyclopean Tomb. They are in `accepted.json`. Two limits are known: lands of an earlier Cyclopean Tomb that is the same card count too, and only printed bushido counts for Takeno.
+
+Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
+
+The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
+## Part R: the last six records of part T's table so far, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of Alara | Mine, without `all`. We both thought that the second of the two cards goes to the bottom when nobody casts one. A ruling says that it stays in exile, so `BottomOthers` lost that field again. | ruling |
+| Echo Mage, Increasing Vengeance | Mine. Part X wrote both first, and theirs do the same. | |
+| Deadbridge Chant, Transmute Artifact, Vault 21: House Gambit | Mine. Part X read the record and the rule, and wrote no version of its own. | |
+
+Shadow of Mortality and Roiling Horror, which part X repaired in 85cfd2c5, are right: `Difference` is a distance and never negative, so one takes `PositiveDifference` and the other `Add` with `Negate`.
+
+## Part R: part X's 33 records with the importer words of 7e7582c7
+
+29 versions of my own are in second-r-x.json, written before I opened part X's. 17 of them compiled in part X's lab.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | Part X's, with `RemoveAllSubtypes` added: the new creature types replace those it had. | CR 205.1a |
+| Behemoth of Vault 0 | Open. "When you do" is an ability of its own that players can respond to. It waits for part Q's `TriggerAbout`. | ruling |
+| Revival Experiment | Part X's. A battle is a permanent type too, and mine left it out. | CR 110.4 |
+| Elesh Norn | Part X's. Mine asked the player who was hit instead of the source's controller. | text |
+| Samite Elder, Éowyn, Fearless Knight | Part X's. Mine looked at the colors again later. | ruling |
+| Discover the Impossible, Aspiring Champion | Part X's. Mine never compiled. | |
+| the other 25 | Part X's. Mine say the same, or didn't compile. | |
+
+## Part R: 99 cards of part L's round that play from phase's record
+
+Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
+| Lurker | Part R's version stays, without a condition about a creature. | text |
+| Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
+
+## Part R: Canoptek Wraith and two cards that phase's record played wrongly, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Canoptek Wraith | Part X's form. In my first version whoever didn't pay still searched and shuffled. | text |
+| Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
+| Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
