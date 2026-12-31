@@ -16,19 +16,6 @@ Now its controller picks anything it can enchant. I write it as `attach_to` on `
 - Holy Avenger (the equipped creature)
 - Nomad Mythmaker (a creature of that player's choice, not a target)
 
-## A lasting rule for a group keeps the group that was there (CR 608.2h, 611.2c)
-
-`LendAll` with only a rule word becomes a standing rule, and its filter is asked again later (`resolve.blood`, `is_rule`). At the untap step nothing attacks, and a target is forgotten once the spell has left the stack. No record can say it, so there is none for these two. A plain description of creatures is right as it is.
-
-- Tangle (nothing stays tapped)
-- Intimidation Bolt (with `DistinctFrom` it compiles, but the target couldn't attack either)
-
-## A ban on activated abilities by name reaches every zone (CR 113.6, 113.7)
-
-`forbid.blood` skips each source outside the battlefield when there is a filter. That is right for a card type and wrong for "sources". The record is right.
-
-- Phyrexian Revoker (cycling the named card is still allowed)
-
 ## Another player manifests dread (CR 701.62a)
 
 `ManifestDread` has no player. The engine has `UnderControlOf`. I write it as `target`.
@@ -119,14 +106,8 @@ The importer refuses a condition on an optional copy.
 
 - Protean Raider
 
-## Each counter that is removed triggers on its own (CR 603.2c)
+## A lasting rule leaves one target out (CR 608.2h, 611.2c)
 
-The event is one for all counters of a kind. Two removed at once have to give two triggers here, and one for "one or more". The record is right.
+`DistinctFrom` alone compiles, but the rule is asked again after the spell has left the stack, and then nobody is the target any more. I write `lasting` next to it.
 
-- Dinosaurs on a Spaceship
-
-## The level of a Class is not asked again when its trigger resolves (CR 113.7a, 603.4)
-
-With a second condition the level is asked too, and it is false once the Class is gone. The record is right.
-
-- Bandit's Talent (level 2)
+- Intimidation Bolt
