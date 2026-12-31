@@ -1622,3 +1622,14 @@ Part X wrote these records together with the words that the importer lacked. Par
 | Display of Dominance; Chief Montgomery Scott; Turtle Tracks; Darigaaz Reincarnated; All Hallow's Eve; Danitha, Benalia's Hope; Invoke Calamity; Discover the Impossible; Aspiring Champion; Blood on the Snow; Ward of Bones; Siren's Call; Deepglow Skate; Calamity, Galloping Inferno; Arcane Bombardment; Ruthless Technomancer; Hand of Vecna; River Song's Diary; Dragon's Fire; Fathom Trawl; Jinxed Choker; Ogre Geargrabber; Pale Wayfarer; Wishmonger | Both agree. | |
 
 Still open: Behemoth of Vault 0. "When you do" has to be an ability of its own that players can respond to (CR 603.12). Part Q's word for it comes later. In a team game Ward of Bones would also stop a teammate, because `PlayBan` asks every player.
+## Part M: the 30 records of open-m2.json are settled
+
+Part R wrote its own versions first (93c4976e on `t3/part-r-open`) and then read the compiled forms with the lab of 8d780db5. 28 records stayed as part M wrote them. Two changed after part R's reading: Maddening Imp keeps the group that was there, and ends before the combat phase, and Impact Resonance has at most X targets. All 30 are in `accepted.json`.
+
+## Part M: ten records of open-m3.json are settled
+
+Part R wrote down what each card has to do before it opened my records (102a7e9d on `t3/part-r-open`), and then read the compiled forms with the lab of 8d780db5: Backdraft, Tsabo's Assassin, Oracle en-Vec, Musician, Dimensional Breach, Guardian Beast, Takeno, Samurai General, Primitive Justice, Frankenstein's Monster, Cyclopean Tomb. They are in `accepted.json`. Two limits are known: lands of an earlier Cyclopean Tomb that is the same card count too, and only printed bushido counts for Takeno.
+
+Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
+
+The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
