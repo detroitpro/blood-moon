@@ -357,6 +357,15 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `DivideRoundDown` with a `value` and a `divisor` that is a number of the game divides evenly. Without a divisor there is nothing.
 - `WinsClash` is a clash that you win. A trigger can work in the command zone when its condition has `SourceInZone` of `Command`.
 - `ZoneCardCount` with the scope `Owner` counts cards that you own, in exile too. `CardsExiledBySource` takes `card_types`.
+- An ability with the kind `Mulligan` exiles the hand and draws as many cards instead of a mulligan. `BeginGame` also works on an instant and a sorcery.
+- An emblem with an `ExileCastPermission` that a permanent makes as it enters is about the cards which that permanent exiled.
+- `ExileCastPermission` with the `pool` `ThisTurn` is about cards exiled this turn. `cost_reduction` with the `mode` `Raise` makes an ability cost more.
+- `SpentShield` with `of` is how much of a shield of that size is used up, for the spell that made it. It works in a later trigger of that spell too.
+- `SharedCardTypes` with the source `ExiledBySource` counts the types that the spell being paid for shares with the exiled cards.
+- `SearchLibrary` with the `source_zones` `Hand` and `Library` leaves the graveyard out.
+- `AddType` for `And` of `StackSpell` and one kind of spell that you control gives those spells a type. The same for permanents is a record of its own.
+- `CastCopyOfCard` with the cost `SelfManaCost` offers the copy for its own mana cost.
+- These `Deed` names are for one card each, in `import/lone_deeds.blood`: `ShuffleOwn`, `SlowFastest`, `SaintPile`, `TakeDread`, `ConscriptPile`, `PassAura` with a `filter`, `GambleOnSource` with a `filter`, `HeistAndCast` with a `filter`, and `LendInExile` with a `target` and a `definition` whose `activation_zone` is `Exile`.
 
 ## Words for ordinary cards
 
