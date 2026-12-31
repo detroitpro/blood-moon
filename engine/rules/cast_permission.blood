@@ -2,6 +2,7 @@
 namespace rules
 
 @inline priv fn permits_kind(spell_kinds: u32, actual: cards.Kinds) -> bool {
+    if spell_kinds & cards.ALL_BUT != 0 { return spell_kinds & actual.bits == 0 }
     spell_kinds == 0 || (spell_kinds & actual.bits) != 0
 }
 
@@ -27,7 +28,8 @@ priv struct PlayGrant {
     then: u32 = 0
     sneak: u32 = 0
 }
-priv struct ActivePlayRule { source: state.Obj, index: u32, rule: cards.PlayRule }
+/// `of` is whose library it is about, when that isn't your own.
+priv struct ActivePlayRule { source: state.Obj, index: u32, rule: cards.PlayRule, of: Option<state.Seat> = .None }
 /// Activation texts and trigger indices have separate namespaces.
 priv const PLAY_RULE_USE: u32 = 1073741824
 
@@ -48,12 +50,13 @@ priv fn grant_linked_looks(t: cards.Book, mut s: state.State) {
     }
 }
 
-/// The same for what its ability stickers say (CR 123.7).
-@cold priv fn sticker_play_rules(t: cards.Book, s: state.State, source: state.Obj, seat: state.Seat, who: state.Seat, mask: u8, mut live: Vec<ActivePlayRule>) {
+/// The same for what its ability stickers say, and for what it was given (CR 113.10, 123.7).
+@cold priv fn added_play_rules(t: cards.Book, s: state.State, source: state.Obj, seat: state.Seat, who: state.Seat, mask: u8, mut live: Vec<ActivePlayRule>) {
     if s.exile_face_down(source) || (s.object(source).zone is .Battlefield && look(t, s, source).silent) { return }
-    for x in s.stickers() {
-        if x.on != source || x.abilities == cards.NO_CARD { continue }
-        let span = t.rare(t.card(x.abilities).rare).play_rules
+    let added = [x.abilities for x in s.stickers() if x.on == source && x.abilities != cards.NO_CARD]
+    if t.lends_texts() { for card in texts_of(t, s, source) { added.push(card) } }
+    for card in added {
+        let span = t.rare(t.card(card).rare).play_rules
         for index in span.first..span.first + span.count {
             let rule = t.play_rule(index)
             if rule.source_zones & mask == 0 || (!rule.everyone && who != seat) || (rule.once && s.has_used(source, PLAY_RULE_USE + index)) { continue }
@@ -70,7 +73,7 @@ priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Ve
             let x = s.object(source)
             let who = if x.zone is .Battlefield || x.zone is .Command { x.controller } else if x.zone is .Graveyard { seat } else { x.owner }
             let mask = 1u8 << std.EnumTag.tag(x.zone).to_u8()
-            if s.has_stickers() { sticker_play_rules(t, s, source, seat, who, mask, mut live) }
+            if s.has_stickers() || t.lends_texts() { added_play_rules(t, s, source, seat, who, mask, mut live) }
             let span = t.rare(printed(t, s, source).rare).play_rules
             if span.count == 0 || s.is_face_down(source) || s.exile_face_down(source) || (x.zone == state.Zone.Battlefield && look(t, s, source).silent) { continue }
             for i in span.first..span.first + span.count {
@@ -88,7 +91,7 @@ priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Ve
         let .PlaysBy(index) = g.keyword else { continue }
         let rule = t.play_rule(index)
         if g.on != state.Thing.Player(seat) || (rule.once && s.has_used(g.issuer, PLAY_RULE_USE + index)) { continue }
-        live.push(ActivePlayRule { source: g.issuer, index, rule })
+        live.push(ActivePlayRule { source: g.issuer, index, rule, of: if g.from is .Player(other) { .Some(other) } else { .None } })
     }
     live
 }
@@ -303,7 +306,7 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
         }
         out.push(PlayGrant { permit, index: index.to_u32(), front, back, life_cost: permit.life, limits_x: by_x, exiles_after: permit.exile_on_grave, what: permit.what, then: permit.then })
     }
-    let sees_top = rules.any({ x => x.rule.access is .RevealTop || x.rule.access is .LookAtTop })
+    let sees_top = rules.any({ x => x.of.is_none() && (x.rule.access is .RevealTop || x.rule.access is .LookAtTop) })
     for x in rules {
         let a = x.rule
         let candidates: Vec<state.Obj> = match a.access {
@@ -317,6 +320,10 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
                 all
             } else { usable_grave(s, seat) },
             .Top if a.all_libraries => visible_tops(t, s, seat),
+            .Top if x.of.is_some() => {
+                let of = x.of
+                if rules.any({ y => y.of == of && y.rule.access is .LookAtTop }) { top_of(s, of ?? seat, 1) } else { [] }
+            }
             .Top if sees_top => top_of(s, seat, 1),
             .Exile => s.exile().to_vec(),
             _ => continue,
@@ -407,8 +414,16 @@ pub fn visible_tops(t: cards.Book, s: state.State, viewer: state.Seat) -> Vec<st
     for n in 0..s.seats() {
         let seat = state.Seat { n }
         if out.any({ o => s.object(o).owner == seat }) { continue }
-        let can_see = active_play_rules(t, s, seat).any({ x => x.rule.access is .RevealTop || (s.sees_as(viewer, seat) && x.rule.access is .LookAtTop) })
+        let can_see = active_play_rules(t, s, seat).any({ x => x.of.is_none() && (x.rule.access is .RevealTop || (s.sees_as(viewer, seat) && x.rule.access is .LookAtTop)) })
         if can_see { for o in top_of(s, seat, 1) { out.push(o) } }
+    }
+    // The top card of another library is in view for a while.
+    for g in s.guards() {
+        let .PlaysBy(index) = g.keyword else { continue }
+        let .Player(other) = g.from else { continue }
+        let .Player(looker) = g.on else { continue }
+        if !(t.play_rule(index).access is .LookAtTop) || !s.sees_as(viewer, looker) { continue }
+        for o in top_of(s, other, 1) { if !out.contains(o) { out.push(o) } }
     }
     out
 }
