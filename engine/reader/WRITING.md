@@ -242,6 +242,9 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `SharesQuality.quality` can be `OneOfTypes` with `types`, compared with an earlier target. `Name` with `DoesNotShare` works among the targets of one group.
 - `ProtectFromSpells` with `spells`: they can't counter your spells or aim at your creatures this turn. `CopySpellForOtherTargets.picks` can be `OneForEachOpponent`.
 - `ManaValueOf` a `TrackedSet` works right after a `Draw` with `reveal`.
+- An ability of the kind `BeginGame` with the effect `Reveal` of `SelfRef` shows the card from an opening hand. Its `sub_ability` has to be a `CreateDelayedTrigger`. A trigger for `SpellCast` takes the constraint `NthSpellThisGame`.
+- As a permanent enters, its controller can make two different choices, in one `replacements` part or in two. `Choose` of the type `Object` with `optional: true` may choose nothing.
+- `SetStartingLoyalty` on a copy also takes a fixed number. `CantPlayLand` takes `from_zone: "Graveyard"`.
 - `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
 
 ## Words for Unfinity

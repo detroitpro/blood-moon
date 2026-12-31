@@ -1347,7 +1347,7 @@ Each second record was written from the printed text before the first draft was 
 | Invasion of Arcavios, Research, Legion Angel | Equivalent. Who finds the card in the graveyard doesn't have to search the library. | CR 400.11, 701.23 |
 | Raiding Party | Equivalent. Every player can spare lands of any player. | CR 608.2f |
 | Write into Being, Dubious Challenge | Equivalent. The opponent chooses first, and the rest comes afterwards. | CR 701.40a |
-| Dominion Saboteur, Dance of Many, Saproling Burst | Equivalent. The tokens are known also after the enchantment has left. Their size follows its counters. | CR 607.2, 707.9 |
+| Dominion Saboteur, Dance of Many, Saproling Burst | Equivalent. The tokens are known also after the enchantment has left. Their size follows its counters. Phase exiles Dance of Many itself and not the token, so that trigger has a record too. | CR 607.2, 707.9 |
 | Volrath's Curse, Lost in Thought, Damping Engine | Equivalent. Paying is a special action at any time that player has priority, and it is about this permanent only. | CR 116.2d |
 | Hibernation's End, Quenchable Fire, Sundering Titan | The settled records in the words that are read now. The trigger of the Fire is about the same target. | CR 603.7 |
 | Ob Nixilis, the Adversary | The settled record says "power X or greater" for a chosen X. Mine takes the power of the creature for X, because a smaller X never helps. | CR 702.153a |
@@ -1355,6 +1355,9 @@ Each second record was written from the printed text before the first draft was 
 | Pendant of Prosperity, Mohiam, Pyxis of Pandemonium, Invasion of Tarkir | Equivalent. A plotted card can be cast by its owner on a later turn. The damage waits for a trigger, also when no card was shown. | CR 603.12, 702.170 |
 | Debt of Loyalty, Matopi Golem, Soldevi Sentry | Equivalent. The trigger belongs to one shield. With several shields those that nothing waits for are used first. | CR 616.1, 701.19 |
 | Legerdemain, Gauntlets of Chaos | Equivalent. The shared type has to be one of those the text names, and is checked again on resolution. | CR 608.2b, 701.12 |
+| Chancellor of the Annex | Mine follows the second record. It's asked once whether it was the first spell of the game, so a spell in response doesn't change that. | CR 103.6b, 603.2 |
+| Disa the Restless, Shah of Naar Isle | Equivalent. The Tarmogoyf token has the abilities and the mana cost of that card. The echo is paid in the ability of the Shah, and the draw waits for that. | CR 111.10, 603.12, 702.30 |
+| Tomik, Distinguished Advokist | Equivalent. Only a land that is played from a graveyard is forbidden. One that is put onto the battlefield isn't. | CR 305.4 |
 | Tevesh Szat, Doom of Fools; Autumn's Veil; Zevlor, Elturel Exile | Equivalent. The Veil is about creatures that come later this turn too. | CR 611.2c, 707.10 |
 | Curse of Surveillance; Sivriss, Nightmare Speaker; Stardew Valley; Ingenious Mastery; Liege of the Tangle; Chandra, Pyromaster; Gandalf, Westward Voyager; Capricious Hellraiser; Rosheen, Roaring Prophet; Lethal Throwdown; Sigardian Zealot; Storm of Forms; Brad Boimler, Eager Ensign; Lim-Dûl's Hex; Freelance Muscle; Skyship Weatherlight; Starfleet Communicator; Lumbering Megasloth; Arbiter of the Ideal; Choice of Damnations; Dream Halls; Pia Nalaar, Chief Mechanic; Stitcher Geralf; Wurmquake; Glimpse the Cosmos; Risen Executioner; Neyam Shai Murad; Shackles of Treachery; Ecstatic Beauty; Smelting Vat; Tunnel Vision; Mitotic Manipulation; Teferi's Reproach; Hurkyl, Master Wizard | Equivalent. Only the form of the record differs. | |
 
