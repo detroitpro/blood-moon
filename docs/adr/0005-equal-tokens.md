@@ -1,6 +1,8 @@
 # 0005: Store equal tokens together
 
-**Status: proposed for review.**
+**Status: accepted as a direction**, 2026-12-30. Eric left the decision to the lead.
+
+**Decision:** nothing now. When the cards are in, a prototype in `state` as described below, and it stays only if it earns its place: ordinary games not slower (the ratchet), and boards of 10,000 equal tokens at least five times faster from question to question. Until then, single slow spots on large boards are fixed one at a time, as in the [speed notes](../audit/09-engine.md#speed). They have brought more so far: 17 s to 0.05 s for 65,000 arriving tokens, 6.5 s to 0.19 s for a crew payment with 97,985 creatures.
 
 ## Evidence
 
