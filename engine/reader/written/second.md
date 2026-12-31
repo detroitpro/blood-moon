@@ -873,6 +873,27 @@ Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 2
 | Widespread Brutality | The Army deals the damage, with the power it has after it grew (CR 608.2c). |
 | Withering Wisps | The Swamps are counted for each activation (CR 602.5b). |
 
+### Second round of facts, entries and single rules
+
+Both drafts said the same, and the engine has the rule now: Slippery Bogbonder, Minthara, Invasion of Fiora (batch 23); Churning
+Reservoir (35); Captured by the Consulate, Halls of Mist, Invasion of Pyrulea (36); Mindstorm Crown (38); Inferno Trap (40); Thirsting Axe, Giant Turtle (41);
+Adrestia, Farideh, The Ghoul, Voracious Dragon, Happily Ever After, Thromok, Animus of Predation, Caller of the Untamed (drafts of
+other parts, which differ only in their words). Dancing Sword (37) plays because another part built the loss of all artifact types.
+
+| Card | Review decision |
+| --- | --- |
+| Disciple of Caelus Nin | Each player chooses in turn order and sees the earlier choices. All others phase out together (CR 101.4, 702.26). |
+| Lethal Exploit | The modified creatures are counted once, as the spell is cast (CR 601.2, 608.2h). |
+| Molten Sentry | Nobody calls the coin, so nobody wins the flip. The size is copiable, and a copy that enters flips its own coin (CR 705.2, 707.2, official rulings). |
+| Equinox | Corrected: any spell is a legal target, and on resolution the ability asks whether that spell would destroy a land right now. Choices, chance and damage don't count (official rulings). |
+| Ulamog's Despoiler | Both cards or none (CR 614.1c). A card that is face down in exile is chosen like any other, although its owner should pick it by chance. |
+| Dragon's Disciple | A shown card and a Dragon that is there give the same one counter, never two (official rulings). |
+| Deadpool, Trading Card | The other creature is chosen as he enters and is no target (CR 612.5, 614.12). |
+| Rescuer Sphinx, Overlaid Terrain, Sheltered Valley | What is entering can't be returned or sacrificed for its own entry (CR 614.12). |
+| Monstrous War-Leech, Pharika's Spawn, Scaleguard Sentinels | How it was cast is known as it enters (CR 614.12). |
+| Smuggler Captain | Part U's record, and part R read it again and agrees. The library can be searched and is shuffled, and no card is found (CR 701.23b). |
+| Regicide, Paliano, and the other cards of a draft | A game here has no draft, so nothing was noted: Regicide has no legal target, and Paliano adds no mana (official rulings). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
@@ -1400,3 +1421,37 @@ Part V's records are in [open-v.json](open-v.json) (4661759d), my independent on
 | March from Velis Vel | Part V. Haste is no part of the copy, so nothing that copies such a land gets it. It has to come first, because the lands lose the chosen type as they become copies. | CR 707.2, 707.9b, 611.2c |
 
 Read against text, rulings and engine as well, and right: Brine Hag, Callous Giant, Curse of Bloodletting, Eerie Interference, Endure, Fear, Fire, Foes!, Feint, Garruk, Veiled Butcher, Kill-Suit Cultist, Lulu, Vengeful Hollyphant, Phyrexian Vindicator, Pyramids, Safe Passage, Sewers of Estark, Shadowbane, Shimmer, Souls of the Faultless, Take the Bait, Terrifying Presence, The Fallen. Thirteen of them play from records that were accepted before.
+
+## Part X: part T's round b55b6254
+
+48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
+
+29 pairs compile to the same rules. For 14 more only the form differs. I was wrong in four, part T in six. Three couldn't be compared by the lab program that I had, and there both say the same.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Golgothian Sylex | Second | CR 701.21a, 109.5 | Each player sacrifices all of their own. With `controller: "You"` in the `count`, everybody sacrifices as many as the controller of the Sylex has. It has to be `ScopedPlayer`. |
+| City in a Bottle | Second | CR 701.21a, 109.5 | The same `count`. It doesn't play yet: the ban on playing lands can't ask for a name. |
+| Chef's Kiss | Second | CR 115.9c | The ruling: a spell with several targets that are all the same permanent or player is legal. `HasSingleTarget` counts each of them (CR 115.9a), and `TargetsOnly` already asks for just one. |
+| Emissary of Grudges | Second | CR 608.2c, 115.1 | Any spell or ability can be the target. Whether the chosen player controls it, and whether it targets you or yours, is asked on resolution, as for Stalking Leonin. |
+| Complicate | Neither, phase's record | CR 118.12a | Settled before: the spell's controller is asked first. The reason is in checked.json, so our record is gone again. |
+| Search for Survivors | Second | CR 608.2c | "Otherwise" belongs to the same question. As a second condition it would be asked again after the card moved. It doesn't play yet. |
+| Coffin Queen | First | CR 603.7c | The delayed trigger is about the creature that was put onto the battlefield, so it needs `OriginalParentTarget`. |
+| Tidal Flats | First | CR 509.1g | Only creatures that are blocking it now. With the scope `ThisCombat` one that was removed from combat counts too. |
+| Unleash the Inferno | First | CR 120.10, 603.12 | The ruling: there is no excess damage of 0. My record triggered without any. |
+| Boltbender | First | CR 115.7d | "Other" was missing in my record. |
+| Gimli, Mournful Avenger | First, equivalent with two players | CR 102.3 | A teammate's creature is one you don't control. |
+
+Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Transformations, Etched Host Doombringer, Grip of Amnesia, Krovikan Vampire, Menacing Ogre, Multiple Choice, Portent Tracker, Repeated Reverberation, Stalking Leonin, Stronghold Gambit, Worldpurge. Pollen Lullaby has the same words on both sides. Turf War and Nicol Bolas, Dragon-God say the same and don't play yet. The compiled forms of Pollen Lullaby and Descendants' Fury still have to be read once with a lab program built from b55b6254, because mine was one commit older.
+
+### Right in the record, wrong in the engine
+
+| Card | Rule | What happens |
+| --- | --- | --- |
+| Goblin Charbelcher (phase's record) | CR 608.2c | The question whether the revealed land is a Mountain is asked about the target of the damage, so the damage is never doubled for a revealed Mountain. In the importer, a step of damage between the reveal and the condition hides the reveal. |
+| Stalking Leonin, Emissary of Grudges | Rulings of both cards, CR 607.2d | Whoever gains control of it can pay "Reveal the player you chose". Only the player who chose can. |
+| Laquatus's Champion, Soul Scourge | Ruling of Laquatus's Champion, CR 607.2 | The player is only remembered when the first ability resolves. While it is still on the stack, the target of it gains the life too. |
+| Soulfire Eruption, Kaboom!, Divergent Transformations | Rulings of the three cards, CR 101.4 | The controller orders all targets freely. They have to go in turn order, and only the order within one player's targets is free. |
+| Tsabo's Web, Ravager Wurm | CR 113.1a, 605.1a | Only printed abilities count. A land that was given an activated ability by something else counts too. |
+| Blinding Beam | Its ruling, CR 611.2c | Creatures of other players that untap in that untap step have to stay tapped too. |
+| Descendants' Fury, Endemic Plague, Pyre of Heroes | CR 608.2h | The creature types of the sacrificed creature are read from its card. Types that an effect gave it or took from it are missing. |

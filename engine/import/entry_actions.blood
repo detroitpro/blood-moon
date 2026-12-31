@@ -14,19 +14,59 @@ priv fn entry_action(x: std.json.DocNode, attaches: u8, name_rule: Option<cards.
         // "Remove all counters from any number of creatures."
         "ChooseObjectsIntoTrackedSet" => true,
         // "Remove all counters from all permanents. It enters with a counter for each counter removed this way."
-        "RemoveCounter" => tag(e.get("scope") ?? e) == "All",
+        "RemoveCounter" | "TurnFaceDown" => tag(e.get("scope") ?? e) == "All",
+        // "Discard your hand." "You may return a nonland permanent you control to its owner's hand."
+        "Discard" | "Bounce" | "Sacrifice" => true,
+        // "You may reveal a Dragon card from your hand", when what follows isn't that it enters tapped.
+        "RevealFromHand" => !has_field(e, "on_decline"),
+        "FlipCoin" => mentions(e, "EnterAs"),
+        "Process" => true,
+        // "You may exchange his text box and another creature's."
+        "ChoosePermanent" => mentions(action, "ExchangeTextBoxes"),
         _ => false,
     }
+    if x.get("condition") is .Some(c) && tag(c) == "RevealedOrControls" { return .Some(shown_or_controlled(x, c, mut b)?) }
     if !acts { return .None }
-    only(x, "something done as it enters", "|event|execute|mode|valid_card|description|destination_zone|")?
-    let effects: Vec<cards.Do> = if tag(e) == "RevealHand" { [names_from_hands(action, mut b)?] } else {
-        let r = Reading { on_permanent: true, about_itself: true, attaches, instruction: text_in(x, "description").clone(), name_rule }
+    let optional = tag(at(x, "mode")?) == "Optional"
+    if optional && tag(e) != "Process" && tag(e) != "ChoosePermanent" { return .None }
+    only(x, "something done as it enters", "|event|execute|mode|valid_card|description|destination_zone|condition|")?
+    let gate = if has_field(x, "condition") { condition(at(x, "condition")?, Reading { on_permanent: true, about_itself: true }, mut b)? } else { cards.ALWAYS }
+    let effects: Vec<cards.Do> = if tag(e) == "ChoosePermanent" { exchanged_texts(action, optional, mut b)? } else if tag(e) == "Process" { processed_entry(action, optional, mut b)? } else if tag(e) == "RevealHand" { [names_from_hands(action, mut b)?] } else if tag(e) == "FlipCoin" { [form_by_coin(action, mut b)?] } else {
+        let r = Reading { entering: true, on_permanent: true, about_itself: true, attaches, instruction: text_in(x, "description").clone(), name_rule }
         chain(action, false, mut r, mut b, true)?
         if !r.targets.is_empty() || r.effects.is_empty() { fail Unsupported { what: "a target as it enters" } }
         // "The exiled card" in another ability of it is this one (CR 607.2a).
         [if step.what is .Exile { .. } { cards.Do { link_exile: true, ..step } } else { step } for step in r.effects]
     }
-    .Some(cards.Replacement { on: .Enter, change: .EnterAct(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(effects) })), recipient: .Object, on_its_entry: true })
+    .Some(cards.Replacement { on: .Enter, change: .EnterAct(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(effects) })), recipient: .Object, on_its_entry: true, only: gate })
+}
+
+/// "It enters with a +1/+1 counter if ...", said about the counters themselves, and "if X is 5 or more, with an additional X +1/+1 counters".
+/// The condition for all of them. None when the record says something else.
+priv fn conditioned_counters(action: std.json.DocNode, mut so: cards.Entry, mut b: cards.Book) -> Option<cards.ConditionId> fails { Unsupported } {
+    let e = action.get("effect") ?? action
+    let more = action.get("sub_ability")
+    let extra = more is .Some(x) && !x.is_null()
+    if tag(e) != "PutCounter" || !(if extra { has_field(at(action, "sub_ability")?, "condition") } else { has_field(action, "condition") }) { return .None }
+    let first = own_counters(action, "|kind|effect|description|${if extra { "sub_ability|" } else { "condition|" }}", mut b)?
+    so.counters = first.amount
+    so.kind = first.kind
+    let r = Reading { on_permanent: true, about_itself: true }
+    if !extra { return .Some(condition(at(action, "condition")?, r, mut b)?) }
+    let next = at(action, "sub_ability")?
+    let second = own_counters(next, "|kind|effect|description|condition|", mut b)?
+    if second.kind != first.kind { fail Unsupported { what: "entering with two kinds of counters" } }
+    let when = condition(at(next, "condition")?, r, mut b)?
+    let added = b.add_amount(.IfThenElse { when, yes: second.amount, no: b.add_amount(.Fixed(0)) })
+    so.counters = b.add_amount(.Sum { a: first.amount, b: added })
+    .Some(cards.ALWAYS)
+}
+priv fn own_counters(n: std.json.DocNode, fields: str, mut b: cards.Book) -> cards.EntryCount fails { Unsupported } {
+    only(n, "entering with counters", fields)?
+    let e = at(n, "effect")?
+    only(e, "entering with counters", "|type|counter_type|count|target|")?
+    if tag(e) != "PutCounter" || tag(at(e, "target")?) != "SelfRef" { fail Unsupported { what: "entering with counters on something else" } }
+    cards.EntryCount { kind: counter_kind(text_in(e, "counter_type"), mut b)?, amount: amount(at(e, "count")?, Reading { on_permanent: true }, mut b)? }
 }
 
 /// "Each opponent reveals their hand. You choose the name of a nonland card revealed this way" (CR 201.4).
@@ -70,4 +110,46 @@ priv fn life_bid(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.B
     let who: cards.Ref = if tag(who_) == "All" { .EachPlayer } else { about(who_, group, mut r, mut b)? }
     let any = text_in(e, "opening_bid") == "Any"
     .BidLife { who, opening: if any { 0 } else { number_in(e, "opening_bid")?.to_u32() }, any }
+}
+
+/// "You may put two cards your opponents own from exile into their owners' graveyards. If you do, it enters with four +1/+1 counters."
+priv fn processed_entry(action: std.json.DocNode, optional: bool, mut b: cards.Book) -> Vec<cards.Do> fails { Unsupported } {
+    only(action, "processing as it enters", "|kind|effect|sub_ability|description|")?
+    let e = at(action, "effect")?
+    only(e, "processing as it enters", "|type|count|")?
+    let n = number_in(e, "count")?
+    let next = at(action, "sub_ability")?
+    if !optional || n == 0 || n > 20 || !is_performed(at(next, "condition")?) { fail Unsupported { what: "processing as it enters under other terms" } }
+    let then = own_counters(next, "|kind|effect|description|condition|", mut b)?
+    [cards.always(.MayProcess(n.to_u32())), cards.Do { what: .PutCounters { what: .Itself, count: then.amount, kind: then.kind }, may: false, only: .Done }]
+}
+
+/// "You may reveal a Dragon card from your hand. If you do or if you control a Dragon, it enters with a +1/+1 counter on it."
+priv fn shown_or_controlled(x: std.json.DocNode, when: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
+    only(x, "a card shown as it enters", "|event|execute|mode|valid_card|description|destination_zone|condition|")?
+    only(when, "a card shown as it enters", "|type|reveal|filter|")?
+    if tag(at(x, "mode")?) != "Mandatory" { fail Unsupported { what: "a card shown as it enters, for something optional" } }
+    let then = own_counters(at(x, "execute")?, "|kind|effect|description|", mut b)?
+    let r = Reading { entering: true, on_permanent: true, about_itself: true }
+    let shown = cards_like(at(when, "reveal")?, r, mut b)?
+    let controls = b.add_condition(.Compare { left: b.add_amount(.Count { what: on_board(at(when, "filter")?, r, mut b)?, times: 1 }), than: .AtLeast, right: b.add_amount(.Fixed(1)) })
+    let either = b.add_condition(.AnyOf { a: b.add_condition(.ItWasDone), b: controls })
+    let steps: Vec<cards.Do> = [cards.always(.MayShowCard(shown)), cards.Do { what: .PutCounters { what: .Itself, count: then.amount, kind: then.kind }, may: false, only: .When(either) }]
+    cards.Replacement { on: .Enter, change: .EnterAct(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(steps) })), recipient: .Object, on_its_entry: true }
+}
+
+/// "You may exchange his text box and another creature's": the creature is chosen as it enters, and no target (CR 612.5, 614.12).
+priv fn exchanged_texts(action: std.json.DocNode, optional: bool, mut b: cards.Book) -> Vec<cards.Do> fails { Unsupported } {
+    only(action, "text boxes exchanged as it enters", "|kind|effect|sub_ability|description|")?
+    let e = at(action, "effect")?
+    only(e, "text boxes exchanged as it enters", "|type|filter|")?
+    let next = at(action, "sub_ability")?
+    only(next, "text boxes exchanged as it enters", "|kind|effect|description|")?
+    let swap = at(next, "effect")?
+    only(swap, "text boxes exchanged as it enters", "|type|first|second|")?
+    if tag(swap) != "ExchangeTextBoxes" || tag(at(swap, "first")?) != "SelfRef" || tag(at(swap, "second")?) != "SourceChosenObject" {
+        fail Unsupported { what: "text boxes of something else exchanged as it enters" }
+    }
+    let what = on_board(at(e, "filter")?, Reading { on_permanent: true }, mut b)?
+    [cards.always(b.pick(cards.PickPlan { what: .Permanent(what), least: if optional { 0 } else { 1 }, most: 1 })), cards.always(.ExchangeTexts { a: .Itself, b: .Picked })]
 }
