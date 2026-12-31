@@ -1034,3 +1034,15 @@ The record of Demonfire was written again after the comparison, with the same ru
 | Fyndhorn Druid | Second | CR 509.1h | It has to have been blocked. The word in the first draft means that it blocked. |
 | Garruk Relentless | Second | CR 120.1, 608.2c | The creature deals its damage to Garruk. The first draft keeps phase's record, where the creature deals it to itself. |
 | Astral Confrontation | Both in part | CR 601.2f, 506.2 | It counts the opponents that you attack at this moment. My first form also counted on another player's turn, and has a condition for it now. The first draft counts everybody that you attacked this combat, also when no attacker is left. |
+
+## Part R: the 53 cards of part S that are no back faces
+
+The first drafts are in `part-s-first.json` on part S's branch, my independent records in [second-s.json](second-s.json): 43 records for 53 cards. Nine cards need no record, because phase's own is right and only the engine misses the rule. Both writers name the same nine. Boltwave plays already, and its second face is a digital card. 42 cards have a record of both writers, and 39 pairs say the same rules. 12 cards are accepted.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Hedonist's Trove | First | CR 115.1 | One opponent is the target. I had kept phase's record of that line, and it compiles to the graveyards of all opponents without a target. My record has the first draft's form now. |
+| Qasali Ambusher | Second | CR 508.1b | The ruling: a creature that attacks only a planeswalker doesn't count. `Attacking` without a `scope` counts it. |
+| Soulflayer | Open | CR 607.2, 702.66a | The first draft asks whether the card is still in exile, mine doesn't. The text says "was exiled", and no ruling is about it. It needs a new word anyway. |
+
+The two forms of Dragon Grip compile to different rules only because one of them adds +0 to the toughness.
