@@ -353,6 +353,23 @@ Part Q's words for the cards that were on nobody's list.
 - `BecomeMonarch` with the target `TriggeringPlayer` makes the player of the event the monarch.
 - "If you didn't" after a step with its own condition is no `Not` `EffectOutcome`: a step that is skipped leaves the outcome of the step before. Write the step with an `else_ability`.
 - An `else_ability` is read before the targets of its own step. When both sides speak of a target, declare all targets first with `TargetOnly`, and name them with `ParentTargetSlot` and an `index`.
+- `Protection` with a `Filter` works for anything that a filter can say: `Not` a `Cmc` that equals the `ChosenNumber`, `SharesQuality` with `CardType` and the `reference` `ExiledBySource`, or a property next to `OnlyWhile` with `ChosenLabelIs`.
+- `Choose` with a `NumberRange` and `selection` `Random`, as a permanent enters: nobody chooses the number.
+- `DealtDamageToCreatureThisTurn` with `another: true` leaves out damage that it dealt to itself.
+- `BlockingAlone` is a property like `AttackingAlone`. `SharesQuality` with `LandType` only works for basic land cards.
+- `ArrangeLibraryTop` with a `count` and a `holder`: you put any number of the top cards of a target player's library on the bottom and the rest back on top.
+- An activated ability with the `activation_zone` `Exile` or `Command` can only put its own card onto the battlefield from there.
+- `ExileCastPermission` takes `enters_with_counter`, and `TopOfLibraryCastPermission` takes `enters_modifications` with a `cast_filter` and the `duration` `UntilEndOfTurn`.
+- `Explored` takes `revealed: "Land"` or `"Nonland"`. A `Scry` trigger with `scry_bottom_count: ["GE", 1]` hears cards that went to the bottom, and `TriggeringScryBottomCount` is how many.
+- `ChooseCounterKind` with the `domain` `Printed`, `excluding_kinds_on_target: true` and the `chooser` `Random` draws a kind that isn't there yet. `RemoveCounter` with a kind and an `UpTo` count lets you choose how many.
+- `ChooseOneOf` of entry counters in pairs is "your choice of two different counters": write every pair as a branch.
+- The modes of a spell can aim with X, such as "target creature with mana value X or less". The modes of an ability can't yet.
+- `OpponentAttacked` as a `player_scope`: with `Source` and `ThisTurn` each player that this creature attacked this turn. In an `AnyOf` with `Controller`, with `EventAttackers` and `ThisCombat`, you and the players that the creatures of this trigger attack.
+- `CantPhaseIn` in a `GenericEffect` right after `PhaseOut` or `PhaseOutAll`, with the duration `WhileControllingHost`, `WhileHostTapped`, or until the end of your next turn.
+- `AddTargetReplacement` about damage without a target takes an `expiry` `EndOfTurn`. About a move it takes a `ParentTargetSlot` too.
+- `ChooseFromZone` with `selection: "Random"` and the `candidate_source` `ParentTargets` also draws from target cards in a graveyard, with a `count`. After the move of those, `OtherLegalParentTargets` are the others.
+- "If it's a permanent card, you may put it onto the battlefield. Otherwise, you may ...": whoever refuses the first offer gets the second one too. Write that offer twice, as the `else_ability` and as a `sub_ability` with `Not` `EffectOutcome`.
+- "The same name as another permanent you control" is `SharesQuality` with a `reference` that has `Another`: another than the permanent that is asked about.
 
 ## Words for Unfinity
 
