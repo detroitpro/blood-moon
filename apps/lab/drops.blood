@@ -1,0 +1,151 @@
+/// `lab drops CARDS.json [PART OF]`: what the importer reads past without a word. Every field, word, number and list of the records that
+/// we play is changed into something nobody knows, one at a time. The importer has to refuse each. What it accepts is printed as
+/// `same` (it never looks there) or `other` (it takes the unknown for something it knows), with a card for an example.
+///
+/// The last lines count the places, one line for each kind of change. Those numbers can only get smaller.
+/// `PART OF` splits the cards, so that several can run side by side. Then the counts are for one part only.
+namespace lab
+
+/// So many examples for each place in a record. The same place on another card says the same.
+priv const DROPS_EACH: u32 = 3
+/// And so many different values for one place.
+priv const DROPS_VALUES: u32 = 80
+
+@derive(Copy, Eq, std.EnumTag) priv enum Spoil { Field, Unknown, Word, Number, Flag, Longer }
+priv struct Site { how: Spoil, place: str, value: str }
+
+/// Texts, names, and what other programs show or count. No rule depends on them, or the reader has its own checks for them.
+priv fn is_wording(key: str) -> bool {
+    "|description|name|oracle_text|text|label|options|mode_descriptions|source_text|flavor_name|printed_ref|rulings|scryfall_oracle_id|scryfall_id|legalities|sets|rarities|printings|metadata|source_printing_ids|parse_warnings|printed_clause|target_prompt|tap_display|non_ability_text|bracket_signals|is_commander|is_oathbreaker|brawl_commander|face_index|".contains("|$key|")
+}
+
+priv fn is_free_word(key: str) -> bool { "|Subtype|subtypes|subtype|types|counter_type|counter_types|choices|partner|result|face_name|fragment|".contains("|$key|") }
+
+priv fn node_label(n: std.json.DocNode, key: str) -> str {
+    if n.get("type") is .Some(t) { if t.as_str() is .Some(word) { return word.clone() } }
+    "($key)"
+}
+
+/// Copies a record. At the place with the number `goal` it puts something unknown. With `goal` too high it only lists the places.
+priv fn spoil(n: std.json.DocNode, place: str, key: str, goal: u64, mut at: u64, mut sites: Vec<Site>, mut out: std.bytes.Bytes) {
+    if n.is_object() {
+        let label = node_label(n, key)
+        let here = if place == "" { label.clone() } else { "$place>$label" }
+        out.push_byte('{')
+        if step_site(.Field, "$here.*", "", goal, mut at, mut sites) { out.push_str("\"zz_unknown\":\"Zz\",") }
+        let fields = n.fields()
+        let first = true
+        while fields.next(n) is .Some(f) {
+            if !first { out.push_byte(',') }
+            first = false
+            let k = f.key_str()
+            out.push_str(std.json.encode<str>(k))
+            out.push_byte(':')
+            if is_wording(k) || (k == "layout" && key == import.OTHER) { out.push_bytes(f.value.raw_bytes()); continue }
+            let spot = "$here.$k"
+            if step_site(.Unknown, spot, short_value(f.value), goal, mut at, mut sites) { out.push_str("{\"type\":\"ZzUnknown\"}"); continue }
+            // Two levels say enough about where a place is.
+            spoil(f.value, "$label.$k", k, goal, mut at, mut sites, mut out)
+        }
+        if n.len() == 0 && out.view_of()[out.len() - 1] == ',' { out.push_str("\"zz_more\":\"Zz\"") }
+        out.push_byte('}')
+        return
+    }
+    if n.is_array() {
+        out.push_byte('[')
+        let items = n.elems()
+        let first = true
+        let words = false
+        while items.next(n) is .Some(x) {
+            if !first { out.push_byte(',') }
+            first = false
+            if x.as_str() is .Some(_) { words = true }
+            spoil(x, place, key, goal, mut at, mut sites, mut out)
+        }
+        if n.len() > 0 && !(words && is_free_word(key)) && step_site(.Longer, "$place[]", "", goal, mut at, mut sites) { out.push_str(if words { ",\"ZzUnknown\"" } else { ",{\"type\":\"ZzUnknown\"}" }) }
+        out.push_byte(']')
+        return
+    }
+    if n.as_str() is .Some(word) {
+        // Creature types, counters and names of cards are free words. Nobody can say that one doesn't exist.
+        if is_free_word(key) { out.push_bytes(n.raw_bytes()); return }
+        if step_site(.Word, place, word, goal, mut at, mut sites) { out.push_str("\"ZzUnknown\""); return }
+    } else if n.as_bool() is .Some(on) {
+        if step_site(.Flag, place, "$on", goal, mut at, mut sites) { out.push_str(if on { "false" } else { "true" }); return }
+    } else if n.as_i64() is .Some(k) {
+        if step_site(.Number, place, "$k", goal, mut at, mut sites) { out.push_i64(k + 1); return }
+    }
+    out.push_bytes(n.raw_bytes())
+}
+
+priv fn step_site(how: Spoil, place: str, value: str, goal: u64, mut at: u64, mut sites: Vec<Site>) -> bool {
+    let mine = at == goal
+    if goal == std.u64.MAX { sites.push(Site { how, place: place.clone(), value: value.clone() }) }
+    at += 1
+    mine
+}
+
+priv fn short_value(n: std.json.DocNode) -> str {
+    if n.as_str() is .Some(word) { return word.clone() }
+    if n.is_object() { return node_label(n, "{}") }
+    if n.is_array() { return "[${n.len()}]" }
+    std.text.from_utf8_lossy(n.raw_bytes())
+}
+
+priv fn spoil_name(how: Spoil) -> str { match how { .Field => "extra field", .Unknown => "unknown value", .Word => "unknown word", .Number => "other number", .Flag => "other flag", .Longer => "longer list" } }
+
+priv fn find_drops(cards_path: str, part: u64, of: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let written = accepted_written()?
+    let bytes = std.sys.Fs.read(cards_path)?
+    let backs = import.Backs.read(bytes)?
+    let all = std.json.Cursor.new(bytes)
+    let doc = std.json.Doc.new()
+    let seen: Map<str, u32> = Map.new()
+    let index: u64 = 0
+    // How many places there are for each kind of change, and how many of them take it without a word.
+    let places: Vec<Set<str>> = [Set.new() for _ in 0..6]
+    let silent: Vec<Set<str>> = [Set.new() for _ in 0..6]
+    while all.next_field()? is .Some(f) {
+        if import.is_back(f.value)? { continue }
+        index += 1
+        if index % of != part { continue }
+        import.read_record(mut doc, backs.whole(f.value)?, .Some(written))?
+        let base = cards.Book.new()
+        if !(try { let _ = import.card(doc.root(), mut base)?; true } catch { import.Unsupported { .. } => false }) { continue }
+        let name = f.value.field("name")?.as_str()?
+        let sites: Vec<Site> = []
+        let at: u64 = 0
+        let nowhere = std.bytes.Bytes.new()
+        spoil(doc.root(), "", "card", std.u64.MAX, mut at, mut sites, mut nowhere)
+        for i in 0..sites.len() {
+            let site = sites.get_view(i) ?? continue
+            let key = "${spoil_name(site.how)}|${site.place}|${if site.how is .Number { "" } else { site.value }}"
+            let n = seen.lookup(key) ?? 0
+            if n >= DROPS_EACH { continue }
+            // Names and creature types: enough of them say the same.
+            let many = "${spoil_name(site.how)}|${site.place}"
+            let values = seen.lookup(many) ?? 0
+            if n == 0 { if values >= DROPS_VALUES { continue }; seen.insert(many, values + 1) }
+            seen.insert(key.clone(), n + 1)
+            let out = std.bytes.Bytes.new()
+            let here: u64 = 0
+            let none: Vec<Site> = []
+            spoil(doc.root(), "", "card", i, mut here, mut none, mut out)
+            let changed = std.json.Doc.parse_bytes(out.view_of())?
+            let kind = std.EnumTag.tag(site.how)
+            let _ = places[kind].insert(site.place.clone())
+            let book = cards.Book.new()
+            let ok = try { let _ = import.card(changed.root(), mut book)?; true } catch { import.Unsupported { .. } => false }
+            if !ok { continue }
+            let alike = base.same_rules(book)
+            // Another number or the other answer is a card of its own, and right to be read. Only when nothing changes nobody looked.
+            if !alike && (site.how is .Number || site.how is .Flag) { continue }
+            let _ = silent[kind].insert(site.place.clone())
+            line("${if alike { "same" } else { "other" }}|$key|${site.value}|$name")
+        }
+    }
+    for how in [Spoil.Field, .Unknown, .Word, .Number, .Flag, .Longer] {
+        let kind = std.EnumTag.tag(how)
+        line("# ${spoil_name(how)}: ${silent[kind].len()} of ${places[kind].len()} places")
+    }
+}
