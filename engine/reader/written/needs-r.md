@@ -172,7 +172,6 @@ Mechanisms that several cards need come first.
 | 1 | One spell each turn from the cards exiled with this | `ExileCastPermission` with the frequency `OncePerTurn`. The lands have a permission without a limit | CR 601.3, 607.2a | - | Hedonist's Trove |
 | 1 | Aura spells with "enchant creature" | `WithKeyword` with `Enchant` and its filter, in `CastWithFlash` | CR 702.5a, 601.3b | - | Rootwater Shaman |
 | 1 | Two different counts of entry counters from one permanent | two `ChangeZone` replacements on one permanent, one for mana value 4 or less and one for the rest | CR 614.1c, 614.12 | - | Thunderous Velocipede |
-| 1 | An effect that ends takes away the artifact subtypes too, not only the creature types | `RemoveAllSubtypes` with the set `Artifact` | CR 205.1a | - | Captain Rex Nebula |
 
 ## Cards that stay out
 
