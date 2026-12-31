@@ -1689,3 +1689,17 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | the other 29 | Both the same. | |
 
 Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+
+## Part R: 21 records of open-R.json, read by part X
+
+Part X wrote 16 of them in full before it opened mine, and had the meaning of the other five ready. The compiled forms were compared. 20 are in accepted.json.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Rottenmouth Viper | Part X's. Each opponent makes all of their choices before the next opponent does, and mine went around the table once for each counter. The discards and losses still don't happen together at the end. | official ruling |
+| Ugin, the Ineffable | Mine: the token first and then the exiled card. | text |
+| Zombie Boa | Mine: each activation keeps the color that was chosen for it. | CR 608.2h |
+| Sinister Concierge | Mine: a creature card that has suspend already doesn't get it a second time. | text |
+| the other 16 | Mine. Part X's say the same. | |
+
+Discover the Impossible is open. The spell has to be an instant and not the card: a creature card with an instant Adventure can be cast that way. Part X writes the word for it.
