@@ -151,6 +151,8 @@ priv fn read_detach(e: std.json.DocNode, group: u64, mut r: Reading, mut b: card
         if tag(a) == "SelfRef" || tag(a) == "ParentTarget" { return .Detach(about(a, group, mut r, mut b)?) }
         fail Unsupported { what: "unattaching an unidentified attachment" }
     }
+    // The delayed event has checked that this slot is its own object, and what it has to be attached to.
+    if tag(a) == "ParentTargetSlot" && r.is_trigger && r.event == "object" && r.targets.is_empty() { return .Detach(.It) }
     let attachments = on_board(a, r, mut b)?
     let host = about(h, group, mut r, mut b)?
     .DetachFrom { host, attachments }
@@ -435,6 +437,13 @@ priv fn search(e: std.json.DocNode, put: std.json.DocNode, group: u64, mut r: Re
         } else if tag(x) == "Typed" && is_player(x) && text_in(x, "controller") == "TriggeringPlayer" {
             by_controller = true
             if has_that_player(r) { .ThatPlayer } else { fail Unsupported { what: "search of a trigger player" } }
+        } else if tag(x) == "Typed" && (text_in(x, "controller") == "ParentTargetOwner" || text_in(x, "controller") == "ParentTargetController") {
+            // "Search its owner's graveyard, hand, and library": the spell's controller searches.
+            only(x, "a search of a target's player", "|type|controller|type_filters|properties|")?
+            let .Some((slot, 1u32)) = r.last else { fail Unsupported { what: "a search of a target's player without one target" } }
+            if size_in(x, "type_filters") + size_in(x, "properties") != 0 { fail Unsupported { what: "a search of a target's player with other terms" } }
+            by_controller = true
+            if text_in(x, "controller") == "ParentTargetOwner" { .TargetOwner(slot) } else { .TargetController(slot) }
         } else if tag(x) == "Typed" {
             by_controller = true
             about(x, group, mut r, mut b)?
@@ -1567,8 +1576,7 @@ priv fn permitted_until(x: std.json.DocNode) -> cards.Until fails { Unsupported 
     fail Unsupported { what: "leave to play for a strange time" }
 }
 
-/// "Exile all cards from target player's hand and graveyard" at once, or "search their graveyard, hand and library for all
-/// cards with that name": whoever searches must find what everybody can see (CR 701.23b, 701.23e).
+/// "Exile all cards from target player's hand and graveyard" at once.
 priv fn exile_from_zones(e: std.json.DocNode, all: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     only(e, "exiling from several zones", "|type|destination|target|actor|")?
     if r.may || r.later || r.scope.is_some() { fail Unsupported { what: "a choice of what to exile from several zones" } }
@@ -1583,21 +1591,6 @@ priv fn exile_from_zones(e: std.json.DocNode, all: std.json.DocNode, mut r: Read
         let zones = match place {
             .Board => zones_of([.Battlefield]), .Graveyard => zones_of([.Graveyard]), .Hand => zones_of([.Hand]), .Exile | .Stack | .Library | .Command => fail Unsupported { what: "exiling from another zone" },
             .Several { zones } => zones,
-        }
-        if zones == zones_of([.Graveyard, .Hand, .Library]) {
-            let who: cards.Ref = match side_in(part, r)? {
-                .Target(k) => .Target(k), .TargetController(k) => .TargetController(k), .TargetOwner(k) => .TargetOwner(k),
-                _ => fail Unsupported { what: "a search of several zones of nobody in particular" },
-            }
-            if count != 1 || !std.text.ascii_lower_str(r.instruction).contains("for all cards with") || r.effects.is_empty() { fail Unsupported { what: "a search of several zones for something else" } }
-            // "That name" is the chosen one, and not the name of the player who was aimed at.
-            if r.effects[r.effects.len() - 1].what is .Choose(_) { fail Unsupported { what: "a search for a chosen name that the record leaves out" } }
-            // The filter is about those cards, whoever controls them now.
-            let .Is { all_of, none_of, tests, .. } = f else { fail Unsupported { what: "a search for one of several things" } }
-            let these = b.add_filter(.Is { all_of, none_of, side: .Anyone, tests })
-            let many = b.add_amount(.Fixed(std.i32.MAX))
-            add_step(mut r, .Search { who, what: these, count: many, to: .Exile, include_hand_and_graveyard: true, by_controller: true, finds_public: true })
-            return
         }
         for (zone, from) in [(state.Zone.Battlefield, cards.MoveOrigin.Field), (.Hand, .Hand), (.Graveyard, .Graveyard)] {
             if zones & zones_of([zone]) != 0 { steps.push(cards.always(.MoveAll { what, from, to: .Exile })); zones &= ~zones_of([zone]) }
@@ -1614,4 +1607,29 @@ priv fn returns_from_graveyard(r: Reading) -> bool {
     words.starts_with("when ~ dies, return it to the battlefield ") || words.contains("when ~ dies this turn, return it to the battlefield ") ||
         (words.contains("if this card is in your graveyard") && words.contains("return this card to the battlefield")) ||
         (r.attaches == 1 && words.starts_with("when enchanted creature dies, return this card to the battlefield at the beginning of the next end step"))
+}
+
+/// "Search its controller's graveyard, hand, and library for all cards with the same name and exile them."
+priv fn names_three_zones(e: std.json.DocNode) -> bool {
+    mentions(e.get("target") ?? e, "InAnyZone") && mentions(e.get("target") ?? e, "Library") && mentions(e.get("target") ?? e, "SameNameAsParentTarget")
+}
+/// Phase moves them all at once. The player searches, so those in hidden zones can be missed (CR 701.23b).
+priv fn sweep_by_name(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "a search by name", "|type|origin|destination|target|")?
+    let x = at(e, "target")?
+    only(x, "a search by name", "|type|type_filters|controller|properties|")?
+    let props = at(x, "properties")?
+    let zones = item(props, 0)
+    let .Some((slot, 1u32)) = r.last else { fail Unsupported { what: "a search by name without one target" } }
+    let whole = size_in(x, "type_filters") == 0 || (size_in(x, "type_filters") == 1 && has_word(x, "type_filters", "Card"))
+    if tag(x) != "Typed" || !whole || has_field(e, "origin") || text_in(e, "destination") != "Exile" || props.len() != 2 || tag(zones) != "InAnyZone" || size_in(zones, "zones") != 3 ||
+        !["Graveyard", "Hand", "Library"].all({ z => has_word(zones, "zones", z) }) || tag(item(props, 1)) != "SameNameAsParentTarget" {
+        fail Unsupported { what: "a search by name in other zones" }
+    }
+    let who: cards.Ref = match text_in(x, "controller") {
+        "ParentTargetController" => .TargetController(slot), "ParentTargetOwner" => .TargetOwner(slot),
+        other => fail Unsupported { what: "a search by name for $other" },
+    }
+    let what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.SameNameAsTarget(slot)]) })
+    .Search { who, what, count: b.add_amount(.Fixed(1000)), to: .Exile, require_count: true, by_controller: true, include_hand_and_graveyard: true }
 }
