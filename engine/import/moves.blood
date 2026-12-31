@@ -1941,10 +1941,13 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         return
     }
     if tag(p) != "PlayFromExile" { fail Unsupported { what: "leave to play, ${tag(p)}" } }
-    only(p, "leave to play", "|type|duration|mode|granted_to|mana_spend_permission|without_paying_mana_cost|card_filter|only_during_next_turn|single_use|uses|cast_cost_modifier|opponent_cast_surcharge|play_window|graveyard_destination_replacement|alt_ability_cost|one_per_card_type|on_use|while_on_top|spell_keyword|enters_tapped|")?
+    only(p, "leave to play", "|type|duration|mode|granted_to|mana_spend_permission|without_paying_mana_cost|card_filter|only_during_next_turn|single_use|uses|cast_cost_modifier|opponent_cast_surcharge|play_window|graveyard_destination_replacement|graveyard_replacement|invalidation|provenance|alt_ability_cost|one_per_card_type|on_use|while_on_top|spell_keyword|enters_tapped|")?
+    let asks_source = false
     if p.get("play_window") is .Some(window) && !window.is_null() {
         only(window, "when a permission can be used", "|condition|")?
         let when = condition(at(window, "condition")?, Reading { instruction: "", ..r.clone() }, mut b)?
+        asks_source = mentions(window, "SelfRef")
+        if asks_source && (gate != cards.ALWAYS || !r.on_permanent) { fail Unsupported { what: "a permission with conditions about two things" } }
         gate = if gate == cards.ALWAYS { when } else { b.add_condition(.Both { a: gate, b: when }) }
     }
     let how = text_in(p, "mode")
@@ -1952,13 +1955,20 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
     let after: cards.SpellAfter = match text_in(p, "graveyard_destination_replacement") {
         "" => .Usual, "Exile" => .Exile, other => fail Unsupported { what: "a spell from exile that then goes to $other" },
     }
-    let any_mana: cards.AnyMana = match text_in(p, "mana_spend_permission") {
-        "" => .No, "AnyColor" => .Colour, "AnyTypeOrColor" => .Type,
-        other => fail Unsupported { what: "leave to play with $other" },
+    if p.get("graveyard_replacement") is .Some(to) && !to.is_null() {
+        only(to, "where a spell goes instead of the graveyard", "|type|")?
+        if tag(to) != "Exile" { fail Unsupported { what: "a spell from exile that then goes to ${tag(to)}" } }
+        after = .Exile
     }
-    let while_source = text(at(p, "duration")?) == "WhileHostOnBattlefield"
-    if while_source && (!r.on_permanent || for_owner) { fail Unsupported { what: "a permission for as long as something else remains" } }
-    let until = if while_source { cards.Until.Always } else { permitted_until(at(p, "duration")?, for_owner)? }
+    // "Until you exile another card with this enchantment."
+    let until_next = p.get("invalidation") is .Some(x) && !x.is_null()
+    if until_next {
+        let x = at(p, "invalidation")?
+        only(x, "what ends a permission", "|type|")?
+        if tag(x) != "UntilNextGrantFromSameSource" || for_owner || !r.on_permanent { fail Unsupported { what: "a permission that ends with ${tag(x)}" } }
+    }
+    let any_mana = any_mana_word(p)?
+    let (until, ends) = permission_end(at(p, "duration")?, for_owner, r)?
     let uses: cards.PermitUses = if yes(p, "single_use") { .One } else { match number_in(p, "uses")? { 0 => .Any, 1 => .One, 2 => .Two, n => fail Unsupported { what: "leave to play $n of the cards" } } }
     let single_use = !(uses is .Any)
     let opponent_tax: u32 = if p.get("opponent_cast_surcharge") is .Some(more) && !more.is_null() {
@@ -1981,6 +1991,9 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
         "SelfRef" if r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Lend { until: .CastSourceFromExile, .. } => .Paid,
         "SelfRef" => .Itself,
         "EventObjects" if r.keeps_attackers => .Kept,
+        "TrackedSetFiltered" => exiled_before(target, r)?,
+        // "Exile a face-down permanent you control: you may play that card this turn."
+        "CostPaidObject" if r.effects.is_empty() && !r.is_trigger => { only(target, "the card that paid the cost", "|type|")?; .Paid }
         other => fail Unsupported { what: "leave to play $other" },
     }
     let free = yes(p, "without_paying_mana_cost")
@@ -2026,7 +2039,15 @@ priv fn may_play(e: std.json.DocNode, mut b: cards.Book, mut r: Reading, given: 
     if one_per_type { terms.push(.OnePerType) }
     if p.get("spell_keyword") is .Some(word) && !word.is_null() { terms.push(.CostsLess(lower_price(word, r, mut b)?)) }
     if yes(p, "enters_tapped") { terms.push(.EntersTapped) }
-    if while_source { terms.push(.WhileSource) }
+    if ends is .Some(term) { terms.push(term) }
+    if until_next { terms.push(.UntilNext) }
+    if asks_source { terms.push(.AsksSource) }
+    match text_in(p, "provenance") {
+        "" => {}
+        // "You may cast it from your graveyard as an Adventure."
+        "GraveyardAdventure" if text_in(p, "mode") == "Cast" => terms.push(.OtherFace),
+        other => fail Unsupported { what: "leave to play with provenance $other" },
+    }
     if yes(p, "while_on_top") {
         if for_owner || !(what is .Moved) || r.effects.len() < r.branch_start + 2 || !(r.effects[r.effects.len() - 2].what is .Reveal { who: .You, count } && b.amount(count) == cards.Amount.Fixed(1)) {
             fail Unsupported { what: "a permission for a card on top of a library that wasn't just revealed" }
@@ -2069,7 +2090,7 @@ priv fn permission_trigger(n: std.json.DocNode, mut b: cards.Book) -> u32 fails 
 
 /// Whether the filter names card types other than land, and nothing else.
 priv fn permits_only_kinds(n: std.json.DocNode) -> bool {
-    tag(n) == "Typed" && size_in(n, "type_filters") == 1 && size_in(n, "properties") == 0 && text_in(n, "controller") == "" && !mentions(n, "Land") && !mentions(n, "Card") && !mentions(n, "Non")
+    tag(n) == "Typed" && size_in(n, "type_filters") == 1 && n.get("type_filters") is .Some(all) && item(all, 0).get("Subtype").is_none() && size_in(n, "properties") == 0 && text_in(n, "controller") == "" && !mentions(n, "Land") && !mentions(n, "Card") && !mentions(n, "Non")
 }
 
 priv fn permission_spell_kinds(n: std.json.DocNode) -> u32 fails { Unsupported } {
@@ -2145,6 +2166,19 @@ priv fn conceal_exiled(e: std.json.DocNode, group: u64, mut r: Reading, mut b: c
     let what = about(to, group, mut r, mut b)?
     if !(what is .Moved || what is .Picked) { fail Unsupported { what: "concealment of an untracked card" } }
     .ConcealExiled { what, for_owner }
+}
+/// The ends that aren't a point in time: "for as long as you control this", and the next turn of somebody else.
+priv fn permission_end(x: std.json.DocNode, for_owner: bool, r: Reading) -> (cards.Until, Option<cards.PermitTerm>) fails { Unsupported } {
+    let lasting = match text(x) { "WhileHostOnBattlefield" | "UntilHostLeavesPlay" => Option<cards.PermitTerm>.Some(.WhileSource), "WhileControllingHost" => Option<cards.PermitTerm>.Some(.WhileYouControl), _ => Option<cards.PermitTerm>.None }
+    if lasting.is_some() {
+        if !r.on_permanent || for_owner { fail Unsupported { what: "a permission for as long as something else remains" } }
+        return (.Always, lasting)
+    }
+    if x.get("UntilNextTurnOf") is .Some(who) {
+        only(who, "the turn that ends a permission", "|player|")?
+        if tag(at(who, "player")?) == "Controller" { return (.YourTurn, if for_owner { .Some(.UntilTheirTurn) } else { .None }) }
+    }
+    (permitted_until(x, for_owner)?, .None)
 }
 priv fn permitted_until(x: std.json.DocNode, for_owner: bool = false) -> cards.Until fails { Unsupported } {
     match text(x) { "UntilEndOfTurn" => { return .EndOfTurn }, "UntilYourNextTurn" => { return .YourTurn }, "Permanent" => { return .Always }, "WhileControllingHost" => { return .WhileControllingHost }, _ => {} }
