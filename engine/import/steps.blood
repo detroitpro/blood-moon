@@ -159,6 +159,8 @@ priv struct Reading {
     mass_move: bool = false
     /// The latest step put the latest target somewhere else, so "it" is what it is there.
     has_moved: bool = false
+    /// This instruction is one for a player, so "that" isn't the card that was moved or shown just before.
+    wants_player: bool = false
     /// Phase writes modes of an activated ability as abilities.
     in_modes: bool = false
     /// A target depends on {X}.
@@ -673,6 +675,9 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             fail Unsupported { what: "a tap followed by damage with an unclear source or recipient" }
         }
     }
+    if r.scope.is_some() && r.only is .When(_) && a.get("condition") is .Some(x) && mentions(x, "ScopedPlayerMatches") && tag(e.get("target") ?? e) == "OriginalController" {
+        fail Unsupported { what: "an instruction for you, once for each player who fits" }
+    }
     if (tag(e) == "LoseLife" || tag(e) == "Discard") && r.scope.is_some() && r.only is .When(_) && a.get("condition") is .Some(x) &&
         (mentions(x, "ScopedPlayer") || mentions(x, "ScopedPlayerMatches")) {
         if next is .Some(x) && !x.is_null() { fail Unsupported { what: "a scoped condition with a following effect" } }
@@ -858,6 +863,8 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
         if independent || link != "" || r.scope.is_some() || r.in_repeat || is_simultaneous || has_field(a, "unless_pay") ||
             other.is_some() { fail Unsupported { what: "an exile list slot with separate timing" } }
         join_exile(start, mut r, mut b)?
+    } else if r.join && !independent && link == "" && r.scope.is_none() && !r.in_repeat && !is_simultaneous && !has_field(a, "unless_pay") && other.is_none() {
+        join_leaving(start, mut r, mut b)
     }
     if tag(e) == "Counter" && next is .Some(then) && counter_exiles(then, r.instruction)? && r.effects.len() == start + 1 {
         if r.effects[start].what is .Counter(what) {
@@ -869,6 +876,9 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     if tag(e) == "PreventDamage" && next is .Some(then) && mentions(then, "EventContextAmount") {
         prevention_report(e, then, mut r, mut b)?
         next = then.get("sub_ability")
+    }
+    for i in start..r.effects.len() {
+        if addressed_wrongly(r.effects[i].what, r.targets) { fail Unsupported { what: "${tag(e)} for a player that is an object, or the other way round" } }
     }
     if has_field(a, "target_constraints") { constrain_targets(at(a, "target_constraints")?, before, mut r, mut b)? }
     if a.get("illegal_targets_disposition") is .Some(x) && !x.is_null() {
@@ -1434,7 +1444,9 @@ priv fn join_forces(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fail
 priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let last = r.effects.len()
     if last == r.branch_start { fail Unsupported { what: "instead of something with a condition" } }
-    if r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may {
+    // A card that was searched for goes elsewhere instead: the search belongs to both.
+    let found = r.instruction_start == last - 1 && r.effects[last - 1].what is .Search { to: .Hand, .. }
+    if r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may || found {
         if r.instruction_start < r.branch_start || r.instruction_start >= last { fail Unsupported { what: "instead of something with a condition" } }
         // That instruction has a condition of its own, a choice or a price: both become the branches of one step.
         r.replaces = .Some(this)
@@ -1452,6 +1464,11 @@ priv fn join_instead(this: cards.ConditionId, start: u64, mut r: Reading, mut b:
     if r.effects.len() == start || from >= start { fail Unsupported { what: "instead of something with a condition" } }
     let old = r.effects.slice(from, start)
     let new = r.effects.slice(start, r.effects.len())
+    // "Put it into your hand. If ..., put that card onto the battlefield instead": the search stays, and the card goes elsewhere.
+    if old.len() == 1 && new.len() == 1 && new[0].what is .PutOntoField { what: .Moved, tapped, .. } &&
+        old[0].what is .Search { who, what, count, to: .Hand, reveal, forward_result, require_count, common_land_type, or_graveyard, face_down, by_controller, up_to, shuffle, include_hand_and_graveyard } {
+        new[0] = cards.Do { what: .Search { who, what, count, to: if tapped { .FieldTapped } else { .Field }, reveal, forward_result, require_count, common_land_type, or_graveyard, face_down, by_controller, up_to, shuffle, include_hand_and_graveyard }, ..old[0] }
+    }
     // "If you do, put a counter on it": the question whether you did belongs to both.
     let outer: cards.If = if old[0].only is .Done || old[0].only is .NotDone { old[0].only } else { .Always }
     if old[0].only is .Otherwise || old[0].only is .AsBefore { fail Unsupported { what: "instead of something with a condition" } }
@@ -1640,6 +1657,7 @@ priv fn joined(first: cards.Effect, then: cards.Effect) -> Option<cards.Effect> 
     let (a, b_): (cards.Ref, cards.Ref) = match first {
         .Bounce(a) => { let .Bounce(x) = then else { return .None }; (a, x) }
         .Exile { what: a, more: false, face_down } => { let .Exile { what: x, more: false, face_down: same } = then else { return .None }; if same != face_down { return .None }; (a, x) }
+        .ToHand(a) => { let .ToHand(x) = then else { return .None }; (a, x) }
         _ => return .None,
     }
     let .Target(n) = b_ else { return .None }
@@ -1649,7 +1667,46 @@ priv fn joined(first: cards.Effect, then: cards.Effect) -> Option<cards.Effect> 
         .Itself => .ItselfAndTarget(n),
         _ => return .None,
     }
-    .Some(if first is .Exile { face_down, .. } { .Exile { what: both, face_down } } else { .Bounce(both) })
+    // `objects_or_card` knows a card in a graveyard only one by one.
+    if first is .ToHand(_) && both is .ItselfAndTarget(_) { return .None }
+    .Some(match first { .Exile { face_down, .. } => .Exile { what: both, face_down }, .ToHand(_) => .ToHand(both), _ => .Bounce(both) })
+}
+/// Whether what this destroys can be regenerated, when it does nothing else besides.
+priv fn plain_destruction(what: cards.Effect) -> Option<bool> {
+    match what {
+        .Destroy { no_shield, keep_copy, .. } if !keep_copy => .Some(no_shield),
+        .DestroyAll { no_shield, minimum_power, .. } if minimum_power == cards.NO_AMOUNT => .Some(no_shield),
+        _ => .None,
+    }
+}
+/// "Destroy target enchantment and all others with the same name", "exile it and all creatures": the last two steps are
+/// one event, so what leaves with the one sees the other leave (CR 608.2c, 603.10a).
+priv fn join_leaving(start: u64, mut r: Reading, mut b: cards.Book) {
+    if start <= r.branch_start || r.effects.len() != start + 1 { return }
+    let (prior, next) = (r.effects[start - 1], r.effects[start])
+    if prior.may || next.may || prior.count_moves != 0 || next.count_moves != 0 || !(next.only == prior.only || next.only is .AsBefore) { return }
+    let both: cards.Effect = match next.what {
+        .Destroy { .. } | .DestroyAll { .. } => {
+            let no_shield = plain_destruction(next.what)
+            if no_shield.is_none() { return }
+            let parts: Vec<cards.Do> = if prior.what is .DestroyTogether { parts, no_shield: same } && no_shield == .Some(same) { [b.effect(parts, i) for i in 0..parts.count] }
+                else if plain_destruction(prior.what) == no_shield { [prior] } else { return }
+            parts.push(next)
+            .DestroyTogether { parts: b.effects(parts), no_shield: no_shield == .Some(true) }
+        }
+        .MoveAll { to: .Exile, face_down: false, .. } => {
+            let parts: Vec<cards.Do> = match prior.what {
+                .Exile { face_down: false, more: false, .. } => [prior],
+                .ExileTogether(parts) => [b.effect(parts, i) for i in 0..parts.count],
+                _ => return,
+            }
+            parts.push(next)
+            .ExileTogether(b.effects(parts))
+        }
+        _ => return,
+    }
+    r.effects.truncate(start - 1)
+    r.effects.push(cards.Do { what: both, ..prior })
 }
 priv fn you(r: Reading) -> cards.Ref { r.scope ?? .You }
 priv fn decider(who: cards.Ref) -> cards.Decider fails { Unsupported } {
