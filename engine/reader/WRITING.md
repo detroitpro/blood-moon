@@ -629,3 +629,15 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
+
+Words of part W's evening:
+
+- The trigger `Foretell`, and `ChangesZoneAll` with the destination `Library` for cards that go into a library from another zone. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
+- `counted_targets` with a filter, on a trigger for `SpellCast`: `TargetCountOfSpell` is then the number of its different targets like that.
+- A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSourceController` is its controller.
+- `Owner` as the player of `RevealUntil` is the owner of the source. `AddAllLandTypes` gives every land type.
+- `AddRestriction` of `DamagePreventionDisabled` with the `scope` `ParentTarget`: damage to that target can't be prevented or go elsewhere.
+- After `PreventDamage`, a `CreateDelayedTrigger` for the next end step puts counters on the target for what was prevented.
+- `CountersPersistAcrossZones` without a hand and a library. `GrantingObjectCaster` is the player whose spell gave the ability.
+- `GrantAbility` works in a static ability with the `active_zones` `Graveyard`.
+- Deeds in `rules/last_deeds.blood`: `OnlyOneBlocks`, `RideAway` and `TheyRevealToCast` with a `filter`, and in `rules/card_deeds.blood` `DrawAttacks` and `ExiledForIt`.
