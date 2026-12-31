@@ -779,4 +779,5 @@ Words for a few cards each:
 - `SpareTheHighest` with `sides`: each player rolls such a die, and the source cannot attack the opponents with the highest result or their planeswalkers this combat.
 - `HealDamage` with a `target` takes all damage off it, also in the place of a destruction. The static mode `EntersOnlyIfPaidFor` is for a permanent that is exiled unless mana was spent to cast it.
 - `declined` on a step with `WhenYouDo` is what happens when nothing was done. It belongs to the instruction before, and not to the new ability.
+- `EachPledges` with two `options` is what each player chooses as a permanent enters, and the property `ControllerPledged` with `which` 0 or 1 asks for it.
 - Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
