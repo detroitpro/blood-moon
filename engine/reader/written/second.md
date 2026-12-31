@@ -1345,3 +1345,16 @@ Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my inde
 | Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. | CR 205.1a, ruling of 2022-10-07 |
 
 Finishing Move was wrong in my first version: the damage depended on the sticker. The note of part Q named it before I compared, and I corrected it (CR 608.2c). Comet, Stellar Pup needs no record.
+
+## Part R: part V's first round of the open cards
+
+Part V's records are in [open-v.json](open-v.json) (4661759d), my independent ones in [second-r-v.json](second-r-v.json), committed before I opened theirs (6b4657c3). All eleven are accepted in part V's form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Camel; Ojer Axonil, Deepest Might; Ria Ivor, Bane of Bladehold; Sea Troll; Time to Reflect | The same rules. | CR 614.1a, 615.1, 608.2i |
+| Blood of the Martyr; Judgment of Alexander; Samite Ministration; Well-Laid Plans | Part V. Mine say the same in fields that the importer doesn't take. That it has to be another creature is in the word `DamageRecipient` itself. | CR 614.9, 615.5 |
+| Magma Pummeler | Part V. "That much damage" is the number of counters that were really removed, as in the same words about counters on Shalai and Hallar. I had all of the prevented damage. A ruling speaks of damage greater than the counters and can be read both ways. The counters also go when the damage can't be prevented, which mine left out. | CR 608.2c, 615.12 |
+| March from Velis Vel | Part V. Haste is no part of the copy, so nothing that copies such a land gets it. It has to come first, because the lands lose the chosen type as they become copies. | CR 707.2, 707.9b, 611.2c |
+
+Read against text, rulings and engine as well, and right: Brine Hag, Callous Giant, Curse of Bloodletting, Eerie Interference, Endure, Fear, Fire, Foes!, Feint, Garruk, Veiled Butcher, Kill-Suit Cultist, Lulu, Vengeful Hollyphant, Phyrexian Vindicator, Pyramids, Safe Passage, Sewers of Estark, Shadowbane, Shimmer, Souls of the Faultless, Take the Bait, Terrifying Presence, The Fallen. Thirteen of them play from records that were accepted before.

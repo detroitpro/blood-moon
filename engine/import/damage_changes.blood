@@ -273,6 +273,39 @@ priv fn redirection_picks(e: std.json.DocNode, next: Option<std.json.DocNode>) -
         (redirect.get("target_filter") ?? redirect).get("PlayerOrPermanentsControlledBy").is_some()
 }
 
+/// "Creatures other than target creature" as the second of these, "each creature blocking it" as the first (CR 609.7, 615.1).
+priv fn related_sources(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.FilterId, cards.FilterId) fails { Unsupported } {
+    if tag(n) != "Typed" || size_in(n, "properties") != 1 || !mentions(n, "ParentTarget") { return (cards.NO_FILTER, cards.NO_FILTER) }
+    let p = item(at(n, "properties")?, 0)
+    if tag(p) == "CombatRelation" { return (on_board(n, r, mut b)?, cards.NO_FILTER) }
+    if tag(p) != "DistinctFrom" { return (cards.NO_FILTER, cards.NO_FILTER) }
+    only(n, "damage by others than a target", "|type|type_filters|properties|")?
+    only(p, "damage by others than a target", "|type|reference|")?
+    let kinds: u32 = 0
+    let words = at(n, "type_filters")?
+    for i in 0..words.len() {
+        let .Some(kind) = kind_named(text(item(words, i))) else { fail Unsupported { what: "damage by others of an unknown type" } }
+        kinds |= cards.Kinds.of([kind]).bits
+    }
+    (cards.NO_FILTER, b.add_filter(.Is { all_of: kinds, none_of: 0, side: .Anyone, tests: b.tests([]) }))
+}
+
+/// "The next time damage would be dealt to target creature this turn, destroy that creature instead", and "the next time target
+/// land would be destroyed, remove all damage marked on it instead" (CR 614.1a).
+priv fn destroyed_instead(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "AddTargetReplacement", "|type|replacement|target|")?
+    let x = at(e, "replacement")?
+    only(x, "damage that destroys", "|event|mode|valid_card|execute|consume_on_apply|expiry|description|")?
+    let step = at(x, "execute")?
+    only(step, "damage that destroys", "|kind|effect|description|")?
+    let does = at(step, "effect")?
+    only(does, "damage that destroys", "|type|target|")?
+    if tag(at(x, "mode")?) != "Mandatory" || tag(at(x, "valid_card")?) != "SelfRef" || !yes(x, "consume_on_apply") || tag(at(x, "expiry")?) != "EndOfTurn" ||
+        tag(does) != (if text_in(x, "event") == "Destroy" { "RemoveAllDamage" } else { "Destroy" }) || tag(at(does, "target")?) != "SelfRef" { fail Unsupported { what: "another replacement of damage to a target" } }
+    let to = about(at(e, "target")?, group, mut r, mut b)?
+    b.prevent_damage(cards.Prevention { to, each: cards.NO_FILTER, anyone: false, from: .Itself, by_it: false, amount: cards.NO_AMOUNT, combat: false, once: true, destroys: text_in(x, "event") != "Destroy", keeps_whole: text_in(x, "event") == "Destroy" })
+}
+
 /// A source may be picked by an earlier target slot or may match a live characteristic.
 priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> (cards.Ref, bool, cards.FilterId, bool) fails { Unsupported } {
     match tag(n) {
@@ -328,8 +361,8 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
     }
 }
 
-priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
-    only(e, "CreateDamageReplacement", "|type|source_filter|combat_scope|target_filter|redirect_to|redirect_object_filter|recipient_object_filter|redirect_lifetime|redirect_amount|")?
+priv fn read_redirection(e: std.json.DocNode, until: cards.Until, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
+    only(e, "CreateDamageReplacement", "|type|source_filter|combat_scope|target_filter|redirect_to|redirect_object_filter|recipient_object_filter|redirect_lifetime|redirect_amount|optional|")?
     let (from, by_it, source, choose_source) = if has_field(e, "source_filter") {
         damage_filter(at(e, "source_filter")?, group, mut r, mut b)?
     } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
@@ -366,6 +399,10 @@ priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
                 let .Some(kind) = kind_named(k) else { fail Unsupported { what: "damage redirected from $k" } }
                 subject = b.add_filter(.Is { all_of: cards.Kinds.of([kind]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
             }
+        } else if tag(x) == "Typed" {
+            // "Damage that would be dealt to creatures you control."
+            scope = .Object
+            subject = on_board(x, r, mut b)?
         } else { fail Unsupported { what: "redirection from another recipient" } }
     }
     let aim = at(e, "redirect_to")?
@@ -374,6 +411,7 @@ priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
     let redirect: cards.RedirectTo = match tag(aim) {
         "SourceObject" => .Itself,
         "Controller" => .You,
+        "SourceOwner" => { destination = .SourceOwner; .Chosen }
         "AttachedToSource" if r.attaches != 0 => .Host,
         "DamageSourceController" => .DealerController,
         "ChosenTarget" => {
@@ -400,12 +438,61 @@ priv fn read_redirection(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
             other => fail Unsupported { what: "redirection lifetime $other" },
         }
     } else { amount == 0 }
-    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, exact, side, subject, scope, combat, destination, redirect, once,
+    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, exact, side, subject, scope, combat, destination, redirect, once, until, optional: yes(e, "optional"),
         limit: if amount == 0 { cards.NO_AMOUNT } else { b.add_amount(.Fixed(amount.to_i32())) } })
+}
+
+/// "If damage from a black source is prevented this way", and "whenever damage from a creature is prevented this way":
+/// what follows asks for the source of the damage, and may be about it (CR 603.2, 615.5).
+priv fn report_by_source(then: std.json.DocNode, mut b: cards.Book) -> Option<cards.PreventionReport> fails { Unsupported } {
+    let e = at(then, "effect")?
+    let x = then.get("condition") ?? then
+    let heard = (e.get("condition") ?? e).get("trigger") ?? e
+    let triggers = tag(e) == "CreateDelayedTrigger" && yes(heard, "prevented_this_way")
+    if !triggers && tag(x) != "PostReplacementDamageSourceMatchesFilter" { return .None }
+    only(then, "what follows damage from such a source", "|kind|effect|description|sub_link|condition|")?
+    let now = Reading { prevented: true, instruction: text_in(then, "description") }
+    // A source can be a spell too.
+    let place = Place.Stack
+    let source: cards.FilterId = cards.NO_FILTER
+    if triggers {
+        if has_field(then, "condition") { fail Unsupported { what: "a condition on when prevented damage is heard" } }
+        only(e, "whenever damage is prevented", "|type|condition|effect|")?
+        let when = at(e, "condition")?
+        only(when, "whenever damage is prevented", "|type|trigger|expiry|")?
+        only(heard, "whenever damage is prevented", "|mode|valid_source|valid_target|prevented_this_way|")?
+        if tag(when) != "WheneverEvent" || text_in(heard, "mode") != "DamagePreventedOnce" || text_in(when, "expiry") != "EndOfTurn" || tag(heard.get("valid_target") ?? heard) != "Controller" {
+            fail Unsupported { what: "another event of prevented damage" }
+        }
+        source = b.add_filter(filter(at(heard, "valid_source")?, mut place, Reading {}, mut b, true)?)
+        // "That creature" is the source of the damage.
+        let later = Reading { passes_result: true, is_trigger: true, reflex: true, on_permanent: true, event: "object", instruction: now.instruction.clone() }
+        chain(at(e, "effect")?, false, mut later, mut b)?
+        let does = b.add_spell(cards.Spell { targets: b.targets(later.targets), effects: b.effects(later.effects), divided: later.divided })
+        let ability = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does, passes_result: true }])
+        now.effects.push(cards.always(.Trigger(ability.first)))
+    } else {
+        only(x, "the source of prevented damage", "|type|filter|")?
+        source = b.add_filter(filter(at(x, "filter")?, mut place, Reading {}, mut b, true)?)
+        effect(e, "", 0, mut now, mut b)?
+    }
+    if (place != Place.Stack && place != Place.Board) || !now.targets.is_empty() || now.effects.is_empty() || now.by_x { fail Unsupported { what: "what follows prevented damage" } }
+    let only = b.add_condition(.RefIs { what: .Other, fits: source })
+    for step in mut now.effects {
+        if step.may || step.only != cards.If.Always { fail Unsupported { what: "a choice after prevented damage" } }
+        step.only = .When(only)
+    }
+    .Some(.EachSource(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(now.effects) }).at))
 }
 
 /// The sibling describes the prevention effect's result, not another step of the spell (CR 615.5).
 priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    if report_by_source(then, mut b)? is .Some(report) {
+        let i = r.effects.len() - 1
+        let .Prevent(id) = r.effects[i].what else { fail Unsupported { what: "a prevention result without a shield" } }
+        r.effects[i].what = b.prevent_damage(cards.Prevention { report, ..b.prevention(id) })
+        return
+    }
     only(then, "what follows damage prevention", "|kind|effect|description|sub_link|sub_ability|condition|optional|optional_targeting|forward_result|repeat_for|repeat_timing|")?
     if yes(then, "optional") || yes(then, "optional_targeting") || yes(then, "forward_result") {
         fail Unsupported { what: "an optional prevention result" }
@@ -434,6 +521,12 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         }
         let steps = b.effects([cards.always(make)])
         .Steps(b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }).at)
+    } else if tag(x) == "Token" {
+        // "Create that many tokens", all at once.
+        let now = Reading { prevented: true, instruction: text_in(then, "description") }
+        effect(x, "", 0, mut now, mut b)?
+        if !now.targets.is_empty() || now.effects.is_empty() || now.by_x { fail Unsupported { what: "tokens for prevented damage" } }
+        .Steps(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(now.effects) }).at)
     } else {
         if !prevented_amount(at(x, "amount")?) { fail Unsupported { what: "a prevention result with another amount" } }
         match tag(x) {
@@ -461,6 +554,26 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
 
 priv fn prevented_amount(n: std.json.DocNode) -> bool {
     tag(n) == "Ref" && tag(n.get("qty") ?? n) == "EventContextAmount"
+}
+
+/// "When damage is prevented this way, it deals that much damage to any other target": a new ability, with its own targets,
+/// and only if some damage was really prevented (CR 603.12, 615.5).
+priv fn when_prevented(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let then = Reading { passes_result: true, on_permanent: r.on_permanent, about_itself: r.about_itself, attaches: r.attaches, is_trigger: true, reflex: true, instruction: r.instruction.clone() }
+    chain(a, false, mut then, mut b)?
+    let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided })
+    let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does, passes_result: true }])
+    let some = b.add_condition(.Compare { left: b.add_amount(.PreventedDamage), than: .AtLeast, right: b.add_amount(.Fixed(1)) })
+    r.effects.push(cards.Do { what: .Trigger(place.first), may: false, only: .When(some) })
+}
+
+/// What a permanent says about the damage it prevented, read like any other text (CR 615.5).
+priv fn after_prevention(step: std.json.DocNode, attaches: u8, mut b: cards.Book) -> cards.Effects fails { Unsupported } {
+    let r = Reading { on_permanent: true, about_itself: true, is_trigger: true, instead: true, prevented: true, attaches, instruction: text_in(step, "description") }
+    chain(step, false, mut r, mut b)?
+    if !r.targets.is_empty() { fail Unsupported { what: "a target in a replacement effect" } }
+    if r.effects.is_empty() || r.by_x || r.divided != cards.NO_AMOUNT { fail Unsupported { what: "nothing plain after prevented damage" } }
+    b.effects(r.effects)
 }
 
 /// Reads the additional instructions of a damage replacement (CR 614.6, 615.5).

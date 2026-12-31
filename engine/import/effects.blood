@@ -1,10 +1,19 @@
 /// What each step does. The effects of a part with a file of its own are read there, see `effect_of_a_part`.
 namespace import
 
+/// "Target creature deals damage to any other target and to itself": the creature deals it, not the target after it.
+priv fn dealing_target(last: u32, r: Reading) -> u32 fails { Unsupported } {
+    for i in 0..last + 1 {
+        let slot = last - i
+        let what = r.targets[slot.to_u64()].what
+        if what is .Permanent(_) || what is .Spell(_) || what is .InGraveyard(_) { return slot }
+    }
+    fail Unsupported { what: "damage by a player" }
+}
 priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match text_in(e, "damage_source") {
         "" => .Itself,
-        "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(k.0) } else if r.last.is_none() && r.parent_host { .Host } else { fail Unsupported { what: "damage by nobody" } } }
+        "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(dealing_target(k.0, r)?) } else if r.last.is_none() && r.parent_host { .Host } else { fail Unsupported { what: "damage by nobody" } } }
         "AttachedTo" if r.attaches != 0 => .Host,
         "GrantingObject" if r.from_giver && !r.delayed && !r.reflex => .Other,
         "AmassedArmy" => { if !r.effects.any({ x => x.what is .Amass { .. } }) { fail Unsupported { what: "damage by an Army that nobody amassed" } }; .Moved }
@@ -20,6 +29,20 @@ priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails {
         "TriggeringSource" if (r.event == "object" || r.event == "spell" || r.event == "source") && r.other != "source" && r.other != "partner" && r.other != "aim" => .It,
         other => fail Unsupported { what: "damage by $other" },
     }
+}
+
+/// "It deals 1 damage to each opponent and planeswalker it has dealt damage to this game."
+priv fn damage_to_the_hurt(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "damage to who was dealt damage", "|type|amount|target|player_filter|")?
+    let whom = at(e, "player_filter")?
+    only(whom, "opponents that were dealt damage", "|type|kind|source|window|")?
+    if text_in(whom, "kind") != "Any" || text_in(whom, "window") != "ThisGame" || tag(at(whom, "source")?) != "SelfRef" || r.scope.is_some() || r.may {
+        fail Unsupported { what: "damage to players that something else has dealt damage to" }
+    }
+    let when = b.add_condition(.HurtThemEver)
+    b.note_hurt_ever()
+    let hit = cards.Effect.DamageAll { amount: amount(at(e, "amount")?, r, mut b)?, what: on_board(at(e, "target")?, r, mut b)?, players: .Some(.DidIt) }
+    add_step(mut r, .WithPlayers { who: .EachOpponent, when, steps: b.effects([cards.always(hit)]) })
 }
 
 priv fn read_damage_players(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
@@ -127,7 +150,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         return
     }
     // An instruction that this one replaces wasn't followed, so "that spell" is still the target.
-    r.has_moved = if r.replaces.is_some() { r.had_moved } else { r.only != cards.If.NotDone && moved_just_now(r) }
+    r.has_moved = if r.replaces.is_some() { r.had_moved || replaces_found(r) } else { r.only != cards.If.NotDone && moved_just_now(r) }
+    r.wants_player = "|Discard|LoseLife|GainLife|Draw|Mill|Shuffle|Scry|Surveil|".contains("|$kind|")
     r.excludes_picked = kind == "DestroyAll" || kind == "DamageAll" || kind == "BounceAll" ||
         kind == "PumpAll" || kind == "PutCounterAll" || kind == "GoadAll" || kind == "TapAll"
     r.others = others_in_spell(kind, e, r)
@@ -310,8 +334,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     }
     if combat_effect(e, duration, group, mut r, mut b, description)? { return }
     if kind == "CreateDamageReplacement" {
-        if duration != "" && duration != "UntilEndOfTurn" { fail Unsupported { what: "damage redirection with duration $duration" } }
-        let redirect = read_redirection(e, group, mut r, mut b)?
+        if duration != "" && duration != "UntilEndOfTurn" && duration != "UntilYourTurn" { fail Unsupported { what: "damage redirection with duration $duration" } }
+        let redirect = read_redirection(e, if duration == "UntilYourTurn" { .YourTurn } else { .EndOfTurn }, group, mut r, mut b)?
         add_step(mut r, redirect)
         return
     }
@@ -355,6 +379,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     if kind == "GrantReplacement" && text_in(e.get("replacement") ?? e, "event") == "GainLife" {
         let rule = grant_no_life(e, duration, r)?
         add_step(mut r, rule)
+        return
+    }
+    if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) != "None" && (text_in(e.get("replacement") ?? e, "event") == "DamageDone" || text_in(e.get("replacement") ?? e, "event") == "Destroy") {
+        add_step(mut r, destroyed_instead(e, group, mut r, mut b)?)
         return
     }
     if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) == "None" &&
@@ -446,6 +474,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "DamageAll" => {
             only(e, kind, "|type|amount|target|player_filter|damage_source|additional_damage|direct_target|one_event|simultaneous|")?
+            if player_filter(e) == "OpponentDealtDamage" { return damage_to_the_hurt(e, mut r, mut b)? }
             let players: Option<cards.Ref> = if player_filter(e) == "" { .None } else { .Some(read_damage_players(e, r)?) }
             let t_ = at(e, "target")?
             if has_field(e, "direct_target") {
