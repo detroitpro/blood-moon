@@ -36,6 +36,7 @@ The property `CreatedBySource`: a token that an ability of this permanent create
 - Invert, for its other half Invent
 - Aang's Journey, Conflux and Corpse Harvester have the same constraint
 - Alpine Houndmaster, with two names in place of the kinds
+- Michelangelo, Improviser (no mark) and Yuna's Decision of part U need the same constraint on `ChangeZone`, for cards from the hand
 
 ## The source of an ability on the stack decides whether it can be a target (CR 113.7, 115.1)
 
@@ -133,7 +134,7 @@ Silver-bordered and playtest cards, except the first one. The card data would ha
 | Outpace Oblivion | `PlayerAttribute` with `Speed` as a group of players | Each player whose speed is less than four. | CR 702.179e |
 | Phyrexian Furnace | the property `AtZoneEnd` | The bottom card of a graveyard, which keeps its order. The target is the player. | CR 404.2 |
 | Pollen Lullaby | the controller `ClashedPlayer` | The opponent of this clash. Today the caster's own creatures stay tapped. | CR 701.30b |
-| Potential Horizon | `WasStartingPlayer` as the condition of an entry | Tapped only for the player who went first. Desert Cenote and Rising Chicane have the same mistake. | CR 103.1, 614.12 |
+| Potential Horizon | `WasStartingPlayer` as the condition of an entry | Tapped only for the player who went first. Rising Chicane (no mark) needs it too, and Desert Cenote has the same record. | CR 103.1, 614.12 |
 | Profaner of the Dead | `Toughness` of the exploited creature inside a filter | Only creatures with a smaller toughness return. | CR 608.2h, 702.110b |
 | Psychic Theft | a later `Bounce` of the `TrackedSet` after a card was taken from a hand | The card returns, and not the player who was the target. `ParentTarget` is accepted here and means the player. | CR 603.7c |
 | Rampaging Raptor | `ProtectorMatches` with `TriggeringPlayer` | A battle that this player protects. | CR 310.9 |
