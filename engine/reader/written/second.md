@@ -1606,3 +1606,19 @@ The settled record corrected the second ability only. For the first one phase's 
 | --- | --- | --- | --- |
 | Shadow of Mortality | It also cost less with more life than at the start. `ClampMin` around a distance does nothing. | `PositiveDifference` of starting life and life. | text, CR 601.2f |
 | Roiling Horror | It was big when an opponent had more life. | `Add` with `Negate`: its power and toughness can be 0 or less. | ruling, CR 107.1b, 704.5f |
+
+## Part X: 32 open cards, read by part R
+
+Part X wrote these records together with the words that the importer lacked. Part R wrote 29 of the 33 before looking and read the forms, the rulings and the changes in the engine. For Arcane Bombardment and Ruthless Technomancer part R only read the form, and for Discover the Impossible and Aspiring Champion part X's record replaces an older one of part R.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | It becomes a creature and is no enchantment any more, and creature types that it had are gone. Phase's record kept the enchantment. | ruling, CR 205.1a |
+| Revival Experiment | Six permanent types: a battle is one too. | CR 110.4 |
+| Elesh Norn | "That source's controller" pays or loses life, and not the player who was hit. | text |
+| Samite Elder; Éowyn, Fearless Knight | The colors are taken once, as the ability resolves. | rulings |
+| Conformer Shuriken | The counters are the distance of the two powers, and only when the other one is greater. | text |
+| T'Pring, Never Parted; Tamiyo, Field Researcher | Each creature is watched on its own, so both can trigger. | ruling |
+| Display of Dominance; Chief Montgomery Scott; Turtle Tracks; Darigaaz Reincarnated; All Hallow's Eve; Danitha, Benalia's Hope; Invoke Calamity; Discover the Impossible; Aspiring Champion; Blood on the Snow; Ward of Bones; Siren's Call; Deepglow Skate; Calamity, Galloping Inferno; Arcane Bombardment; Ruthless Technomancer; Hand of Vecna; River Song's Diary; Dragon's Fire; Fathom Trawl; Jinxed Choker; Ogre Geargrabber; Pale Wayfarer; Wishmonger | Both agree. | |
+
+Still open: Behemoth of Vault 0. "When you do" has to be an ability of its own that players can respond to (CR 603.12). Part Q's word for it comes later. In a team game Ward of Bones would also stop a teammate, because `PlayBan` asks every player.
