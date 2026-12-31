@@ -286,6 +286,11 @@ Part R's words for the open list:
 - The mana restriction `{"ChosenTypeOrAbility": {"creature": true}}` is for a creature spell of the chosen type and for abilities of creature sources of that type. With `false` it is any spell and any source of that type.
 - `PowerParity` is `ManaValueParity` for power.
 - Names for `Deed`: `PayLifeEntering` in a `Moved` replacement pays any amount of life, and `LifeLostEntering` is that amount. `DestroyAttached` has the object `to` and a `filter` for what is attached to it. `MoreOrLessOfEachKind` with `to`, and `CounterForEachKind` and `OneMoreOnEach` with a `filter`, ask about each kind of counter.
+- `Dig` with a `chooser`: the player whose library it is looks at their own cards and chooses. After a public `Dig` that leaves the rest in the library, a `Dig` with `source: "prior_look"` can have another player as `chooser`, and `library_position` `Bottom` puts the chosen card there.
+- `Dig` with `source: "prior_look"`, `keep_count: 0` and a `rest_destination` moves every card of the last look or reveal that is still in the library: "then put the rest into your hand".
+- `for_each_object: {"type":"TrackedSet"}` right after a reveal or a look is "for each of those cards". `after_loop: true` on a later instruction ends a loop: that instruction is followed once, after all of them.
+- `RevealUntil` with both destinations `Library`, and later a `ChangeZoneAll` of `LastRevealed` into the `Graveyard`: the cards are counted first and then put away.
+- `unless_pay` with `PayLife` and the payer `AllPlayers`, or `AnyOpponentPays` with `PayLife`: the players are asked in turn order until one of them pays.
 - After `Bolster` the chosen creature is `TrackedSet` 0. After a `Discard` of one card, that card is `TrackedSet` 0.
 
 ## Words for Unfinity

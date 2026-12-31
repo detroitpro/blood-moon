@@ -1519,6 +1519,8 @@ The next 13 (5a112e83) stay too. Ten compile to the same rules: Infernal Harvest
 | Campfire | Part X. Mine had no word for all commanders of the command zone. A player has at most two, so two picks are enough. | CR 903.3 |
 | Rashmi and Ragavan | Part X. Mine isn't taken by the importer. The Treasure comes first there and the exile after it, which is one instruction in the text. | CR 608.2c |
 | Krang & Shredder | Part X. "You may" is asked twice: once for the ability, and once more because the window takes up to one spell. Without `optional` it is asked once. | |
+| Coin of Fate (04a3b250) | Part X. Mine isn't taken by the importer. A card exiled as a cost counts as exiled with the artifact. | CR 601.2h |
+| Telling Time (04a3b250) | Part X. Right with three, two and one card. It waits for a word of part L, and one look with a second choice would say it more plainly. | ruling |
 | Gathering Stone, The Deck of Many Things, Enduring Renewal | Part X. The importer refuses both versions. Read against the text: they say the same. | |
 | all others | The same rules. | |
 
