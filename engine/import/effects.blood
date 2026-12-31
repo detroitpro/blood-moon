@@ -4,7 +4,7 @@ namespace import
 priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match text_in(e, "damage_source") {
         "" => .Itself,
-        "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(k.0) } else { fail Unsupported { what: "damage by nobody" } } }
+        "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(k.0) } else if r.last.is_none() && r.parent_host { .Host } else { fail Unsupported { what: "damage by nobody" } } }
         "AttachedTo" if r.attaches != 0 => .Host,
         "GrantingObject" if r.from_giver && !r.delayed && !r.reflex => .Other,
         "ParentTargetSlot" => {
@@ -117,6 +117,12 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         later(e, group, mut r, mut b)?
         return
     }
+    // In a delayed trigger these are the cards that the same ability exiled a moment before, and it keeps them itself.
+    if r.on_permanent && !r.delayed && r.effects.is_empty() && r.targets.is_empty() && linked_return(e, r.instruction)? is .Some(to) {
+        if r.may || r.later || r.scope.is_some() || duration != "" { fail Unsupported { what: "returning the exiled cards on other terms" } }
+        add_step(mut r, .MoveLinkedExile(to))
+        return
+    }
     // An instruction that this one replaces wasn't followed, so "that spell" is still the target.
     r.has_moved = if r.replaces.is_some() { r.had_moved } else { r.only != cards.If.NotDone && moved_just_now(r) }
     r.excludes_picked = kind == "DestroyAll" || kind == "DamageAll" || kind == "BounceAll" ||
@@ -171,12 +177,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             r.their = .Some(EACH_OPPONENT)
         } else {
         // The player comes before anything else this step aims at.
-        if r.scope is .Some(_) || r.later || r.targets.len() > 0 { fail Unsupported { what: "a target player inside something else" } }
+        if r.scope is .Some(_) || r.later { fail Unsupported { what: "a target player inside something else" } }
         // A non-player filter that uses TargetOpponent inside a PropertyAggregate (e.g. "among creatures target opponent controls") chooses at resolution without targeting a creature.
         if kind == "ChangeZone" && e.get("target") is .Some(t_) && tag(t_) == "Typed" && !is_player(t_) && mentions(t_, "PropertyAggregate") { fail Unsupported { what: "choosing at resolution from a target player's creatures" } }
+        // An earlier step can have aimed at something else already.
+        let slot = r.targets.len().to_u32()
         r.targets.push(cards.slot(.Player(if mentions(e, "TargetOpponent") { .Opponent } else { .Anyone })))
-        r.their = .Some(0)
-        r.last = .Some((0, 1))
+        r.their = .Some(slot)
+        r.last = .Some((slot, 1))
         }
     }
     if mentions(e, "TargetPlayer") || mentions(e, "TargetOpponent") || mentions(e, "DeclaredPlayer") { r.sided = true }
@@ -195,6 +203,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     if kind == "TargetOnly" {
         only(e, kind, "|type|target|")?
         let subject = at(e, "target")?
+        if their_own_choice(subject, mut r, mut b)? { return }
         let what = about(subject, group, mut r, mut b, true)?
         r.explore_subject = .Some(what)
         // The last player named like this is the one that "that player" means from here on.
@@ -561,11 +570,12 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             only(e, kind, "|type|target|cant_regenerate|minimum_power|")?
             let t_ = at(e, "target")?
             let minimum_power = if has_field(e, "minimum_power") { amount(at(e, "minimum_power")?, r, mut b)? } else { cards.NO_AMOUNT }
+            let no_shield = yes(e, "cant_regenerate") || r.instruction.contains("destroyed this way can't be regenerated")
             if kind == "Destroy" || is_ref_target(t_) {
                 if minimum_power != cards.NO_AMOUNT { fail Unsupported { what: "a minimum power on individually named objects" } }
                 let what = about(t_, group, mut r, mut b, false, false, false, true)?
                 if what is .Moved && shows(r) { fail Unsupported { what: "destroy with a reference to the card just shown" } }
-                .Destroy { what, no_shield: yes(e, "cant_regenerate") }
+                .Destroy { what, no_shield }
             }
             else {
                 let what = on_board(t_, Reading { resolution_filter: true, ..r.clone() }, mut b)?
@@ -607,6 +617,15 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .ExileTop { who, count: amount(at(e, "count")?, r, mut b)?, face_down: yes(e, "face_down"), by_library_player, link_to_source, bottom, when: r.scope_filter }
         }
         "HideawayConceal" => conceal_exiled(e, group, mut r, mut b)?,
+        // "You may reveal that card": the one that was just looked at, or just chosen from the hand.
+        "Reveal" if tag(e.get("target") ?? e) == "ParentTarget" && r.effects.len() > r.branch_start => {
+            only(e, kind, "|type|target|")?
+            match r.effects[r.effects.len() - 1].what {
+                .LookAtTop { who, count } if b.amount(count) == cards.Amount.Fixed(1) => .Reveal { who, count },
+                .Pick { plan } if b.pick_plan(plan).what is .InHand(_) && b.pick_plan(plan).chooser is .You => .ShowCards(.Picked),
+                _ => fail Unsupported { what: "effect Reveal" },
+            }
+        }
         "RevealTop" => {
             only(e, kind, "|type|player|count|save_as|")?
             if has_field(e, "save_as") && at(e, "save_as")?.as_u64() != .Some(0) {
@@ -791,9 +810,13 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
         }
         "PhaseOut" => {
-            only(e, kind, "|type|target|")?
+            only(e, kind, "|type|target|scope|")?
             let target = at(e, "target")?
-            if tag(target) == "Typed" && text_in(target, "controller") == "You" && size_in(target, "type_filters") == 1 &&
+            let all = match if has_field(e, "scope") { tag(at(e, "scope")?) } else { "Single" } {
+                "All" => true, "Single" => false, other => fail Unsupported { what: "phasing out $other" },
+            }
+            if all { .PhaseOutAll(on_board(target, r, mut b)?) }
+            else if tag(target) == "Typed" && text_in(target, "controller") == "You" && size_in(target, "type_filters") == 1 &&
                 (has_word(target, "type_filters", "Permanent") || !std.text.ascii_lower_str(r.instruction).contains("target ")) && size_in(target, "properties") == 0 {
                 .PhaseOutAll(on_board(target, r, mut b)?)
             } else if tag(target) == "Typed" && text_in(target, "controller") == "TargetPlayer" && r.their.is_some() && !r.later && !has_field(e, "multi_target") {
@@ -1267,6 +1290,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let name = text_in(e, "counter_type")
             if scope == "All" && all {
                 .ClearCounters { what: on_board(at(e, "target")?, r, mut b)?, kind: if name == "" { cards.EVERY_COUNTER } else { counter_kind(name, mut b)? } }
+            } else if !all && name == "" && (scope == "RemoveCounter" || scope == "Single" || scope == "") {
+                any_counters(e, group, mut r, mut b)?
             } else if scope == "RemoveCounter" || scope == "Single" || scope == "" {
                 let kind = if all && name == "" { cards.EVERY_COUNTER } else { counter_kind(name, mut b)? }
                 let what = about(at(e, "target")?, group, mut r, mut b)?
@@ -1285,6 +1310,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "MoveCounters" => moving_counters(e, group, mut r, mut b)?,
         "Attach" => {
             only(e, kind, "|type|target|attachment|selection|")?
+            if moves_an_aura(r) && r.targets.is_empty() { add_step(mut r, aura_to_another(mut r, mut b)); return }
             if attach_group(e, group, mut r, mut b)? is .Some(all) { add_step(mut r, all); return }
             if e.get("selection") is .Some(sel) && !sel.is_null() {
                 if sel.get("at_resolution") is .Some(ar) { only(ar, "Attach selection", "|")? }
@@ -1414,6 +1440,13 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if r.may && r.by != cards.Decider.You { fail Unsupported { what: "PayCost paid by controller on another player's choice" } }
                 only(price, kind, "|type|amount|")?; add_step(mut r, .PayLife(amount(at(price, "amount")?, r, mut b)?)); return
             }
+            if tag(price) == "TapCreatures" && r.may && r.by == cards.Decider.You && r.scope.is_none() && tag(at(e, "payer")?) == "Controller" {
+                // "You may tap two untapped creatures you control. If you do": all of them, or it isn't paid (CR 118.3, 118.12).
+                let pid = price_for(price, r, mut b)?
+                r.may = false
+                add_step(mut r, .AskToPay { who: .You, price: pid })
+                return
+            }
             if tag(price) == "ManaDynamic" {
                 only(price, "ManaDynamic", "|type|quantity|")?
                 let who = somebody(at(e, "payer")?, r)?
@@ -1516,6 +1549,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             let from = text_in(e, "origin")
             let dest = text_in(e, "destination")
+            if from == "" && dest == "Exile" && mentions(t_, "InAnyZone") {
+                exile_from_zones(e, t_, mut r, mut b)?
+                r.actor = prev_actor; r.actor_side = prev_side
+                return
+            }
             if tag(t_) == "OtherLegalParentTargets" {
                 if dest != "Hand" || from != "Battlefield" || act.is_some() || r.scope.is_some() ||
                     has_field(e, "enter_tapped") || has_field(e, "face_down") || has_field(e, "enters_under") {
