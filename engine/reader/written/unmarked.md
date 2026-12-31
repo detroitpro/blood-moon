@@ -92,7 +92,7 @@ The enchanted or equipped permanent is a target in these 14 cards, although thei
 - An emblem for a target player as `GenericEffect` with `GrantTrigger` compiles to a loan for objects, and a player is none. The importer should refuse it. `CreateEmblem` with `recipient` works.
 - `PhaseOut` with a filter and without a timing is always read as a target, except for "permanents you control".
 - `HandSize` of the `ScopedPlayer` inside an option of a villainous choice compiles to `ThatPlayer`, and `face_choice` only sets `Their`. So the record of Sycorax Commander is right, and it still counts the wrong hand. It has to wait for the importer.
-- **An emblem drops every permission to play.** `CreateEmblem` in `engine/import/mechanics.blood` reads the statics into `more.play_rules` and never writes `rare.play_rules`. The emblem is empty, and the effect that lasts for a turn too. Four cards: the last ability of Jaya Ballard, Wrenn and Six, and Wrenn and Realmbreaker, and the trigger of Yidris, Maelstrom Wielder. Their records are right. `import.blood` has the missing line for a normal card. `more.marks`, `more.grave_statics` and the like are dropped in the same way, there and in `tokens.blood`: the importer should refuse what it doesn't pass on.
+- **An emblem drops every permission to play.** `CreateEmblem` in `engine/import/mechanics.blood` reads the statics into `more.play_rules` and never writes `rare.play_rules`. The emblem is empty, and the effect that lasts for a turn too. Part U has fixed it in lead/merge4. Four cards: the last ability of Jaya Ballard, Wrenn and Six, and Wrenn and Realmbreaker, and the trigger of Yidris, Maelstrom Wielder. Their records are right. `import.blood` has the missing line for a normal card. `more.marks`, `more.grave_statics` and the like are dropped in the same way, there and in `tokens.blood`: the importer should refuse what it doesn't pass on.
 - `protect_attacking_band` in `engine/import/combat_rules.blood` leaves out "as long as this creature is attacking". Camel is safe from Deserts all the time. The replacement has `only` for it.
 - `ParentTarget` in `ChangeZone` after an instruction without a target, that found or exiled a card, compiles to the source itself. The importer should refuse it. `TrackedSet` with `origin` is right (Breaching Dragonstorm).
 - In a `GenericEffect` with `affected: SelfRef` and a `target` the importer follows `affected` (Blizzard Brawl, the only one).
@@ -135,7 +135,10 @@ With the fuller print of the lab (prices, added mana, permissions, ways to cast,
 | How long an effect lasts | 67 | 0 |
 | Printed simple keywords, both ways | 2 | 0 |
 | The order of two instructions in one line, 3683 pairs in 2960 cards | 1 (Gideon, Martial Paragon, where it makes no difference) | 0 |
+| Options of `Take`: total mana value, one card of each kind, all that fit, both ways | 33 | 0 |
+| Sticker sheets: ticket costs, sizes, keywords | all 48 | 0 |
+| The 71 cards that play since part Q and part L without a record of ours, read in short form | 71 | 0 |
 
 A card stands in the row of the search that found it first.
 
-**Not covered.** The order of instructions that a line names twice, two mistakes that cancel each other out in a count, a word that is in the form but in the wrong place, and the options of `Take`, which the lab doesn't print.
+**Not covered.** The order of instructions that a line names twice, two mistakes that cancel each other out in a count, and a word that is in the form but in the wrong place.
