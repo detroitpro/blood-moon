@@ -69,6 +69,8 @@ priv struct Resolving {
     discovered: Option<i32> = .None
     /// What the last instruction dealt damage to, and whether it was a creature then.
     damaged: Vec<(state.Thing, bool)> = []
+    /// Whom the controller clashed with.
+    clashed: state.Seat = NOBODY
     /// Whether the latest "you may" was accepted and paid.
     done: bool = true
     /// The attached object's controller at the start of resolution (CR 608.2h).
@@ -539,6 +541,7 @@ priv fn plain_name(t: cards.Book, s: state.State, object: state.Obj) -> u32 {
 /// The players an effect is about. An illegal target is nobody.
 priv fn players(who: cards.Ref, r: Resolving, s: state.State) -> Vec<state.Seat> {
     match who {
+        .ClashedPlayer => if r.clashed == NOBODY { [] } else { [r.clashed] },
         .DamagedPlayers => { let all: Vec<state.Seat> = []; for (x, _) in r.damaged { if x is .Player(seat) { all.push(seat) } }; all }
         .You => [r.eye.you],
         .ActivePlayer => [s.turn().active],
@@ -1750,6 +1753,14 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
         .Not(what) => !holds(t, s, what, r),
         .Both { a, b } => holds(t, s, a, r) && holds(t, s, b, r),
         .AnyOf { a, b } => holds(t, s, a, r) || holds(t, s, b, r),
+        .ExiledItself => s.object(r.eye.source).incarnation == r.incarnation && s.object(r.eye.source).zone is .Exile &&
+            s.linked_exile().any({ l => l.card == s.thing(r.eye.source) && l.source is .Object { object, .. } && object == r.eye.source }),
+        .OnTheStack => s.object(r.eye.source).zone is .Stack,
+        .FirstArtifactAbility => !s.has_turn_flag(r.eye.you, state.TURN_USED_ARTIFACT),
+        .AimsAtYours(n) => {
+            let aims: Vec<state.Obj> = if r.eye.spell == state.NOTHING { [o for o in s.battlefield() if is(t, s, o, .Creature)] } else { [object for at in aims_of(s, r.eye.spell) if at is .Object { object, .. }] }
+            [o for o in aims if s.object(o).controller == r.eye.you].len() >= n.to_u64()
+        }
         .SourceInZone(zone) => s.object(r.eye.source).incarnation == r.incarnation && std.EnumTag.tag(s.object(r.eye.source).zone).to_u32() == zone,
         .StackEmpty => s.stack().is_empty(),
         .HadCounters(kind) => {
@@ -2245,8 +2256,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .ReplaceEntries { rule, until } => {
             state.commit(mut s, .Stand { standing: state.Standing { what: cards.NO_FILTER, words: 0, until, seat: r.eye.you, source: r.eye.source, entry: rule + 1 } })
         }
-        .PlayForLife(what) => { for o in objects(what, r, s) { state.commit(mut s, .PermitForLife { card: s.thing(o), seat: r.eye.you }) } }
-        .PlayCostsMore { what, by } => { for o in objects(what, r, s) { state.commit(mut s, .RaisePermits { card: s.thing(o), by: by.to_u8() }) } }
+        .PermitTerms { what, term } => {
+            let source = if r.eye.source == state.NOTHING { state.Thing.Nothing } else { state.Thing.Object { object: r.eye.source, incarnation: r.incarnation } }
+            let group = if term is .OnePerType { s.next_group() } else { 0 }
+            for o in objects(what, r, s) { state.commit(mut s, .PermitTerm { card: s.thing(o), term, source, group }) }
+        }
         .GrantFlashback { what, filter, cost, until } => {
             // CR 611.2c: continuous effect from a resolving spell/ability locks in matching cards currently in the graveyard.
             let candidates: Vec<state.Obj> = if filter == cards.NO_FILTER {
@@ -2955,7 +2969,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         .VoteForExile { candidates, opponents_only, secret } => vote_for_exile(t, candidates, opponents_only, r.eye, mut s, secret)?,
         .VoteForPlayers { other_only, secret, outcome } => vote_for_players(t, other_only, secret, outcome, mut r, mut s)?,
         .SeparatePiles(plan) => separate_piles(t, plan, mut r, mut s)?,
-        .SacrificeDistinct { who, first, second } => sacrifice_distinct(t, who, first, second, mut r, mut s)?,
+        .SacrificeDistinct { who, kinds } => sacrifice_distinct(t, who, kinds, mut r, mut s)?,
         .HighestLifeWins => highest_life_wins(t, mut s),
         .GameResult { who, wins, when } => {
             let all = [seat for seat in matching_players(t, s, who, mut r, when) if !s.player(seat).out && !forbids_result(t, s, seat, wins)]
@@ -3122,7 +3136,11 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             amount_done(mut r, arrived.len().to_i32())
         }
         .NextEntersOnOne { card, hosts } => choose_entry_host(t, card, hosts, mut r, s)?,
-        .NextEntersOn { to } => { let hosts = objects(to, r, s); r.enters_on = .Some(if hosts.len() == 1 { s.thing(hosts[0]) } else { .Nothing }) }
+        .NextEntersOn { to } => {
+            let who: Vec<state.Seat> = if refers_to_player(to, r) { players(to, r, s) } else { [] }
+            let hosts = if who.is_empty() { objects(to, r, s) } else { [] }
+            r.enters_on = .Some(if who.len() == 1 { .Player(who[0]) } else if hosts.len() == 1 { s.thing(hosts[0]) } else { .Nothing })
+        }
         .JoinAgainst { who, planeswalkers } => {
             let seats: u32 = 0
             for seat in players(who, r, s) { seats |= 1u32 << seat.n.to_u32() }
@@ -3937,6 +3955,10 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
         }
         .AskToPay { who, price } => {
             r.done = false
+            if who is .You && traits(t, s).changes_costs && pays_echo(t, s, r) && free_keyword(t, s, r.eye.you, 3) {
+                r.done = (Ask.next() ?? fail Paused { question: .May { seat: r.eye.you, spell: r.eye.spell } }) is .Yes
+                return
+            }
             let branches: Vec<cards.Price> = []
             let cur = price
             while true {
@@ -4890,6 +4912,11 @@ priv fn differs(t: cards.Book, id: cards.AmountId, on_spell: bool) -> bool {
         .IfThenElse { .. } => true,
         _ => false,
     }
+}
+/// Whether this payment is an echo cost (CR 702.30a).
+priv fn pays_echo(t: cards.Book, s: state.State, r: Resolving) -> bool {
+    let .Some(a) = s.ability(r.eye.spell) else { return false }
+    a.triggered && t.condition(t.trigger(a.text).only) is .EchoDue
 }
 /// If the condition has already stopped being true, the effect never starts (CR 611.2b).
 priv fn host_still_there(s: state.State, until: cards.Until, r: Resolving) -> bool {

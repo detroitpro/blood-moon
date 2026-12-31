@@ -409,6 +409,19 @@ pub struct Rider {
     pub tax: u8 = 0
     /// Life equal to its mana value, rather than its mana cost (CR 118.9).
     pub life: bool = false
+    /// Which spells it is for, and what gave it, for the filter and the trigger.
+    pub what: cards.FilterId = cards.NO_FILTER
+    pub source: Thing = .Nothing
+    pub while_source: bool = false
+    pub on_top: bool = false
+    /// 1 + the number of the amount that a spell costs less.
+    pub less: u32 = 0
+    pub enters_tapped: bool = false
+    /// One spell of each card type for the whole group, and the types that were used, one bit each.
+    pub per_type: bool = false
+    pub used_types: u32 = 0
+    /// 1 + the number of the trigger that waits after each use.
+    pub then: u32 = 0
 }
 @derive(Copy, Eq, Show, bind.Pack, Traced)
 pub struct SpellCostChange { pub what: cards.FilterId, pub by: i32, pub until: cards.Until, pub caster: Seat, pub issuer: Seat, pub source: Obj, pub ability: bool = false }
@@ -445,7 +458,11 @@ pub const NEXT_FREE: u16 = 64
 pub const NEXT_PLUS_COUNTER: u16 = 128
 /// It goes to its owner's hand and not to a graveyard as it resolves.
 pub const NEXT_TO_HAND: u16 = 256
+/// It can be cast for life equal to its mana value, rather than its mana cost.
+pub const NEXT_FOR_LIFE: u16 = 512
 /// A rider that no mana gave: one +1/+1 counter as it enters.
+/// A rider that makes the permanent enter tapped.
+pub const ENTERS_TAPPED: cards.ManaGrantId = cards.ManaGrantId { at: 4294967294 }
 pub const ONE_PLUS_COUNTER: cards.ManaGrantId = cards.ManaGrantId { at: 4294967295 }
 
 /// A one-shot generic cost reduction or cast modifier for the next matching spell `seat` casts this turn.
@@ -965,10 +982,12 @@ pub enum Change {
     Prepare { object: Obj, card: u16 }
     Unprepare { object: Obj }
     Permit { permit: Permit }
-    /// The permissions for this card make a spell cost more. Follows the step that gave them.
-    RaisePermits { card: Thing, by: u8 }
-    /// The newest permission of this player for that card.
-    PermitForLife { card: Thing, seat: Seat }
+    /// The newest permission for this card gets one more term. `group` is for a limit that several cards share.
+    PermitTerm { card: Thing, term: cards.PermitTerm, source: Thing, group: u32 }
+    /// The card isn't on top of the library any more.
+    EndTopPermits { card: Thing }
+    /// One spell of this type was cast with the permissions of this group.
+    SpendPermitType { group: u32, kind: u32 }
     UseForetoldCast { seat: Seat }
     SpendPermit { group: u32 }
     ChangeSpellCost(SpellCostChange)
@@ -1726,13 +1745,28 @@ pub fn commit(mut s: State, change: Change) {
         }
         .RoomDoors { object, doors, physical } => designate_room(mut s, object, doors, physical),
         .RoomCopyFace { object, before, after } => update_room_copies(mut s, object, before, after),
-        .PermitForLife { card, seat } => {
+        .PermitTerm { card, term, source, group } => {
             for i in 0..s.permits.len() {
                 let at = s.permits.len() - 1 - i
-                if s.permits[at].card == card && s.permits[at].seat == seat { s.permits[at].life = true; break }
+                if s.permits[at].card != card { continue }
+                let p = s.permits[at]
+                s.permits[at] = match term {
+                    .ForLife => Permit { life: true, ..p },
+                    .CostsMore(by) => Permit { raise: by.to_u8(), ..p },
+                    .CostsLess(by) => Permit { less: by.at + 1, ..p },
+                    .EntersTapped => Permit { enters_tapped: true, ..p },
+                    .Only(what) => Permit { what, source, ..p },
+                    .OnePerType => Permit { per_type: true, use_group: group, ..p },
+                    .Then(trigger) => Permit { then: trigger + 1, source, ..p },
+                    .WhileSource => Permit { while_source: true, source, ..p },
+                    .WhileOnTop => Permit { on_top: true, ..p },
+                }
+                break
             }
+            if group > s.groups { s.groups = group }
         }
-        .RaisePermits { card, by } => { for p in mut s.permits { if p.card == card { p.raise = by } } }
+        .EndTopPermits { card } => { s.permits.retain { p => !p.on_top || p.card != card } }
+        .SpendPermitType { group, kind } => { for p in mut s.permits { if p.use_group == group { p.used_types |= 1u32 << kind } } }
         .Permit { permit } => {
             if permit.use_group > s.groups { s.groups = permit.use_group }
             s.permits.push(Permit { since: s.turn.number, ..permit })
@@ -1833,7 +1867,7 @@ pub fn commit(mut s: State, change: Change) {
             s.standing.retain { b => b.until != cards.Until.EndOfTurn && b.until != cards.Until.EndOfCombat }
             s.forced.retain { f => f.until != cards.Until.EndOfTurn && f.until != cards.Until.EndOfCombat }
             // "Until the end of your next turn" doesn't end in the turn in which it began.
-            s.permits.retain { p => p.until != cards.Until.EndOfTurn && !(p.until == cards.Until.NextTurnEnd && same_team(format, p.seat, active) && p.since < now) }
+            s.permits.retain { p => p.until != cards.Until.EndOfTurn && !((p.until == cards.Until.NextTurnEnd || p.until == cards.Until.NextTurnCombat) && same_team(format, p.seat, active) && p.since < now) }
             if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != cards.Until.EndOfTurn } }
             if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
@@ -1922,6 +1956,7 @@ pub fn commit(mut s: State, change: Change) {
             remove_copies(mut s, { b => b.source == o && b.until.ends_with_control() })
             s.standing.retain { b => b.source != o || !b.until.ends_with_control() }
             s.guards.retain { g => g.issuer != o || !g.until.ends_with_control() }
+            if s.permits.len() > 0 { let gone = s.thing(o); s.permits.retain { p => !p.while_source || p.source != gone } }
             stop_while_tapped(mut s, o)
             release_host_control(mut s, o, { _h => true })
         }
@@ -2199,7 +2234,8 @@ pub fn commit(mut s: State, change: Change) {
         .Ride { who, with } => { s.looks.rare_lists = true; s.ridden.push(Ridden { who: s.thing(who), with }) }
         .CastWith { object, from, mana } => {
             let i = object.n.to_u64()
-            s.objects[i].came = from
+            // `Nowhere` says that something wasn't cast. A card from outside the game was, so it has another word.
+            s.objects[i].came = if from is .Nowhere { .Entering } else { from }
             s.objects[i].exile_viewers_or_caster = s.objects[i].controller.n
             let main = if s.objects[i].controller != s.turn.active { 0u8 } else {
                 match s.turn.step { .Main1 => CAST_MAIN1, .Main2 => CAST_MAIN2, _ => 0 }
@@ -2588,7 +2624,11 @@ priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<V
     s.standing.retain { b => b.until != until || (b.seat != seat && until != cards.Until.EndOfCombat && !global) }
     s.forced.retain { f => f.until != until || (f.seat != seat && until != cards.Until.EndOfCombat && !global) }
     let format = s.format
-    s.permits.retain { p => p.until != until || (!global && (if until is .YourEndStep { !same_team(format, p.seat, seat) } else { p.seat != seat })) }
+    s.permits.retain { p => p.until != until || (!global && (if until is .YourEndStep || until is .YourUpkeep { !same_team(format, p.seat, seat) } else { p.seat != seat })) }
+    if until is .EndOfCombat && s.permits.len() > 0 {
+        let now = s.turn.number
+        s.permits.retain { p => p.until != cards.Until.NextTurnCombat || p.since >= now || !same_team(format, p.seat, seat) }
+    }
     if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != until || (c.issuer != seat && !global) } }
     if !s.combat_taxes.is_empty() { s.combat_taxes.retain { c => c.until != until || (c.by != seat && until != cards.Until.EndOfCombat && !global) } }
     if !s.brief.is_empty() { end_brief(mut s, until, if until is .EndOfCombat || global { .None } else { .Some(seat) }) }
@@ -3073,6 +3113,11 @@ priv fn shuffle(mut s: State, seat: Seat, put_on_top: Obj) {
     }
     if excluded { s.zones[library].push(put_on_top) }
     s.drawn = r.position()
+    // Nobody can follow a card through a shuffle, so what was allowed for it is over (CR 701.24).
+    if s.permits.len() > 0 {
+        let hidden = s.zones[library].clone()
+        s.permits.retain { p => match p.card { .Object { object, .. } => !hidden.contains(object), _ => true } }
+    }
     // Nobody can tell any more which of these cards had been somewhere else. Without this, a card that was sent back
     // in a mulligan could be recognised when it is played.
     let latest: u32 = 0
