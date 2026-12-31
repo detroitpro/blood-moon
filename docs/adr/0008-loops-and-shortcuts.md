@@ -32,6 +32,13 @@ A player who could stop the loop and only passes doesn't change that: nobody has
 
 ## Step 2: "I do this a thousand times"
 
+**Built** in `engine/game/rounds.blood`. The player says that a round begins, plays it by hand, and names a number. The others agree in turn order, or name the round after which they want to act. They get priority at their first choice in the next one.
+
+Two things differ from the text below:
+
+- **What stops it.** The player who asked for it often has more to choose from in each round, such as another token as a target or more mana for X. That doesn't stop anything, as long as their own answer is still possible. For everybody else something new to choose does stop it. More of the same, such as a second token like the first one, isn't new.
+- **The limit is work, and no number of rounds.** Each answer counts for more when there are more permanents. A longer row is asked for again.
+
 A player who has just played a sequence can ask for more rounds of it. The engine then plays the recorded answers again as the same players would, up to the number they named. It stops at once when a question or its possible answers differ from the recorded round. Every other player is asked first, and may name an earlier round (CR 733.2b).
 
 Because each round is really played, no new rule is needed, and nothing can go wrong that couldn't go wrong by hand. One answer takes about 40 µs in our replays, so a thousand rounds of ten answers take about 0.4 seconds. A million rounds would take seven minutes, so the number has a limit.
