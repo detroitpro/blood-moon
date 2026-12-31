@@ -10,7 +10,7 @@ priv fn split_second(t: cards.Book, s: state.State, proposed: state.Obj = state.
     let next: u64 = 0
     for o in s.stack() {
         if next < abilities.len() && abilities[next].object == o { next += 1; continue }
-        if o != proposed && s.ability(o) is .None && (granted || marked(t, s, o, .SplitSecond)) { return true }
+        if o != proposed && s.ability(o) is .None && (granted || marked(t, s, o, .SplitSecond) || (t.gives_split_second() && given_split_second(t, s, o))) { return true }
     }
     false
 }
@@ -31,6 +31,20 @@ priv fn when_matches(s: state.State, when: u8, owner: state.Seat, actor: state.S
     }
 }
 
+/// "Instant and sorcery spells you control have split second."
+@cold priv fn given_split_second(t: cards.Book, s: state.State, spell: state.Obj) -> bool {
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        if x.zone == state.Zone.Battlefield && traits(t, s).silences && look(t, s, source).silent { continue }
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(i) {
+            let a = t.static_of(i)
+            if a.change is .SpellsSplitSecond(what) && fits_filter(t, s, what, spell, Eye { you: x.controller, source, spell: source }) && holds(t, s, a.only, resolving_static(s, source, x)) { return true }
+        }
+    }
+    false
+}
+
 /// Whether `seat` is prohibited from casting `object` right now (CR 101.2).
 priv fn bans_name(t: cards.Book, s: state.State, b: state.Ban, object: state.Obj) -> bool {
     (b.named == cards.NOT_CHOSEN || matches_name(t, s, object, printed(t, s, object), node_table.Text { n: 0 }, std.text.lower(t.card_name(b.named)))) &&
@@ -43,8 +57,9 @@ priv fn plays_banned_land(t: cards.Book, s: state.State, seat: state.Seat, play:
     let p = printed(t, s, object)
     if other && p.other == cards.NO_CARD { return false }
     if !(if other { t.card(p.other) } else { p }).is(.Land) { return false }
-    s.bans().any({ b => b.lands && b.seat == seat && (if other {
-        b.named != cards.NOT_CHOSEN && same_word(t, t.card(p.other).called, node_table.Text { n: 0 }, std.text.lower(t.card_name(b.named)))
+    let from = 1u8 << std.EnumTag.tag(s.object(object).zone).to_u8()
+    s.bans().any({ b => b.lands && b.seat == seat && (b.zones == 0 || b.zones & from != 0) && (if other {
+        (b.named == cards.NOT_CHOSEN && b.called == cards.NOT_CHOSEN) || b.named != cards.NOT_CHOSEN && same_word(t, t.card(p.other).called, node_table.Text { n: 0 }, std.text.lower(t.card_name(b.named)))
     } else { bans_name(t, s, b, object) }) })
 }
 priv fn leave_out_banned_lands(t: cards.Book, s: state.State, seat: state.Seat, mut plays: Vec<Play>) {
@@ -66,6 +81,7 @@ priv fn cast_forbidden(t: cards.Book, s: state.State, seat: state.Seat, object: 
     for b in s.bans() {
         if b.max_blockers == 0 && !b.attack && !b.lands && b.seat == seat && s.player(seat).cast.to_u32() >= b.after_casts &&
             (!b.next_turn_only || (b.since != s.turn().number && s.is_active(seat))) && (b.value.is_none() || b.value == .Some(mana_value(printed(t, s, object)).to_u32())) && bans_name(t, s, b, object) &&
+            (b.zones == 0 || (b.zones >> std.EnumTag.tag(origin ?? s.object(object).zone).to_u8()) & 1 == 1) &&
             (b.what == cards.NO_FILTER || fits_filter(t, s, b.what, object, self_eye)) { return true }
     }
     if !traits(t, s).forbids { return false }
@@ -227,8 +243,24 @@ priv fn loyalty_cost(t: cards.Book, s: state.State, seat: state.Seat, source: st
     cost
 }
 
+/// Whether an ability targets something like `what` (CR 601.2c, 602.2b: the targets are chosen before the cost is known). Before
+/// that, `hopeful` asks whether it could be cheaper that way, or whether nothing keeps it from being `dearer`.
+@inline(never) priv fn aims_at_such(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ab: cards.Ability, what: cards.FilterId, e: Eye, hopeful: bool, dearer: bool, spell: state.Obj, target: Option<state.Thing>) -> bool {
+    if target is .Some(at) { return is_such(t, s, what, at, e) }
+    if spell != state.NOTHING { return aims_of(s, spell).any({ at => is_such(t, s, what, at, e) }) }
+    if !hopeful || ab.does.at == 0 { return false }
+    let slots = t.spell(ab.does).targets
+    for i in 0..slots.count {
+        let slot = t.target(slots, i)
+        let able = targets(t, s, slot, Eye { you: seat, source, spell: state.NOTHING }, [], false)
+        let such = if dearer { !slot.optional && able.all({ at => is_such(t, s, what, at, e) }) } else { able.any({ at => is_such(t, s, what, at, e) }) }
+        if such { return true }
+    }
+    false
+}
+priv fn is_such(t: cards.Book, s: state.State, what: cards.FilterId, at: state.Thing, e: Eye) -> bool { at is .Object { object, .. } && s.thing(object) == at && fits_filter(t, s, what, object, e) }
 /// Applies static ability cost increases and reductions to `cost` (CR 601.2f, 118.7a).
-priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ab: cards.Ability, mut cost: cards.Cost) {
+priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, ab: cards.Ability, mut cost: cards.Cost, hopeful: bool = false, spell: state.Obj = state.NOTHING, target: Option<state.Thing> = .None) {
     let static_costs = traits(t, s).changes_costs
     if !static_costs && s.spell_costs().is_empty() { return }
     let silences = traits(t, s).silences
@@ -243,7 +275,7 @@ priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, sou
         let all = card_abilities(t, s, o, .Static)
         while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
-            if a.change is .AbilityCost { what, by, min_mana, kind, exempt_mana, activator, in_graveyard } {
+            if a.change is .AbilityCost { what, by, min_mana, kind, exempt_mana, activator, aimed, in_graveyard } {
                 if exempt_mana && is_mana { continue }
                 if (kind == 1 && !ab.equip) || (kind == 2 && !ab.cycles) || (kind == 3 && !ab.boast) || (kind == 4 && !ab.from.ninjutsu()) || (kind == 5 && !is_power_up(t, ab)) { continue }
                 if !on_side(s, seat, activator, e) { continue }
@@ -255,6 +287,7 @@ priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, sou
                 let r = resolving_static(s, o, x)
                 if !holds(t, s, a.only, r) { continue }
                 let delta = amount(t, s, by, r)
+                if aimed != cards.NO_FILTER && !aims_at_such(t, s, seat, source, ab, aimed, e, hopeful, delta > 0, spell, target) { continue }
                 if delta > 0 { raises += delta } else if delta < 0 { reduces.push((0 - delta, min_mana)) }
             }
         }
@@ -513,6 +546,7 @@ priv fn tax_budget(t: cards.Book, s: state.State, seat: state.Seat, allow_life: 
         if g.keyword is .Protection || g.keyword is .Shroud { return false }
         if g.keyword is .Hexproof && !s.teammates(seat, e.you) && !player_hexproof_ignored(t, s, seat, e.you) { return false }
         if g.keyword is .ProtectionFrom(mask) && e.source != state.NOTHING && look(t, s, e.source).colours.to_u32() & mask != 0 { return false }
+        if g.keyword is .ProtectionFromPlayer(from) && e.you.n.to_u32() == from { return false }
         if g.keyword is .HexproofFrom(mask) && seat != e.you && e.source != state.NOTHING &&
             look(t, s, e.source).colours.to_u32() & mask != 0 && !player_hexproof_ignored(t, s, seat, e.you) { return false }
     }
@@ -685,6 +719,7 @@ priv fn player_protected(t: cards.Book, s: state.State, seat: state.Seat, aura: 
         if g.on != state.Thing.Player(seat) { continue }
         if g.keyword is .Protection { return true }
         if g.keyword is .ProtectionFrom(mask) && look(t, s, aura).colours.to_u32() & mask != 0 { return true }
+        if g.keyword is .ProtectionFromPlayer(from) && s.object(aura).controller.n.to_u32() == from { return true }
     }
     player_protected_by(t, s, seat, aura).is_some()
 }

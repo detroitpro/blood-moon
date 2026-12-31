@@ -103,8 +103,8 @@ priv fn paying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Rea
             }
             let next_turn = match how_long {
                 "" | "UntilEndOfTurn" => false,
-                "UntilYourTurn" if until_turn_begins => false,
                 "UntilEndOfYourNextTurn" => true,
+                "UntilYourTurn" if !until_planeswalk => { until_turn_begins = true; false }
                 other => fail Unsupported { what: "a casting restriction lasting $other" },
             }
             match tag(act) {
@@ -120,6 +120,22 @@ priv fn paying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Rea
                     let named = ban_name(of, r)?
                     let what = if act.get("spell_filter") is .Some(f) && !f.is_null() && named is .Any { spell_filter(f, r, mut b)? } else { cards.NO_FILTER }
                     add_step(mut r, .ForbidCast { who, what, next_turn, until_planeswalk, until_turn_begins, named })
+                }
+                // "Can't cast spells from anywhere other than their hands."
+                "CastOnlyFromZones" => {
+                    only(act, "CastOnlyFromZones", "|type|allowed_zones|")?
+                    let zones = at(act, "allowed_zones")?
+                    let allowed: u8 = 0
+                    for i in 0..zones.len() { allowed = allowed | zone_bit(text(item(zones, i)))? }
+                    if allowed == 0 { fail Unsupported { what: "CastOnlyFromZones without a zone" } }
+                    add_step(mut r, .ForbidCast { who, what: cards.NO_FILTER, next_turn, until_planeswalk, until_turn_begins, named: .From((~allowed).to_u32()) })
+                }
+                // "They can't play cards from their hands": no spells and no lands.
+                "ProhibitPlayFromZone" => {
+                    only(act, "ProhibitPlayFromZone", "|type|zone|")?
+                    let zones = zone_bit(text_in(act, "zone"))?.to_u32()
+                    add_step(mut r, .ForbidCast { who, what: cards.NO_FILTER, next_turn, until_planeswalk, until_turn_begins, named: .From(zones) })
+                    add_step(mut r, .ForbidCast { who, what: cards.NO_FILTER, next_turn, until_planeswalk, until_turn_begins, named: .From(zones), lands: true })
                 }
                 "PlayLands" => {
                     only(act, "PlayLands", "|type|land_filter|")?
@@ -332,7 +348,7 @@ priv fn paying_static(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in_
     }
     if mode_node.get("ReduceAbilityCost") is .Some(how) {
         only(n, "static", "|mode|affected|description|condition|")?
-        only(how, "ReduceAbilityCost", "|mode|keyword|amount|minimum_mana|dynamic_count|exemption|activator|frequency|")?
+        only(how, "ReduceAbilityCost", "|mode|keyword|amount|minimum_mana|dynamic_count|exemption|activator|frequency|targets|")?
         let sign: i32 = match text_in(how, "mode") { "Reduce" => -1, "Raise" => 1, other => fail Unsupported { what: "ReduceAbilityCost $other" } }
         let kind: u8 = match text_in(how, "keyword") { "activated" => 0, "equip" => 1, "cycling" => 2, "boast" => 3, "ninjutsu" => 4, "power-up" => 5, other => fail Unsupported { what: "ReduceAbilityCost keyword $other" } }
         let exempt_mana = match text_in(how, "exemption") { "" | "None" => false, "ManaAbilities" => true, other => fail Unsupported { what: "ReduceAbilityCost exemption $other" } }
@@ -351,10 +367,16 @@ priv fn paying_static(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in_
         if kind != 4 && has_field(how, "activator") {
             let a = at(how, "activator")?
             only(a, "ability cost player", "|type|")?
-            if tag(a) != "Controller" { fail Unsupported { what: "ReduceAbilityCost activator ${tag(a)}" } }
-            let tests = if what == cards.NO_FILTER { b.tests([]) } else { b.tests([.Fits(what)]) }
-            what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .You, tests })
+            if tag(a) != "Controller" && !has_field(how, "targets") { fail Unsupported { what: "ReduceAbilityCost activator ${tag(a)}" } }
+            if tag(a) == "Controller" {
+                let tests = if what == cards.NO_FILTER { b.tests([]) } else { b.tests([.Fits(what)]) }
+                what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .You, tests })
+            }
         }
+        // "Equip abilities you activate that target this creature."
+        let aimed = if how.get("targets") is .Some(at_) && !at_.is_null() {
+            if tag(at_) == "SelfRef" { only(at_, "what an ability targets", "|type|")?; b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Itself]) }) } else { on_board(at_, r, mut b)? }
+        } else { cards.NO_FILTER }
         let gate = if n.get("condition") is .Some(c) && !c.is_null() { condition(c, r, mut b)? } else { cards.ALWAYS }
         if has_field(how, "frequency") {
             // "The first activated ability of an artifact you activate each turn."
@@ -364,7 +386,7 @@ priv fn paying_static(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in_
             let first = b.add_condition(.FirstArtifactAbility)
             gate = if gate == cards.ALWAYS { first } else { b.add_condition(.Both { a: gate, b: first }) }
         }
-        out.statics.push(cards.Static { whose: .Anything, change: .AbilityCost { what, by, min_mana, kind, exempt_mana, activator, in_graveyard }, only: gate })
+        out.statics.push(cards.Static { whose: .Anything, change: .AbilityCost { what, by, min_mana, kind, exempt_mana, activator, aimed, in_graveyard }, only: gate })
         out.changes_costs = true
         return true
     }
@@ -829,7 +851,7 @@ priv fn forbid_when(when: str) -> u8 fails { Unsupported } {
 }
 
 /// Reads an `Effect::Mana` node: produced mana, spending restrictions, grants on spend, expiry, and recipient (CR 106.6).
-priv fn mana_effect(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Adds fails { Unsupported } {
+priv fn mana_effect(e: std.json.DocNode, r: Reading, mut b: cards.Book, chosen: bool = false) -> cards.Adds fails { Unsupported } {
     only(e, "mana", "|type|produced|restrictions|grants|expiry|target|")?
     let x = produced(at(e, "produced")?, r, mut b)?
     if e.get("restrictions") is .Some(all) && !is_nothing(all) { x.limit = mana_limits_of(all, mut b)? }
@@ -848,8 +870,15 @@ priv fn mana_effect(e: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards
         let rec = at(tgt, "recipient")?
         match tag(rec) {
             "Controller" => {}
+            "Typed" if chosen && rec.get("controller") is .Some(who) && who.get("ChosenPlayer") is .Some(_) => {
+                only(rec, "the player who gets the mana", "|type|controller|")?
+                x.recipient = cards.CHOSEN_GETS
+            }
+            "Player" if !r.targets.is_empty() => { only(rec, "the player who gets the mana", "|type|")? }
             "ParentTargetController" if r.is_trigger => { x.recipient = 1 }
             "TriggeringPlayer" if r.is_trigger => { x.recipient = 2 }
+            // "At the beginning of each player's upkeep, that player adds {G}."
+            "ScopedPlayer" if has_that_player(r) && (r.scope is .None || r.scope is .Some(.ThatPlayer)) => { x.recipient = 2 }
             other => fail Unsupported { what: "mana target $other" },
         }
     }
@@ -934,6 +963,8 @@ priv fn mana_limit_one(n: std.json.DocNode, mut b: cards.Book) -> cards.ManaLimi
             "Kicked" => .SpellProp(.Kicked),
             "WithoutXInManaCost" => .SpellProp(.WithoutX),
             "NotOwnedByCaster" => .SpellProp(.NotOwned),
+            // "Only to cast your commander": one that you own (CR 903.3).
+            "Commander" => .Spell(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Commander, .Owned(.You)]) })),
             other => fail Unsupported { what: "mana restriction SpellProperty $other" },
         }
     }
