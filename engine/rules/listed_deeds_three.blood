@@ -1,0 +1,133 @@
+/// Instructions that one card has, about what happened earlier: who dealt damage, what was blocked, and what is still in exile.
+namespace rules
+
+/// "4 damage to the controller of the last red instant or sorcery spell that dealt damage to you this turn" (CR 608.2i).
+priv fn answer_last_burn(t: cards.Book, what: cards.FilterId, amount: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Some(seat) = last_damager(t, s, what, .You, r) else { return }
+    if s.player(seat).out { return }
+    let _ = damage_together(t, [DamageEvent { source: dealer(t, s, r), on: .Player(seat), amount }], mut s)?
+}
+
+/// "Choose a player who cast one or more sorcery spells this turn. Deal damage to that player equal to half the damage dealt by one of those
+/// sorcery spells this turn, rounded down" (CR 608.2d, 608.2i).
+priv fn half_past_spell(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let past = [h for h in s.happened() if h.did is .Cast && h.kinds.has(.Sorcery) && !s.player(h.seat).out]
+    let able: Vec<state.Thing> = [.Player(seat) for seat in apnap(s) if past.any({ h => h.seat == seat })]
+    let .Some(seat) = choose_player(you, r.eye.spell, able)? else { return }
+    let spells: Vec<state.Obj> = []
+    for h in past { if h.seat == seat && !spells.contains(h.object) { spells.push(h.object) } }
+    let chosen = choose_things(you, r.eye.spell, [s.thing(o) for o in spells], 1, 1, [])?
+    if chosen.len() != 1 { return }
+    let .Object { object, .. } = chosen[0] else { return }
+    // shortcut: of a card that was cast twice this turn, the time it dealt more damage counts.
+    let most: u64 = 0
+    for h in past {
+        if h.object != object || h.seat != seat { continue }
+        let sum: u64 = 0
+        for x in s.happened() { if x.did is .DealtDamage && x.object == object && x.incarnation == h.incarnation { sum += hit_size(x) } }
+        most = std.num.max(most, sum)
+    }
+    let amount = std.num.min(most / 2, std.i32.MAX.to_u64()).to_u32()
+    if amount > 0 { let _ = damage_together(t, [DamageEvent { source: dealer(t, s, r), on: .Player(seat), amount }], mut s)? }
+}
+
+/// "Destroy target creature if it shares a color with the most common color among all permanents or a color tied for most common. It can't be
+/// regenerated." Colorless isn't a color (CR 105.4).
+priv fn destroy_common(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let counts: Vec<u32> = [0, 0, 0, 0, 0]
+    for o in s.battlefield() { let has = look(t, s, o).colours; for c in 0..5u64 { if (has >> c.to_u8()) & 1 == 1 { counts[c] += 1 } } }
+    let most: u32 = 0
+    for n in counts { most = std.num.max(most, n) }
+    if most == 0 { return }
+    let common: u8 = 0
+    for c in 0..5u64 { if counts[c] == most { common |= 1u8 << c.to_u8() } }
+    destroy(t, 0, [o for o in objects(.Target(0), r, s) if look(t, s, o).colours & common != 0], true, mut r, mut s)?
+}
+
+/// "Target opponent chooses any number of creatures they control. During that player's next turn, the chosen creatures attack if able, and other
+/// creatures can't attack" (CR 508.1c, 508.1d). The chosen ones are kept for the end of that turn.
+priv fn send_next_turn(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.moved = []
+    let seats = players(.Target(0), r, s)
+    if seats.len() != 1 { return }
+    let seat = seats[0]
+    let able = [s.thing(o) for o in own_creatures(t, s, seat)]
+    let most = able.len().to_u32()
+    let chosen = choose_things(seat, r.eye.spell, able, 0, most, [])?
+    let since = s.turn().number
+    for x in chosen {
+        let .Object { object, .. } = x else { continue }
+        state.commit(mut s, .OrderAttack { order: state.AttackOrder { object, seat, at: state.NOTHING, any_player: true, until: .NextTurnEnd, by: seat, since } })
+        state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: cards.IN_PILE_LOAN, seat, source: r.eye.source, until: .NextTurnEnd } })
+    }
+    state.commit(mut s, .ForbidCast { ban: state.Ban { seat, what: cards.NO_FILTER, until: .Some(seat), since, attack: true, but_pile: true } })
+    r.moved = chosen
+}
+
+/// "If it doesn't have this ability, it gains it." One that lost all its abilities doesn't have it (CR 113.10).
+priv fn lend_once(t: cards.Book, loan: cards.LoanId, mut r: Resolving, mut s: state.State) {
+    let all = [o for o in objects(.Target(0), r, s) if look(t, s, o).silent || !s.boosts().any({ b => b.on == o && b.loan == loan })]
+    lend_to(t, all, loan, .Always, mut r, mut s)
+}
+
+/// "Destroy all creatures that were blocked by target Wall this turn. They can't be regenerated. For each creature that died this way, put a
+/// creature card from the graveyard of the player who controlled that creature the last time it became blocked by that Wall onto the battlefield
+/// under its owner's control" (CR 608.2c, 608.2i).
+priv fn raise_for_blocked(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    if r.aimed.is_empty() || !r.aimed[0].legal { return }
+    let wall = r.aimed[0].at
+    let hit: Vec<(state.Obj, state.Seat)> = []
+    for pair in s.blocked_turn() {
+        let .Object { object, .. } = pair.attacker else { continue }
+        if pair.blocker != wall || s.thing(object) != pair.attacker || !(s.object(object).zone is .Battlefield) || !is(t, s, object, .Creature) || hit.any({ x => x.0 == object }) { continue }
+        // Only creatures of the active player and of their team can be blocked, and an attacker that changes hands is no longer blocked.
+        let seat = s.turn().active
+        for h in s.happened() { if h.did is .Attacked && h.object == object { seat = h.seat } }
+        hit.push((object, seat))
+    }
+    destroy(t, 0, [x.0 for x in hit], true, mut r, mut s)?
+    let back: Vec<state.Obj> = []
+    for seat in apnap(s) {
+        let n = [x for x in hit if x.1 == seat && s.object(x.0).zone is .Graveyard].len()
+        let able = [s.thing(o) for o in grave_creatures(t, s, seat)]
+        let count = std.num.min(n, able.len()).to_u32()
+        for x in choose_things(r.eye.you, r.eye.spell, able, count, count, [])? { if x is .Object { object, .. } { back.push(object) } }
+    }
+    put_into(t, back, .Field, mut s)?
+}
+
+/// "That player returns one of the exiled cards they own to the battlefield." An Aura that could enchant nothing can't be chosen (CR 303.4g).
+priv fn return_one_exiled(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seats = players(.ThatPlayer, r, s)
+    if seats.len() != 1 { return }
+    let seat = seats[0]
+    let able: Vec<state.Thing> = []
+    for o in objects(.Kept, r, s) {
+        let p = printed(t, s, o)
+        if !(s.object(o).zone is .Exile) || s.object(o).owner != seat || !p.is_permanent() { continue }
+        if is_subtype(t, p, t.aura()) && p.spell is .Some(id) && entry_hosts(t, s, o, id, seat).is_empty() { continue }
+        able.push(s.thing(o))
+    }
+    let chosen = choose_things(seat, r.eye.spell, able, 1, 1, [])?
+    put_into(t, [object for x in chosen if x is .Object { object, .. }], .Field, mut s)?
+}
+
+/// The permanents that got a counter of this kind from this source and still have one: its effect on them lasts as long as that.
+/// When the card was on the battlefield before, what it marked then doesn't count (CR 400.7).
+// shortcut: one that lost all of them in another way isn't found any more, so it can't be chosen for nothing.
+priv fn keep_marked(kind: cards.Counter, mut r: Resolving, s: state.State) {
+    let all: Vec<state.Obj> = []
+    // The ability can speak of the card in the graveyard, which has moved once since.
+    let life = r.departed_incarnation ?? r.incarnation
+    for b in s.boosts() {
+        if b.source != r.eye.source || (b.cast_incarnation != life && b.cast_incarnation + 1 != life) { continue }
+        if s.object(b.on).zone is .Battlefield && s.counters(b.on, kind) > 0 && !all.contains(b.on) { all.push(b.on) }
+    }
+    r.moved = [s.thing(o) for o in all]
+}
+/// "Remove all mire counters from a land that a mire counter was put onto with this artifact."
+priv fn clear_one_kept(t: cards.Book, kind: cards.Counter, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let able = [s.thing(o) for o in objects(.Kept, r, s) if s.object(o).zone is .Battlefield && s.counters(o, kind) > 0]
+    for x in choose_things(r.eye.you, r.eye.spell, able, 1, 1, [])? { if x is .Object { object, .. } { let _ = remove_counters(t, object, kind, s.counters(object, kind), mut s) } }
+}
