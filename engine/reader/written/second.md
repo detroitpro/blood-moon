@@ -1761,3 +1761,19 @@ Part X wrote all 49 before it opened mine. 48 are in accepted.json, 35 of them w
 | the other 44 | Mine. Part X's do the same. | |
 
 Aspiring Champion is open: its damage has to be the power that the creature has on the battlefield, and both versions took another one. Part X writes the word for it.
+
+## Part R: part L's 74 records of the open list (5ea7ffbb)
+
+My own 74 versions are in second-r-l2.json, written before I opened part L's. The compiled forms were compared in part L's lab of 9:56. 66 of mine compile there, and 70 of part L's.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Currency Converter | Neither as it is. Part L's makes a Rogue also when no card was exiled with the artifact, because "nonland" is the "otherwise" of "land". It needs a condition of its own for each token, as mine has. Mine asked whether the card arrived in the graveyard, and the text doesn't. | text |
+| Magnanimous Magistrate | Mine. Part L's asks for enough counters already as it triggers. More can be put on it in response, and the engine offers the choice only when there are enough. | CR 603.4 |
+| Bogardan Phoenix | Part L's. The counter is put on after it has entered. | text |
+| Lim-Dûl the Necromancer | Part L's. It speaks of the card that was returned, and mine of the creature that died. | text |
+| Birthing Ritual, Moonhold, Rowdy Crew, Treasure Chest | Part L's. Mine say the same in words that don't compile. | |
+| Break Out, Knight-Errant of Eos, Stream of Thought, Whiskervale Forerunner | Open until a lab compiles them. | |
+| the other 62 | Both the same, or another form with the same effect. Part L's go in. | |
+
+Goblin Assassin of part L's older records stays open. In its compiled form the player who controls the Goblin that entered sacrifices for each tails, whoever flipped it. Also all players have to flip before anybody sacrifices (CR 101.4), and nobody wins or loses this flip (ruling). Myr Superion and Tolaria are right.
