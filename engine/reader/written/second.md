@@ -937,3 +937,13 @@ Phase wrote one sentence of each as a static ability that changes nothing, and w
 | Seton's Desire | None. | CR 509.1c |
 | Unable to Scream | None. | CR 708.7 |
 | Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
+
+## Four records that phase's own record met later
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Timecrafting | Ours stays, marked as correct: phase removes no counter where the text says X. | CR 107.3a |
+| Pollywog Symbiote | Phase's trigger is used: its condition is also checked when the ability resolves. | CR 603.4 |
+| Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
+
+Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
