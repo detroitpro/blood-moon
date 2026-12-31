@@ -1800,7 +1800,7 @@ The four that waited, Break Out, Knight-Errant of Eos, Whiskervale Forerunner an
 | Sin Prodder | Part X's. In mine the damage went to the controller of Sin Prodder, and not to the opponent who put the card into the graveyard. | text |
 | Aether Rift | Part X's. The card returns from the graveyard, so it has to have arrived there. | text |
 | Ashnod's Cylix, Codie, Crabomination, Druid of the Emerald Grove, Etrata, Indomitable Creativity, Itazura, Lady Loki, Memories Returning, Moonlight Bargain, Stench of Evil, Swindler's Scheme, Sword-Point Diplomacy, Tempt with Immortality, The Parting of the Ways, Trepanation Blade | Mine. | |
-| Invasion of Alara | Open. If nobody casts one of the two cards, the one that isn't put into the hand has to go to the bottom too. `BottomOthers` with `all` does that now, and a lab has to compile it first. | text |
+| Invasion of Alara | Mine, in the third group below. | ruling |
 | Umori, the Collector | Not written. The engine has no rule for companion yet, and the record left the word out. | CR 702.139 |
 
 ## Part R: three more of part X's older list
@@ -1816,3 +1816,13 @@ My own versions are in second-r-x.json. They were compiled in part L's lab of 03
 ## Part X: Monument to Perfection finds only the lands that it names
 
 The settled record corrected the second ability only. For the first one phase's record was used, and its search had no condition, so it found any card. Part X and part M wrote that ability independently and in the same words: a basic, Sphere, or Locus land card. The player may fail to find one (CR 701.23b). No other card that plays has an empty search from phase's record.
+
+## Part R: the last six records of part T's table so far, read by part X
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of Alara | Mine, without `all`. We both thought that the second of the two cards goes to the bottom when nobody casts one. A ruling says that it stays in exile, so `BottomOthers` lost that field again. | ruling |
+| Echo Mage, Increasing Vengeance | Mine. Part X wrote both first, and theirs do the same. | |
+| Deadbridge Chant, Transmute Artifact, Vault 21: House Gambit | Mine. Part X read the record and the rule, and wrote no version of its own. | |
+
+Shadow of Mortality and Roiling Horror, which part X repaired in 85cfd2c5, are right: `Difference` is a distance and never negative, so one takes `PositiveDifference` and the other `Add` with `Negate`.
