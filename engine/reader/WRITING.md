@@ -472,6 +472,7 @@ Moving cards:
 - In an outcome with `VotedFor`, a `TargetOnly` or a `GainControl` of something with the `controller` `ScopedPlayer` is a choice and no target. The text decides whether it is a vote.
 - `{"type": "Deed", "name": "DealOut"}`: a different opponent for each permanent that was just put onto the battlefield, who gets it.
 - `MustBeBlocked` with `exactly`: by so many creatures, and not by more. `MustAttackDefender` with the opponents whose `LifeTotal` is at least the `Max` of all of them is an attack on one with the most life.
+- `ForceBlock` with the `scope` `All` is a whole group that blocks what the trigger is about. `AttackTogether` is a static mode: if one of the group attacks, all of it attacks if able.
 - `DoubleTriggers` with `emblems: true` is also about emblems that you own.
 - `{"UntilEndOfNextTurnOf": {"player": {"type": "ObjectController"}}}` is for the next turn of whoever controls the permanent then.
 - `RememberPlayer` makes a target player the one that `SourceChosenPlayer` means on this permanent.
