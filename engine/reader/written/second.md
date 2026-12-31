@@ -709,6 +709,8 @@ No card is read in two different ways. The records differ only in the words for 
 | Bronze Cudgels | Each resolution of this ability this turn counts, this one and copies included. The size is set once (CR 608.2h, 611.2c). |
 | Evolving Door | The number of colours is read from the sacrificed creature as it last was. The exiled card is cast for its cost while the ability resolves (CR 608.2g, 608.2h). |
 | Unblinking Observer | From a graveyard a card with disturb can only be cast for that cost, so mana for "a disturb cost" is mana for such a card there (CR 106.6, 702.146a). |
+| Mana-Charged Dragon | Each player pays in turn, the Dragon's controller first, and X is what all paid together (CR 101.4). |
+| Brightflame | A colourless target is dealt the damage alone. The life counts all damage that was really dealt (CR 105.2c, 120.4). |
 | Heartseeker, Hold for Ransom | The ability belongs to the creature, and the name in it means the permanent that grants it (CR 109.5, 201.5). |
 | Biomantic Mastery | The two targets are different players. Each number is counted right before its draw (CR 115.3, 608.2c). |
 
@@ -795,6 +797,23 @@ mechanism of their own. The two agree on every card in this list.
 | Goblin Lyre | The creatures of the planeswalker's controller count if a planeswalker is the target (CR 705.2). |
 | Brothers Yamazaki | Three or more of them follow the legend rule again (CR 704.5j). |
 
+## Batch 39
+
+The second writer drafted 29 records from the printed text before reading the first drafts. The other cards need a
+mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Shuriken | The equipped creature's subtype is looked at on resolution, or as it last was. The first draft saves it with the cost, and the two differ only if it changes in between (CR 608.2h). |
+| Check for Traps | If no card could be exiled, the controller loses the life (CR 608.2c). |
+| Invasive Surgery | The card types are counted after the spell was countered, so that card counts too (CR 608.2c, 701.6a). |
+| Timeline Inquiry | Teamwork is an additional cost, and the spell remembers if it was paid (CR 702.194a, 702.194b). |
+| Council of the Absolute | The name can't be that of a card that is only a creature or only a land (CR 201.4). |
+| Concussive Bolt | Creatures that arrive later can't block either, because nothing about the creatures themselves changes (CR 611.2c). |
+| Ballroom Brawlers | One choice for both creatures (CR 608.2d). |
+| Grisly Sigil | A copy made for casualty can already have dealt the damage that the original looks for (CR 702.153a). |
+| Haphazard Bombardment | Two permanents with a counter are enough for the trigger, but one with indestructible is never picked (CR 603.4, 702.12b). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
@@ -847,6 +866,12 @@ The independent records for all 60 cards are preserved in the first commit of
 | Drana, the Last Bloodchief | Puts the defending player's chosen graveyard card onto the battlefield with its counter and added subtype. | CR 508.5, 608.2d, 611.2e. The subtype is present as it enters and lasts for that incarnation. |
 | Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
 | Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
+
+## Part N's eight records
+
+Rowen, Primitive Etchings, Keranos and Arcanum Wings had a second record already. Inquisitor Eisenhorn, Elvish Refueler, Gather
+Specimens and Shaman's Trance have one now, in [second-part-n.json](second-part-n.json). All eight agree with
+[part-n-first.json](part-n-first.json).
 
 ## The drafts that compiled without a second reading
 
