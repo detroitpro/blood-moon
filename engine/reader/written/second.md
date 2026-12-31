@@ -1543,3 +1543,9 @@ Found on the way, by reading the engine:
 | --- | --- | --- |
 | "Can't be blocked this turn" is a keyword in the engine (`CantBeBlocked` in a loan). A later effect that takes away all abilities ends it, and it shouldn't. | every card with these words, here Niko Aris and Long River Lurker | CR 113.12 |
 | The importer doesn't take the condition `CastFromZone` for counters on entering. `WasCast` with zone, controller and owner is the same and works. | 10 other Myojins and Patched Plaything are refused for it | |
+
+## Part X: the 38 records of open-x.json
+
+Part R read all of them second, with its own versions written first, and kept them. Its notes and versions are on t3/part-r (second-r-x.json). 37 are in accepted.json. Sizzling Soloist is agreed too, but it needs words of part U and stays in [open-x.json](open-x.json) until those are in.
+
+One changed afterwards. Carrionette's text exiles the card and the creature in one instruction, and mine moved one after the other. Now it uses part R's `ExileTogether`. An ability that triggers once for "one or more cards put into exile", as on Ketramose, the New Dawn, would have triggered twice (CR 603.2c).
