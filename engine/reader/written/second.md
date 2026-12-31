@@ -857,6 +857,22 @@ Both drafts said the same, and only the engine was missing something: Squee, Dub
 Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 21); The Golden Throne; Aether Revolt
 (batch 23).
 
+| Card | Review decision |
+| --- | --- |
+| Academic Probation | The name is chosen on resolution and kept with the rule that lasts until your next turn (CR 611.2a). |
+| Alpine Moon | Only a nonbasic land card can be named. The land loses its types and abilities before it gains the new one (CR 305.7, 613.1f). |
+| Aquamorph Entity | The chosen size is part of the copiable values, and the choice is made again as it is turned face up (CR 614.1e, 707.2). |
+| Aura Barbs | Two waves: the second one comes after the first, and an Aura deals its damage itself (CR 608.2c). |
+| Celestial Convergence | With a tie for the highest life total the game is a draw, and nobody loses it (CR 104.4c). |
+| Harsh Justice, Pale Moon, Prairie Dog | A rule for the turn, which also reaches what arrives later (CR 611.2c). |
+| Invasive Surgery | Corrected: its controller looks for the cards, not the player whose cards they are (CR 701.19a). |
+| Lost Legacy | Only cards that were in the hand count for the draw (CR 608.2h). |
+| Maze's Mantle | Toxic counts from the card and from what gives it (CR 702.164b). |
+| Meddle, Rebound | The new target has to be another one and of the named kind, or nothing changes (CR 115.7a). |
+| Oath of Ghouls, Oath of Mages, Oath of Scholars | The player whose upkeep it is chooses the opponent. The comparison is a part of the target, so it is made again on resolution (CR 115.1, 608.2b). |
+| Widespread Brutality | The Army deals the damage, with the power it has after it grew (CR 608.2c). |
+| Withering Wisps | The Swamps are counted for each activation (CR 602.5b). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
