@@ -8,12 +8,10 @@ The examples come from the Comprehensive Rules snapshot in the Blood Moon workbe
 
 The numbers in this section point to examples that still need engine work.
 
-- Replacements that change an event or its recipient (27, 59, 134, 141, 159, 189). The [shuffle replacement tests](../../engine/rulebook/replacement_tests.blood) cover moves from the battlefield, hand, library, stack and exile.
-- Search scope and card names (36, 149, 150). A name can select cards across public and hidden zones. Example 151 covers restrictions on the portion of a library searched.
-- Mana payments, casting choices and permissions (70, 74, 107, 161, 215). Several need to evaluate a proposed spell with the characteristics it would have after a choice.
-- Abilities and characteristics across layers or zones (38, 86, 93, 124, 162, 165, 181, 182, 186). Copying linked abilities and granting abilities in other zones each need engine support.
-- Facts carried from earlier events (37, 218). These need to track an earlier source or a card from the last linked exile.
-- Restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234).
+- Continuous effects on cards in graveyards (130).
+- Characteristics taken from a card that the same permanent exiled (218).
+- Separate generic mana symbols, for the companion condition of one card (215).
+- Restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234). The options are weighed in [ADR 0007](../adr/0007-restarts-and-subgames.md) and [ADR 0008](../adr/0008-loops-and-shortcuts.md).
 
 ## Supplementary formats
 
@@ -55,9 +53,9 @@ command-zone activation (CR 902.3 to 902.7).
 24. **115.7e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 25. **118.11** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 26. **118.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-27. **118.12** Engine gap. Entry replacement does not redirect a creature to a different controller.
+27. **118.12** Tested in [entry_takes_tests.blood](../../engine/rulebook/entry_takes_tests.blood). The creature enters under the opponent's control and the cost still counts as paid.
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
-29. **120.4d** Partial in [damage_changes_tests.blood](../../engine/rules/damage_changes_tests.blood). Preventing damage can grant life while other damage is dealt. The conditional life floor is unavailable.
+29. **120.4d** Tested in [batch_rules_tests.blood](../../engine/rules/batch_rules_tests.blood). A life floor changes the life lost and leaves the damage and lifelink alone.
 30. **120.5** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
 31. **123.6b** Format. Name stickers from Un-sets are outside the project's scope.
 32. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
@@ -67,9 +65,9 @@ command-zone activation (CR 902.3 to 902.7).
 ## Chapter 2
 
 35. **201.2b** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
-36. **201.4a** Engine gap. The engine has no card-name choice checked against Oracle types from the full card catalogue.
-37. **201.5a** Engine gap. A token's ability cannot refer to a specific saved source of its creation.
-38. **201.5b** Engine gap. Copying all activated abilities of another permanent and rebinding their sources is unavailable.
+36. **201.4a** Tested in [card_names_tests.blood](../../engine/rules/card_names_tests.blood). Only names of cards with the required type can be chosen. The names come from the card catalogue.
+37. **201.5a** Tested in [makers_tests.blood](../../engine/rulebook/makers_tests.blood). A copy of the token refers to the same permanent.
+38. **201.5b** Tested in [gained_tests.blood](../../engine/rulebook/gained_tests.blood).
 39. **201.5b** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 40. **201.5b** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 41. **202.2a** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
@@ -96,7 +94,7 @@ command-zone activation (CR 902.3 to 902.7).
 
 ## Chapter 4
 
-59. **400.6** Engine gap. The engine lacks loss replacement that competes with a simultaneous zone change.
+59. **400.6** Tested in [instead_tests.blood](../../engine/rulebook/instead_tests.blood). Both destinations are chosen once.
 
 ## Chapter 5
 
@@ -113,11 +111,11 @@ command-zone activation (CR 902.3 to 902.7).
 
 68. **601.2c** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 69. **601.2h** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
-70. **601.3a** Engine gap. The engine lacks a casting restriction based on odd or even mana value.
+70. **601.3a** Tested in [casting_limits_tests.blood](../../engine/rulebook/casting_limits_tests.blood). Only the values of X that lift the prohibition are offered.
 71. **601.3b** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 72. **601.3e** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 73. **601.3e** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
-74. **601.4** Engine gap. Kicker does not currently change the number of selectable modes.
+74. **601.4** Tested in [casting_limits_tests.blood](../../engine/rulebook/casting_limits_tests.blood). More modes than the printed number make the kicker mandatory.
 75. **602.1a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 76. **603.2c** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 77. **603.2e** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
@@ -129,14 +127,14 @@ command-zone activation (CR 902.3 to 902.7).
 83. **603.7c** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 84. **603.8** An empty hand or a life total can trigger during resolution, even when the condition becomes false before priority. The ability can trigger again after it resolves or is countered. Tested in [state_trigger_tests.blood](../../engine/rulebook/state_trigger_tests.blood).
 85. **603.10a** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
-86. **603.11** Engine gap. A static effect cannot reveal the first draw and link that reveal to its own trigger.
+86. **603.11** Tested in [first_draw_tests.blood](../../engine/rulebook/first_draw_tests.blood). Two such permanents reveal the same card once and each triggers.
 87. **603.12** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood) and [variable_cost_tests.blood](../../engine/rulebook/variable_cost_tests.blood). A reflexive trigger uses the X paid during resolution to choose and recheck its target.
 88. **605.2** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 89. **605.4a** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
 90. **606.4** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 91. **607.2i** Tested in [triggers_tests.blood](../../engine/rulebook/triggers_tests.blood).
 92. **607.4** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
-93. **607.5** Engine gap. The engine cannot copy a set of activated abilities with links scoped to that set.
+93. **607.5** Tested in [gained_tests.blood](../../engine/rulebook/gained_tests.blood).
 94. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 95. **607.5a** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 96. **608.2b** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
@@ -150,7 +148,7 @@ command-zone activation (CR 902.3 to 902.7).
 104. **608.3e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 105. **609.2** Tested in [objects_tests.blood](../../engine/rulebook/objects_tests.blood).
 106. **609.3** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
-107. **609.4a** Engine gap. The engine has no permission to use an opponent's graveyard as if it were your own.
+107. **609.4a** Tested in [first_draw_tests.blood](../../engine/rulebook/first_draw_tests.blood). A sorcery with flashback in another graveyard, cast in another player's turn.
 108. **610.3d** Tested in [stack_tests.blood](../../engine/rulebook/stack_tests.blood).
 109. **611.2b** Tested in [durations_tests.blood](../../engine/rules/durations_tests.blood). Control ends when its source changes hands or untaps, according to the duration.
 110. **611.2c** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
@@ -167,7 +165,7 @@ command-zone activation (CR 902.3 to 902.7).
 121. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 122. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 123. **613.6** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
-124. **613.7a** Engine gap. The engine does not track relative timestamps of several equipment abilities granted by attached sources.
+124. **613.7a** Tested in [makers_tests.blood](../../engine/rulebook/makers_tests.blood).
 125. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 126. **613.9** Tested in [layers_tests.blood](../../engine/rulebook/layers_tests.blood).
 127. **614.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
@@ -177,14 +175,14 @@ command-zone activation (CR 902.3 to 902.7).
 131. **614.12** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 132. **614.13a** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 133. **614.13a** Tested in [planechase_tests.blood](../../engine/rulebook/planechase_tests.blood).
-134. **614.13b** Engine gap. Paying life by exiling cards from the library instead is unavailable.
+134. **614.13b** Tested in [instead_tests.blood](../../engine/rulebook/instead_tests.blood).
 135. **615.4** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 136. **615.10** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 137. **615.11** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 138. **616.1f** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood). The affected permanent's controller chooses which destination replaces the graveyard move.
 139. **616.1f** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 140. **616.1g** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-141. **616.2** Engine gap. The engine lacks both cross-event replacements used here, changing life gain into draws and draws into graveyard returns.
+141. **616.2** Tested in [instead_tests.blood](../../engine/rulebook/instead_tests.blood). Another test turns two such effects into each other. Each applies once (CR 614.5).
 
 ## Chapter 7
 
@@ -195,8 +193,8 @@ command-zone activation (CR 902.3 to 902.7).
 146. **700.14** Tested in [trigger_events_tests.blood](../../engine/rulebook/trigger_events_tests.blood).
 147. **701.12a** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 148. **701.20c** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood). A visible hand card can pay a reveal cost while a static effect or another spell's payment keeps it visible.
-149. **701.23b** Engine gap. The engine lacks a name-based combined search with mandatory public matches and optional hidden matches.
-150. **701.23c** Engine gap. The engine lacks the multi-zone, name-based search.
+149. **701.23b** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood).
+150. **701.23c** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood). The name comes from a nameless object, so nothing is found.
 151. **701.23f** Tested in [search_tests.blood](../../engine/rulebook/search_tests.blood). The player may find cards only in the allowed portion and still shuffles the whole library.
 152. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 153. **701.24c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
@@ -205,13 +203,13 @@ command-zone activation (CR 902.3 to 902.7).
 156. **701.27c** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 157. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 158. **701.27d** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
-159. **701.27j** Engine gap. A chain of daybound, copy as entry and a nonpermanent back face needs support for the combined replacements.
+159. **701.27j** Tested in [entry_takes_tests.blood](../../engine/rulebook/entry_takes_tests.blood). The test uses a source that makes others enter as copies of itself in place of the three cards of the example.
 160. **701.42c** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). A card exiled with a token partner stays in exile and the token disappears.
-161. **701.67b** Engine gap. Activated abilities can use waterbend. The spell cost model cannot separate its waterbend portion from its other generic mana.
-162. **702.1a** Engine gap. The engine cannot grant scavenge dynamically to cards in graveyards.
+161. **701.67b** Tested in [casting_limits_tests.blood](../../engine/rulebook/casting_limits_tests.blood). Another test covers a waterbend cost of {X}.
+162. **702.1a** Tested in [casting_limits_tests.blood](../../engine/rulebook/casting_limits_tests.blood). A plane that grants it is tested in [cast_permission_tests.blood](../../engine/rules/cast_permission_tests.blood).
 163. **702.1b** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood). The life total falls after the ability triggers and the payment uses the lower total.
 164. **702.1b** Tested in [casting_rulings_tests.blood](../../engine/rulebook/casting_rulings_tests.blood).
-165. **702.1c** Engine gap. No rule dynamically gathers and redistributes each distinct landwalk and protection ability.
+165. **702.1c** Tested in [shared_words_tests.blood](../../engine/rulebook/shared_words_tests.blood).
 166. **702.14d** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 167. **702.15e** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
 168. **702.19b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood). The same tests cover a blocker dividing its damage (CR 510.1d) and validating a shared assignment together (CR 510.1e).
@@ -227,15 +225,15 @@ command-zone activation (CR 902.3 to 902.7).
 178. **702.47a** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 179. **702.47c** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 180. **702.51b** Tested in [mana_tests.blood](../../engine/rulebook/mana_tests.blood).
-181. **702.65b** Engine gap. Aura swap is unavailable.
-182. **702.65b** Engine gap. Aura swap is unavailable.
+181. **702.65b** Tested in [entry_takes_tests.blood](../../engine/rulebook/entry_takes_tests.blood).
+182. **702.65b** Tested in [entry_takes_tests.blood](../../engine/rulebook/entry_takes_tests.blood).
 183. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 184. **702.103d** Tested in [casting_examples_tests.blood](../../engine/rulebook/casting_examples_tests.blood).
 185. **702.164b** Tested in [combat_tests.blood](../../engine/rulebook/combat_tests.blood).
-186. **702.177b** Engine gap. Exhaust tracks use across turns. The continuous permission to reuse an exhaust ability and check for another activation in progress is unavailable.
+186. **702.177b** Tested in [casting_limits_tests.blood](../../engine/rulebook/casting_limits_tests.blood).
 187. **702.184c** Tested in [keywords_tests.blood](../../engine/rulebook/keywords_tests.blood).
 188. **704.4** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-189. **704.7** Engine gap. The engine has no replacement for simultaneous losses due to life and an empty library.
+189. **704.7** Tested in [instead_tests.blood](../../engine/rulebook/instead_tests.blood).
 190. **704.8** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
 191. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 192. **707.2** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
@@ -261,7 +259,7 @@ command-zone activation (CR 902.3 to 902.7).
 212. **707.10e** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood). A creation replacement gives the copy a choice of two tokens. An illegal required target prevents the copy.
 213. **707.11** Tested in [copies_tests.blood](../../engine/rulebook/copies_tests.blood).
 214. **709.4b** Tested in [actions_tests.blood](../../engine/rulebook/actions_tests.blood).
-215. **709.4b** Engine gap. The engine's cost representation counts generic mana but does not keep separate generic mana symbols.
+215. **709.4b** Engine gap. The cost counts generic mana as one number. The only card that asks for separate symbols does so in its companion condition, and companions are unavailable.
 216. **710.2** Tested in [flip_visibility_tests.blood](../../engine/rulebook/flip_visibility_tests.blood). The legendary filter misses the library card and a legendary bonus starts only after the creature flips.
 217. **713.8** Tested in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). The death trigger happens once and the graveyard arrival trigger happens twice.
 218. **713.8b** Partial in [meld_tests.blood](../../engine/rulebook/meld_tests.blood). The player orders the two exiled cards' timestamps. Defining another object's characteristics from the last linked exile is unavailable.
@@ -359,3 +357,7 @@ Freerunning remembers the creature's type and controller when it hit a player in
 ## Card rulings
 
 The [card rulings audit](13-card-rulings.md) records the separate tests and findings from official rulings.
+
+Losing control of a permanent looks back in time. A trigger that lasts "this turn" still sees the control that ends in the same cleanup step, also after an effect has ended the turn (CR 514.2, 603.10d, 725.1f). [Handover tests](../../engine/rulebook/handovers_tests.blood)
+
+The chosen X counts in the mana value of a spell and not in that of the card (CR 202.3e). [Casting limits](../../engine/rulebook/casting_limits_tests.blood)
