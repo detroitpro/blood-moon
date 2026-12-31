@@ -1000,3 +1000,25 @@ The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), th
 | Valor's Reach | First | CR 508.3d | The number is that of the whole declaration, also when several players of the team attack together. |
 | Your Nightmares Are Delicious | First | CR 107.1b | The hand size minus five is enough. A negative number of cards is zero. |
 | Your Plans Mean Nothing | Second | CR 115.1d | Any number of players can be the targets, without a limit in the record. |
+
+## Five cards that silently lacked an ability
+
+Phase wrote one sentence of each as a static ability that changes nothing, and we took that. The first drafts are in [combat-2.json](combat-2.json). The second ones were written by the lead before reading them. All five agree and are accepted as the first writer has them.
+
+| Card | Difference between the two | Rule |
+| --- | --- | --- |
+| Archon of Coronation | The player is named as "you" in two ways. | CR 120.3a |
+| Radiant Destiny | None. | CR 702.131c |
+| Seton's Desire | None. | CR 509.1c |
+| Unable to Scream | None. | CR 708.7 |
+| Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
+
+## Four records that phase's own record met later
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Timecrafting | Ours stays, marked as correct: phase removes no counter where the text says X. | CR 107.3a |
+| Pollywog Symbiote | Phase's trigger is used: its condition is also checked when the ability resolves. | CR 603.4 |
+| Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
+
+Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
