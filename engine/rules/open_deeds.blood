@@ -1,205 +1,219 @@
-/// Instructions of single cards that were open for a long time. See `rules/card_deeds.blood`.
+/// Instructions that one or two of the open cards have. See `rules/card_deeds.blood`.
 namespace rules
 
-/// "Target opponent chooses a permanent they control at random and sacrifices it. If a nonland permanent is sacrificed this way, repeat this process."
-priv fn ruin_at_random(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let them = players(.Target(0), r, s)
-    if them.is_empty() { return }
+/// "You each reveal the top card of your library. You each lose life equal to the mana value of the card revealed by the other player. You each put
+/// the card you revealed into your hand."
+priv fn trade_tops(t: cards.Book, first: cards.Ref, second: cards.Ref, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seats: Vec<state.Seat> = []
+    for who in [first, second] { for seat in players(who, r, s) { if !seats.contains(seat) { seats.push(seat) } } }
+    let shown: Vec<(state.Seat, state.Obj)> = []
+    for seat in seats {
+        for o in top_of(s, seat, 1) { state.commit(mut s, .RevealCard { card: s.card_of(o) }); shown.push((seat, o)) }
+    }
+    let losses: Vec<Proposal> = []
+    for seat in seats {
+        for (other, o) in shown { if other != seat && value_of(t, s, o) > 0 { losses.push(Proposal { on: .LoseLife, seat, amount: value_of(t, s, o).to_u32() }) } }
+    }
+    if !losses.is_empty() { let _ = life_together(t, losses, mut s, false)? }
+    move_all(t, [card for (_, card) in shown], .Hand, mut s)?
+}
+
+/// Puts these on top of their owner's library in an order of the player's choice. The first one chosen is on top (CR 401.4).
+priv fn stack_on_top(seat: state.Seat, all: [state.Obj], r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    if all.is_empty() { return }
+    let n = all.len().to_u32()
+    let ordered: Vec<state.Obj> = if n == 1 { [o for o in all] } else {
+        let .Things(order) = Ask.next() ?? fail Paused { question: .Pick { seat, spell: r.eye.spell, able: [s.thing(o) for o in all], least: n, most: n, on_top: true } } else { return }
+        [object for at in order if at is .Object { object, .. }]
+    }
+    ordered.reverse()
+    for object in ordered { state.commit(mut s, .Move { object, to: .Library, tapped: false }) }
+}
+
+/// "Exile any number of cards from your hand face down. Put that many cards from the top of your library into your hand. Then look at the exiled cards
+/// and put them on top of your library in any order." With fewer cards in the library you get only those (official rulings).
+priv fn swap_with_top(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let hand = [s.thing(o) for o in s.own(you, .Hand)]
+    if hand.is_empty() { return }
+    let most = hand.len().to_u32()
+    let going = [object for x in choose_things(you, r.eye.spell, hand, 0, most, [])? if x is .Object { object, .. }]
+    if going.is_empty() { return }
+    move_all(t, going, .Exile, mut s, false, 1, [], .Some(you))?
+    let exiled = [o for o in going if s.object(o).zone is .Exile]
+    for object in exiled { state.commit(mut s, .ConcealExile { object }) }
+    move_all(t, top_of(s, you, exiled.len().to_u32()), .Hand, mut s)?
+    for object in exiled { state.commit(mut s, .AllowExileLook { object, seat: you }) }
+    stack_on_top(you, exiled, r, mut s)?
+}
+
+/// "Look at the top eight cards of your library. Exile four of them at random, then put the rest on top of your library in any order." The player sees the
+/// rest before saying the order (official rulings).
+priv fn exile_some_by_chance(t: cards.Book, seen: u32, gone: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let left = top_of(s, r.eye.you, seen)
+    let going: Vec<state.Obj> = []
+    for _ in 0..gone {
+        if left.is_empty() { break }
+        let at = state.random_below(mut s, left.len().to_u32()).to_u64()
+        going.push(left[at])
+        left = [left[i] for i in 0..left.len() if i != at]
+    }
+    move_all(t, going, .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+    stack_on_top(r.eye.you, left, r, mut s)?
+}
+
+/// "For each color, put a +1/+1 counter on a Dragon you control of that color." It counts the different ones that got a counter, for the instruction
+/// that comes next. One with several colors can get several (official rulings).
+priv fn counter_for_each_colour(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let got: Vec<state.Obj> = []
+    for colour in 0..5u8 {
+        let able = [o for o in every(t, s, what, r.eye) if (look(t, s, o).colours >> colour) & 1 == 1]
+        let .Some(o) = one_of(r.eye.you, able, s, r)? else { continue }
+        let before = s.object(o).plus
+        add_counters(t, o, cards.PLUS, 1, mut s, true, .Some(r.eye.you))?
+        if s.object(o).plus > before && !got.contains(o) { got.push(o) }
+    }
+    amount_done(mut r, got.len().to_i32())
+    r.done = !got.is_empty()
+}
+
+/// "Each player shuffles all cards from their hand and all permanents they own into their library, then draws that many cards. Each player may put any
+/// number of land cards from their hand onto the battlefield." Tokens count too, and the lands enter together (official rulings).
+priv fn start_over(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let going: Vec<state.Obj> = []
+    let counts: Vec<(state.Seat, u32)> = []
+    for seat in apnap(s) {
+        let mine: Vec<state.Obj> = [o for o in s.own(seat, .Hand)]
+        for o in s.battlefield() { if s.object(o).owner == seat { mine.push(o) } }
+        counts.push((seat, mine.len().to_u32()))
+        for o in mine { going.push(o) }
+    }
+    move_all(t, going, .Library, mut s)?
+    for (seat, _) in counts { state.commit(mut s, .Shuffle { seat }) }
+    for (seat, n) in counts { draw(t, seat, n, mut s)? }
+    let lands: Vec<state.Obj> = []
+    for seat in apnap(s) {
+        let able = [s.thing(o) for o in s.own(seat, .Hand) if printed(t, s, o).is(.Land)]
+        if able.is_empty() { continue }
+        let most = able.len().to_u32()
+        for x in choose_things(seat, r.eye.spell, able, 0, most, [])? { if x is .Object { object, .. } { lands.push(object) } }
+    }
+    if !lands.is_empty() { enter(t, lands, state.NOTHING, false, mut s)? }
+}
+
+/// "Look at the top two cards of your library. You may sacrifice this enchantment and pay this. If you do, put one of those cards into your hand. If you
+/// don't, put one of those cards on the bottom of your library."
+priv fn keep_for_a_price(t: cards.Book, price: u32, two: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    do_effect(t, cards.always(.LookAtTop { who: .You, count: two }), mut r, mut s)?
+    let seen = top_of(s, you, 2)
+    if seen.is_empty() { return }
+    let bought = false
+    if itself(r, s) is .Some(o) && s.object(o).zone is .Battlefield && s.object(o).controller == you && can_be_sacrificed(t, s, o) && can_pay_now(t, s, you, t.cost(price)) && may(you, r)? {
+        pay(t, you, t.cost(price), state.NOTHING, mut s)?
+        move_all(t, [o], .Graveyard, mut s, true)?
+        bought = true
+    }
+    let .Some(one) = (if seen.len() == 1 { Option.Some(seen[0]) } else { one_of(you, seen, s, r)? }) else { return }
+    if bought { move_all(t, [one], .Hand, mut s)? } else { to_bottom(one, mut s)? }
+}
+
+/// "Each opponent may investigate. Each opponent who doesn't loses 1 life. You investigate X times, where X is one plus the number of opponents who
+/// investigated this way."
+priv fn offer_clues(t: cards.Book, clue: u32, one: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let yes: Vec<state.Seat> = []
+    let losses: Vec<Proposal> = []
+    for seat in players(.EachOpponent, r, s) { if may(seat, r)? { yes.push(seat) } else { losses.push(Proposal { on: .LoseLife, seat, amount: 1 }) } }
+    let times = yes.len() + 1
+    r.each_done = move yes
+    if !r.each_done.is_empty() { do_effect(t, cards.always(.Token { who: .DidIt, card: clue, count: one, tapped: false, attacking: false }), mut r, mut s)? }
+    if !losses.is_empty() { let _ = life_together(t, losses, mut s, false)? }
+    for _ in 0..times { do_effect(t, cards.always(.Token { who: .You, card: clue, count: one, tapped: false, attacking: false }), mut r, mut s)? }
+}
+
+/// "Reveal cards from the top of your library until you reveal a nonland card. This deals damage equal to that card's mana value to the target. Put the
+/// nonland card into your hand and the rest on the bottom of your library in any order."
+priv fn reveal_and_burn(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let library = s.own(you, .Library).to_vec()
+    let rest: Vec<state.Obj> = []
+    let found = state.NOTHING
+    let at = library.len()
+    while at > 0 && found == state.NOTHING {
+        at -= 1
+        state.commit(mut s, .RevealCard { card: s.card_of(library[at]) })
+        if printed(t, s, library[at]).is(.Land) { rest.push(library[at]) } else { found = library[at] }
+    }
+    if found != state.NOTHING {
+        let amount = std.num.max(value_of(t, s, found), 0).to_u32()
+        if amount > 0 && r.aimed.len() > 0 && r.aimed[0].legal && dealing_object(t, s, r, .Itself) is .Some(source) { let _ = damage_together(t, [DamageEvent { source, on: r.aimed[0].at, amount }], mut s)? }
+        move_all(t, [found], .Hand, mut s)?
+    }
+    let ordered = if rest.len() < 2 { rest } else { same_player_order(s, you, rest, r.eye.spell)? }
+    for o in ordered { to_bottom(o, mut s)? }
+}
+
+/// "Exile a permanent card from your graveyard at random, then create a tapped token that's a copy of that card. If the exiled card is a land card, repeat
+/// this process."
+priv fn copy_by_chance(t: cards.Book, plan: cards.TokenCopyId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     while true {
-        let able = [o for o in s.battlefield() if s.object(o).controller == them[0]]
+        let able = [o for o in s.own(r.eye.you, .Graveyard) if !s.object(o).token && printed(t, s, o).is_permanent()]
         if able.is_empty() { return }
         let o = able[state.random_below(mut s, able.len().to_u32()).to_u64()]
-        let is_land = is(t, s, o, .Land)
-        if !can_be_sacrificed(t, s, o) || cant_force_sacrifice(t, s, them[0], r.eye.you) { return }
-        move_all(t, [o], .Graveyard, mut s, true)?
-        if is_land || s.object(o).zone is .Battlefield { return }
+        let land = printed(t, s, o).is(.Land)
+        move_all(t, [o], .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+        if !(s.object(o).zone is .Exile) { return }
+        r.moved = [s.thing(o)]
+        do_effect(t, cards.always(.Copy { plan }), mut r, mut s)?
+        if !land { return }
     }
 }
 
-/// "Choose a player at random. That player exiles one of these cards from their graveyard." Later instructions are about that card.
-priv fn exile_from_random_grave(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    r.moved = []
-    r.done = false
-    let able = apnap(s)
-    let seat = able[state.random_below(mut s, able.len().to_u32()).to_u64()]
-    let lie = [o for o in s.own(seat, .Graveyard) if !s.object(o).token && fits_description(t, s, t.filter(what), o, Eye { you: seat, ..r.eye }, .None, .Some(r))]
-    let .Some(o) = one_of(seat, lie, s, r)? else { return }
-    move_all(t, [o], .Exile, mut s, false, 1, [], .Some(seat))?
-    r.moved = moved_cards(s, [o], .Some(.Exile))
-    r.done = !r.moved.is_empty()
+/// "Reveal target face-down permanent. If it's a creature card, you may turn it face up." Only the printed card counts (official rulings).
+priv fn show_face_down(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    if r.aimed.is_empty() || !r.aimed[0].legal { return }
+    let .Object { object, .. } = r.aimed[0].at else { return }
+    if !s.is_face_down(object) { return }
+    state.commit(mut s, .RevealFaceDown { object })
+    let card = s.card_for_turning_up(object) ?? return
+    if t.card(card).is(.Creature) && may(r.eye.you, r)? { do_effect(t, cards.always(.TurnFaceUp { what: .Target(0) }), mut r, mut s)? }
 }
 
-/// "For each of these permanents that target opponent controls, search that player's library for a card with the same name. Put those cards onto the
-/// battlefield under your control, then that player shuffles" (CR 701.23b: a card with a stated name need not be found).
-priv fn find_namesakes(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+/// "Sacrifice two Swamps. If you can't, tap this creature, and an opponent may gain control of a creature you control of their choice for as long as this
+/// creature remains on the battlefield." With two Swamps there is no choice about it (official rulings).
+priv fn swamps_or_servant(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let you = r.eye.you
-    let them = players(.Target(0), r, s)
-    if them.is_empty() { return }
-    let library = them[0]
-    let models = [o for o in every(t, s, what, r.eye) if s.object(o).controller == library]
-    let found: Vec<state.Obj> = []
-    if !models.is_empty() && !search_forbidden(t, s, you, you) {
-        let (control, grants) = control_library_search(t, you, library, mut s)
-        searching_library(t, you, library, mut r, mut s)
-        let limit = search_limit(t, s, you)
-        let seen = top_of(s, library, limit)
-        let search_view: Option<SearchView> = if s.decision_maker(you) != you { .Some(SearchView { library, limit }) } else { .None }
-        for model in models {
-            let able = [o for o in seen if !found.contains(o) && same_name(t, s, o, model)]
-            if able.is_empty() { continue }
-            let .Cards(one) = Ask.next() ?? fail Paused { question: .Search { seat: you, cards: able, most: 1, least: 0, sharing: .None, search_view } } else { return }
-            for o in one { found.push(o) }
-        }
-        if !grants.is_empty() { exile_search_finds(t, found, grants, mut s)?; found = [] }
-        end_library_control(control, mut s)
+    let able = [s.thing(o) for o in every(t, s, what, r.eye) if s.object(o).controller == you && can_be_sacrificed(t, s, o)]
+    if able.len() >= 2 {
+        let going = [object for x in choose_things(you, r.eye.spell, able, 2, 2, [])? if x is .Object { object, .. }]
+        move_all(t, going, .Graveyard, mut s, true)?
+        return
     }
-    enter(t, [o for o in found if printed(t, s, o).is_permanent()], state.NOTHING, false, mut s, .Some(you))?
-    shuffled_library(t, library, mut r, mut s)
+    let .Some(me) = itself(r, s) else { return }
+    do_effect(t, cards.always(.Tap(.Itself)), mut r, mut s)?
+    let .Some(other) = choose_opponent(s, you, r.eye.spell)? else { return }
+    let seat = state.Seat { n: other.what.to_u8() }
+    let mine = [s.thing(o) for o in own_creatures(t, s, you)]
+    let taken = choose_things(seat, r.eye.spell, mine, 0, 1, [])?
+    if taken.is_empty() || s.object(me).zone != state.Zone.Battlefield { return }
+    if taken[0] is .Object { object, .. } && can_change_control(s, object) { state.commit(mut s, .GiveTo { object, seat, host: me, until: .HostLeaves }) }
 }
 
-/// Shows the hand of the player who is the target, and gives the cards in it that fit.
-priv fn shown_hand(t: cards.Book, seat: state.Seat, what: cards.FilterId, r: Resolving, mut s: state.State) -> Vec<state.Obj> {
-    let hand = s.own(seat, .Hand).to_vec()
-    for o in hand { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
-    [o for o in hand if fits_description(t, s, t.filter(what), o, r.eye, .None, .Some(r))]
-}
-/// "Target player reveals their hand, then you choose so many of these cards from it. That player discards those cards."
-priv fn take_from_hand(t: cards.Book, what: cards.FilterId, count: cards.AmountId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let them = players(.Target(0), r, s)
-    if them.is_empty() { return }
-    let able = shown_hand(t, them[0], what, r, mut s)
-    let n = std.num.min(count_of(t, s, count, r), able.len().to_u32())
-    if n == 0 { return }
-    let chosen = choose_things(r.eye.you, r.eye.spell, [s.thing(o) for o in able], n, n, [])?
-    discard(t, [object for x in chosen if x is .Object { object, .. }], false, mut s, true, true, 0, r.eye.you)?
-}
-/// "Target player reveals their hand. For each of these cards revealed this way, that player discards that card unless they pay so much life."
-/// They say at once for which cards they pay.
-priv fn hand_toll(t: cards.Book, what: cards.FilterId, life: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let them = players(.Target(0), r, s)
-    if them.is_empty() { return }
-    let seat = them[0]
-    let able = shown_hand(t, seat, what, r, mut s)
-    if able.is_empty() { return }
-    let most = if forbid_pay_life(t, s, seat) { 0u32 } else { std.num.min(able.len().to_u32(), std.num.max(s.player(seat).life, 0).to_u32() / life) }
-    let kept = if most == 0 { [] } else { choose_up_to(s, seat, r.eye.spell, able, most)? }
-    // Each card has a payment of its own.
-    for _card in kept { pay_life(t, seat, life, mut s)? }
-    discard(t, [o for o in able if !kept.contains(o)], false, mut s, true, true, 0, r.eye.you)?
-}
-
-/// "Target permanent's controller sacrifices it. If the player does, they reveal cards from the top of their library until they reveal a permanent card
-/// that shares a card type with it, put that card onto the battlefield, then shuffle."
-priv fn trade_for_kin(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let all = objects(.Target(0), r, s)
-    if all.is_empty() { return }
-    let (o, seat) = (all[0], s.object(all[0]).controller)
-    let kinds = without_size(t, s, o).kinds.bits
-    if !can_be_sacrificed(t, s, o) || cant_force_sacrifice(t, s, seat, r.eye.you) { return }
-    move_all(t, [o], .Graveyard, mut s, true)?
-    if s.object(o).zone is .Battlefield { return }
-    for card in top_of(s, seat, s.own(seat, .Library).len().to_u32()) {
-        state.commit(mut s, .RevealCard { card: s.card_of(card) })
-        let p = printed(t, s, card)
-        if p.is_permanent() && p.kinds.bits & kinds != 0 { enter(t, [card], state.NOTHING, false, mut s, .Some(seat))?; break }
-    }
-    shuffled_library(t, seat, mut r, mut s)
-}
-
-/// "Target opponent mills two cards. If two nonland cards that share a color were milled this way, repeat this process."
-priv fn mill_alike(t: cards.Book, two: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let them = players(.Target(0), r, s)
-    if them.is_empty() { return }
-    while !s.own(them[0], .Library).is_empty() {
-        r.moved = []
-        do_effect(t, cards.always(.Mill { who: .Target(0), count: two }), mut r, mut s)?
-        let gone = [object for x in r.moved if x is .Object { object, .. } && !printed(t, s, object).is(.Land)]
-        let alike = false
-        for i in 0..gone.len() { for j in 0..i { if without_size(t, s, gone[i]).colours & without_size(t, s, gone[j]).colours & 31 != 0 { alike = true } } }
-        if !alike { return }
-    }
-}
-
-/// "Look at the top cards of your library. You may put those cards on the bottom of your library in any order. If you do, return this spell to its
-/// owner's hand. Otherwise, draw as many cards."
-priv fn bottom_or_draw(t: cards.Book, count: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+/// "You may exile any number of cards from your graveyard with four or more card types among them. If you do, put a permanent card from among them onto
+/// the battlefield with a finality counter on it."
+/// shortcut: cards with fewer types among them count as a no. The question can't say yet what the chosen cards need together.
+priv fn feast_of_types(t: cards.Book, counter: cards.EntryCounts, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let you = r.eye.you
-    let top = top_of(s, you, count_of(t, s, count, r))
-    if !top.is_empty() { let _ = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: top.clone(), able: [], least: 0, most: 0, to: .TopOfLibrary, others: .None } } }
-    if !may(you, r)? { do_effect(t, cards.always(.Draw { who: .You, count }), mut r, mut s)?; return }
-    let n = top.len().to_u32()
-    let ordered = if n > 1 { [object for x in choose_things(you, r.eye.spell, [s.thing(o) for o in top], n, n, [])? if x is .Object { object, .. }] } else { top }
-    for object in ordered { state.commit(mut s, .ToLibrary { object, from_top: 0 }) }
-    do_effect(t, cards.always(.ToHand(.Itself)), mut r, mut s)?
-}
-
-/// "Each player chooses a color. Then exile each permanent unless it's colorless or it's only the color its controller chose."
-priv fn spare_one_colour(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let chosen: Vec<(state.Seat, u32)> = []
-    for seat in apnap(s) {
-        let .Number(n) = Ask.next() ?? fail Paused { question: .Choose { seat, spell: r.eye.spell, of: .Colour(31) } } else { return }
-        chosen.push((seat, 1u32 << n))
-    }
-    let gone: Vec<state.Obj> = []
-    for o in s.battlefield() {
-        let colours = without_size(t, s, o).colours.to_u32() & 31
-        if colours != 0 && !chosen.any({ c => c.0 == s.object(o).controller && c.1 == colours }) { gone.push(o) }
-    }
-    move_all(t, gone, .Exile, mut s, false, 1, [], .Some(r.eye.you))?
-}
-
-/// A tempting offer: "Put a +1/+1 counter on each creature you control. Each opponent may put one on each creature they control. For each opponent who
-/// does, put one on each creature you control." They decide in turn order, then it happens for all of them at once.
-priv fn tempt_with_counters(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let you = r.eye.you
-    let _ = add_counters_together(t, [(o, 1u32) for o in own_creatures(t, s, you)], cards.PLUS, you, mut s)?
-    let takers: Vec<state.Seat> = []
-    for seat in players(.EachOpponent, r, s) { if may(seat, r)? { takers.push(seat) } }
-    for seat in takers { let _ = add_counters_together(t, [(o, 1u32) for o in own_creatures(t, s, seat)], cards.PLUS, seat, mut s)? }
-    for _seat in takers { let _ = add_counters_together(t, [(o, 1u32) for o in own_creatures(t, s, you)], cards.PLUS, you, mut s)? }
-}
-
-/// "Choose a creature card in an opponent's graveyard, then that player chooses a creature card in your graveyard. You may return those cards to the
-/// battlefield under their owners' control." With no such card of an opponent you say which opponent chooses.
-priv fn trade_of_graves(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let you = r.eye.you
-    let theirs: Vec<state.Obj> = []
-    for seat in players(.EachOpponent, r, s) { for o in grave_creatures(t, s, seat) { theirs.push(o) } }
-    let both: Vec<state.Obj> = []
-    let other = if one_of(you, theirs, s, r)? is .Some(o) { both.push(o); s.object(o).owner } else {
-        let .Some(choice) = choose_opponent(s, you, r.eye.spell)? else { return }
-        state.Seat { n: choice.what.to_u8() }
-    }
-    if one_of(other, grave_creatures(t, s, you), s, r)? is .Some(o) { both.push(o) }
-    if both.is_empty() || !may(you, r)? { return }
-    enter(t, both, state.NOTHING, false, mut s)?
-}
-
-/// "Look at that many cards from the top of your library. You may put one of them into your hand. Then put any number of these cards from among them onto
-/// the battlefield tapped and the rest into your graveyard."
-priv fn sort_the_top(t: cards.Book, count: cards.AmountId, what: cards.FilterId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let you = r.eye.you
-    let top = top_of(s, you, count_of(t, s, count, r))
-    if top.is_empty() { return }
-    let .Piles { top: taken, rest } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: top.clone(), able: top, least: 0, most: 1, to: .Hand, others: .None } } else { return }
-    let left = [o for o in rest if !taken.contains(o)]
-    move_all(t, taken, .Hand, mut s)?
-    let able = [o for o in left if fits_description(t, s, t.filter(what), o, r.eye, .None, .Some(r))]
-    let entering = if able.is_empty() { [] } else {
-        let .Piles { top: chosen, .. } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: left.clone(), able: able.clone(), least: 0, most: able.len().to_u32(), to: .FieldTapped, others: .None } } else { return }
-        chosen
-    }
-    if !entering.is_empty() { enter(t, entering, state.NOTHING, true, mut s)? }
-    move_all(t, [o for o in left if !entering.contains(o)], .Graveyard, mut s)?
-}
-
-/// "Its controller may exile that many cards from the top of their library. They may play those cards until the end of their next turn."
-priv fn exile_to_play(t: cards.Book, count: cards.AmountId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
-    let them = players(.ItsController, r, s)
-    let n = count_of(t, s, count, r)
-    if them.is_empty() || n == 0 || !may(them[0], r)? { return }
-    let seat = them[0]
-    let all = top_of(s, seat, n)
-    move_all(t, all, .Exile, mut s, false, 1, [], .Some(seat))?
-    for o in all { if s.object(o).zone is .Exile { state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(o), seat, until: .NextTurnEnd } }) } }
+    let grave = [s.thing(o) for o in s.own(you, .Graveyard) if !s.object(o).token]
+    let most = grave.len().to_u32()
+    if most == 0 { return }
+    let chosen = [object for x in choose_things(you, r.eye.spell, grave, 0, most, [])? if x is .Object { object, .. }]
+    let bits: u32 = 0
+    for o in chosen { bits |= printed(t, s, o).kinds.bits }
+    if bits.popcount() < 4 { return }
+    move_all(t, chosen, .Exile, mut s, false, 1, [], .Some(you))?
+    let able = [o for o in chosen if s.object(o).zone is .Exile && printed(t, s, o).is_permanent()]
+    let .Some(one) = one_of(you, able, s, r)? else { return }
+    r.moved = [s.thing(one)]
+    do_effect(t, cards.always(.PutOntoField { what: .Moved, tapped: false, yours: true, counters: counter }), mut r, mut s)?
 }

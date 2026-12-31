@@ -1593,3 +1593,43 @@ Part R read all 26 of [old-x.json](old-x.json) second. It wrote 18 of its own be
 | the other 20 | Mine. Part R found nothing wrong. | |
 
 Swindler's Scheme isn't settled and is no longer in old-x.json. After `Counter`, `TrackedSet` is the countered spell and not the revealed card, so the opponent would be offered the wrong one, and nothing when the spell can't be countered. Both of us had this mistake. Part R brings the word for it: `CastFromZone` with the target `LastRevealed`.
+
+## Part X: Monument to Perfection finds only the lands that it names
+
+The settled record corrected the second ability only. For the first one phase's record was used, and its search had no condition, so it found any card. Part X and part M wrote that ability independently and in the same words: a basic, Sphere, or Locus land card. The player may fail to find one (CR 701.23b). No other card that plays has an empty search from phase's record.
+
+## Part X: two records took a distance for a subtraction
+
+`Difference` is the distance between two numbers, so it is the same in both directions. Both records were settled, and both readers missed it. All other cards that use it ask first which number is greater, or mean the distance.
+
+| Card | What happened | Decision | Rule |
+| --- | --- | --- | --- |
+| Shadow of Mortality | It also cost less with more life than at the start. `ClampMin` around a distance does nothing. | `PositiveDifference` of starting life and life. | text, CR 601.2f |
+| Roiling Horror | It was big when an opponent had more life. | `Add` with `Negate`: its power and toughness can be 0 or less. | ruling, CR 107.1b, 704.5f |
+
+## Part X: 32 open cards, read by part R
+
+Part X wrote these records together with the words that the importer lacked. Part R wrote 29 of the 33 before looking and read the forms, the rulings and the changes in the engine. For Arcane Bombardment and Ruthless Technomancer part R only read the form, and for Discover the Impossible and Aspiring Champion part X's record replaces an older one of part R.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | It becomes a creature and is no enchantment any more, and creature types that it had are gone. Phase's record kept the enchantment. | ruling, CR 205.1a |
+| Revival Experiment | Six permanent types: a battle is one too. | CR 110.4 |
+| Elesh Norn | "That source's controller" pays or loses life, and not the player who was hit. | text |
+| Samite Elder; Éowyn, Fearless Knight | The colors are taken once, as the ability resolves. | rulings |
+| Conformer Shuriken | The counters are the distance of the two powers, and only when the other one is greater. | text |
+| T'Pring, Never Parted; Tamiyo, Field Researcher | Each creature is watched on its own, so both can trigger. | ruling |
+| Display of Dominance; Chief Montgomery Scott; Turtle Tracks; Darigaaz Reincarnated; All Hallow's Eve; Danitha, Benalia's Hope; Invoke Calamity; Discover the Impossible; Aspiring Champion; Blood on the Snow; Ward of Bones; Siren's Call; Deepglow Skate; Calamity, Galloping Inferno; Arcane Bombardment; Ruthless Technomancer; Hand of Vecna; River Song's Diary; Dragon's Fire; Fathom Trawl; Jinxed Choker; Ogre Geargrabber; Pale Wayfarer; Wishmonger | Both agree. | |
+
+Still open: Behemoth of Vault 0. "When you do" has to be an ability of its own that players can respond to (CR 603.12). Part Q's word for it comes later. In a team game Ward of Bones would also stop a teammate, because `PlayBan` asks every player.
+## Part M: the 30 records of open-m2.json are settled
+
+Part R wrote its own versions first (93c4976e on `t3/part-r-open`) and then read the compiled forms with the lab of 8d780db5. 28 records stayed as part M wrote them. Two changed after part R's reading: Maddening Imp keeps the group that was there, and ends before the combat phase, and Impact Resonance has at most X targets. All 30 are in `accepted.json`.
+
+## Part M: ten records of open-m3.json are settled
+
+Part R wrote down what each card has to do before it opened my records (102a7e9d on `t3/part-r-open`), and then read the compiled forms with the lab of 8d780db5: Backdraft, Tsabo's Assassin, Oracle en-Vec, Musician, Dimensional Breach, Guardian Beast, Takeno, Samurai General, Primitive Justice, Frankenstein's Monster, Cyclopean Tomb. They are in `accepted.json`. Two limits are known: lands of an earlier Cyclopean Tomb that is the same card count too, and only printed bushido counts for Takeno.
+
+Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
+
+The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.

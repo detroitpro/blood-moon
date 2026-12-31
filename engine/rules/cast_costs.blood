@@ -56,11 +56,42 @@ priv fn payable_cast_costs(t: cards.Book, s: state.State, p: cards.Printed, base
             }
             return choices
         }
-        .Discount | .AllOfThem => {
+        .TwoMultikickers => {
+            let (one, two) = (t.price(xs.first), t.price(xs.first + 1))
+            let row = base
+            // shortcut: each of them at most 20 times, so at most 41 targets.
+            for a in 0..21u32 {
+                let price = row
+                let some = false
+                for b in 0..21u32 {
+                    let offered = CastingCost { choice: a | (b << 8), price, kicked: a + b > 0 }
+                    if !casting_cost_fits(t, s, p, offered, e, from, any_mana) { break }
+                    choices.push(offered)
+                    some = true
+                    price = extra_price(price, two)
+                }
+                if !some { break }
+                row = extra_price(row, one)
+            }
+            return choices
+        }
+        .AllOfThem => {
+            let step = t.price(xs.first)
+            let price = base
+            let fits = true
+            for i in 0..step.extra.count.to_u64() {
+                let give = step.extra.gives[i]
+                // A whole hand is one thing to give, also when it's empty.
+                let n = if give.how is .DiscardHand { 0u8 } else { std.num.min(to_give_up(t, s, give, e, false, true).len(), 200u64).to_u8() }
+                if (n > 0 || give.how is .DiscardHand) && !price.extra.add(cards.Give { count: n, ..give }, step.extra.links_exile(i)) { fits = false }
+            }
+            if fits { choices.push(CastingCost { choice: 0, price }) }
+        }
+        .Discount => {
             let step = t.price(xs.first)
             let give = step.extra.gives[0]
             let whole = std.num.min(to_give_up(t, s, give, e, false, true).len(), 200u64).to_u8()
-            for n in (if spec.choice is .AllOfThem { whole } else { 0u8 })..whole + 1 {
+            for n in 0u8..whole + 1 {
                 let price = base
                 if n > 0 && !price.extra.add(cards.Give { count: n, ..give }, step.extra.links_exile(0)) { break }
                 choices.push(CastingCost { choice: n.to_u32(), price, less: n.to_i32() * step.mana.generic.to_i32() })
@@ -72,19 +103,29 @@ priv fn payable_cast_costs(t: cards.Book, s: state.State, p: cards.Printed, base
     choices
 }
 
+/// What the spell remembers of its optional costs: which of them were paid, and how many in all.
+priv fn kicks(how: cards.CostChoice, choice: u32) -> (u32, u32) {
+    match how {
+        .Multikicker | .Discount => (0u32, choice),
+        .TwoMultikickers => (choice >> 8, (choice & 255) + (choice >> 8)),
+        .Kickers => (choice, choice.popcount()),
+        _ => (0u32, 0u32),
+    }
+}
+
 priv fn casting_cost_fits(t: cards.Book, s: state.State, p: cards.Printed, c: CastingCost, e: Eye, from: state.Zone, any_mana: u8) -> bool {
     let ctx = PayFor.Spell { object: e.spell, from, x_cost: c.price.mana.xs > 0, kicked: c.kicked }
     let sources = with_helpers(t, s, e.you, e.spell, .Some(p.keywords), sources_for(t, s, e.you, mana_sources(t, s, e.you), true, ctx))
     let projected = s.twin()
     if c.bargained || c.kicked {
         let prior = s.chosen(e.spell)
-        let multikicker = p.cast_costs.choice is .Multikicker
-        let kicker_mask = if c.kicked && !multikicker { c.choice } else { 0 }
-        let kicker_count = if multikicker { c.choice } else { kicker_mask.popcount() }
+        let (kicker_mask, kicker_count) = kicks(p.cast_costs.choice, if c.kicked { c.choice } else { 0 })
         state.commit(mut projected, .Choose { chosen: state.Chosen { kicked: c.kicked, bargained: c.bargained, kicker_mask, kicker_count, ..prior } })
     }
     let by = cost_change(t, projected, e.you, e.spell, true, .Some(from)) - c.less - bend_budget(t, s, e.you, if c.price.bends == BENDS_X { 0 } else { c.price.bends.to_u32() }, sources)
-    let mana_cost = reduce_colours(c.price.mana, colour_cost_reduction(t, projected, e.you, e.spell, true))
+    let change = colour_change(t, projected, e.you, e.spell, true)
+    let mana_cost = in_colours(c.price.mana, change)
+    by -= left_over(c.price.mana, change)
     let forbid_life = forbid_pay_life(t, projected, e.you)
     let tax = commander_life_tax(t, projected, e.spell, from)
     let fixed_life = c.price.extra.life.to_i32() + tax
@@ -109,6 +150,16 @@ priv fn choose_cast_cost(t: cards.Book, s: state.State, p: cards.Printed, base: 
             let answer = Ask.next() ?? fail Paused { question: .Kick { seat: e.you, spell: e.spell, cost } }
             if !(answer is .Yes) { break }
             chosen = options[i]
+        }
+    } else if p.cast_costs.choice is .TwoMultikickers {
+        // First how often the one is paid, and then the other.
+        for (k, step) in [(0u32, 1u32), (1, 256)] {
+            let cost = t.price(p.cast_costs.prices.first + k).mana
+            while options.any({ x => x.choice == chosen.choice + step }) {
+                let answer = Ask.next() ?? fail Paused { question: .Kick { seat: e.you, spell: e.spell, cost } }
+                if !(answer is .Yes) { break }
+                for x in options { if x.choice == chosen.choice + step { chosen = x; break } }
+            }
         }
     } else if p.cast_costs.choice is .Discount {
         if options.len() > 1 {
@@ -139,8 +190,9 @@ priv fn choose_cast_cost(t: cards.Book, s: state.State, p: cards.Printed, base: 
         if a is .Number(n) { for x in options { if x.choice == n { chosen = x; break } } }
     }
     c.kicked = chosen.kicked
-    c.kicker_mask = if p.cast_costs.choice is .Kickers { chosen.choice } else { 0 }
-    c.kicker_count = if p.cast_costs.choice is .Multikicker || p.cast_costs.choice is .Discount { chosen.choice } else { c.kicker_mask.popcount() }
+    let (which, times) = kicks(p.cast_costs.choice, chosen.choice)
+    c.kicker_mask = which
+    c.kicker_count = times
     c.bargained = chosen.bargained
     (chosen.price, chosen.less)
 }
