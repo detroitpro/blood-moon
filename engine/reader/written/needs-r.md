@@ -1,6 +1,6 @@
 # What part R's cards still need
 
-Part R is the second writer for batches 42 to 45, for the 77 cards of batches 20 to 34 without a second record, and for the few left over in batches 3 to 14. My records are in the files `second-NN.json`.
+Part R is the second writer for batches 42 to 45, for the 77 cards of batches 20 to 34 without a second record, for the 39 left over in batches 3 to 14, and for 53 cards of part S. My records are in the files `second-NN.json`.
 
 - **Word missing**: phase's vocabulary and ours can't say it. The record in `second-NN.json` is complete and uses the word given here. It isn't in `accepted.json`.
 - **Waits**: the record is accepted with words that exist, and it plays once the importer and the engine know this form.
@@ -11,6 +11,7 @@ Mechanisms that several cards need come first.
 
 | Cards | What is missing | Word or form in the record | Rule | Word missing | Waits |
 | --- | --- | --- | --- | --- | --- |
+| 17 | What a player noted while they drafted cards of this name: the highest number, names, colors, a player, a right guess, cards that were removed or exiled. Without a draft a number is 0 and the rest is empty | part S's word `DraftNote` with a `note` and a `card` is the clearest one, and I take it over. A constant is enough until drafts exist. The reader refuses 14 of these cards because of the word "draft" in their text | CR 905.2b, 607.2e | Aether Searcher, Animus of Predation, Arcane Savant, Caller of the Untamed, Cogwork Grinder, Cogwork Spy, Cogwork Tracker, Custodi Peacekeeper, Garbage Fire, Lore Seeker, Lurking Automaton, Noble Banneret, Paliano, the High City, Pyretic Hunter, Regicide, Spire Phantasm, Volatile Chimera | - |
 | 4 | A special action: a player pays at any time they have priority, and a delayed trigger is gone, or an effect doesn't apply to them this turn | `end_cost` and `end_payer` on `CreateDelayedTrigger`; `ignore` with a cost, a payer and a duration on a static ability | CR 116.2c, 116.2d | Glass Asp, Nafs Asp, Lost in Thought, Quenchable Fire | - |
 | 4 | Mana of lands or of all sources is replaced until end of turn | `GrantReplacement` with `ProduceMana` and a duration. False Dawn also needs `only: "Colored"` and `SpendManaAsAnyColor.input_type`; Hall of Gemstone needs `only` with `ChosenColor` | CR 106.12b, 614.1a, 611.2c | False Dawn, Hall of Gemstone | Deep Water, Harvest Mage |
 | 4 | Another player looks, names or chooses while an effect resolves | `viewer` on `Dig`; `chooser` on `ChooseFromZone` and on `Choose` with a card name. In Forgotten Lore the choice is in a loop: `repeat_while` on a later step and `NotChosenObject` for all choices of the loop | CR 608.2d | Tahngarth's Glare, Flaming Gambit, Forgotten Lore | Vexing Arcanix |
@@ -18,6 +19,7 @@ Mechanisms that several cards need come first.
 | 4 | Reveal any number of cards from your hand, or choose up to so many cards of a hand | `RevealHand` with `cardinality: "AnyNumber"` as something enters, with `choice_count`, and with `random` and a payment | CR 701.20a, 608.2d | - | Arsenal Thresher, Discordant Dirge, Wand of Ith, Reap Intellect |
 | 4 | Copies of cards in exile that are cast: a linked group, the other one of two, a card that offers it itself, one from a graveyard | `CastCopyOfCard` with `count: "any"` and a `caster`; `OtherLinkedCard`; an activated ability on a card in exile; for Saruman a reflexive trigger that compares with the spell | CR 707.12, 608.2g, 607.2 | Eye of the Storm, Spellweaver Helix, Q, Stacking the Deck | Saruman of Many Colors |
 | 4 | Piles: a face-down and a face-up one, from the top of the library or from a look at it, or three piles and chance | `ExilePiles`; `SeparateIntoPiles` with `pile_zone`, `pile_count`, `starting_with` and `selection`; `Cloak` with `shuffled` and `enter_tapped`; `PileAndGuessEffectsThisTurn` | CR 700.3, 701.58, 101.4 | Abstract Performance, Become Anonymous, The Celestial Toymaker, Whims of the Fates | - |
+| 4 | A permanent or a token has, or loses, "prevent all damage that would be dealt to it" | `GrantReplacement` as a modification. For the two cats a word that takes it away: `RemoveReplacement` | CR 113.10, 613.1f, 614.1a | Glittering Lion, Glittering Lynx | Caduceus, Staff of Hermes, The Girl in the Fireplace |
 | 3 | {X} is worked out from the game as the spell or ability is put on the stack, and nobody chooses it | `announced_x`. Reflecting Mirror reads its target, Spoils of War an opponent chosen then | CR 107.3c, 601.2b | Reflecting Mirror, Spoils of War | Voodoo Doll |
 | 3 | Once for each object of a group, also with a payment by its controller | `for_each_object` with a filter; inside it `ParentTarget` is the object. Glyph of Reincarnation also needs who controlled the creature when it was last blocked. Giant Albatross needs `DealtDamageToSourceThisTurn` | CR 608.2c, 118.12 | Tidal Flats, Giant Albatross, Glyph of Reincarnation | - |
 | 3 | The order of a graveyard: the top card, the top two cards, a random order | `TopmostInGraveyard`; `top` on `ChooseFromZone`; `ReorderGraveyard` | CR 404.2 | Phyrexian Grimoire, Search for Survivors | Guiding Spirit |
@@ -61,6 +63,8 @@ Mechanisms that several cards need come first.
 | 2 | The defending player in a condition of a static ability, before an attack is declared | `DefendingPlayer` in `PlayerIsPoisoned` and in `GraveyardSize`, under `CantAttack`. It is asked for each player that it could attack | CR 508.1c, 508.5 | - | Chained Throatseeker, Vantress Gargoyle |
 | 2 | A count of cards in exile that have a property, or that an opponent owns | `ZoneCardCount` of `Exile` with more filters: has an Adventure, or owned by an opponent | CR 406.1, 611.3a | - | Howling Galefang, Warden of the Beyond |
 | 2 | How many lands of each type, or how many lands, another player controls | `BasicLandTypeCount` with `controller: "ScopedPlayer"`; `ControllerControls` with a number, asked for each permanent about its own controller | CR 305.6, 603.4 | - | Mask of Intolerance, Sheltering Prayers |
+| 2 | Pay {0} instead of the cost of another keyword | `AlternativeKeywordCost` with `Echo` or `PowerUp`. The importer knows cycling and equip | CR 118.9, 702.30a | Thick-Skinned Goblin, Advancing the Spirit | - |
+| 2 | A casting option that gives two permissions together, or one that depends on a cost that is paid later | `as_though_flash` on `CastWithoutManaCost`; `AdditionalCostPaid` with the origin `Teamwork` as the condition of `AsThoughHadFlash`. Qasali Ambusher also has no part of its own, like Hungering Yeti | CR 118.9, 601.3b, 601.3c | Qasali Ambusher, Quantum Reduction | - |
 
 ## Mechanisms for one card
 
@@ -158,22 +162,49 @@ Mechanisms that several cards need come first.
 | 1 | Cards are put into exile, all of one event, from any zone | `ChangesZoneAll` with the destination `Exile` and no origin | CR 603.2c, 406.1 | - | Stonebinder's Familiar |
 | 1 | Damage by every creature except the target is prevented | `damage_source_filter` with `DistinctFrom` the target | CR 615.1, 608.2c | - | Terrifying Presence |
 | 1 | Spells may be cast from any graveyard, under a condition | `GraveyardCastPermission` with the pool `AnyGraveyard`, from chapter III of the back face | CR 601.3, 611.2a | - | Urabrask |
+| 1 | The keywords of the cards exiled with a spell's delve, each with its variants | `AddKeywordKindFrom` those cards, see Death-Mask Duplicant and Cairn Wanderer | CR 607.2, 702.66a | Soulflayer | - |
+| 1 | Everything of a kind phases out at once, and nothing can phase in | `scope: "All"` on `PhaseOut`, static mode `CantPhaseIn` about all permanents | CR 502.1, 702.26 | The City on the Edge of Forever | - |
+| 1 | Must be blocked by exactly one creature | `exactly` on `MustBeBlocked`. If one alone can't block it, any number may, or none (ruling) | CR 509.1c | Nacatl War-Pride | - |
+| 1 | One player chooses how everybody votes | effect `ChooseVotesOf` until end of turn. The last one that resolved counts (ruling) | CR 701.38, 608.2d | Illusion of Choice | - |
+| 1 | Split second for a spell that mana from an artifact was spent on | `ManaSpentToCast` with the scope `Recipient`: it is asked for each spell | CR 601.2h, 702.61a | Shadow the Hedgehog | - |
+| 1 | Only triggered abilities that you control can't make you sacrifice or exile | `ability_kind` and `who` on `CantCauseSacrificeOrExile` | CR 101.2, 113.3c | The Master, Multiplied | - |
+| 1 | Can't be the target of what can target only Walls | `by` on `CantBeTargeted` with `CanTargetOnly` | CR 115.1 | Wall of Shadows | - |
+| 1 | One spell each turn from the cards exiled with this | `ExileCastPermission` with the frequency `OncePerTurn`. The lands have a permission without a limit | CR 601.3, 607.2a | - | Hedonist's Trove |
+| 1 | Aura spells with "enchant creature" | `WithKeyword` with `Enchant` and its filter, in `CastWithFlash` | CR 702.5a, 601.3b | - | Rootwater Shaman |
+| 1 | Two different counts of entry counters from one permanent | two `ChangeZone` replacements on one permanent, one for mana value 4 or less and one for the rest | CR 614.1c, 614.12 | - | Thunderous Velocipede |
 
 ## Cards that stay out
 
-The lead's decision: they are banned in every format. Their records are in [second-45.json](second-45.json).
+The lead's decision: they are banned in every format. A conspiracy is never in a deck (CR 315.1). Their records are in [second-45.json](second-45.json) and [second-s.json](second-s.json).
 
 | Why | Names |
 | --- | --- |
 | Ante | Amulet of Quoz, Bronze Tablet, Contract from Below, Darkpact, Demonic Attorney, Jeweled Bird, Rebirth, Tempest Efreet, Timmerian Fiends |
 | A physical flip of the card | Chaos Orb, Falling Star |
 | A subgame | Shahrazad |
+| A conspiracy | Summoner's Bond |
+
+## Phase's record is right, the engine misses the rule
+
+No record of ours is needed. I read phase's record against the text and the rulings, and part S found the same.
+
+| What is missing | Rule | Names |
+| --- | --- | --- |
+| A trigger that hears an ability trigger, mode `AbilityTriggered` | CR 603.2, 603.3b | Aboleth Spawn, Firebender Ascension, Strict Proctor |
+| Can only be attached to some creatures, mode `AttachmentRestriction` | CR 301.5, 704.5n | Gate Smasher, Konda's Banner, O-Naginata |
+| Counters that can't be removed, mode `CountersCantBeRemoved` | CR 122.1d | Fear of Sleep Paralysis |
+| Has to attack one of the players that a filter gives, mode `MustAttackDefender` | CR 508.1d | Galactus, Devourer of Worlds |
+| An action while a player may take a mulligan | CR 103.5b | Serum Powder |
 
 ## Played wrongly, no mark
 
 Cards whose own record in phase's data misses a part, that the engine plays, and that don't carry `confirmed_misparse`. Cards with the mark are on the lists of parts T to W.
 
-None so far.
+| Card | What is missing | Rule |
+| --- | --- | --- |
+| Taniwha | The upkeep trigger lets you choose one land as a target, and only that land phases out. It has to be all lands you control. Goes wrong in every game | CR 702.26b, 115.1 |
+| Assimilation Assessor | "Exile target opponent's graveyard" has no target and takes the graveyards of all opponents. Goes wrong with three or more players, or with an opponent who can't be the target. `target: {"type": "Player", "controller": "Opponent"}` compiles to the right rule | CR 115.1, 608.2b |
+| Release to Memory | The same line and the same mistake. More Spirits come out of it | CR 115.1, 608.2b |
 
 ## Notes for the importer
 
