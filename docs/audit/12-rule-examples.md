@@ -11,7 +11,7 @@ The numbers in this section point to examples that still need engine work.
 - Continuous effects on cards in graveyards (130).
 - Characteristics taken from a card that the same permanent exiled (218).
 - Separate generic mana symbols, for the companion condition of one card (215).
-- Restarting a game and subgames (229, 230), and shortcuts and loops (231, 232, 233, 234). The options are weighed in [ADR 0007](../adr/0007-restarts-and-subgames.md) and [ADR 0008](../adr/0008-loops-and-shortcuts.md).
+- Restarting a game (CR 728), loops that end in a draw, and loops that a player shortens. They are decided and get built ([ADR 0007](../adr/0007-restarts-and-subgames.md), [ADR 0008](../adr/0008-loops-and-shortcuts.md)). Examples 229 to 234 wait for them, except what is about subgames and about fragmented loops (CR 733.3), which we leave out.
 
 ## Supplementary formats
 

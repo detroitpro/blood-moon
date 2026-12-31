@@ -938,6 +938,39 @@ Phase wrote one sentence of each as a static ability that changes nothing, and w
 | Unable to Scream | None. | CR 708.7 |
 | Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
 
+## Part K's combat drafts
+
+The first drafts are in [combat-2.json](combat-2.json), the independent second ones in [second-n-2.json](second-n-2.json). There are 107 second records. Three of them are not fully independent, because a lookup showed pieces of still older drafts: Norn's Decree, Rampaging Geoderm and Nemesis Phoenix. 75 pairs compile to the same rules. Fourteen cards had an accepted record already, and the lead settled five more in the meantime (see above). Those records stay. In fourteen more pairs only the words differ: Anowon, the Ruin Thief, Capricopian, General Jarkeld, Nemesis Phoenix, Path of Mettle, Rampaging Geoderm, Rite of Replication, Sab-Sunen, Luxa Embodied, Spellbinding Soprano, Tahngarth, First Mate, The Muckslinger Gang, Ursine Monstrosity, Valgavoth, Terror Eater and Winter, Misanthropic Guide. The others are settled like this.
+
+| Card | Preferred | Rule | Decision |
+| --- | --- | --- | --- |
+| Balduvian Warlord | First | CR 506.4, 509.1h | The creature leaves combat before it blocks again. Otherwise it would block both attackers. |
+| Dimir Strandcatcher | Second | CR 111.6 | Only cards count, and a token isn't a card. Only opponents count as attacked. |
+| Hero's Uncle | First | CR 608.2c | Who doesn't search doesn't shuffle. |
+| Hollow Warrior | First | CR 509.1d | The cost is for the creature that blocks, and not for each attacker it blocks. |
+| Ib Halfheart, Goblin Tactician | Both | CR 608.2h | The first draft takes the blockers from the history of this combat, because the attacker is gone. "Blocking" is added, so that a creature that an effect took out of combat isn't hit. |
+| Mirkwood Trapper | Second | CR 508.3e | Phase's own record of the first ability is right, so only the second one is written. |
+| Outmaneuver | Second | CR 510.1c | The text has no choice: the creatures assign their damage as though they weren't blocked. |
+| Predatory Focus | Second | CR 611.2c | The rulings: whoever chooses it can't have any creature deal damage to blockers, and it also applies to creatures that come later. |
+| Razorfield Ripper | First | CR 702.151b | While it is attached it isn't a creature. The record needs that static ability. |
+| Rigo, Streetwise Mentor | Second | CR 508.3e, 603.2c | It triggers once for each player or planeswalker that is attacked like this. |
+| Shredder, Shadow Master | First | CR 603.7 | The effect for the copies already sacrifices them at the end of combat. |
+| The Beamtown Bullies | Second | CR 400.7 | It could be read only in this form. What follows is about the new permanent, and the importer sees that now. |
+
+Parts L and M accepted 25 of these cards at the same time, from the drafts of batches 20 to 34. For 20 of them that record stays: it says the same in other words, or better, as for Nelly Borca and Norn's Decree, which now trigger once for each player who controls some of the creatures (CR 603.2c). For five the record of this list is used:
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Azula, Ruthless Firebender | CR 608.2c | The counters come also when no card was discarded for this ability: "then" isn't "if you do". |
+| Crosis, the Purger | CR 701.20a | The hand is revealed to all players, not only to the one who controls the ability. |
+| Dimir Strandcatcher | CR 508.3d | Only opponents count as attacked. |
+| Huatli, Warrior Poet | CR 120.4, 608.2h | Only creatures that were dealt damage can't block, not each target. |
+| Ib Halfheart, Goblin Tactician | CR 509.1g | Only creatures that still block are dealt damage. |
+
+Three more drafts from the same file are accepted without an independent second record, because phase's own shorter records were in use and wrong: Cemetery Illuminator (phase loses that the spell has to share a card type with an exiled card), One with the Multiverse (it also casts from the top of the library for free) and Zefram Cochrane, Warp Pioneer (only on its controller's own turns). They were checked against the card texts after reading the drafts.
+
+Both writers had the same fault in No Quarter: the importer compared the power of a creature with its own. The accepted record is the same, and the importer compares the two creatures of the block now (CR 509.3d).
+
 ## Four records that phase's own record met later
 
 | Card | Decision | Rule |
