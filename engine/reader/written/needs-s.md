@@ -84,6 +84,9 @@ line of Arcane Savant, Caller of the Untamed and Volatile Chimera happens before
 - Torrent Sculptor: phase puts the counters on the exiled card.
 - The Master, Multiplied: phase's rule isn't limited to triggered abilities.
 - Wretched Bonemass: phase counts only cards that you own. A creature that you controlled can belong to somebody else.
+- Mindbreak Trap and Ertai's Scorn: phase adds up the spells of all opponents. One opponent has to have cast three (two) of them, which only
+  makes a difference with more than two players. Corrected in `found-s.json`, which waits for a second reader.
+- Smirking Spelljacker: "if a card is exiled with it" is always false with phase's count (row 108 of the list of engine faults). Also in `found-s.json`.
 
 ## For the importer
 
