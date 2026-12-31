@@ -214,6 +214,43 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `CastFromZone`: `bounds.max_total_mv` limits all spells of a window together, `once_per: "Owner"` allows one card of each owner, and `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
 - `Trains`, `Mentors` and `GiftGiven` are triggers. A granted mentor ability ends with the instruction `Mentored`. The keywords themselves tell it on their own.
 
+## Words for ordinary cards
+
+Part Q's words for the cards that were on nobody's list.
+
+- "When you do, ... that many" (`EventContextAmount` in a `WhenYouDo` step) is what the step before counted: cards discarded, permanents tapped, or the number rolled. With a `filter` on what was moved, only those count. The number of the event outside is never meant there.
+- A second player: `Choose` with `choice_type: {"Player":{"distinctness":"DistinctFromPriorChoices"}}`. `{"ChosenPlayer":{"index":N}}` can only name the player who was chosen last, counted from 0.
+- `Mana` with the `recipient` `Player` goes to a player who is chosen as the mana is made, in one instruction, so that it stays a mana ability (CR 605.1a). After `Choose`, the recipient can be the `ChosenPlayer`.
+- `modal.chooser: "Opponent"` on a spell: an opponent chooses the mode as the spell is cast. In the modes `ScopedPlayer` is that opponent (CR 700.2e).
+- A spell that chooses a card without a target (`target_choice_timing: "Resolution"`) can speak of it afterwards: `ParentTargetOwner` and `SameNameAsParentTarget`.
+- `ExiledFromHandThisResolution` counts the cards that the search before exiled from a hand.
+- `PlayerCount` with a `TrackedSetPossessor` counts the players who controlled or owned something that the step before moved. `caused_by` names that step, such as `Bounced`, `Destroyed` or `Exiled`, and `filter` says what counts.
+- `ChooseFromZone` with `zone_owner: "AllOwners"`, a `chooser` that is `{"Each":"Players"}` and `starting_with: "You"`: each player chooses one of theirs, and you are the first (CR 101.4).
+- `SearchLibrary` with a `split`: `primary_count` cards go to `primary_destination` and the others to `rest_destination`, each `Hand`, `Graveyard` or `Battlefield`.
+- `Dig` with `enter_with_counters` puts counters on what enters. With the library of another player, cards can go to the graveyard with `rest_remainder: "stay_in_library"`.
+- `TopOfLibraryMatches` with a `filter` asks about the top card of your library. It is asked again whenever another card is there.
+- `SkipNextStep` for `CombatPhase` with `all_of_next_turn: true` skips each combat phase of the player's next turn, and not only one.
+- The target constraint for a total takes the property `Power` as well as `ManaValue`. `DoesNotShare` with `CreatureType` keeps targets with a common creature type apart.
+- `KeywordAbilityActivated` hears `Exhaust`, `Boast`, `Outlast` and `PowerUp`. `NinjutsuActivated` and `BecomesPlotted` are triggers too. `ReduceAbilityCost` takes the keywords `exhaust` and `loyalty`.
+- `BasicLandTypeCount` takes the `controller` of the lands: `You`, `ScopedPlayer` or a target player.
+- `Owned` with the controller `AnyPlayer` is for a text that says "graveyards". Phase leaves the owner out when it doesn't know.
+- `DistinctCardTypes` of `Objects` counts kindred too. `ObjectCountDistinct` with `PermanentType` doesn't (CR 110.4).
+- `WhenYouDo` with a `modal` and `mode_abilities`: "when you do, choose one". The effect beside them is only the price again.
+- `Fight` in a `WhenYouDo` step with the `subject` `ParentTarget` is the card or the target of the first part.
+- `SeparateIntoPiles` with `pile_faces: "FaceDownFirst"`: the `separator` can also be `ElectedOpponent` or `{"type":"TargetOpponent","data":{"target":{"type":"Opponent"}}}`. Then only that player looks at the cards, and the `pile_chooser` is the `Controller`.
+- `ConvokedSource` as a property finds the creatures that convoked the spell, or the spell that this permanent was. `ConvokedCreatureCount` counts them, also those that are gone.
+- `AbilityTriggered` with a `cause` (`EntersBattlefield` or `CreatureAttacking`) and a `source` (`Any` or `CausingObject`) is a trigger about an ability that triggers. `ParentTarget` is that ability (CR 603.3b).
+- `ReproduceEventCounters` puts the counters again that were just put on something: `per_kind_count` is `SameNumber` or `{"PerKind":1}`.
+- `Choose` with `choice_type: "CreatureType"` and `chooser: "EachPlayer"`: each player chooses in turn order. `IsChosenCreatureType` with `chosen_by: "AnyPlayer"` finds all of those types.
+- `Draw` with `reveal: true` draws one card and reveals it. `DiscardCard` of `ParentTarget` afterwards is that card.
+- `Mill` with `position: {"type":"Bottom"}` takes the bottom card. That isn't milling (CR 701.17a).
+- `Neighbor` with the `direction` `Right` is the player to your right.
+- `EventContextPlayerCount` with a `filter` of opponents counts how many of them were dealt damage by the event.
+- `ChooseFromZone` with `candidate_source: "EventObjects"` chooses among the cards of a batched trigger. `ParentTarget` in a `ChangeZone` right after such a trigger is all of them.
+- `GrantAllActivatedAbilitiesOf` with the `source` `{"type":"TopOfLibrary","filter":...}` takes them from the top card of your library while it fits.
+- `PutCounter` with `distribute` and an `UpTo` count: you choose how many in all, and then divide them.
+- `RemoveSupertype` takes `Snow` too. `WithKeyword` takes `Cascade` for spells. `CastWithKeyword` takes `Storm`, and a filter with `Not` `InZone` `Hand` is for spells from anywhere else.
+
 ## Words for Unfinity
 
 Phase has some of these words and the importer added the rest. Phase often leaves out a part of a text here, such as "with a name sticker on it", and calls the record complete. Compare every line with the printed text, and write such a slot again with `correct: true`. The importer refuses a record whose text speaks of a stickered object when no filter in it says so.
