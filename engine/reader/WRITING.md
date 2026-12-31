@@ -134,7 +134,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - An Aura with `Enchant` and a player attaches to that player. `AttachedTo` as `valid_target` and `EnchantedPlayer` as `controller` are the enchanted player.
 - When another player chooses something of theirs on resolution, give the filter `controller: "ScopedPlayer"` and `target_choice_timing: "Resolution"`. With `TriggeringPlayer` as the controller, the controller of the ability would choose.
 - `ControlsMost` is also true for a tie. `strictly: true` asks for more than each other player.
-- `Difference` is the distance between two numbers and never negative. For "more than", use `PositiveDifference`.
+- `Difference` is the distance between two numbers: 3 and 5 give 2, and so do 5 and 3. For "how much more", use `PositiveDifference`, which is 0 when there is no more. For "A minus B", which can be negative, use `Add` with `Negate` around B.
 - `WasMonarchAtTurnStart`, `UntappedLandsAtTurnStart`, and `LifeTotalAtTurnStart` look back to the beginning of the turn. A `LosesGame` trigger hears that a player lost, and `TriggeringPlayer` is that player.
 - `PermanentSacrificedToActivate` after `ActivatedAbilityIsNonMana` in an `And` limits an activation trigger to abilities that a permanent was sacrificed for.
 - `multi_target.max` can be `RepeatedPaymentCount` with a `min` of 0: "up to that many targets".
