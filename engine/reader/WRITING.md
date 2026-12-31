@@ -285,7 +285,6 @@ Phase has some of these words and the importer added the rest. Phase often leave
 Words of phase that the importer reads now. A record of ours can use them too:
 
 - `AllExcept` with an `exclude` and no `relation` is every other player, also a teammate: `Controller`, `TriggeringPlayer`, `TargetPlayer`, `ParentObjectTargetController` or `ParentObjectTargetOwner`. With the `relation` `Opponent` only opponents are left.
-- `ControllerAndControlledPermanents` as the `target` of `PreventDamage` is one shield for you and your permanents, or only for those of a `permanent_type`.
 - `MatchEachFilter` as the `selection_constraint` of `SearchLibrary` finds one card for each description. The cards go to the hand, the battlefield, the graveyard or exile. After a search and a `Shuffle`, `PutAtLibraryPosition` takes `NthFromTop`, and a `count` of 0 is "those cards on top in any order".
 - `arranger` on `PutAtLibraryPosition`: you say the order of cards that belong to somebody else.
 - `FilteredTrackedSetSize` and `TrackedSetSize` find their step by `caused_by`, or by the words "revealed", "discarded", "exiled", "goaded" or "sacrificed this way" when the text has only one of them. `scope: "ScopedPlayer"` counts for each player alone. After a draw, a loss of life or a payment of life or energy they are that number.
@@ -329,20 +328,16 @@ Costs and mana:
 
 Facts that have to be remembered:
 
-- Of this turn: `DealtDamageToSourceThisTurn`, `SourceInBlockThisTurn` with what it blocked or was blocked by (`with`), and `AttackedThisTurnBy`.
-- Of the game: `DealtDamageBySourceThisGame`, also inside `PlayerMatching`, `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
-- As it was blocked: `ControllerWhenLastBlocked`.
-- Of this turn: `CounterRemovedThisTurn`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`, and `AttackedThisTurnBy`.
-- Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with a `damage_kind`, and `SourceInBlockSince` with `ControllersLastUpkeep`.
+- Of this turn: `AttackedThisTurnBy`.
 - Of the game: `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
-- As a spell was cast: `ControlledAsCast` with a `filter`. As it was blocked: `ControllerWhenLastBlocked`.
+- As it was blocked: `ControllerWhenLastBlocked`.
 - Who made or put something: `CreatedBySource` for a token, `CounterPutBySource` for a counter, `UsedToCraft` for the materials, and `Creator` as the scope of a number for the permanent that made this token.
 - `NoteNumber` with a `value` and later `NotedNumber`; `NotedCreatureTypeCount` for creature types.
 
 Moving cards:
 
 - `attach_to` on `ChangeZone`, `CopyTokenOf` and `RevealUntil`: it enters attached to exactly that object.
-- `MatchEachFilter` takes at most one card for each of its filters. It is the `selection_constraint` of `SearchLibrary`, `SearchZones` and `ChangeZone`, and the `constraint` of `ChooseFromZone` and `Dig`. `target_constraints` is only for targets.
+- `MatchEachFilter` takes at most one card for each of its filters. It works for `SearchLibrary`, but not yet as the `selection_constraint` of `SearchZones` and `ChangeZone`, or as the `constraint` of `ChooseFromZone` and `Dig`. `target_constraints` is only for targets.
 - `enter_with_counters` also works on the `ChangeZone` after a search. `enters_tapped` and `enters_with_counters` on a permission are for the permanent that is cast with it.
 - `RemainingTracked` is what the last choice left of a group. `NotScopedPlayer` is everybody but the player whose turn it is to choose.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
