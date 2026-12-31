@@ -10,7 +10,7 @@ priv fn split_second(t: cards.Book, s: state.State, proposed: state.Obj = state.
     let next: u64 = 0
     for o in s.stack() {
         if next < abilities.len() && abilities[next].object == o { next += 1; continue }
-        if o != proposed && s.ability(o) is .None && (granted || marked(t, s, o, .SplitSecond) || (t.gives_split_second() && given_split_second(t, s, o))) { return true }
+        if o != proposed && s.ability(o) is .None && (granted || marked(t, s, o, .SplitSecond) || (t.gives_split_second() && given_split_second(t, s, o)) || (t.has_oddities() && t.is_odd(s.card_of(o), cards.SPLIT_SECOND_IF_KICKED) && s.chosen(o).kicked)) { return true }
     }
     false
 }
@@ -67,19 +67,19 @@ priv fn leave_out_banned_lands(t: cards.Book, s: state.State, seat: state.Seat, 
 }
 
 priv fn cast_forbidden(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, slow: bool, origin: Option<state.Zone> = .None) -> bool {
-    if s.turn().active == seat && s.has_declared_attackers() && command_rule(t, s, .NoCastAfterAttacking) { return true }
+    if s.turn().active == seat && s.has_declared_attackers() && (command_rule(t, s, .NoCastAfterAttacking) || opponents_rule(t, s, seat, .NoCastAfterAttacking)) { return true }
     if command_rule(t, s, .NoCastOfLibraryTopType) {
-        let types = printed(t, s, object).kinds.bits
+        let types = kinds_elsewhere(t, s, object).bits
         for n in 0..s.seats() {
             let who = state.Seat { n }
             if s.player(who).out { continue }
             let top = s.top_card(who)
-            if top != state.NOTHING && (printed(t, s, top).kinds.bits & types) != 0 { return true }
+            if top != state.NOTHING && (kinds_elsewhere(t, s, top).bits & types) != 0 { return true }
         }
     }
     let self_eye = Eye { you: seat, source: object, spell: object }
     for b in s.bans() {
-        if b.max_blockers == 0 && !b.attack && !b.lands && b.seat == seat && s.player(seat).cast.to_u32() >= b.after_casts &&
+        if b.max_blockers == 0 && !b.attack && !b.but_pile && !b.lands && b.seat == seat && s.player(seat).cast.to_u32() >= b.after_casts &&
             (!b.next_turn_only || (b.since != s.turn().number && s.is_active(seat))) && (b.value.is_none() || b.value == .Some(mana_value(printed(t, s, object)).to_u32())) && bans_name(t, s, b, object) &&
             (b.zones == 0 || (b.zones >> std.EnumTag.tag(origin ?? s.object(object).zone).to_u8()) & 1 == 1) &&
             (b.what == cards.NO_FILTER || fits_filter(t, s, b.what, object, self_eye)) { return true }
@@ -147,13 +147,30 @@ priv fn lands_forbidden(t: cards.Book, s: state.State, seat: state.Seat, enterin
         let all = card_abilities(t, s, o, .Static)
         while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
-            if a.change is .ForbidLands { side, entering: blocks_entry } && entering == blocks_entry &&
+            if a.change is .ForbidLands { side, entering: blocks_entry, what } && what == cards.NO_FILTER && entering == blocks_entry &&
                 is_barred_player(t, s, seat, side, r.eye) && holds(t, s, a.only, r) { return true }
         }
     }
     false
 }
-/// "Your opponents can't play land cards from graveyards."
+/// "Players can't play lands with a name originally printed in that expansion."
+@cold priv fn drop_some_lands(t: cards.Book, s: state.State, seat: state.Seat, mut out: Vec<Play>) {
+    if !traits(t, s).forbids { return }
+    for o in s.by_age_with_command() {
+        let x = s.object(o)
+        if !printed(t, s, o).forbids || (x.zone == state.Zone.Battlefield && look(t, s, o).silent) { continue }
+        let r = resolving_static(s, o, x)
+        let all = card_abilities(t, s, o, .Static)
+        while next_card_ability(mut all) is .Some(i) {
+            let a = t.static_of(i)
+            let .ForbidLands { side, what, .. } = a.change else { continue }
+            if what == cards.NO_FILTER || !is_barred_player(t, s, seat, side, r.eye) || !holds(t, s, a.only, r) { continue }
+            // shortcut: a land on the other face of a card has another name, and isn't asked here.
+            out.retain { p => match p { .Land(land) => !fits_description(t, s, t.filter(what), land, r.eye), _ => true } }
+        }
+    }
+}
+/// "Your opponents can't play land cards from graveyards", or lands of a kind from anywhere.
 @cold priv fn drop_grave_lands(t: cards.Book, s: state.State, seat: state.Seat, mut out: Vec<Play>) {
     let barred = false
     let hand_barred = false
@@ -165,10 +182,29 @@ priv fn lands_forbidden(t: cards.Book, s: state.State, seat: state.Seat, enterin
         while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
             if a.change is .ForbidGraveLands { side, hand } && is_barred_player(t, s, seat, side, r.eye) && holds(t, s, a.only, r) { if hand { hand_barred = true } else { barred = true } }
+            if a.change is .ForbidLandsLike { side, what } && is_barred_player(t, s, seat, side, r.eye) && holds(t, s, a.only, r) {
+                let e = r.eye
+                out.retain { play => !plays_land_like(t, s, play, what, seat, e) }
+            }
         }
     }
     if barred { out.retain { play => !is_land_from(t, s, play, .Graveyard) } }
     if hand_barred { out.retain { play => !is_land_from(t, s, play, .Hand) } }
+}
+/// Whether this plays a land that fits. The other face of a card is judged by its own name and types (CR 712.8).
+priv fn plays_land_like(t: cards.Book, s: state.State, play: Play, what: cards.FilterId, seat: state.Seat, e: Eye) -> bool {
+    match play {
+        .Land(object) => fits_filter(t, s, what, object, e),
+        .As { object, way, .. } if is_other_face(way) => {
+            let other = printed(t, s, object).other
+            if other == cards.NO_CARD || !t.card(other).is(.Land) { return false }
+            let there = s.twin()
+            state.commit(mut there, .MakeCardCopy { card: other, seat, zone: .Hand })
+            fits_filter(t, there, what, newest_in_zone(there, seat, .Hand), e)
+        }
+        .As { object, .. } => printed(t, s, object).is(.Land) && fits_filter(t, s, what, object, e),
+        _ => false,
+    }
 }
 priv fn is_land_from(t: cards.Book, s: state.State, play: Play, zone: state.Zone) -> bool {
     match play {
@@ -176,6 +212,16 @@ priv fn is_land_from(t: cards.Book, s: state.State, play: Play, zone: state.Zone
         .As { object, way, .. } => s.object(object).zone == zone && (if is_other_face(way) { t.card(printed(t, s, object).other).is(.Land) } else { printed(t, s, object).is(.Land) }),
         _ => false,
     }
+}
+/// A permanent of an opponent of this player says so.
+priv fn opponents_rule(t: cards.Book, s: state.State, seat: state.Seat, rule: cards.CommandRule) -> bool {
+    if !t.command_rule(rule) { return false }
+    for o in s.battlefield() {
+        if s.teammates(s.object(o).controller, seat) || !printed(t, s, o).forbids || look(t, s, o).silent { continue }
+        let all = card_abilities(t, s, o, .Static)
+        while next_card_ability(mut all) is .Some(i) { if t.static_of(i).change == cards.Alter.CommandRule(rule) { return true } }
+    }
+    false
 }
 /// The players that a ban is about, also "each opponent who attacked you this turn".
 priv fn is_barred_player(t: cards.Book, s: state.State, seat: state.Seat, side: cards.Side, e: Eye) -> bool {
@@ -313,9 +359,26 @@ priv fn ability_cost_change(t: cards.Book, s: state.State, seat: state.Seat, sou
     }
 }
 
+/// Whether a creature has got a toll for attacking and blocking for a while.
+@inline priv fn has_tolls(t: cards.Book, s: state.State) -> bool {
+    t.lends_tolls() && s.boosts().any({ b => b.loan != cards.NO_LOAN && t.loan(b.loan).toll != cards.NO_AMOUNT })
+}
+/// "This creature can't attack or block unless its controller pays {1} for each Cleric on the battlefield": what these abilities ask for together.
+/// shortcut: a creature that has lost its abilities pays nothing, also if it got the toll after that.
+priv fn tolls_on(t: cards.Book, s: state.State, creature: state.Obj) -> cards.Cost {
+    let total = cards.FREE
+    if !has_tolls(t, s) || look(t, s, creature).silent { return total }
+    for b in s.boosts() {
+        if b.on != creature || b.loan == cards.NO_LOAN || t.loan(b.loan).toll == cards.NO_AMOUNT { continue }
+        let loan = t.loan(b.loan)
+        for _ in 0..std.num.min(count_of(t, s, loan.toll, resolving_static(s, creature, s.object(creature))), 50u32) { total = total.plus(t.cost(loan.toll_cost)) }
+    }
+    total
+}
+
 /// The mana cost required for `attacker` to attack `defender` (or a planeswalker if `at_walker`) (CR 508.1d).
 priv fn attack_tax_for(t: cards.Book, s: state.State, attacker: state.Obj, defender: state.Seat, at_walker: bool) -> cards.Cost {
-    let total = cards.FREE
+    let total = tolls_on(t, s, attacker)
     if !traits(t, s).forbids { return total }
     let silences = traits(t, s).silences
     for o in s.by_age_with_command() {
@@ -394,14 +457,23 @@ priv fn rushes_at(t: cards.Book, s: state.State, defender: state.Seat) -> bool {
     false
 }
 
+/// "You can't attack that player this turn."
+@inline priv fn spares_somebody(s: state.State) -> bool { !s.bans().is_empty() && s.bans().any({ ban => ban.attack && ban.spared != NOBODY }) }
+
 /// Whether `attacker` is forbidden from attacking `aim` by a static `CantAttackDefended` rule (CR 508.1c).
 priv fn cant_attack_target(t: cards.Book, s: state.State, attacker: state.Obj, aim: state.Thing) -> bool {
-    if !traits(t, s).forbids { return false }
+    let spares = spares_somebody(s)
+    if !traits(t, s).forbids && !spares { return false }
     let (defender, at_walker) = match aim {
         .Player(seat) => (seat, false),
-        .Object { object, .. } => if is(t, s, object, .Battle) { return t.has_aimed_haste() && !is_ready(t, s, attacker) && !attacks_as_hasty(t, s, attacker) } else { (s.object(object).controller, true) },
+        .Object { object, .. } => if is(t, s, object, .Battle) {
+            let owner = s.object(object).controller
+            if s.boosts().any({ b => b.on == attacker && b.seat == owner && b.loan != cards.NO_LOAN && t.loan(b.loan).flags & cards.LOAN_SPARES_BATTLES != 0 }) { return true }
+            return t.has_aimed_haste() && !is_ready(t, s, attacker) && !attacks_as_hasty(t, s, attacker)
+        } else { (s.object(object).controller, true) },
         .Nothing => return false,
     }
+    if spares && !at_walker && s.bans().any({ ban => ban.attack && ban.spared == defender && ban.seat == s.object(attacker).controller }) { return true }
     if t.has_aimed_haste() && !is_ready(t, s, attacker) && !rushes_at(t, s, defender) && !attacks_as_hasty(t, s, attacker) { return true }
     if s.boosts().any({ b => b.on == attacker && b.seat == defender && b.loan != cards.NO_LOAN &&
         t.loan(b.loan).flags & cards.LOAN_CANT_ATTACK_ISSUER != 0 && !(at_walker && b.loan == cards.SPARES_OWNER_LOAN) }) { return true }
@@ -541,7 +613,7 @@ priv fn tax_budget(t: cards.Book, s: state.State, seat: state.Seat, allow_life: 
         if g.keyword is .HexproofFrom(mask) && seat != e.you && e.source != state.NOTHING &&
             look(t, s, e.source).colours.to_u32() & mask != 0 && !player_hexproof_ignored(t, s, seat, e.you) { return false }
     }
-    !player_static_forbids_target(t, s, seat, e.you)
+    !player_static_forbids_target(t, s, seat, e.you, e.source)
 }
 
 /// Whether a recorded `Did.Cast` event matches a simple spell type/subtype filter (`PerTurnCastLimit`).
@@ -678,7 +750,7 @@ priv fn search_forbidden(t: cards.Book, s: state.State, searcher: state.Seat, ca
 }
 
 /// Whether a battlefield static ability gives `seat` shroud, hexproof, or protection from `actor` (CR 702.11c, 702.16, 702.18a).
-priv fn player_static_forbids_target(t: cards.Book, s: state.State, seat: state.Seat, actor: state.Seat) -> bool {
+priv fn player_static_forbids_target(t: cards.Book, s: state.State, seat: state.Seat, actor: state.Seat, by: state.Obj) -> bool {
     if !traits(t, s).forbids { return false }
     let silences = traits(t, s).silences
     for o in s.by_age_with_command() {
@@ -691,7 +763,7 @@ priv fn player_static_forbids_target(t: cards.Book, s: state.State, seat: state.
             if a.change is .PlayerWord { side, keyword } {
                 let blocks = match keyword {
                     .Shroud => true, .Hexproof => seat != actor && !player_hexproof_ignored(t, s, seat, actor),
-                    .Protection => seat != actor, _ => false,
+                    .Protection => seat != actor, .ProtectionLike(what) => by != state.NOTHING && fits_filter(t, s, what, by, e), _ => false,
                 }
                 if blocks && on_side(s, seat, side, e) && holds(t, s, a.only, resolving_static(s, o, x)) { return true }
             } else if a.change is .PlayerHexproof { side } {
@@ -703,8 +775,9 @@ priv fn player_static_forbids_target(t: cards.Book, s: state.State, seat: state.
     false
 }
 
-/// Whether a battlefield static ability gives `seat` protection from opponents (CR 702.16e).
-priv fn player_protected_from_opponent(t: cards.Book, s: state.State, seat: state.Seat) -> Option<state.Obj> {
+/// The permanent whose static ability protects this player from the source: from everything of an opponent, or from what it describes
+/// (CR 702.16b, 702.16e).
+priv fn player_protected_by(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj) -> Option<state.Obj> {
     if !traits(t, s).forbids { return .None }
     let silences = traits(t, s).silences
     for o in s.by_age_with_command() {
@@ -714,9 +787,9 @@ priv fn player_protected_from_opponent(t: cards.Book, s: state.State, seat: stat
         let e = Eye { you: x.controller, source: o, spell: o }
         for i in p.statics.first..p.statics.first + p.statics.count {
             let a = t.static_of(i)
-            if a.change is .PlayerWord { side, keyword: .Protection } {
-                if on_side(s, seat, side, e) && holds(t, s, a.only, resolving_static(s, o, x)) { return .Some(o) }
-            }
+            let .PlayerWord { side, keyword } = a.change else { continue }
+            let applies = match keyword { .Protection => !s.teammates(seat, s.object(source).controller), .ProtectionLike(what) => fits_filter(t, s, what, source, e), _ => false }
+            if applies && on_side(s, seat, side, e) && holds(t, s, a.only, resolving_static(s, o, x)) { return .Some(o) }
         }
     }
     .None
@@ -730,7 +803,7 @@ priv fn player_protected(t: cards.Book, s: state.State, seat: state.Seat, aura: 
         if g.keyword is .ProtectionFrom(mask) && look(t, s, aura).colours.to_u32() & mask != 0 { return true }
         if g.keyword is .ProtectionFromPlayer(from) && s.object(aura).controller.n.to_u32() == from { return true }
     }
-    !s.teammates(seat, s.object(aura).controller) && player_protected_from_opponent(t, s, seat).is_some()
+    player_protected_by(t, s, seat, aura).is_some()
 }
 
 /// Whether `actor` is prohibited from targeting `card` in a graveyard.
