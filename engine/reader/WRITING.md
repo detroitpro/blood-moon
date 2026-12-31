@@ -28,6 +28,24 @@ four lists. Omit `at` and `from`, account for each printed line,
 and use `keep` for line numbers represented by retained fields such as keywords.
 Use `fields` to revise those top-level rule fields when needed.
 
+## A second half that the card file leaves out
+
+The file has the cards with aftermath as cards with one face. The entry of such a card brings the second half along:
+
+```json
+{"First Half": [{"face": 1,
+  "new": {"name": "Second Half", "mana_cost": {"type": "Cost", "generic": 1, "shards": ["Blue"]},
+          "card_type": {"supertypes": [], "core_types": ["Sorcery"], "subtypes": []}},
+  "fields": {"keywords": ["Aftermath"]},
+  "parts": [{"list": "abilities", "record": {}}]}]}
+```
+
+`new` holds the name, the mana cost and the types, and nothing else. There is no printed text, so a part has no `line`, and `all`, `keep` and
+`correct` have no meaning here. The card becomes a split card (CR 709), and who may play it, its picture and its printings are those of the first
+half. When the file has another card's face in this place, the entry says `"misplaced": true`, and otherwise that is refused.
+The first half can have an entry of its own in the same list, in the usual form.
+Take the name, cost and types from the official card, because no check here can see that they are wrong. A second writer writes them again.
+
 ## Checking a draft
 
 Run `lab written CARDS.json FILE` to check anchors and see which cards are complete and
