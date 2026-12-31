@@ -376,7 +376,11 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
 priv fn read_redirection(e: std.json.DocNode, until: cards.Until, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Effect fails { Unsupported } {
     only(e, "CreateDamageReplacement", "|type|source_filter|combat_scope|target_filter|redirect_to|redirect_object_filter|recipient_object_filter|redirect_lifetime|redirect_amount|optional|")?
     let (from, by_it, source, choose_source) = if has_field(e, "source_filter") {
-        damage_filter(at(e, "source_filter")?, group, mut r, mut b)?
+        let whose = at(e, "source_filter")?
+        if tag(whose) == "And" && size_in(whose, "filters") == 2 && tag(item(at(whose, "filters")?, 0)) == "ParentTargetSlot" && number_in(item(at(whose, "filters")?, 0), "index")? == r.targets.len() {
+            // "By target unblocked creature", "by target sorcery spell".
+            (prevention_target_source(whose, group, mut r, mut b)?, true, cards.NO_FILTER, false)
+        } else { damage_filter(whose, group, mut r, mut b)? }
     } else { (cards.Ref.Itself, false, cards.NO_FILTER, false) }
     let combat = match text_in(e, "combat_scope") {
         "" | "Any" => false,
@@ -430,7 +434,8 @@ priv fn read_redirection(e: std.json.DocNode, until: cards.Until, group: u64, mu
             if has_field(e, "redirect_object_filter") {
                 destination = about(at(e, "redirect_object_filter")?, group, mut r, mut b, true)?
             } else {
-                if !(r.picked_from is .Permanent(_)) || exact { fail Unsupported { what: "redirection without a destination" } }
+                let chosen = kept_pick(r) is .Some(plan) && b.pick_plan(plan).what is .Permanent(_) && b.pick_plan(plan).most == 1
+                if !(r.picked_from is .Permanent(_) || chosen) || exact { fail Unsupported { what: "redirection without a destination" } }
                 destination = .Picked
             }
             .Chosen
@@ -538,16 +543,23 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         }
     }
     let x = at(then, "effect")?
+    let aim: Option<cards.Ref> = .None
     let repeated = has_field(then, "repeat_for") || has_field(then, "repeat_timing")
     let report: cards.PreventionReport = if repeated {
         if text_in(then, "kind") != "Spell" || text_in(then, "repeat_timing") != "SimultaneousInstances" ||
-            !prevented_amount(at(then, "repeat_for")?) || tag(x) != "Token" || fixed(x, "count")? != 1 {
+            !prevented_amount(at(then, "repeat_for")?) || !(tag(x) == "Token" && fixed(x, "count")? == 1 || tag(x) == "PutCounter" && fixed(x, "count")? == 1) {
             fail Unsupported { what: "a different effect repeated for prevented damage" }
         }
         let count = b.add_amount(.Event)
-        let make = token_for(x, .None, .Some(count), mut r, mut b)?
-        if !(make is .Token { who: .You, attacking: false, .. }) {
-            fail Unsupported { what: "preventing damage creates a token with extra instructions" }
+        let make: cards.Effect = if tag(x) == "PutCounter" {
+            // "Put a +1/+1 counter on that creature": the one that the shield is for.
+            only(x, "counters for prevented damage", "|type|counter_type|count|target|")?
+            if tag(at(x, "target")?) != "ParentTarget" { fail Unsupported { what: "counters on something else for prevented damage" } }
+            .PutCounters { what: .It, count, kind: counter_kind(text_in(x, "counter_type"), mut b)? }
+        } else {
+            let one = token_for(x, .None, .Some(count), mut r, mut b)?
+            if !(one is .Token { who: .You, attacking: false, .. }) { fail Unsupported { what: "preventing damage creates a token with extra instructions" } }
+            one
         }
         let steps = b.effects([cards.always(make)])
         .Steps(b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }).at)
@@ -564,9 +576,15 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
             "DealDamage" => {
                 only(x, "damage dealt for damage prevented", "|type|amount|target|")?
                 let to = at(x, "target")?
-                only(to, "controller of a damage source", "|type|")?
-                if tag(to) != "PostReplacementSourceController" { fail Unsupported { what: "returning prevented damage to a target" } }
-                .Reflect
+                only(to, "whom prevented damage goes to", "|type|")?
+                if tag(to) == "Any" && !r.may && !r.in_modes {
+                    // A target of the spell itself, chosen as it is cast (CR 601.2c).
+                    aim = .Some(about(to, 0, mut r, mut b, true)?)
+                    .ToAim
+                } else {
+                    if tag(to) != "PostReplacementSourceController" { fail Unsupported { what: "returning prevented damage to a target" } }
+                    .Reflect
+                }
             }
             _ => fail Unsupported { what: "as much as was prevented" },
         }
@@ -579,7 +597,7 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         tag(e.get("target") ?? e) == "Any" && !(shield.from is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) {
         fail Unsupported { what: "a targeted source with an unclear prevention lifetime" }
     }
-    r.effects[i].what = b.prevent_damage(cards.Prevention { report, ..shield })
+    r.effects[i].what = b.prevent_damage(cards.Prevention { report, aims: aim, ..shield })
 }
 
 /// "If damage is prevented this way, you may have it deal that much damage to target creature."
@@ -601,13 +619,16 @@ priv fn prevented_amount(n: std.json.DocNode) -> bool {
 
 /// "When damage is prevented this way, it deals that much damage to any other target": a new ability, with its own targets,
 /// and only if some damage was really prevented (CR 603.12, 615.5).
-priv fn when_prevented(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+priv fn when_replaced(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let then = Reading { passes_result: true, on_permanent: r.on_permanent, about_itself: r.about_itself, attaches: r.attaches, is_trigger: true, reflex: true, instruction: r.instruction.clone() }
     chain(a, false, mut then, mut b)?
     let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided, divided_from: then.divided_from })
     let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does, passes_result: true }])
-    let some = b.add_condition(.Compare { left: b.add_amount(.PreventedDamage), than: .AtLeast, right: b.add_amount(.Fixed(1)) })
-    r.effects.push(cards.Do { what: .Trigger(place.first), may: false, only: .When(some) })
+    // Something that was exiled was surely exiled. Damage may not have been prevented.
+    let only: cards.If = if r.exiled_instead { .Always } else {
+        .When(b.add_condition(.Compare { left: b.add_amount(.PreventedDamage), than: .AtLeast, right: b.add_amount(.Fixed(1)) }))
+    }
+    r.effects.push(cards.Do { what: .Trigger(place.first), may: false, only })
 }
 
 /// What a permanent says about the damage it prevented, read like any other text (CR 615.5).
