@@ -453,6 +453,85 @@ Vengeful Pharaoh needs verification of simultaneous damage grouping by
 recipient (CR 510.2, 603.2c, 603.4). Escape Detection awaits freerunning
 support from part A (CR 702.173).
 
+## Batch 20 records with existing rules
+
+[Second readings](second-20.json) include Shadow of Mortality and Ugin's
+Mastery. The cost reduction is the difference from starting life, with a
+floor of zero (CR 601.2f). The attack trigger checks total power at declaration
+and chooses a face-down creature during resolution (CR 508.3, 608.2d).
+
+### Batch 20 resolution rules
+
+- Tibalt's Trickery uses the targeted spell's controller and its name at
+  resolution. The cast offer uses only the matching card and the cleanup
+  uses every card exiled by the instruction (CR 608.2c, 608.2g, 608.2h).
+- Call the Coppercoats counts creatures controlled by the legal player
+  targets, once for the entire token batch (CR 601.2c, 608.2b).
+- Glimpse the Impossible retains the exile group and counts only the cards
+  that reach the graveyard (CR 400.7j, 603.7c).
+- Turntimber Symbiosis checks the selected card in the library before
+  applying any entry replacement (CR 608.2h, 614.12).
+- Planar Nexus applies every nonbasic land subtype in all zones
+  (CR 205.3i, 604.3, 613.1d).
+
+Battle Angels of Tyr retains its printed myriad trigger. Its three tests each
+compare the damaged player to every other player during resolution
+(CR 603.2c, 608.2h). Sab-Sunen checks all kinds of counters, including the
+counter just placed by its main-phase trigger (CR 122.1, 608.2c).
+
+Goblin Welder requires both targets to remain legal. Entry replacements see
+the old battlefield, and graveyard arrival triggers see the final battlefield
+(CR 608.2b, 614.12, 701.21a). Detection Tower lets only the ability controller
+ignore opposing hexproof for that turn (CR 611.2a, 702.11b, 702.11c).
+
+Akiri groups the equipped attackers by the player they attack. The activated
+ability remembers the former host and grants indestructible even if that host
+was already tapped (CR 508.3, 608.2c, 701.3d). Delina gives each token a copiable
+end-of-combat trigger and offers another roll only after making the copy on a
+qualifying result (CR 706.2, 707.9a).
+
+Bounding Felidar counts the creatures selected by its counter instruction
+even when they cannot receive counters (CR 608.2c, 614.1e). Vengeful Pharaoh
+groups simultaneous combat damage by recipient and rechecks the source's
+graveyard incarnation before resolving (CR 400.7, 510.2, 603.4).
+
+Hope of Ghirapur checks the ability source's original incarnation when
+announcing the target and again on resolution (CR 113.7a, 115.1c, 608.2b).
+Nelly Borca and Norn's Decree group creatures' combat damage by their
+controller. Norn's attack trigger checks the players being attacked for
+poison (CR 122.1, 508.3, 510.2, 603.2c, 603.4). Papalymo uses the turn's
+life-loss total, then collects each opponent's choice before moving any of
+the chosen creatures (CR 101.4, 608.2h, 701.21a).
+
+Necromantic Selection chooses from the cards its destruction actually moved
+to a graveyard. The chosen card gains its extra color and subtype as it
+enters (CR 400.7j, 608.2d, 614.12). For Teferi, Temporal Pilgrim, the targeted
+opponent chooses the returned permanent, and the remaining cards go to
+their respective owners' libraries before those owners shuffle
+(CR 608.2d, 701.24d).
+
+Biomancer's Familiar spends the exception on the next adapt even if the
+creature started with no counters (CR 609.4a, 701.46a). Timeline Culler uses
+the same alternative cost and end-step trigger from either eligible zone
+(CR 118.9a). Yes Man uses the ability's original controller for the reflexive
+trigger and counts quest counters before leaving, for its owner
+(CR 113.7a, 603.10a, 603.12).
+
+### Next quick reviews
+
+Two of the 12 records in [the second reading](second-43.json) compiled to
+the same rules as the first reading before settlement. The four Keepers' extra
+comparisons apply during announcement. Wicked Akuba and Rix Maadi Guildmage
+check turn history again during resolution. In the first reading, the `Player`
+form did not pass its controller and history restrictions through the importer
+(CR 115.1c, 602.2b, 608.2b).
+
+Pia's Revolution and Reins of Power also need their opponent restriction
+to survive import. Choosing damage for Pia's Revolution is sufficient even
+if that damage is prevented. Rhystic Syphon skips both effects if the target
+pays. Liliana keeps the two abilities Phase read and repairs the one that
+divides permanents into piles (CR 608.2b, 608.2c, 608.2d).
+
 ## Batch 22
 
 The second writer drafted all 60 records before reading the first drafts.
@@ -557,6 +636,114 @@ Where the two disagreed, the printed text, the rulings and these rules decided.
 | Blitzwing, Cruel Tormentor | The loss counts all life the player lost this turn, and it converts only when none was lost now. Choosing at random is no die roll, so nothing that hears a roll sees it (CR 608.2c, 701.28, 706.1, 702.162). |
 | Nine-Fingers Keene | The Gates are counted after the chosen one entered. Until then the other cards stay looked at in the library (CR 608.2c). |
 | Revivify | The number is added to the roll. The cards must have come from the battlefield this turn and still be there (CR 400.7, 706.2). |
+| Narset Transcendent | A card left on top is not shown. The next spell from hand gains rebound, also when it already had it, and only one instance counts (CR 603.7b, 701.20a, 702.88c). |
+| Commander Liara Portyr | The number of attacked players is counted once as the ability resolves. The reduction holds for all spells cast from exile this turn, not only for those cards (CR 608.2h, 611.2a). |
+| March of Reckless Joy | The number of cards to exile is chosen as the spell is cast, and the reduction also applies to X. Two cards in all may be played, lands too (CR 601.2b, 601.2f, 305.1). |
+| Officious Interrogation | The creatures of all targeted players count together. Each investigation is an event of its own (CR 601.2f, 608.2b, 701.16). |
+| Amzu, Swarm's Hunger | The trigger keeps the greatest mana value of the batch. Only making the token uses up the turn's one time (CR 202.3, 603.2c, 603.2h). |
+| Ebony Fly | The choice is made after the roll. It loses other creature types and stays an artifact (CR 205.1b, 608.2c, 706.2). |
+| Razorfield Ripper | Either cost pays for both reconfigure abilities. The bonus goes to the creature that attacked and is counted after the energy (CR 602.2b, 608.2h, 702.151). |
+| Trap the Trespassers | Votes are for creatures the caster doesn't control, also those of a teammate. All votes are shown together, then the counters come before the tapping (CR 608.2c, 701.38). |
+| Círdan the Shipwright | A player may vote for themselves. Each player without votes is asked separately (CR 101.4, 608.2d, 701.38). |
+| The Valeyard | The whole choice is faced again, one time after the other. The second vote comes right after the first and may be declined (CR 701.38d, 701.55c). |
+| Midnight Crusader Shuttle | An option that can't be done may be chosen. The stolen creature attacks the same player without having been declared (CR 506.3, 508.4, 701.55b). |
+| Pirated Copy | The trigger is part of the copy, and it hears every creature with the same name, whoever controls it (CR 201.2, 603.2, 707.9a). |
+| Hulking Metamorph | The size is the one it would have entered with, 3/3 when it was cast prototyped (CR 707.9b, 719.3). |
+| Jaya's Phoenix | The delayed trigger waits for one loyalty ability this turn. The return works only from the graveyard and is chosen on resolution (CR 113.6, 603.7b, 606.1). |
+| Plasma Caster | The chosen creature is a target, so the text "choose target" and the coin stand in one ability (CR 115.1c, 705.2). |
+
+## Batch 23
+
+The second writer drafted 52 of the 60 records from the printed text before reading the first drafts.
+The two agreed on all but one reading. Twenty-five of them still wait for a rule.
+
+| Card | Review decision |
+| --- | --- |
+| Breach the Multiverse | The controller chooses one card for each player after all have milled. All chosen cards enter together, and the creatures that are there then become Phyrexians for good (CR 101.4, 608.2d, 611.2c). |
+| Kambal, Profiteering Mayor | The trigger keeps every token of its batch and makes one tapped copy of each. Only the first ability is limited to one time each turn (CR 603.2c, 603.2h, 707.2). |
+| Twinning Staff | Each instruction to copy a spell makes one copy more, and only that one may always have new targets. Copies of abilities don't change (CR 614.1a, 707.10). |
+| The Chain Veil | Any loyalty ability counts for the first ability, also of a planeswalker that is gone. The second one also reaches planeswalkers that arrive later in the turn (CR 606.3 and the ruling of 2014-07-18). |
+| Expropriate | Votes for time are handled first, then those for money. The controller chooses the permanents without targets and keeps them (CR 608.2c, 611.2a, 701.38). |
+| Nalfeshnee | The copy has haste and the trigger from the start. On an instant or sorcery they do nothing (CR 113.6, 608.3f, 707.10f). |
+| Boseiju, Who Shelters All | The mana remembers what it does, and only on an instant or sorcery spell (CR 106.6). |
+| Wyll's Reversal | The spell or ability must have a target when it is chosen and again on resolution. New targets are optional both times (CR 115.7d, 608.2b, 706.2). |
+| Invigorate | The caster chooses the opponent, and the life is gained as a cost before the spell is cast (CR 118.9, 601.2h). |
+| Phyresis Outbreak | Each creature is measured by the counters of its own controller, after the new ones, once as the spell resolves (CR 608.2c, 608.2h). |
+| Barrowgoyf | The number of milled cards is the damage. The card is chosen from the milled ones only when any were milled (CR 608.2c, 701.17). |
+| Mirror March | The flips end with the first loss. The tokens that are still there are exiled together at the next end step (CR 603.7c, 705.2). |
+| Tivit, Seller of Secrets | The controller may vote twice. Each vote gives one Clue or one Treasure (CR 701.38d). |
+| The Millennium Calendar | The step is checked only as the permanents untap, because the trigger resolves in the upkeep. The last ability triggers on the state (CR 502.3, 603.8). |
+| V.A.T.S. | The creatures are targets with equal toughness when chosen. One that changed is no longer legal together with the others (CR 601.2c, 608.2b). |
+| Earthshape | The power of the land is read after its counters. If the land isn't there any more, its last power counts (CR 608.2c, 608.2h). |
+| Erebos's Intervention | The second mode takes from none to twice X cards, from any graveyards (CR 601.2c, 107.3a). |
+| Curse of Fool's Wisdom | An Aura on a player. Each card drawn is an event of its own (CR 121.2, 303.4, 702.35). |
+| Needle Drop | Any target that was dealt damage this turn, players too. A creature that was dealt damage and became something else later still counts (CR 115.4, 120.6). |
+| Fumiko the Lowblood | Attackers are counted as the ability resolves, those of all players (CR 608.2h, 702.45). |
+| Desertion | The countered card goes straight onto the battlefield, so it was never in a graveyard. A token copy of a spell ceases to exist (CR 614.6, 701.6a, 707.10a). |
+| Chain Assassination | The creature that this spell destroys doesn't count, others that died earlier this turn do (CR 608.2c, 700.4). |
+| Battle for Bretagard | The chosen tokens must all have different names. Each one is copied once (CR 201.2, 608.2d). |
+| Discerning Financier | "Another player" also means a teammate, so the first draft's opponent was too narrow. The player is chosen on resolution, the Treasure is a target (CR 102.3, 608.2d). |
+| Obeka, Brute Chronologist | The active player decides on resolution (CR 608.2d, 725.1). |
+| Jin-Gitaxias | The hand size rule lasts while the same player controls the Saga. The last chapter returns the front face (CR 402.2, 611.2b). |
+| The Kami War | The defending player chooses a nonland card in the attacker's graveyard. Its mana value is read from the card also after it moved (CR 400.7j, 508.5, 608.2h). |
+
+## Batch 35
+
+The second writer drafted 57 of the 60 records from the printed text before reading the first drafts.
+No card is read in two different ways. The records differ only in the words for the same rule.
+
+| Card | Review decision |
+| --- | --- |
+| Pack Attack | Counts each player once who is attacked themselves. A player whose planeswalker or battle is attacked is not (CR 506.3, 508.1b). |
+| Thomil, the Destroyer | The token has a mana cost, so its mana value is seven (CR 111.3, 202.3). |
+| Floodgate | A trigger that watches the state of the game. The Islands are counted when the last ability resolves (CR 603.8, 608.2h). |
+| Harness Infinity | Hand and graveyard change places at once, also when one of them is empty (CR 701.12f). |
+| Celestial Judgment | One creature is chosen for each different power on resolution. They are no targets (CR 115.10a, 608.2d). |
+| Teferi's Moat | Only attacks against the controller are ruled out. Their planeswalkers can still be attacked (CR 508.1c). |
+| Sentinel's Mark | It counts only if the controller cast it themselves in one of their own main phases (CR 207.2c, 603.4). |
+| Soulblast, Corpse Cobble | The power of each creature that was given up is added together, as it last was on the battlefield (CR 608.2h). |
+| Withercrown | The granted ability is about the creature's controller, and only the creature itself can be sacrificed for it (CR 109.5, 118.12a). |
+| Chandra's Flame Wave | The player and their creatures are dealt damage in one event. The library is shuffled only if it was searched (CR 120.4, 701.23). |
+| Distended Mindbender | The two cards are discarded one after the other within one instruction. Only a trigger for a whole group of discarded cards could tell (CR 701.9a). |
+| Obscura Interceptor | The second part triggers when it has connived, so its target is chosen only then (CR 603.12, 701.50b). |
+| Bronze Cudgels | Each resolution of this ability this turn counts, this one and copies included. The size is set once (CR 608.2h, 611.2c). |
+| Evolving Door | The number of colours is read from the sacrificed creature as it last was. The exiled card is cast for its cost while the ability resolves (CR 608.2g, 608.2h). |
+| Unblinking Observer | From a graveyard a card with disturb can only be cast for that cost, so mana for "a disturb cost" is mana for such a card there (CR 106.6, 702.146a). |
+| Heartseeker, Hold for Ransom | The ability belongs to the creature, and the name in it means the permanent that grants it (CR 109.5, 201.5). |
+| Biomantic Mastery | The two targets are different players. Each number is counted right before its draw (CR 115.3, 608.2c). |
+
+## Batch 36
+
+The second writer drafted all 60 records from the printed text before reading the first drafts. Each decision
+was also checked against the official rulings for the card.
+
+| Card | Review decision |
+| --- | --- |
+| Kodama of the Center Tree | X is the number of Spirits right before it died, so it counts itself (CR 603.10a, 702.46a). |
+| Cabal Therapist | The name is chosen and the player targeted only once a creature was sacrificed. All cards with that name are discarded together (CR 201.4, 603.12). |
+| Become Brutes | One Role for each creature that is still a legal target (CR 608.2b, 608.2c). |
+| Kami of Jealous Thirst | The reduction is the whole cost, the black mana included (CR 118.7). |
+| Nick Fury, Spymaster | The creature is put onto the battlefield attacking, so it was never declared as an attacker (CR 508.4). |
+| Ghostfire Blade | The discount is known only after the target is chosen (CR 601.2c, 601.2f, 602.2b). |
+| Dreams of Steel and Oil | Both choices are made while it resolves, and one is made even if the other is impossible (CR 608.2c, 608.2d). |
+| Psychogenic Probe | Every shuffle after the start of the game comes from a spell or ability, also of an empty library (CR 701.24a). |
+| Soul of Emancipation | A legal target that wasn't destroyed still brings its controller an Angel (CR 608.2b, 608.2c). |
+| Keen-Eared Sentry | An opponent who has already ventured this turn can't venture again. The instruction then does nothing (CR 101.2, 101.3). |
+| Woodcaller Automaton | The land takes the size that the Automaton has on resolution, or had when it was last there (CR 608.2h). |
+| Cultivator Drone | The mana can pay a cost with {C} in it for a spell or an ability (CR 106.6, 107.4c). |
+| Nivea, Beloved Battlemage | The creature is removed from combat also if it was untapped already (CR 506.4, 608.2d). |
+| Swallow Whole | A copy puts the counter on the creature that was tapped for the original (CR 707.10). |
+| Tolabow, Loch Rascal | The rule about deck building has no effect in a game (CR 903.5). |
+| Sivvi's Valor | The damage goes to whoever controls the spell. It still comes from the same source (CR 614.9). |
+| Thunderkin Awakener | Its toughness is compared when it attacks and again on resolution. The returned card is sacrificed only if it is still the same permanent (CR 400.7, 608.2b, 603.7c). |
+| Combadge | The copy becomes a token. The trigger that it grants checks for the other creature twice (CR 603.4, 707.10f). |
+| Artificer's Hex | It doesn't trigger if the Equipment isn't attached to a creature. The one that has it on resolution is destroyed (CR 603.4). |
+| Defensive Formation | The defending player divides the damage of each creature that attacks them, trample included (CR 510.1c). |
+| Ninja's Kunai | The Equipment deals the damage as it last was. Only its own controller can sacrifice it (CR 608.2h, 701.21a). |
+| Treacherous Link | The damage goes to the creature's controller at that moment (CR 614.9). |
+| Serene Sleuth | One Clue after the other, then every creature stops being goaded by anybody (CR 701.15, 701.16a). |
+| Tyrannical Pitlord | The choice is made as it enters and holds for that creature only, also if the Pitlord has left (CR 400.7, 607.2d, 608.2h). |
+| Rowen | The card is revealed as it is drawn, and the trigger waits until the whole draw is done (CR 603.3, 701.20a). |
 
 ## Batch 21 independent review
 
@@ -611,6 +798,121 @@ The independent records for all 60 cards are preserved in the first commit of
 | Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
 | Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
 
+## The drafts that compiled without a second reading
+
+I read the 91 open cards from the printed text and the rulings before opening a draft. 89 are accepted here, and two were
+settled in batch 22 in the meantime. 52 readings compiled to the same rules. The others are below, and my reading is in
+[second-ready.json](second-ready.json).
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Escape Detection | Second. The draft has no freerunning cost. | CR 702.173a. The cost returns a creature and is not mana, which the importer reads now. |
+| Backslide | Second. Rebuilding the face lost its cycling ability. | CR 702.29a |
+| Fire Giant's Fury | Second. The bonus belongs to the target, not to each Giant. The target doesn't have to be a creature. | CR 109.2, 115.1a |
+| Karai, Future of the Foot | Second. The question is about this permanent's own sneak cost, not about any spell cast that way this turn. | CR 400.7d, 702.190a |
+| Nimbus Champion | Second. The draft lost "you may". | CR 608.2d, ruling of 2018-06-08 |
+| Huntmaster Liger, Pack Attack | Second. The number and the affected creatures are set once, as the instruction resolves. | CR 608.2h, 611.2c, ruling of 2020-04-17 |
+| Greensleeves | Second. The last ability has no target. | CR 115.1c |
+| Karona's Zealot | Second. The damage also goes to a target that is only a planeswalker or a battle by then. | CR 614.9, ruling of 2021-03-19 for the same wording |
+| Thomil, the Destroyer | Second. The damage asks if anything was sacrificed, so it is also dealt when a sacrifice is forbidden. | CR 608.2c, 701.21a |
+| Azra Oddsmaker | First. The watch is set up only after a discard. | CR 608.2c |
+| Barrin's Spite, Retribution | Equivalent. The controller of the targets that are still legal picks one of those. | CR 608.2b, 701.21a |
+| Kor Chant, Kor Dirge | Equivalent. Two different targets are announced, and the source is chosen on resolution. | CR 115.3, 609.7a |
+| Arrow Storm, Lightning Surge | Equivalent. One of the two amounts is dealt, to the same target. | CR 608.2c |
+| Aven, Cabal, Cephalid, Dwarven and Nantuko Shrine | Equivalent. Every spell is counted, with or without a filter for cards. | CR 201.2a, 608.2h |
+| Minion of Leshrac, Mishra's War Machine | Equivalent. It is tapped only after it dealt some of the damage. | CR 120.4, ruling of 2008-10-01 |
+| Elder Spawn | Equivalent. Any permanent with that subtype can be sacrificed. | CR 118.12a |
+| Final-Word Phantom | Equivalent. Both permit it only in an opponent's end step. | CR 601.3b |
+| Jhoira's Timebug, Shivan Sand-Mage, Timecrafting | Equivalent. A suspended card has suspend, is in exile and has a time counter. | CR 702.62b |
+| Malignant Growth | Equivalent. Counters are read as they last were when the source is gone, and the damage counts cards that were drawn. | CR 121.2, 608.2h |
+| Anurid Scavenger, Cry of the Carnarium, Daxos the Returned, Equal Treatment, Spiritualize, Tarmogoyf Nest, Weaver of Lies, Worzel, the Protector | Equivalent. Only the form of the record differs. | |
+
+## Batches 20 and 25 to 27, first part
+
+My readings of these cards were written before I opened the drafts. Most drafts use words that the importer doesn't have, so I
+compared the two by reading them. They mean the same, except for these:
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Crown of Doom | Second. Only its controller can activate it, and only in their own turn. The draft let everybody do it. | CR 602.2 |
+| Critical Hit | Second. Double strike goes to the target, not to every creature. The number on the die counts, before modifiers. | CR 115.1a, 706.2 |
+| Study Hall | Second. A commander is yours if you own it. | CR 903.3, ruling for the same words |
+| Rise and Shine | Second. The normal spell changes its target only. Overload changes each of them. | CR 702.96a |
+| Ob Nixilis of the Black Oath | Equivalent. The size of the sacrificed creature is what it was on the battlefield. | CR 608.2h |
+| Beastie Beatdown | Equivalent. Both targets are announced first, and the damage is dealt by the first one. | CR 115.1a, 120.1 |
+| Thrasta, Tempest's Roar | Equivalent. The spell itself is not yet cast while its cost is worked out, so it doesn't count. | CR 601.2f, 601.2i |
+| Tithe | Equivalent. One search for one card, or for up to two. | CR 608.2h, 701.23b |
+| Show of Confidence | Second. The other spells are counted as the trigger resolves, so a spell cast in response counts too. | CR 608.2h |
+| Avatar Destiny | Equivalent. The two cards go back one after the other here, and nothing can tell the difference. | CR 608.2c |
+
+## Batches 28 to 31, first part
+
+Written and compared in the same way.
+
+| Card | Decision | Rule or ruling |
+| --- | --- | --- |
+| Peer Pressure | First. "More than each other player" isn't true for a tie. My reading asked for the most, which a tie has too. | CR 107.1 |
+| Chandra Nalaar | First. The ten damage is dealt to the target and to the creatures at the same time. My reading had two steps. | CR 120.1, 608.2c |
+| Ludevic, Necro-Alchemist | First. "If a player other than you lost life" stands at the end, so it only counts on resolution. My reading had it as a condition of the trigger. | CR 603.4 |
+| Precursor Golem, Radiate | First. A spell that has the same target twice still targets only that one. | CR 115.9c |
+| Precursor Golem | Second. A Golem is any permanent of that type, creature or not. | CR 109.2 |
+| Sengir, the Dark Baron | First. "Another player" can be a teammate. | CR 102.3 |
+| Overburden | Second. The player who put the creature there chooses the land. | CR 608.2d |
+| Spiteful Repossession | Equivalent. Only an opponent with more lands is dealt damage, and the tokens count the damage that was dealt. | CR 120.4, 608.2c |
+| Showstopping Surprise | Equivalent. Turning a face-up creature face up does nothing. | CR 708.8 |
+| Weftwalking | Equivalent. The cast is free if no spell was cast yet in the caster's own turn. | CR 118.9, 601.2b |
+| Goblin Assassin | Open. All players flip before anybody sacrifices, and my reading does both for one player after the other. Not accepted yet. | CR 101.4, 608.2c |
+| Bag of Tricks | First. The creature card has to have a mana value equal to the result. Phase leaves that out, and I had copied its part. | CR 608.2h |
+| Cut Short | Second. Any activated ability of the planeswalker counts, also one that isn't a loyalty ability. | Ruling of 2023-04-14 |
+| Predatory Focus | Second. The choice is made once on resolution, for all creatures you control, also those that enter later. | Rulings of 2006-04-01 and 2008-04-01 |
+| Orator of Ojutai | First. The condition stands right after the event, so it is checked as the ability triggers and again as it resolves. | CR 603.4 |
+| Rigo, Streetwise Mentor | First. It triggers for each player or planeswalker that is attacked. | CR 508.3e |
+| Splinter, Aging Champion | First. "Another target player" can't be its controller. | CR 109.5 |
+| Frantic Scapegoat | First. The creature that gets suspected is one of those that just entered, and it is chosen on resolution. | CR 608.2d |
+| Demonfire | First. Damage that can't be prevented belongs to the same condition. My reading left it out, so the card waits. | CR 615.12 |
+| Gimli, Mournful Avenger | First. The fight is a trigger of its own that finds its target after the third time. My reading had it in the same ability, so the card waits. | CR 603.12 |
+| Suspend Aggression | Equivalent. Both cards go into exile together, and each owner has until the end of their own next turn. | CR 611.2a |
+| Rowan Kenrith | Equivalent. The creatures attack in each combat of that player's next turn, if they can. | CR 508.1d, 611.2a |
+| Ink-Treader Nephilim | First. You control the copies, and which creatures the spell could target is asked for the player who cast it. | Rulings of 2006-02-01 |
+| Crimson Honor Guard | Equivalent. Any player's commander counts, and it is checked on resolution. | Rulings of 2017-08-25 |
+| Sorcerer's Wand, Mana Short, Simulacrum, Kalitas, Bloodchief of Ghet | Equivalent. Only the form of the record differs. | |
+| Crazed Firecat | First. All counters are put on at once after the last flip. My reading put on one after each flip. | CR 608.2c, 705.2 |
+| Thranduil's Decree | First. Only a permanent spell goes into exile. Any other spell is countered as usual. My reading exiled both. | CR 608.2c, 701.6a |
+| Radiant Performer | Equivalent. You control the copies, and what the spell could target is asked for the player who controls the original. | Rulings of 2021-04-16 |
+| Power Sink | Equivalent. The lands are tapped and the mana is lost only if the player doesn't pay. | Rulings of 2004-10-04 |
+| Enchanter's Bane | Equivalent. The controller of the enchantment decides on resolution, and the enchantment deals the damage. | CR 118.12a |
+| Epochrasite | Equivalent. A spell that somebody else cast from their hand also doesn't count as cast by you from yours. | Ruling of 2007-05-01 |
+| Dovin Baan, Curse of Shaken Faith, Ennis, Debate Moderator, Gideon, Champion of Justice, Kalamax, the Stormsire, Sivitri, Dragon Master | Equivalent. Only the form of the record differs. | |
+
+## Batches 25 to 27, second part
+
+Nineteen more cards whose rules the engine had to learn first. The first drafts and my readings say the same thing, except where noted.
+
+| Card | Which reading, and why | Source |
+| --- | --- | --- |
+| Thran Turbine | First. The mana can pay for anything but spells, also an upkeep cost. My reading only allowed abilities. | CR 106.6 |
+| Convert to Slime | Equivalent. The card types are counted after the permanents were destroyed, and their mana values are those they last had. | Rulings of 2024-09-20 |
+| Candlekeep Inspiration | Equivalent. X and the group of creatures are fixed on resolution. | Rulings of 2022-06-10 |
+| Curie, Emergent Intelligence | Equivalent. The base power is the last one it had if it is gone. | Rulings of 2024-03-08 |
+| Dead Man's Chest | Equivalent. The cards come from the library of the creature's owner, not of its last controller. | Ruling of 2018-01-19 |
+| Geth's Summons | Equivalent. Who has three poison counters is looked at as the targets are chosen. | CR 601.2c |
+| Master of Predicaments | Equivalent. The player who guesses only hears the number. | Ruling of 2014-07-18 |
+| Niv-Mizzet Reborn | Equivalent. A card is chosen for each colour pair that has one. | Ruling of 2019-05-03 |
+| Furygale Flocking | Equivalent. The tokens have haste and have to attack only this turn. | Rulings of 2026-03-20 |
+| Khorvath's Fury | Equivalent. All friends finish before the first foe is dealt damage. | Rulings of 2018-06-08 |
+| Missy | Equivalent. One opponent after the other chooses, and what they chose happens at once. | CR 701.55d |
+| Savage Summoning | Equivalent. All three things belong to the same next creature spell. | Rulings of 2013-07-01 |
+| From Under the Floorboards, Squee's Revenge, Tablet of the Guilds, Yidris, Jaya Ballard, Gideon of the Trials, Galadriel, Elven-Queen | Equivalent. Only the form of the record differs. | |
+| Hinata, Dawn-Crowned; Battlefield Thaumaturge | Second. The same player or object chosen twice is one target. The first draft of Hinata counted each choice. | Rulings of 2022-02-18 and 2014-04-26 |
+| Hunted by The Family | First. "You don't control" includes a teammate's creatures. My reading said an opponent's. | CR 102.3, 109.5 |
+| Stardew Valley | First. "Another player" can be a teammate. My reading only let you choose an opponent. | CR 102.3 |
+| Vaevictis Asmadi, the Dire | Equivalent. Each player who sacrificed something reveals a card, and only a permanent card is put onto the battlefield. | CR 608.2c |
+| Ursine Monstrosity | Equivalent. The creature has to attack that player only in this combat. | Rulings of 2024-09-20 |
+| Serra Paragon | Equivalent. A land or one spell in each of your turns, and either gains the ability. | CR 601.3 |
+| Robber of the Rich, Monk Class | Equivalent. When the card can be cast is looked at again each time. | CR 601.3 |
+| Hoarder's Greed, Insatiable Frugivore | Equivalent. The whole process repeats while the clash is won, or while three cards are exiled. | Rulings of 2007-10-01 and 2024-07-26 |
+| Wonderscape Sage | Equivalent. The five basic land types are not among the nonbasic ones. | CR 205.3i, 305.6 |
+| Denry Klin; Sail into the West, Smoke Spirits' Aid, Rip, Spawn Hunter, Niv-Mizzet, Guildpact, Territorial Aetherkite | Equivalent. Only the form of the record differs. | |
 ## The last eighteen planes, schemes, phenomena and vanguards
 
 The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), the independent second ones in [second-n.json](second-n.json). Twelve pairs compile to the same rules: Furnace Layer, Glimmervoid Basin, Kharasha Foothills, Mirri, Morphic Tide, Running Is Useless, Sea of Sand, Singing Towers of Darillium, Skybreen, Stensia, Strixhaven and Unyaro. The other six are settled like this.
