@@ -1478,3 +1478,9 @@ The next nine (32f2cbba) stay too: Carrionette, Emergent Sequence, Livio, Xathri
 - **Emergent Sequence:** part X also takes away other creature types, as "becomes a Fractal creature" says. That is the better one.
 - **Induced Amnesia:** the same number, counted in two ways.
 - **Carrionette:** the text exiles both in one instruction. My version does that with `ExileTogether`, and part X's exiles one after the other. Both give the same result in every case that I could think of.
+
+The next 13 (5a112e83) stay too. Ten compile to the same rules: Infernal Harvest, Mutable Explorer, Split the Party, Staff of Eden, Telemin Performance, Thieves' Tools, Underrealm Lich, Weathered Runestone, Ghostly Dancers, Worlds Within Worlds (with part T's words). The other three:
+
+- **Phantom Steed:** part X is right. "The exiled card" is no target, and mine would have made it one.
+- **Kheru Mind-Eater:** part X is right. Mine left out that its controller may look at the cards.
+- **Synthetic Destiny:** the same number, counted in two ways.
