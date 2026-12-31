@@ -160,9 +160,10 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - The filter property `Stickered` with an optional `kind` is "with a (name) sticker on it".
 - A `PutsSticker` trigger hears its player putting a sticker on something. `valid_card` is what gets it, and `sticker_kind` the kind. In its text the condition `StickerKindIs` with a `kind` asks about that sticker.
 - `GrantAllStickerAbilitiesOf` with a `source` filter is a modification of a static ability: the affected object has all abilities of the ability stickers on those objects.
+- `GraveyardCastPermission.extra_cost` with `mode: "Additional"` and a `cost` other than mana is "by paying 2 life in addition to paying its other costs".
 - `CastWithKeyword` with `{"StickerKicker": COST}` gives spells an additional cost, and for it their player may put a sticker on the permanent that the spell becomes.
 - `GenericManaInManaCost` is the generic mana in the mana cost of the spell that the trigger heard. `ObjectTypelineComponentCount` with a `scope` counts supertypes, card types and subtypes. The filter property `CreatureTypeCount` with a `comparator` and a `count` asks for the number of creature types.
-- A sticker sheet is an entry for its whole face with `all: true`. The first two lines are its ability stickers. A sticker that is only keywords has no part: put its line into `keep` and the keywords into `fields.keywords`, in the order of the lines. Two of the same keyword are two entries. Every other ability is a part with its line. The two lines with sizes go into `keep`. The record says nothing about ticket costs, because the printed lines have them.
+- A sticker sheet is an entry for its whole face with `all: true`. The first two lines are its ability stickers. A sticker that is only keywords has no part: put its line into `keep` and the keywords into `fields.keywords`, in the order of the lines. Two of the same keyword are two entries. A keyword that phase also writes as an ability on other cards, such as outlast, mentor or undying, needs that ability as a part besides the keyword. Every other ability is a part with its line. The two lines with sizes go into `keep`. The record says nothing about ticket costs, because the printed lines have them.
 
 ### Attractions
 
@@ -174,8 +175,9 @@ Phase has some of these words and the importer added the rest. Phase often leave
 
 ### Dice
 
-- `NthDieThisTurn` with an `n` is a constraint of a `RolledDie` trigger. `DiceRolledThisTurn` is how many dice you rolled this turn, or with a `result` how many of them came up with it.
+- A `RolledDieOnce` trigger hears each die, also when several are rolled together. `RolledDie` hears all dice of one roll once. `NthDieThisTurn` with an `n` is a constraint of a `RolledDieOnce` trigger. `DiceRolledThisTurn` is how many dice you rolled this turn, or with a `result` how many of them came up with it.
 - `StoreRolledDice` stores the results of the `RollDie` before it on the source. `RerollStoredDice` lets the player roll any number of them again. `StoredResultsAlike` is the most stored results that are the same.
+- After a `RevealTop` of one card, an ability with the condition `WhenYouDo` goes on the stack by itself, and `TriggeringSource` in it is the revealed card. In an `And` with `WhenYouDo`, `Demonstrative` is that card and `TriggerAmount` the result of the die.
 - `ExtraIgnoredDie` with a player as `target`: the next time they roll dice this turn, they roll one more, and you choose one to ignore.
 - The static mode `ChangesRolls` has a `type`: `RerollOncePerTurn` with a `cost`, `NudgeForCounter` (remove a +1/+1 counter for 1 up or down), `NudgeForLifeOncePerTurn` (pay 1 life for 1 up or down), or `ExchangeWithBaseSize` (exchange one result of six-sided dice with the base power or base toughness of the source). `affected` is `SelfRef`.
 - `RollForBaseSize` with `sides`, in the `execute` of a `Moved` replacement: roll twice as it enters, for its base power and its base toughness.
@@ -184,5 +186,10 @@ Phase has some of these words and the importer added the rest. Phase often leave
 
 - The keyword `SpaceSculptor`. `ChooseSector` names a sector, and the filter property `InChosenSector` is "in the sector of your choice". `SectorsBlockApart` is "can be blocked this turn only by creatures in the same sector".
 - `Parade`: choose your creatures one at a time, and each gets +1/+1 for each one chosen before it.
-- `ExchangeTextBoxes` has two targets and lasts as long as the source is on the battlefield.
-- `CastNotedCard` in a trigger of `face_down_profile.triggers`: make a copy of the card under the source, and you may cast it, `without_paying_mana_cost`.
+- `ExchangeTextBoxes` follows a `TargetOnly` with two targets, and lasts as long as the source is on the battlefield.
+- `face_down_profile` can have `triggers` and `replacements`: the abilities that the effect gives to the face-down card. `CastNotedCard` in such a trigger makes a copy of the card under the source, and you may cast it, `without_paying_mana_cost`.
+- A `Moved` replacement with `origin_zone: "Battlefield"`, `valid_card` `SelfRef`, and no `destination_zone` is "if this would leave the battlefield, exile it instead".
+- `OpponentThenYouChoose` with a `filter`: you choose an opponent, they choose one of these that they control, and then you choose one of yours. `TrackedSet` in the next step is both, and `Fight` with `ParentTarget` twice lets them fight each other.
+- `ChooseFromZone` with `total_mana_value` instead of a `count` is "any number of cards with total mana value X or less". It takes `zone: "Graveyard"`, `zone_owner: "Controller"`, `chooser: "Controller"` and `candidate_source: "Direct"`.
+- `CastCopyWheneverVisited` follows a move into exile and a choice of an Attraction: for as long as that one stays, whenever you visit it, copy the exiled card, and you may cast the copy.
+- `GrantExtraLoyaltyActivations` with an `amount` and `SelfRef` lets the source use its loyalty abilities that many more times this turn.
