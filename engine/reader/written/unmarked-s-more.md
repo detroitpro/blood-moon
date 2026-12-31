@@ -1,6 +1,6 @@
 # Twelve cards that spoke of something that wasn't there (part S)
 
-`lab references CARDS.json` looks over the finished form of every card and lists what can't point at anything (`engine/import/lost_references.blood`). It found 35 cards. For these twelve the words of the format can already say the rule, so here are corrected records, **first versions, waiting for a second writer**. All twelve are complete and accepted. The others are in `engine-faults.md`, rows 53 to 55 and 64 to 76.
+The importer looks over the finished form of every card and refuses what can't point at anything (`engine/import/lost_references.blood`; `lab why CARDS.json` shows them with "speaks of"). It found 35 cards at first. For these twelve the words of the format can already say the rule, so here are corrected records, **first versions, waiting for a second writer**. All twelve are complete and accepted. The others are in `engine-faults.md`, rows 53 to 55 and 64 to 76.
 
 | Card | What was wrong in play | Rule |
 | --- | --- | --- |
