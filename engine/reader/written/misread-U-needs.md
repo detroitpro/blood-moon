@@ -45,7 +45,7 @@ Now it is the controller. I write it as the player `LinkedAbilityTarget`. The pe
 
 ## Abilities with, or without, the tap symbol in the cost (CR 107.5)
 
-I write it as `only_with_cost` on `CantBeActivated` and as `without_cost` on a trigger for activated abilities. The engine knows which costs have the symbol (Magewright's Stone uses it).
+I write it as `cost_contains` on `CantBeActivated` and as `without_cost` on a trigger for activated abilities. The engine knows which costs have the symbol (Magewright's Stone uses it).
 
 - Katabatic Winds
 - Artifact Possession (now only its first half works)
@@ -199,6 +199,12 @@ I write it as `AddNamesOfCards`.
 I write the end as `UntilNextStepOf` with `OriginalController`.
 
 - Reveka, Wizard Savant
+
+## Each player chooses from their own hand before anybody sees a card, and then all are moved together (CR 101.4a, 608.2f)
+
+Ours lets each player exile in turn order, so the later ones know more. I write it as `scope_timing` with `SimultaneousInstances`, as part V does for Nicol Bolas, God-Pharaoh.
+
+- Mind Swords
 
 ## Mana that can only be spent on abilities of artifacts (CR 106.6)
 
