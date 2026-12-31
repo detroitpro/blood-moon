@@ -1,6 +1,6 @@
 # 0007: Restarting the game, and games inside a game
 
-**Status:** proposed. Nothing is built.
+**Status: accepted** by Eric, 2026-12-30: restarts are built, after the more played cards. Subgames are not built and count as out of scope.
 
 ## What it is about
 
@@ -26,9 +26,7 @@ Our rules run again from the last safe point, so "in the middle of a spell" can'
 - **Work is mostly outside the rules:** saves that hold several games, a page that shows which game is played, undo and leaving in both games, and cards that reach from one game into the other (CR 730.4a). My estimate is 900 lines, most of them in `game`, `seat` and the page.
 - **Gain:** one card that no format allows.
 
-## Recommendation
+## Decision
 
 1. **Build the restart,** after the more played cards are done. It is small, it touches no common path, and the card is legal in Modern, Legacy and Commander. It is number 7,234 of 32,718 in the list of most played cards, so nothing is lost by waiting.
-2. **Don't build subgames.** Count the card as out of scope next to the Un-sets, and say so in the plan. If somebody asks for it later, nothing in this decision is in the way.
-
-**Eric decides:** whether a card that every format bans belongs to "all of Magic".
+2. **Don't build subgames.** The card is out of scope next to the Un-sets, and the plan says so. If somebody asks for it later, nothing in this decision is in the way.

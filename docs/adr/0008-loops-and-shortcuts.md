@@ -1,6 +1,6 @@
 # 0008: Loops that end the game, and loops that a player shortens
 
-**Status:** proposed. Nothing is built.
+**Status: accepted** by Eric, 2026-12-30: step 1, then step 2. Step 3 waits until a game needs it. The engine ends a mandatory loop as a draw by itself.
 
 ## What it is about
 
@@ -40,8 +40,6 @@ This needs step 1 without its condition that nobody had a choice. When a positio
 - **Work:** about 200 lines more, and it is easy to get wrong. A player would be forced to do something they don't want.
 - **Gain:** very rare at a real table, where people talk to each other.
 
-## Recommendation
+## Decision
 
 Build step 1 first, then step 2, and leave step 3 out until a game needs it. In step 3's case the page can say that the position has repeated, and the players decide. That is what CR 733.1a asks for: shortcuts are informal.
-
-**Eric decides:** whether the engine may end a game as a draw by itself, or only offers the draw to the players.

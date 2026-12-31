@@ -54,6 +54,8 @@ priv struct Resolving {
     resolving_colour: u8 = 0
     created: Vec<state.Thing> = []
     moved: Vec<state.Thing> = []
+    /// The kind of counter that was chosen, and where. The number is 0 if none was.
+    chosen_counter: state.Counters = state.Counters { on: state.NOTHING, kind: cards.PLUS, count: 0 }
     /// Players who performed the previous `ForEach` step.
     each_done: Vec<state.Seat> = []
     move_totals: Vec<MoveTotal> = []
@@ -1046,10 +1048,17 @@ priv fn amount(t: cards.Book, s: state.State, id: cards.AmountId, r: Resolving) 
                 .Only(bits) => { let n: i32 = 0; for c in 0..cards.COLOURS { if (bits >> c.to_u32()) & 1 == 1 { n += mana.of[c].to_i32() } }; n }
             }
         }
+        .CountersPut { by_you, counter, kinds, side, on_itself } => counters_put(s, by_you, counter, kinds, side, on_itself, r),
         .KindsSacrificed(who) => {
             let bits: u32 = 0
             for seat in players(who, r, s) { for h in s.happened() { if h.did is .Sacrificed && h.seat == seat { bits = bits | h.kinds.bits } } }
             bits.popcount().to_i32()
+        }
+        .CastThisGame { who, what } => {
+            let seats = players(who, r, s)
+            let n: i32 = 0
+            for (seat, card) in s.game_casts() { if seats.contains(seat) && (what == cards.NO_FILTER || card_has_name(t, card, what)) { n += 1 } }
+            n
         }
         .KindsIn(who) => { let bits: u32 = 0; for seat in players(who, r, s) { for o in s.own(seat, .Graveyard) { bits = bits | printed(t, s, o).kinds.bits } }; bits.popcount().to_i32() }
         .PlayersWho { who, have, than, n } => {
@@ -1437,12 +1446,10 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
                 true
             })
         }
-        .DamagedBySourceThisTurn => {
+        .DamagedThisTurn { by } => {
             if r.about is .Object { object, incarnation } {
-                let by: state.Thing = .Object { object: r.eye.source, incarnation: r.incarnation }
-                let before_death = happened_to(s, object, incarnation, .Died)
-                s.happened().any({ h => h.did is .Hurt && h.object == object && h.other == by
-                    && (h.incarnation == incarnation || (before_death && h.incarnation + 1 == incarnation)) })
+                if by is .Itself { return hurt_by(s, object, incarnation, .Object { object: r.eye.source, incarnation: r.incarnation }) }
+                hurt_this_turn(s, r.about, by, r.eye)
             } else { false }
         }
         .CastDuring { mains } => s.object(r.eye.source).incarnation == r.incarnation && s.object(r.eye.source).cast_main.to_u32() & mains != 0,
@@ -1536,6 +1543,7 @@ priv fn holds(t: cards.Book, s: state.State, id: cards.ConditionId, r: Resolving
             host != state.NOTHING && s.object(host).zone == state.Zone.Battlefield &&
                 (kinds == 0 || (without_size(t, s, host).kinds.bits & kinds) == kinds)
         }
+        .RefIs { what, fits } => objects(what, r, s).any({ o => fits_filter(t, s, fits, o, r.eye) }),
         .TargetIs { n, what } => { let a = r.aimed[n.to_u64()]; a.at is .Object { object, .. } && fits_filter(t, s, what, object, r.eye) }
         .HasObjectTarget(n) => { let a = r.aimed[n.to_u64()]; a.legal && a.at is .Object { .. } }
         .TargetWas { .. } => { for x in r.was { if x.0 == id { return x.1 } }; false }
@@ -2480,6 +2488,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
                 if n == 0 { continue }
                 let seen = std.num.min(n.to_u64(), s.own(seat, .Library).len()).to_u32()
                 retained += arrange(t, seat, n, true, mut s)?.to_i32()
+                note_player_act(t, .Surveilled, seat, mut s)
                 tell(t, News { on: .Surveils, object: state.NOTHING, who: seat, amount: seen }, mut s)
             }
             amount_done(mut r, retained)
@@ -3402,6 +3411,12 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             r.moved = moved_cards(s, moving, .Some(.Library))
             amount_done(mut r, r.moved.len().to_i32())
         }
+        .ChooseCounter { what, among } => r.chosen_counter = choose_counter(t, s, what, among, r)?,
+        .PutChosenCounter { what, all, lacking } => put_chosen_counter(t, what, all, lacking, r, mut s)?,
+        .MoreOfEachCounter(what) => {
+            let on: Vec<state.Thing> = if refers_to_player(what, r) { [.Player(seat) for seat in players(what, r, s) if !s.player(seat).out] } else { [s.thing(o) for o in objects(what, r, s) if s.object(o).zone == state.Zone.Battlefield] }
+            let _ = put_counter_events(t, more_of_each_counter(s, on, r.eye.you), r.eye.you, mut s)?
+        }
         .Proliferate => {
             if step.track_objects { r.moved.clear() }
             let able: Vec<state.Thing> = []
@@ -3415,21 +3430,7 @@ priv fn do_effect(t: cards.Book, step: cards.Do, mut r: Resolving, mut s: state.
             if able.len() == 0 { tell(t, proliferated, mut s); return }
             let a = Ask.next() ?? fail Paused { question: .Pick { seat: r.eye.you, spell: r.eye.spell, most: able.len().to_u32(), able, least: 0 } }
             let .Things(things) = a else { tell(t, proliferated, mut s); return }
-            let events: Vec<Proposal> = []
-            for x in things {
-                if x is .Player(seat) {
-                    let player = s.player(seat)
-                    for (counter, count) in [(cards.POISON, player.poison.to_u32()), (cards.ENERGY, player.energy.to_u32()), (cards.RAD, player.rad.to_u32()), (cards.EXPERIENCE, player.experience)] {
-                        if count > 0 { events.push(Proposal { on: .Counters, seat, actor: .Some(r.eye.you), counter, amount: 1 }) }
-                    }
-                }
-                let .Object { object, .. } = x else { continue }
-                let seat = s.object(object).controller
-                if s.object(object).plus > 0 { events.push(Proposal { on: .Counters, seat, actor: .Some(r.eye.you), object, counter: cards.PLUS, amount: 1 }) }
-                for c in s.other_counters() {
-                    if c.on == object { events.push(Proposal { on: .Counters, seat, actor: .Some(r.eye.you), object, counter: c.kind, amount: 1 }) }
-                }
-            }
+            let events = more_of_each_counter(s, things, r.eye.you)
             let placed = put_counter_events(t, events, r.eye.you, mut s)?
             if step.track_objects {
                 for i in 0..events.len() {
@@ -4640,6 +4641,7 @@ priv fn scry(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) ne
     if count == 0 { return }
     let seen = std.num.min(count.to_u64(), s.library_count(seat)).to_u32()
     let _ = arrange(t, seat, count, false, mut s)?
+    note_player_act(t, .Scried, seat, mut s)
     tell(t, News { on: .Scries, object: state.NOTHING, who: seat, amount: seen }, mut s)
 }
 
