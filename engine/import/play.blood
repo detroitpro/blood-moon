@@ -111,10 +111,15 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         }
     }
     let grants = mode.get("CastWithKeyword")
+    let flash = mode.get("CastAsThoughFlash")
     if grants is .Some(how) && how.get("keyword") is .Some(word) && word.get("Blitz") is .Some(price) {
         only(how, "granted blitz", "|keyword|")?
         only(word, "granted blitz", "|Blitz|")?
         granted_casting_way(n, price, .Blitz, in_command, mut out, mut b)?
+        return true
+    }
+    if mode.get("CastWithAlternativeCost") is .Some(how) && how.get("cost") is .Some(price) && (has_field(how, "timing_permission") || !is_free_mana(price)?) {
+        alternative_price_for_spells(n, how, in_command, mut out, mut b)?
         return true
     }
     let access: cards.PlayAccess = if mode.get("GraveyardCastPermission").is_some() { .Graveyard }
@@ -124,7 +129,7 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         else if mode.get("MayLookAtTopOfLibrary").is_some() { .LookAtTop }
         else if mode.get("RevealTopOfLibrary").is_some() { .RevealTop }
         else if mode.get("RevealHand").is_some() { .RevealOpponentsHands }
-        else if text(mode) == "CastWithFlash" || (grants is .Some(k) && text_in(k, "keyword") == "Flash") { .Flash }
+        else if flash.is_some() || text(mode) == "CastWithFlash" || (grants is .Some(k) && text_in(k, "keyword") == "Flash") { .Flash }
         else if grants is .Some(k) && text_in(k, "keyword") == "Rebound" { .Rebound }
         else if grants.is_some() { .CastingKeyword }
         else { return false }
@@ -145,7 +150,12 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     let r = Reading { on_permanent: true, attaches: out.attaches }
     let affected = at(n, "affected")?
     let rule = cards.PlayRule { access, source_zones }
-    if n.get("condition") is .Some(c) && !c.is_null() { rule.only = condition(c, r, mut b)? }
+    if n.get("condition") is .Some(c) && !c.is_null() {
+        // "Each player" is who wants to cast it.
+        if access is .FreeCast && !mentions(affected, "You") { r.scope = .Some(.Their) }
+        rule.only = condition(c, r, mut b)?
+        r.scope = .None
+    }
     if grants is .Some(k) && k.get("keyword") is .Some(word) && word.get("Affinity") is .Some(affinity) {
         only(k, "affinity granted while casting", "|keyword|")?
         only(word, "affinity granted while casting", "|Affinity|")?
@@ -167,6 +177,7 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     }
     match access {
         .GraveyardActivation => { fail Unsupported { what: "an activation with no granted keyword" } }
+        .NotedAsCast => { fail Unsupported { what: "a fact about a card as a permission" } }
         .Alternative => { fail Unsupported { what: "an alternative cost with no granted keyword" } }
         .RevealOpponentsHands => {
             let how = at(mode, "RevealHand")?
@@ -192,8 +203,20 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         }
         .Flash | .CastingKeyword | .FreeCast | .Rebound => {
             let place = Place.Stack
-            rule.what = if access is .FreeCast && tag(affected) == "Any" { cards.NO_FILTER } else { b.add_filter(filter(affected, mut place, r, mut b, true)?) }
-            rule.everyone = !mentions(affected, "You")
+            if flash is .Some(how) {
+                only(mode, "casting as though with flash", "|CastAsThoughFlash|")?
+                only(how, "casting as though with flash", "|player|filter|")?
+                let player = at(how, "player")?
+                only(player, "the player casting", "|type|")?
+                only(affected, "the player casting", "|type|")?
+                if tag(player) != "Controller" || tag(affected) != "Controller" {
+                    fail Unsupported { what: "casting as though with flash for another player" }
+                }
+                rule.what = b.add_filter(filter(at(how, "filter")?, mut place, r, mut b, true)?)
+            } else {
+                rule.what = if access is .FreeCast && tag(affected) == "Any" { cards.NO_FILTER } else { b.add_filter(filter(affected, mut place, r, mut b, true)?) }
+                rule.everyone = !mentions(affected, "You")
+            }
             rule.from = casting_zone_mask(place)?
             if grants is .Some(k) {
                 only(k, "a keyword granted while casting", "|keyword|")?
@@ -208,7 +231,7 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
                     "Demonstrate" => rule.casting_trigger = b.triggers([demonstrate_trigger(mut b)]).first + 1,
                     "Rebound" => {
                         if place != Place.Stack && place != Place.Hand { fail Unsupported { what: "rebound on a spell from another zone" } }
-                        rule.rebound = rebound_trigger(mut b)
+                        rule.given = rebound_trigger(mut b)
                     }
                     other => fail Unsupported { what: "casting with $other" },
                 }
@@ -294,7 +317,16 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         .Graveyard | .Top => {
             let name = if access is .Top { "TopOfLibraryCastPermission" } else { "GraveyardCastPermission" }
             let how = at(mode, name)?
-            only(how, name, if access is .Top { "|frequency|play_mode|library|alt_cost|" } else { "|frequency|play_mode|cost|pool|only_cost|cast_limit|" })?
+            only(how, name, if access is .Top { "|frequency|play_mode|library|alt_cost|" } else { "|frequency|play_mode|cost|pool|only_cost|cast_limit|graveyard_destination_replacement|grants_permanent|" })?
+            if how.get("grants_permanent") is .Some(changes) && !changes.is_null() {
+                // "If you do, it gains ...": the land or the permanent that the spell becomes (CR 611.2a).
+                let loan = cards.Loan {}
+                for i in 0..changes.len() { if !becomes(item(changes, i), mut loan, r, mut b)? { fail Unsupported { what: "a permanent played with leave that gets something else" } } }
+                rule.given = b.add_mana_grant(.GrantLoan { what: cards.NO_FILTER, loan: b.add_loan(loan), until: .Always }).at + 1
+            }
+            rule.exiles_after = match text_in(how, "graveyard_destination_replacement") {
+                "" => false, "Exile" => true, other => fail Unsupported { what: "a spell from the graveyard that then goes to $other" },
+            }
             rule.once = match text_in(how, "frequency") {
                 "" | "Unlimited" => false,
                 "OnceEachTurn" | "OncePerTurn" => true,
@@ -343,6 +375,38 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
     }
     out.play_rules.push(rule)
     true
+}
+
+priv fn is_free_mana(price: std.json.DocNode) -> bool fails { Unsupported } {
+    tag(price) == "Mana" && (cost(at(price, "cost")?)? ?? cards.FREE) == cards.FREE
+}
+
+/// "You may pay {W}{U}{B}{R}{G} rather than pay the mana cost for spells you cast" (CR 118.9).
+priv fn alternative_price_for_spells(n: std.json.DocNode, how: std.json.DocNode, in_command: bool, mut out: Text, mut b: cards.Book) fails { Unsupported } {
+    let what_ = "a static alternative casting cost"
+    only(how, what_, "|cost|frequency|timing_permission|")?
+    if size_in(n, "modifications") != 0 { fail Unsupported { what: "a static alternative casting cost with modifications" } }
+    let once = match text_in(how, "frequency") { "OncePerTurn" => true, "" | "Unlimited" => false, _ => fail Unsupported { what: "a static alternative casting cost with a different use limit" } }
+    let quick = match text_in(how, "timing_permission") { "AsThoughHadFlash" => true, "" => false, other => fail Unsupported { what: "a static alternative casting cost with $other" } }
+    let affected = at(n, "affected")?
+    let r = Reading { on_permanent: true, attaches: out.attaches }
+    let place = Place.Stack
+    let what = b.add_filter(filter(affected, mut place, r, mut b, true)?)
+    if place != Place.Stack { fail Unsupported { what: "a static alternative casting cost for one zone" } }
+    let everyone = !mentions(affected, "You")
+    let gate = cards.ALWAYS
+    if n.get("condition") is .Some(c) && !c.is_null() {
+        if everyone { r.scope = .Some(.Their) }
+        gate = condition(c, r, mut b)?
+    }
+    let active = if in_command { state.Zone.Command } else { state.Zone.Battlefield }
+    if size_in(n, "active_zones") > 1 || (size_in(n, "active_zones") == 1 && !has_word(n, "active_zones", if in_command { "Command" } else { "Battlefield" })) {
+        fail Unsupported { what: "a static alternative casting cost active in another zone" }
+    }
+    let paid = price_of(at(how, "cost")?, mut b)?
+    let span = b.ways([cards.Way { kind: .Instead, cost: paid.mana, extra: paid.extra, quick }])
+    out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(active).to_u8(), what, only: gate, everyone, once,
+        cost: b.add_cost(paid.mana) + 1, way: span.first + 1 })
 }
 
 priv fn granted_casting_way(n: std.json.DocNode, price: std.json.DocNode, kind: cards.WayKind, in_command: bool, mut out: Text, mut b: cards.Book) fails { Unsupported } {
