@@ -170,7 +170,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `for_each_target: true` on an instruction repeats it and what follows for each target. Inside it, `ParentTarget` is that target. `for_each_player` with `All` or `Opponent` does the same for players: `ScopedPlayer` is that player, and `Controller` is still you.
 - `repeat_while` on the first instruction repeats the whole text while the condition is true afterwards: `EventOutcomeWon` for a clash, or `EffectOutcome` with `OptionalEffectPerformed` for "if you do".
 - `PlayFromExile.play_window` with a `condition` is a permission that can only be used while that is true. `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
-- More terms of `PlayFromExile`: `card_filter` takes any filter, and it is asked about the spell and not about the card. `one_per_card_type: true` allows one spell of each card type other than land. `on_use` is an instruction for each card played this way, and `ParentTargetOwner` in it is that card's owner. `while_on_top: true` after `RevealTop` of one card keeps that card face up and playable until it isn't on top any more.
+- More terms of `PlayFromExile`: `card_filter` takes any filter, and it is asked about the spell and not about the card. `one_per_card_type: true` allows one spell of each card type other than land. `on_use` is an instruction for each card played this way, and `ParentTargetOwner` in it is that card's owner. `on_cast` is the same for "when you cast a spell this way": nothing happens after a land. `while_on_top: true` after `RevealTop` of one card keeps that card face up and playable until it isn't on top any more.
 - `PlayFromExile.duration` also takes `WhileHostOnBattlefield`, `{"UntilNextStepOf": {"step": "Upkeep", "player": ...}}`, `{"UntilEndOfCombatOnNextTurnOf": {"player": ...}}`, and `ForAsLongAs` with "they remain exiled".
 - `GraveyardCastPermission.pool: "OwnGraveyardOrOutside"` also takes that player's cards from outside the game. In a Commander game nothing comes in from there.
 - "Exile it. If you do, it gains 'Whenever ...'": write `gains_in_exile: true` on the `ChangeZone`, and the ability as a trigger of the card with `trigger_zones: ["Exile"]` and the condition `SourceExiledByItself`.
@@ -373,6 +373,19 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `CastViaKicker` as the condition of `SplitSecond` on the card itself, `DamageNotRemovedDuringCleanup` for the card itself, and `once_per_turn` on `Crew`.
 - A shuffle that belongs to a move into the library has no `sub_link`. With `SequentialSibling` the move is refused.
 - `Deed` has 13 new names in `last_deed` of `import/all_at_once.blood`: `RuinAtRandom`, `TradeForKin`, `SpareOneColour`, `TemptWithCounters`, `TradeOfGraves`, `ExileFromRandomGrave`, `FindNamesakesOf`, `TakeFromHand`, `HandToll`, `MillAlike`, `BottomOrDraw`, `SortTheTop` and `ExileToPlay`.
+
+More words for the last open cards:
+
+- `CastFromZone` with a `player` (`TriggeringPlayer`): that player casts the card. Without `optional` they have to, if they can.
+- `attach_to: ParentTarget` in a delayed trigger is the permanent that the ability returned before. When a delayed trigger makes another one, `TriggeringSource` in the second is what the first ability was about, and `ParentTarget` in the first is the other creature.
+- A `replacements` record with the event `Transformed` is what happens as a card transforms into this face. It takes the deed `BecomeExiled`. The event `Attached` takes two choices, a card name and a creature type, for `SetChosenName` and `AddChosenSubtype`.
+- `sealed: true` next to `face_down_in_exile` on the card that a search found: nobody may look at that pile. The deed `TopOfPile` in a draw replacement takes its top card.
+- `AddKeyword` with `Vanishing` and `if_absent: true` on an entering copy: only if the original has no vanishing.
+- `AddKeyword` with `Modular` for others is only the trigger. The counters are a second record, a `Moved` replacement for the same permanents.
+- `AddKeyword` with `Bloodthirst` for the spell of a cast trigger.
+- `CantAttackOrBlock` in a `GrantStaticAbility`, with an `UnlessPay` that counts permanents: each use adds its own toll.
+- `ChangeControllerToDesignation` `Monarch`, `CopyChosen` with `ChoosePermanent` on entering, `CopyTokenBlockingAttacker`, `AlternativeKeywordCost` for `Crew`, `GainControl` as a cumulative upkeep, and `UntilEndOfGrantedTurn` for a ban on power-up abilities are read as phase has them.
+- A mana ability can have an X in its cost when it makes that much mana.
 
 ## Words for ordinary cards
 
