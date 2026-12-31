@@ -52,3 +52,36 @@ Bladegriff Prototype, Brenard, Ginger Sculptor, Curse of Silence, Doors of Durin
 | Wulfgar of Icewind Dale | U | `ControlledCreature` with an event is phase's word. |
 | Zuko, Conflicted | T | The card that returns is named as the source. In U's it is the parent target, right after a player was chosen. |
 | Abstruse Archaic, Cryptic Gateway, Emerald Dragon, Nomad Mythmaker, Tombstone Stairwell | either | The same record word for word. Archaic, Dragon and Mythmaker aren't independent. |
+
+# Part T as second writer: the end of part U's list
+
+35 cards, from Repel Intruders to Zzzyxas's Abyss. Part W writes the 66 before them. I wrote my records from the text and committed them before I opened U's (commit b46a9fae). All 35 are independent.
+
+`lab written` on both files: 12 the same, 6 with different compiled rules, 17 that can't be compared because at least one is refused. Mine: 18 accepted. U's: 20 accepted.
+
+## The same compiled rules (12)
+
+Circle of Protection: Shadow, Extortion, Isamaru and Yoshimaru, Jovial Evil, Krazy Kow, Life Cloud, Lim-Dûl's Paladin, Penumbra Umbra, Repel Intruders, Stasis Cocoon, The Bird Champion, The Magic Bandit. Nothing to decide.
+
+## Different, and the difference matters
+
+| Card | Who is right | Rule | Reason |
+|---|---|---|---|
+| Callous Giant | T | 615.1 | U's record doesn't say who is protected. A prevention without `valid_card` is for every player and permanent (`changes.blood`), so small damage would stop everywhere once the amount is read. Phase's own record has the same mistake. U's `amount_filter` is the better name: take it, together with my `valid_card`. |
+| Reign of Terror | U | 700.4 | "Died" means put into a graveyard. U counts only those, mine counts exiled ones too. |
+| Cosmic Horror | U | 701.8b, 701.8c | `ZoneChangedThisWay` is enough: a regenerated creature doesn't move, and one that is exiled instead was still destroyed. Mine asks for a new word that isn't needed. |
+| Can't Quite Recall | T | 100.2 | In a game both are the same. U's is accepted, and then nothing keeps the card out of a starting deck, which its first line does. Mine is refused with the keyword `Forbidden`. |
+
+## Different forms, the same play
+
+| Card | Take | Reason |
+|---|---|---|
+| Crown of Suspicion | T | One instruction for all creatures. U's gives the bonus in two steps, and no player can act in between. |
+| Possessed Barbarian, Possessed Centaur, Wayward Angel | either | The same changes in another order. |
+| Radiant Kavu | either | The two colors are asked in one filter or in two. |
+| Sewers of Estark | T | The second prevention asks again whether the target blocks. U's inherits the question. |
+| Prismwake Merrow | U | `Colors`. It has to mean at least one color. |
+| Park Re-Entry | T | `ArtShows` with a word, because Rat in the Hat and Assembled Ensemble need it too. |
+| Oddly Uneven | U | `NameWordCount` with a `parity`. The Karfell Rocker uses the same word with a `comparator`. |
+| Hammerfest Boomtacular, Htbr, Racetrack Referee, City of Ass, Providence of Night, Rip to Pieces, Soldevi Machinist, Soul Scourge | U | The same meaning under another name. |
+| Pompous Gadabout, Stika, Playtestress, Zzzyxas's Abyss | either | The same word. |
