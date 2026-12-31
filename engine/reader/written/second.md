@@ -831,6 +831,26 @@ other fourteen need a mechanism of their own. The two agree on every card in thi
 | Quarry Colossus | With fewer cards than that in the library, the creature goes to the bottom (CR 401.7). |
 | Torrent Sculptor | The ability for the discarded card triggers even if the draw was not possible (CR 603.12). |
 
+## Batch 41
+
+The second writer drafted 40 records from the printed text before reading the first drafts. Twenty-two are settled here,
+and part N had settled three of them (Heat Wave, Reclamation, Combo Attack). Kudzu of batch 40 is here because it
+shares its rule with Steam Vines. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Chaos Lord | The number of permanents counts as the ability resolves, not as it triggers (CR 608.2h). "As though it had haste" is haste itself on a creature without an ability that costs {T}. |
+| Coalition Honor Guard | Only spells and activated abilities have to aim at a Flagbearer, and new targets don't (CR 601.2c, 602.2b, 707.10c). |
+| Cytoshape | The creature to copy isn't a target and is chosen on resolution (CR 115.10a, 608.2d). |
+| Dispossess | Any number of the cards that were found, so none is allowed (CR 701.19b). |
+| Friendly Fire | Damage to the creature and to its controller are two instructions here, like in phase's records of similar cards. |
+| Imperiosaur | Mana from another land's triggered ability comes from that ability's source (CR 106.12a). |
+| Kudzu, Steam Vines | The controller of the land, as it last existed, chooses the next one. The Aura may stay where it is and then dies (CR 303.4c, 608.2h). |
+| Rise | Fall reveals first, and only revealed cards are discarded (CR 701.9a). |
+| Suppress | The end step belongs to the next turn of that player, not to the current one. |
+| Three Wishes | The look lasts as long as the cards are exiled, longer than the permission to play them (CR 406.3). |
+| Vampiric Embrace | The enchanted creature gets the counter, not the one that died. |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
