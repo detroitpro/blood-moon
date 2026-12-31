@@ -16,6 +16,18 @@ Hamza, Might of the Yathan has the same `Endure` with `TriggeringSource`.
 | --- | --- | --- |
 | Spider-Man Noir | A creature other than the Spider attacks alone. The number for surveil is read from the counters on the Spider. | CR 608.2c |
 
+| Michelangelo, Improviser | A creature card and a land card are both in the hand. Only one of them can be put onto the battlefield. | CR 608.2d |
+| Volrath's Laboratory | Its token has no color and no type. | CR 111.3 |
+| Rising Chicane | It enters tapped for every player, not only for the one who went first. Desert Cenote has the same record, and we refuse it for another reason. | CR 614.12 |
+
+## A color or type that comes with the entry is added afterwards
+
+`entering_characteristics` in `changes.blood` puts it on as the card enters only if the card also gets counters. Without counters it is a second instruction after the entry (CR 611.2e). Rise from the Grave, for example: an ability that looks for a Zombie entering doesn't see one. Ever After, Dread Slaver and Liliana, Death's Majesty have the same wording.
+
+## A name that the importer accepts with another meaning
+
+`ParentTarget` in a delayed trigger after a card was taken from a hand means the targeted player, not the card (Psychic Theft). It is accepted, and nothing returns.
+
 ## Two targets of one verb
 
 "Return this one and that one" is two instructions for us, one after the other. Abilities that see both leave at the same time can tell the difference (CR 603.10a). The importer already joins such a pair when the second part is a group. Peel from Reality is an example.
