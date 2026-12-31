@@ -198,13 +198,15 @@ No record of ours is needed. I read phase's record against the text and the ruli
 
 ## Played wrongly, no mark
 
-Cards whose own record in phase's data misses a part, that the engine plays, and that don't carry `confirmed_misparse`. Cards with the mark are on the lists of parts T to W.
+Cards whose own record in phase's data misses a part, that the engine plays, and that don't carry `confirmed_misparse`. Cards with the mark are on the lists of parts T to W. My records for these cards are in [unmarked-first.json](unmarked-first.json), and part S is their second writer.
 
 | Card | What is missing | Rule |
 | --- | --- | --- |
 | Taniwha | The upkeep trigger lets you choose one land as a target, and only that land phases out. It has to be all lands you control. Goes wrong in every game | CR 702.26b, 115.1 |
 | Assimilation Assessor | "Exile target opponent's graveyard" has no target and takes the graveyards of all opponents. Goes wrong with three or more players, or with an opponent who can't be the target. `target: {"type": "Player", "controller": "Opponent"}` compiles to the right rule | CR 115.1, 608.2b |
 | Release to Memory | The same line and the same mistake. More Spirits come out of it | CR 115.1, 608.2b |
+| Hunt Down | "Target creature blocks target creature" only has the first target. That creature has to block something, and the second creature is lost | CR 115.1, 509.1c |
+| Rimehorn Aurochs | The same line in its activated ability | CR 115.1, 509.1c |
 
 ## Notes for the importer
 
