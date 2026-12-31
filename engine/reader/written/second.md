@@ -1906,11 +1906,11 @@ Shadow of Mortality and Roiling Horror, which part X repaired in 85cfd2c5, are r
 
 ## Part R: 99 cards of part L's round that play from phase's record
 
-Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
+Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the last one is since its repair.
 
 | Card | Decision | Rule |
 | --- | --- | --- |
-| Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
+| Owlbear Cub | Right since part L's repair (ce17dda1), read in the lab of f8bf24c3: the card attacks the player who is attacked. Phase's record leaves out whom. | CR 508.4 |
 | Lurker | Part R's version stays, without a condition about a creature. | text |
 | Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
 
@@ -1921,6 +1921,24 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 | Canoptek Wraith | Part X's form. In my first version whoever didn't pay still searched and shuffled. | text |
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
+
+## Part R: 27 cards of part M's round that play from phase's record
+
+Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twilight Diviner is since part M's repair.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Twilight Diviner | Right since 4d7c0b72: its controller chooses which of the creatures the token copies. One that is gone can't be chosen while others are there. | text, CR 608.2h |
+| Kathril, Aspect Warper | Right. It doesn't give a counter for a variant such as hexproof from one color. | ruling |
+| Channel Harm, Comeuppance, Consulate Crackdown, Kotis | Right. | |
+
+## Part R: 23 cards of part P's round that play from phase's record
+
+Read in part P's lab of fc56fd32, with their rulings and the code of what they give to cards in other zones. All are right: seven that give miracle, cycling or dredge to cards in a hand or a graveyard, three with encore, one each with warp and mayhem, and ten that give types to spells and to cards that aren't on the battlefield. Yixlid Jailer (0777ef06) is right too, except that a card with flash keeps it in the graveyard while something else lets its owner cast it from there (CR 702.8a). Part P repairs that.
+
+## Part R: 15 cards of the table of part T that play from phase's record since part T's rules
+
+Read in my lab of 0832027d. All are right: Aetherspouts, Bladegraft Aspirant, Cleansing, Cloud, Delaying Shield, Dwarven Mauler, Fervent Champion, Gaze of the Gorgon, Glyph of Doom, Graveyard Trespasser, Helitrooper, Kopala, Read the Runes, Strong Back, Venomous Breath.
 
 ## Part Q's 173 records, the first half
 
@@ -1955,3 +1973,15 @@ Part Q repaired them in 7e84a50a, and part X read them again with the lab of tha
 Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
 
 Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
+## Part R: seven of part Q's cards again, after their repair
+
+Read in part Q's lab of 7e84a50a, with their rulings. Colossal Grave-Reaver, Deadly Cover-Up, Myrkul's Edict, Gluntch, Bold Plagiarist, Hordewing Skaab and Fiery Annihilation are right now. Fork in the Road and Jarad's Orders show what they find. Orvar isn't in that lab.
+
+## Part R: the evening of 2026-12-31
+
+Read from text, rulings, compiled form and the rules behind it. For most of these cards I had written down what the form has to say before I opened the record.
+
+| Round | Cards | Result |
+| --- | --- | --- |
+| Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
+| Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
