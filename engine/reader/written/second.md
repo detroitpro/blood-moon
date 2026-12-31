@@ -913,6 +913,7 @@ Nineteen more cards whose rules the engine had to learn first. The first drafts 
 | Hoarder's Greed, Insatiable Frugivore | Equivalent. The whole process repeats while the clash is won, or while three cards are exiled. | Rulings of 2007-10-01 and 2024-07-26 |
 | Wonderscape Sage | Equivalent. The five basic land types are not among the nonbasic ones. | CR 205.3i, 305.6 |
 | Denry Klin; Sail into the West, Smoke Spirits' Aid, Rip, Spawn Hunter, Niv-Mizzet, Guildpact, Territorial Aetherkite | Equivalent. Only the form of the record differs. | |
+
 ## The last eighteen planes, schemes, phenomena and vanguards
 
 The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), the independent second ones in [second-n.json](second-n.json). Twelve pairs compile to the same rules: Furnace Layer, Glimmervoid Basin, Kharasha Foothills, Mirri, Morphic Tide, Running Is Useless, Sea of Sand, Singing Towers of Darillium, Skybreen, Stensia, Strixhaven and Unyaro. The other six are settled like this.
@@ -1068,3 +1069,108 @@ The first drafts are in `part-s-first.json` on part S's branch, my independent r
 | Soulflayer | Open | CR 607.2, 702.66a | The first draft asks whether the card is still in exile, mine doesn't. The text says "was exiled", and no ruling is about it. It needs a new word anyway. |
 
 The two forms of Dragon Grip compile to different rules only because one of them adds +0 to the toughness.
+## Batches 20 and 25 to 34, third part
+
+Each second record was written from the printed text before the first draft was opened. After that the compiled rules of every card were read line by line, because "it compiles" doesn't say that it is right. That found eight wrong records, also Tibalt's Trickery and Azula, Ruthless Firebender from the second part. In both, what comes after "you may" was skipped for a player who declines (CR 608.2c).
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Alhammarret, High Arbiter | Equivalent. The opponents show their hands as it enters, and only the name of a nonland card among them can be chosen. | CR 201.4, 614.12 |
+| Hypergenesis, Eureka | Equivalent. The rounds go on until everybody declines in a row, and somebody who declined may go on in the next one. | CR 101.4, 608.2c |
+| Illicit Auction, Pain's Reward, Mages' Contest | Equivalent. The high bidder loses the life and doesn't pay it, so they may bid more than they have. | CR 119.4, 608.2c |
+| Erestor of the Council, Model of Unity | Equivalent. The trigger waits until all votes are known, and it asks who chose something that you chose too. | CR 701.38 |
+| Psychic Surgery | Equivalent. After a card is exiled, or none, the rest goes back in any order. My first version forgot the order. | CR 701.24 |
+| Sanwell, Avenger Ace; Talent of the Telepath; Muse Vortex | Equivalent. What comes after "you may cast" also happens for a player who casts nothing. | CR 608.2c |
+| Brilliant Ultimatum | First. Any number of cards from the chosen pile can be played. My first version allowed one. | CR 608.2g |
+| Death or Glory | Equivalent. The creature cards in the graveyard are the piles, and an opponent chooses the one that is exiled. | CR 700.3 |
+| Dermotaxi, Phylactery Lich | First. The choice is made as the permanent enters, without a target. My first version of Dermotaxi had a target. | CR 115.10a, 614.12 |
+| Thief of Blood | Equivalent. The counters are removed as it enters, before anything hears that it entered. | CR 614.1c, 614.12 |
+| Urborg Lhurgoyf | Equivalent. The cards are milled as it enters, once for each time it was kicked. | CR 614.12, 702.33 |
+| Gluttonous Hellkite | Equivalent. The spell keeps the number of creatures that were sacrificed until it enters. | CR 614.1c |
+| Blade of Shared Souls; Eriette, the Beguiler | Equivalent. It lasts while this attachment stays on that permanent. Moving it to another one ends it. | CR 611.2b, 701.3 |
+| Eriette, the Beguiler | The mana values are compared as the Aura becomes attached. In my record the Aura is the object of the event: the other word compared the permanent with itself. | CR 603.2 |
+| Garland, Royal Kidnapper; Callous Oppressor | Equivalent. The control ends for good as soon as that player is no longer the monarch, or the creature untaps. | CR 611.2b |
+| Portal Manipulator, Windshaper Planetar | Equivalent. The creatures stay attacking. They weren't declared again, so nothing triggers for attacking. | CR 508.7 |
+| Nemesis Phoenix | Equivalent. Its controller chooses whom it attacks, and it was never declared as an attacker. | CR 508.4 |
+| Scythe Specter; Cait, Cage Brawler | Equivalent. Everybody has discarded before the mana values are compared, and with a tie all of them count. | CR 101.4, 608.2h |
+| Oath of Druids | Equivalent. Whether the opponent has more creatures is asked again as the ability resolves. | CR 608.2b |
+| Quicksilver Fountain | Equivalent. The land is only an Island while the counter is there, whoever controls it. | CR 305.7, 611.2b |
+| Ian the Reckless; Tetsuo, Imperial Champion | First. The "if" is asked again as the ability resolves. My first version asked only once. | CR 603.4 |
+| Ian the Reckless | The damage to you comes before the damage to the target. Both are parts of one instruction, and nothing can happen between them. | CR 608.2c |
+| Overclocked Electromancer | Equivalent. The number is all the excess damage that the creature was dealt this turn. | CR 120.10 |
+| Embodiment of Agonies | Equivalent. Two costs differ when one symbol does. The same mana value isn't enough. | CR 202.1 |
+| Diligent Zookeeper, Valiant Changeling | Equivalent. A creature with changeling has every creature type, so the limit counts. | CR 205.3m, 702.73a |
+| Goliath Hatchery | Equivalent. The creature isn't a target, and its total toxic value counts. | CR 702.164b |
+| Radiant Scrollwielder | First. The spell has lifelink, also when it is a copy. The card in the graveyard doesn't. | CR 702.15 |
+| Soulfire Grand Master | Equivalent. The spell goes to the hand as the last part of its resolution. A countered one doesn't. | CR 608.2n |
+| Share the Spoils; Ian Malcolm, Chaotician | Equivalent. Each player may use it once in each of their own turns. | CR 601.3 |
+| Haldan, Avid Arcanist | Equivalent. Only cards that you exiled count. Another player's fetch counters aren't enough. | CR 607.2 |
+| Ethereal Valkyrie; Jacob Hauken, Inspector; Extract Power | Equivalent. Only the player who exiled the card may look at it. | CR 406.3, 702.143 |
+| Obsidian Charmaw | Equivalent. A tapped land counts for what it could make. | CR 106.7 |
+| Nathan Drake, Treasure Hunter | Equivalent. The permission only changes how a cost can be paid. | CR 609.4b |
+| Kaya, Bane of the Dead | Second. Only you may aim as though the hexproof weren't there, so the record names who profits. | CR 702.11 |
+| Divine Intervention | Equivalent. The game ends at once, and nobody has won. | CR 104.4c |
+| Incite Rebellion | First. All of the damage is dealt at the same time. My first version hit one player after the other. | Rulings of 2014-11-07; CR 120.3 |
+| Fateful Tempest | Second. The mana value is added up for everything that was milled, also when that is nothing, and only then come the exiled cards. In the first draft each choice has its own outcome. | CR 608.2c, 701.38 |
+| Ultra Magnus, Tactician | Equivalent. The other side needs its own words for being a creature on your turn, because the whole face is written. | CR 702.161 |
+| Medomai's Prophecy | Equivalent. One player looks at all of the cards, and nobody else does. | CR 701.20e |
+| The Three Seasons | Equivalent. You choose for each graveyard, and each owner shuffles. | CR 701.24 |
+| Say Its Name | Equivalent. The search can include one, two or all three places. | CR 701.23 |
+| Ore-Rich Stalactite | Equivalent. Only a card that was used to craft it can be chosen. | CR 607.2, 702.167 |
+| Endless Whispers | Equivalent. The player is chosen as the creature dies, and gets the card at the beginning of the next end step if it is still in the graveyard. | CR 400.7, 603.7 |
+| Selvala's Stampede | Equivalent. The creatures enter together, and after them the permanents from the hand. The library is shuffled also when nobody voted for the first choice. | CR 608.2c, 701.24c |
+| Sin, Unending Cataclysm | Equivalent. The permanents that lose their counters are chosen as it enters, without a target. | CR 614.12 |
+| Dimir Machinations | Equivalent. What isn't exiled goes back in any order. | CR 608.2c |
+| Caravan Vigil | Equivalent. A player who doesn't put the card onto the battlefield gets it in their hand, and the library is shuffled in both cases. | CR 608.2c |
+| Ghouls' Night Out | Equivalent. You choose for each graveyard, and the cards enter together. | CR 101.4, 608.2c |
+| Surestrike Trident | Equivalent. The creature deals the damage. The Equipment is only unattached for the cost. | CR 113.7, 602.2b |
+| Angrath, Minotaur Pirate | First. The power of a creature that wasn't destroyed counts too, as it is now. My first version only counted the destroyed ones. | Rulings of 2018-01-19 |
+| The Muckslinger Gang | Equivalent. The bonus also counts in the hand, the library, the graveyard and exile, and for creature spells. | CR 604.1, 611.3 |
+| Toralf, God of Fury | Equivalent. The creature deals the damage, and the Hammer goes back to its owner's hand. | CR 113.7 |
+| Goldberry, River-Daughter | Equivalent. One counter of each kind that Goldberry doesn't have moves. "One or more" is asked for each kind. | CR 122.5 |
+| The Fourth Doctor | Equivalent. "When you do" is a trigger of its own, about the card that was played. | CR 603.12 |
+| Avacyn's Judgment | Second, with a correction: any number of targets can also be none. | CR 115.1, 601.2d |
+| Axebane Ferox | Equivalent. A ward cost can be the collecting of evidence. | CR 702.21a |
+| Eye of Duskmantle | Equivalent. Only cards that surveil put there count, and paying life is the only way to cast them. | Rulings of 2024-02-02 |
+| Hew the Entwood | Equivalent. The lands enter after the other cards, and tapped. | CR 608.2c |
+| Doom Foretold | First. The player whose upkeep it is sacrifices. In my first version its controller did. | CR 701.21a |
+| Wiretapping | Equivalent. Only the first card of a draw step triggers it, not the first card of the turn. | CR 504.1 |
+| Conundrum Sphinx | Equivalent. All names are chosen before a card is shown. | CR 101.4, 201.4 |
+| Devouring Greed | Second. "That much" is the life that was lost, also when something changed it. | CR 608.2c |
+| Getaway Barrel | Equivalent. Nobody chooses the creature card. | CR 701.20 |
+| Order of Succession | Equivalent. Nobody is a target, and everything changes hands at once. | CR 115.10a, 608.2f |
+| Song of Inspiration | Equivalent. The mana value is added up before the cards move. | CR 608.2h |
+| Spiny Starfish | Equivalent. A shield that was used counts, one that was only made doesn't. | CR 701.19 |
+| Nahiri's Wrath | Equivalent. The mana value of all discarded cards is remembered with the spell, so a copy has it too. | CR 608.2h, 707.10 |
+| The Weaver King | First. You choose the cards, and every way from a library to the graveyard counts, not only milling. | CR 608.2d |
+| All Suns' Dawn, Rogues' Gallery | Equivalent. There is one optional target for each colour, and a card has to have that colour as the spell resolves too. | Rulings of 2004-12-01; CR 608.2b |
+| Blinding Powder | Equivalent. The creature has the ability, and the Equipment is unattached for the cost. | CR 602.2b |
+| Flamescroll Celebrant | Equivalent. The other side also forbids loyalty abilities for the turn. | CR 606.2 |
+| Path of Mettle | Equivalent. The two creatures are counted as they attack, not again as the ability resolves. A creature that was put onto the battlefield attacking can't be the one chosen at random. | CR 508.3, 508.4; rulings of 2018-01-19 |
+| Ruthless Radrat, Thrill-Kill Disciple | Equivalent. A squad cost can be something other than mana, and is paid as often as you like. | CR 702.157 |
+| Goldwardens' Gambit; Reckless Crew | Second. Everything is chosen first and moves at once, so one Equipment can't go to two tokens. The first draft attaches them one after the other. | Rulings of both cards; CR 608.2f |
+| Helm of Kaldra | Equivalent. If an effect makes a second token, one of them gets all three Equipment. | CR 608.2d |
+| Pit Automaton; Dynaheir, Invoker Adept | Equivalent. The trigger waits for the next such ability of this turn and copies it once. Mana abilities don't count. | CR 603.7b, 707.10 |
+| Verrak, Warped Sengir | Second. It asks who activated the ability. The first draft asks whose source it is. | CR 602.2 |
+| Agrus Kos, Eternal Soldier | Equivalent. An ability that names it more than once still targets only it. | CR 115.9c |
+| Dark Sphere; Forcefield | Equivalent. The source is chosen as the ability resolves, and the shield is used up by one event. What isn't prevented is dealt. | CR 609.7, 615.7 |
+| Hyperion, Supreme Hero | Equivalent. It counts for you and for each Hero you control, and for each source on its own. | CR 615.1, 616.1 |
+| The Ur-Sphinx | Equivalent. One card of each owner, in any order, during the resolution. | CR 608.2g |
+| Gale, Waterdeep Prodigy | Equivalent. The card is a target, and its cost is paid. Two triggers stand for the two types. | CR 601.2, 608.2g |
+| Chandra, Fire of Kaladesh | Equivalent. All damage it dealt this turn counts. She comes back under her owner's control. | CR 608.2h, 712.11a |
+| The Eleventh Doctor | Equivalent. The card isn't revealed before it is exiled, and it only gains suspend if it had none. | CR 702.62 |
+| Savior of Ollenbock | First. All exiled cards come back together. My first version chose one of them as a target. | CR 603.6c, 702.149c |
+| Aegis of the Legion | Equivalent. The trigger comes when the mentor ability resolves, whichever mentor ability of that creature it is. | CR 702.134c |
+| Jolly Gerbils | Equivalent. A spell gives its gift as it resolves, and a permanent when its trigger resolves. | CR 702.174c |
+| Curse of Surveillance; Sivriss, Nightmare Speaker; Stardew Valley; Ingenious Mastery; Liege of the Tangle; Chandra, Pyromaster; Gandalf, Westward Voyager; Capricious Hellraiser; Rosheen, Roaring Prophet; Lethal Throwdown; Sigardian Zealot; Storm of Forms; Brad Boimler, Eager Ensign; Lim-Dûl's Hex; Freelance Muscle; Skyship Weatherlight; Starfleet Communicator; Lumbering Megasloth; Arbiter of the Ideal; Choice of Damnations; Dream Halls; Pia Nalaar, Chief Mechanic; Stitcher Geralf; Wurmquake; Glimpse the Cosmos; Risen Executioner; Neyam Shai Murad; Shackles of Treachery; Ecstatic Beauty; Smelting Vat; Tunnel Vision; Mitotic Manipulation; Teferi's Reproach; Hurkyl, Master Wizard | Equivalent. Only the form of the record differs. | |
+
+## Four of part N's eight first drafts
+
+The first drafts are in [part-n-first.json](part-n-first.json), my independent ones in [second-n.json](second-n.json). All four compile to the same rules and are accepted.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Elvish Refueler | Equivalent. "You haven't activated an exhaust ability this turn" is a part of the permission itself. | CR 702.177b |
+| Arcanum Wings | Equivalent. If the Aura from the hand can't enchant the creature, nothing is exchanged. | CR 701.12, 702.65 |
+| Gather Specimens | Equivalent. It changes who controls creatures as they enter, whichever way they come, also tokens. | CR 614.1a, 616.1 |
+| Shaman's Trance | Equivalent. Other players' cards count as cards in your graveyard, so flashback can be used too. | CR 609.4a |
