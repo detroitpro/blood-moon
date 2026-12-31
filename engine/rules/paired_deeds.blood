@@ -1,0 +1,164 @@
+/// Instructions of single cards that do something with several objects at once, each of them with a partner or a number of its own.
+namespace rules
+
+/// "For each of these, choose a player at random. Each player gains control of those for which they were chosen. Untap them": all change
+/// hands together, and all untap, also those that stay (CR 608.2c).
+priv fn scramble(t: cards.Book, what: cards.FilterId, step: u32, mut r: Resolving, mut s: state.State) {
+    let seats = apnap(s)
+    let all = every(t, s, what, r.eye)
+    let to = [seats[state.random_below(mut s, seats.len().to_u32()).to_u64()] for _ in all]
+    for i in 0..all.len() { if can_change_control(s, all[i]) { state.commit(mut s, .GiveTo { object: all[i], seat: to[i], until: .Always }) } }
+    let _ = set_tapped(t, all, false, step, mut r, mut s)
+    r.done = !all.is_empty()
+}
+
+/// "Each of those tokens fights a different one of those creatures": all fights at the same time (CR 701.14). Tokens without a partner don't
+/// fight. shortcut: the tokens are alike, so nobody is asked which of them fights which creature.
+priv fn fight_one_each(t: cards.Book, what: cards.FilterId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let fighters = [o for o in objects(.Created, r, s) if s.object(o).zone is .Battlefield && is(t, s, o, .Creature)]
+    let others = [o for o in every(t, s, what, r.eye) if is(t, s, o, .Creature) && !fighters.contains(o)]
+    let hits: Vec<DamageEvent> = []
+    let news: Vec<News> = []
+    for i in 0..std.num.min(fighters.len(), others.len()) {
+        let (x, y) = (fighters[i], others[i])
+        let (first, second) = (as_dealer(t, s, x), as_dealer(t, s, y))
+        news.push(News { on: .Fights, object: x, who: first.controller, other: s.thing(y) })
+        news.push(News { on: .Fights, object: y, who: second.controller, other: s.thing(x) })
+        hits.push(DamageEvent { source: first, on: s.thing(y), amount: std.num.max(power(t, s, x), 0).to_u32() })
+        hits.push(DamageEvent { source: second, on: s.thing(x), amount: std.num.max(power(t, s, y), 0).to_u32() })
+    }
+    if hits.is_empty() { return }
+    let _ = damage_together(t, hits, mut s)?
+    if anyone_hears(t, s, cards.When.Fights.bit()) { tell_all(t, news, mut s) }
+}
+
+/// "Distribute three counters. For each counter you put on a creature this way, remove one from it at the beginning of the next end step":
+/// a trigger for each creature, with as many as it really got (CR 603.7).
+priv fn lend_counters(t: cards.Book, kind: cards.Counter, trigger: u32, step: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all: Vec<(state.Obj, u32)> = []
+    for a in r.aimed { if a.legal && a.share > 0 && a.at is .Object { object, .. } { all.push((object, a.share)) } }
+    let had = [s.counters(x.0, kind) for x in all]
+    r.done = add_counters_together(t, all, kind, r.eye.you, mut s)? > 0
+    let (number, other) = (r.event, r.other)
+    for i in 0..all.len() {
+        let now = s.counters(all[i].0, kind)
+        if now <= had[i] { continue }
+        r.event = (now - had[i]).to_i32()
+        r.other = s.thing(all[i].0)
+        set_delay(t, cards.Delay { trigger, at: .Step { step, yours: false }, keep: .Other }, r, mut s)
+    }
+    r.event = number
+    r.other = other
+}
+
+/// "Choose land or nonland. An opponent guesses whether the top card of your library is the chosen kind. Reveal that card." Without a card no
+/// guess is right.
+priv fn guess_the_top(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    r.done = false
+    let .Number(kind) = Ask.next() ?? fail Paused { question: .Choose { seat: you, spell: r.eye.spell, of: .Label(2) } } else { return }
+    let .Some(one) = choose_opponent(s, you, r.eye.spell)? else { return }
+    if itself(r, s) is .Some(me) { state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .Label, what: kind } }) }
+    let guess = may(state.Seat { n: one.what.to_u8() }, r)?
+    if s.own(you, .Library).is_empty() { return }
+    let top = s.top_card(you)
+    state.commit(mut s, .RevealCard { card: s.card_of(top) })
+    r.done = guess == (printed(t, s, top).kinds.has(.Land) == (kind == 0))
+}
+
+/// "Attach all Auras enchanting target permanent to another permanent with the same controller": one that every one of them can enchant,
+/// chosen now (CR 303.4j, 701.3a).
+priv fn shift_auras(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let from = objects(.Target(0), r, s)
+    if from.is_empty() { return }
+    let auras = [o for o in s.battlefield() if s.object(o).host == from[0] && is_subtype(t, printed(t, s, o), t.aura())]
+    if auras.is_empty() { return }
+    let able = [o for o in s.battlefield() if o != from[0] && s.object(o).controller == s.object(from[0]).controller && auras.all({ a => a != o && can_attach(t, s, a, o) })]
+    let .Some(to) = one_of(r.eye.you, able, s, r)? else { return }
+    for object in auras { state.commit(mut s, .Attach { object, to }) }
+    became_attached(t, auras, mut s)
+}
+
+/// "When an exiled card enters under your control this way, ...": the cards that the instruction before exiled until something leaves
+/// remember it (CR 603.7, 610.3).
+priv fn await_return(trigger: u32, r: Resolving, mut s: state.State) {
+    for h in [h for h in s.held() if h.returns && r.moved.contains(h.card)] {
+        state.commit(mut s, .LetGo { card: h.card })
+        state.commit(mut s, .Hold { held: state.Held { then: trigger + 1, then_for: r.eye.you, ..h } })
+    }
+}
+priv fn reward_return(t: cards.Book, h: state.Held, mut s: state.State) {
+    let .Object { object: card, .. } = h.card else { return }
+    let .Object { object: source, incarnation } = h.host else { return }
+    let x = s.object(card)
+    if !(x.zone is .Battlefield) || x.controller != h.then_for { return }
+    wait_for(t, state.Ability { object: state.NOTHING, controller: h.then_for, source, incarnation, triggered: true, text: h.then - 1, about: s.thing(card), who: h.then_for }, mut s)
+}
+
+/// "Exile these targets. For each permanent exiled this way, its controller reveals cards from the top of their library until they reveal one
+/// that shares a card type with it, puts that card onto the battlefield, then shuffles": all are exiled together, and then the players
+/// follow in turn order, each with their own permanents one after the other (CR 101.4, 608.2h).
+priv fn trade_kinds(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let was: Vec<(state.Obj, state.Seat, u32)> = []
+    for a in r.aimed { if a.legal && a.at is .Object { object, .. } && !was.any({ x => x.0 == object }) { was.push((object, s.object(object).controller, look(t, s, object).kinds.bits)) } }
+    move_all(t, [x.0 for x in was], .Exile, mut s)?
+    was.retain { x => s.object(x.0).zone is .Exile || s.object(x.0).zone is .Nowhere }
+    for seat in apnap(s) {
+        let mine = [x for x in was if x.1 == seat]
+        while !mine.is_empty() {
+            // Which of them comes first makes a difference only when there are several (ruling on the card).
+            let next = mine[0]
+            if mine.len() > 1 && one_of(seat, [x.0 for x in mine], s, r)? is .Some(o) { for x in mine { if x.0 == o { next = x } } }
+            mine.retain { x => x.0 != next.0 }
+            let library = s.own(seat, .Library).to_vec()
+            let found = state.NOTHING
+            for i in 0..library.len() {
+                let card = library[library.len() - 1 - i]
+                state.commit(mut s, .RevealCard { card: s.card_of(card) })
+                if printed(t, s, card).kinds.bits & next.2 != 0 { found = card; break }
+            }
+            if found != state.NOTHING { enter(t, [found], state.NOTHING, false, mut s, .Some(seat))? }
+            shuffled_library(t, seat, mut r, mut s)
+        }
+    }
+    r.done = !was.is_empty()
+}
+
+/// "Return any number of Aura cards that were attached to it from your graveyard to the battlefield attached to target creature, then attach
+/// any number of Equipment that were attached to it to that creature." The trigger remembers what was attached (CR 603.10a).
+priv fn dress_again(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let to = objects(.Target(0), r, s)
+    if to.is_empty() || s.object(to[0]).zone != state.Zone.Battlefield { return }
+    let you = r.eye.you
+    let auras: Vec<state.Obj> = []
+    let blades: Vec<state.Obj> = []
+    for x in s.tied(r.group) {
+        let .Object { object: o, incarnation } = x else { continue }
+        let now = s.object(o)
+        // An Aura has gone to the graveyard since then, and nothing else may have happened to it.
+        if now.zone is .Graveyard && now.owner == you && now.incarnation == incarnation + 1 && !now.token && could_enchant(t, s, o, to[0], you) { auras.push(o) }
+        if now.zone is .Battlefield && now.incarnation == incarnation && now.host != to[0] && is_subtype(t, printed(t, s, o), t.equipment()) && can_attach(t, s, o, to[0]) { blades.push(o) }
+    }
+    let back = choose_up_to(s, you, r.eye.spell, auras, auras.len().to_u32())?
+    if !back.is_empty() { enter(t, back, to[0], false, mut s, .Some(you))? }
+    let moved = choose_up_to(s, you, r.eye.spell, blades, blades.len().to_u32())?
+    for object in moved { state.commit(mut s, .Attach { object, to: to[0] }) }
+    became_attached(t, moved, mut s)
+}
+
+/// "Each player may put two +1/+1 counters on a creature they control. For each opponent who does, you gain protection from that player until
+/// your next turn" (CR 101.4, 702.16k).
+priv fn peace_for_counters(t: cards.Book, count: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let took: Vec<state.Seat> = []
+    for seat in apnap(s) {
+        let chosen = choose_up_to(s, seat, r.eye.spell, own_creatures(t, s, seat), 1)?
+        if chosen.is_empty() { continue }
+        add_counters(t, chosen[0], cards.PLUS, count, mut s, true, .Some(seat))?
+        if !s.teammates(seat, you) { took.push(seat) }
+    }
+    if s.player(you).out { return }
+    for seat in took {
+        state.commit(mut s, .Guard { guard: state.Guard { on: .Player(you), from: .Nothing, left: state.ALL_OF_IT, combat: false, until: .YourTurn, issuer: state.NOTHING, keyword: .ProtectionFromPlayer(seat.n.to_u32()), seat: you } })
+    }
+}
