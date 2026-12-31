@@ -267,7 +267,7 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid` are triggers. `ManaSpentOnPayment` with `colors` counts the mana that was spent for it.
 - `GiveControlAll` gives a group to one player. `EachPlayerGainsControl` with `from: Neighbor` and `direction: "ChosenLabel"` moves it around the table, after a `Choose` of `Left` and `Right` in this order.
 - `Landwalk` can also be `Artifact`, `Snow Swamp` and `Snow Forest`. `CanBlockAsThoughWithoutLandwalk` is for one creature.
-- `ExileTopAnyNumber` exiles as often as the player wants. `ExileAsItResolves` in a spell trigger exiles the spell with the source once it resolved, and a `CastFromZone` of `ExiledBySource` casts from there. `CastCopyOfCard` takes `ExiledBySource`.
+- `ExileTopAnyNumber` exiles as often as the player wants. `ExileAsItResolves` in a spell trigger exiles the spell with the source once it resolved, and a `CastFromZone` of `ExiledBySource` casts from there. `CastCopyOfCard` takes `ExiledBySource`. Its `on_exile` says what follows: `BecomePlotted`, or `ReturnTo` with the `destination` `Hand` at the next end step. Then only a card for your own graveyard is exiled.
 - Everybody at once: `RevealAsMany`, `ShuffleThenReveal`, `ShuffleEverything`, `DraftFromExile`, `RewriteHistory`, `RemoveCounterAll` and `PutCounterEverywhere` with a `field` and an `exile` filter.
 - In secret: `SecretlyChoose`, `SecretDilemma` with two `choices`, `VoteToDestroy`.
 - The trigger mode `CardsExiled` with `which`: `FromYourHandOrByYou`, `FromOpponentsLibraryByYou` or `YourCreatures`. `EventObjects` are the cards and `EventContextAmount` is their number.
@@ -299,8 +299,6 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `WasCast` and the condition of an entry know the zone `Library` too, and `ZoneChangeObjectMatchesFilter` takes the filter `Any`.
 - `Behold` with `action: "ExileChosen"` as an additional cost exiles the card, and `ExiledBySource` in a later ability is that card.
 - `Deed` `PayAnyLife` is "pay any amount of life", and `PreviousEffectAmount` is how much. `LookThenSacrifice`, `ReturnFromExile` and `DismissAll` are for one card each. `ReturnFromExile` with `yours: true` puts the card under the control of the player whose ability it is, for a text that names nobody (CR 110.2a).
-- `ConvokedCreatureCount` is how many creatures were tapped to convoke the spell that this permanent was.
-- A step about "when you cast that spell" may stand after the step that casts it. The importer puts the trigger first.
 - `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
 - For "for each of them", put `for_each_target: true` or a `for_each_object` on the instruction that is done for each: a filter, or `{"type":"LastCreated"}` for the tokens just made. Inside, `ParentTarget` is the one whose turn it is. After a step that moves something else, say `CurrentTarget` and `CurrentTargetController`.
 - `ChangeTargets` with a `new_target` lets the player choose, but only something of that kind. `ReselectTargetsAtRandom` picks by chance, never what `forbidden` describes, and with `include_last_copy` also for the copy just made. With `multi_target` and `target_choice_timing: "Resolution"` the spells are chosen on resolution.
@@ -353,6 +351,71 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `DivideRoundDown` with a `value` and a `divisor` that is a number of the game divides evenly. Without a divisor there is nothing.
 - `WinsClash` is a clash that you win. A trigger can work in the command zone when its condition has `SourceInZone` of `Command`.
 - `ZoneCardCount` with the scope `Owner` counts cards that you own, in exile too. `CardsExiledBySource` takes `card_types`.
+
+## Words for ordinary cards
+
+Part Q's words for the cards that were on nobody's list.
+
+- "When you do, ... that many" (`EventContextAmount` in a `WhenYouDo` step) is what the step before counted: cards discarded, permanents tapped, or the number rolled. With a `filter` on what was moved, only those count. The number of the event outside is never meant there.
+- A second player: `Choose` with `choice_type: {"Player":{"distinctness":"DistinctFromPriorChoices"}}`. `{"ChosenPlayer":{"index":N}}` can only name the player who was chosen last, counted from 0.
+- `Mana` with the `recipient` `PlayerYouChoose` goes to a player who is chosen as the mana is made, in one instruction, so that it stays a mana ability (CR 605.1a). After `Choose`, the recipient can be the `ChosenPlayer`. The recipient `Player` is a target.
+- `modal.chooser: "Opponent"` on a spell: an opponent chooses the mode as the spell is cast. In the modes `ScopedPlayer` is that opponent (CR 700.2e).
+- A spell that chooses a card without a target (`target_choice_timing: "Resolution"`) can speak of it afterwards: `ParentTargetOwner` and `SameNameAsParentTarget`.
+- `ExiledFromHandThisResolution` counts the cards that the search before exiled from a hand.
+- `PlayerCount` with a `TrackedSetPossessor` counts the players who controlled or owned something that the step before moved. `caused_by` names that step, such as `Bounced`, `Destroyed` or `Exiled`, and `filter` says what counts.
+- `ChooseFromZone` with `zone_owner: "AllOwners"`, a `chooser` that is `{"Each":"Players"}` and `starting_with: "You"`: each player chooses one of theirs, and you are the first (CR 101.4).
+- `SearchLibrary` with a `split`: `primary_count` cards go to `primary_destination` and the others to `rest_destination`, each `Hand`, `Graveyard` or `Battlefield`.
+- `Dig` with `enter_with_counters` puts counters on what enters. With the library of another player, cards can go to the graveyard with `rest_remainder: "stay_in_library"`.
+- `TopOfLibraryMatches` with a `filter` asks about the top card of your library. It is asked again whenever another card is there.
+- `SkipNextStep` for `CombatPhase` with `all_of_next_turn: true` skips each combat phase of the player's next turn, and not only one.
+- The target constraint for a total takes the property `Power` as well as `ManaValue`. `DoesNotShare` with `CreatureType` keeps targets with a common creature type apart.
+- `KeywordAbilityActivated` hears `Exhaust`, `Boast`, `Outlast` and `PowerUp`. `NinjutsuActivated` and `BecomesPlotted` are triggers too. `ReduceAbilityCost` takes the keywords `exhaust` and `loyalty`.
+- `BasicLandTypeCount` takes the `controller` of the lands: `You`, `ScopedPlayer` or a target player.
+- `Owned` with the controller `AnyPlayer` is for a text that says "graveyards". Phase leaves the owner out when it doesn't know.
+- `DistinctCardTypes` of `Objects` counts kindred too. `ObjectCountDistinct` with `PermanentType` doesn't (CR 110.4).
+- `WhenYouDo` with a `modal` and `mode_abilities`: "when you do, choose one". The effect beside them is only the price again.
+- `Fight` in a `WhenYouDo` step with the `subject` `ParentTarget` is the card or the target of the first part.
+- `SeparateIntoPiles` with `pile_faces: "FaceDownFirst"`: the `separator` can also be `ElectedOpponent` or `{"type":"TargetOpponent","data":{"target":{"type":"Opponent"}}}`. Then only that player looks at the cards, and the `pile_chooser` is the `Controller`.
+- `ConvokedSource` as a property finds the creatures that convoked the spell, or the spell that this permanent was. `ConvokedCreatureCount` counts them, also those that are gone.
+- `AbilityTriggered` with a `cause` (`EntersBattlefield` or `CreatureAttacking`) and a `source` (`Any` or `CausingObject`) is a trigger about an ability that triggers. `ParentTarget` is that ability (CR 603.3b).
+- `ReproduceEventCounters` puts the counters again that were just put on something: `per_kind_count` is `SameNumber` or `{"PerKind":1}`.
+- `Choose` with `choice_type: "CreatureType"` and `chooser: "EachPlayer"`: each player chooses in turn order. `IsChosenCreatureType` with `chosen_by: "AnyPlayer"` finds all of those types.
+- After a `Draw` with `reveal`, `RevealedHasCardType` asks about that card, and `DiscardCard` of `ParentTarget` discards it.
+- `Mill` with `position: {"type":"Bottom"}` takes the bottom card. That isn't milling (CR 701.17a).
+- `Neighbor` with the `direction` `Right` is the player to your right.
+- `EventContextPlayerCount` with a `filter` of opponents counts how many of them were dealt damage by the event.
+- `ChooseFromZone` with `candidate_source: "EventObjects"` chooses among the cards of a batched trigger. `ParentTarget` in a `ChangeZone` right after such a trigger is all of them.
+- `GrantAllActivatedAbilitiesOf` with the `source` `{"type":"TopOfLibrary","filter":...}` takes them from the top card of your library while it fits.
+- `PutCounter` with `distribute` and an `UpTo` count: you choose how many in all, and then divide them.
+- `RemoveSupertype` takes `Snow` too. `WithKeyword` takes `Cascade` for spells. `CastWithKeyword` takes `Storm`, and a filter with `Not` `InZone` `Hand` is for spells from anywhere else.
+- `KeepOnTop` with a `count`: search your library and graveyard for that many cards, exile the rest, and put the chosen cards on top of your library in any order.
+- `TargetOfTriggeringSpell` as a property finds the targets of the spell that the trigger heard. The condition `TriggeringSpellTargetsFilter` asks if one of them fits a `filter`.
+- `CreatedTokenMatches` with a `filter` is a condition about the token that was just created.
+- `ModifyCost` with the `mode` `Minimum` and an `amount` is the least that a spell costs. It has no `affected`, because it is for all spells (CR 601.2f).
+- `limit_leader_offset: 1` on a trigger with a limit: one text with two events, such as "whenever you cast or copy", shares one limit. Phase writes it as two triggers one after the other.
+- `SeparateIntoPiles` of the top cards of your library takes a `count` that is counted in the game, and not only a plain number.
+- `HasKeywordKind` takes `Fading`. `OnlyIfQuantity` is a condition for entering tapped too. An exhaust ability can be a mana ability.
+- `ChangeZoneAll` to `Command` for a `ScopedPlayer`, with the properties `IsCommander` and `InZone` `Battlefield`: that player returns their commanders.
+- `BecomeMonarch` with the target `TriggeringPlayer` makes the player of the event the monarch.
+- "If you didn't" after a step with its own condition is no `Not` `EffectOutcome`: a step that is skipped leaves the outcome of the step before. Write the step with an `else_ability`.
+- An `else_ability` is read before the targets of its own step. When both sides speak of a target, declare all targets first with `TargetOnly`, and name them with `ParentTargetSlot` and an `index`.
+- `Protection` with a `Filter` works for anything that a filter can say: `Not` a `Cmc` that equals the `ChosenNumber`, `SharesQuality` with `CardType` and the `reference` `ExiledBySource`, or a property next to `OnlyWhile` with `ChosenLabelIs`.
+- `Choose` with a `NumberRange` and `selection` `Random`, as a permanent enters: nobody chooses the number.
+- `DealtDamageToCreatureThisTurn` with `another: true` leaves out damage that it dealt to itself.
+- `BlockingAlone` is a property like `AttackingAlone`. `SharesQuality` with `LandType` only works for basic land cards.
+- `ArrangeLibraryTop` with a `count` and a `holder`: you put any number of the top cards of a target player's library on the bottom and the rest back on top.
+- An activated ability with the `activation_zone` `Exile` or `Command` can only put its own card onto the battlefield from there.
+- `ExileCastPermission` takes `enters_with_counter`, and `TopOfLibraryCastPermission` takes `enters_modifications` with a `cast_filter` and the `duration` `UntilEndOfTurn`.
+- `Explored` takes `revealed: "Land"` or `"Nonland"`. A `Scry` trigger with `scry_bottom_count: ["GE", 1]` hears cards that went to the bottom, and `TriggeringScryBottomCount` is how many.
+- `ChooseCounterKind` with the `domain` `Printed`, `excluding_kinds_on_target: true` and the `chooser` `Random` draws a kind that isn't there yet. `RemoveCounter` with a kind and an `UpTo` count lets you choose how many.
+- `ChooseOneOf` of entry counters in pairs is "your choice of two different counters": write every pair as a branch.
+- The modes of a spell can aim with X, such as "target creature with mana value X or less". The modes of an ability can't yet.
+- `OpponentAttacked` as a `player_scope`: with `Source` and `ThisTurn` each player that this creature attacked this turn. In an `AnyOf` with `Controller`, with `EventAttackers` and `ThisCombat`, you and the players that the creatures of this trigger attack.
+- `CantPhaseIn` in a `GenericEffect` right after `PhaseOut` or `PhaseOutAll`, with the duration `WhileControllingHost`, `WhileHostTapped`, or until the end of your next turn.
+- `AddTargetReplacement` about damage without a target takes an `expiry` `EndOfTurn`. About a move it takes a `ParentTargetSlot` too.
+- `ChooseFromZone` with `selection: "Random"` and the `candidate_source` `ParentTargets` also draws from target cards in a graveyard, with a `count`. After the move of those, `OtherLegalParentTargets` are the others.
+- "If it's a permanent card, you may put it onto the battlefield. Otherwise, you may ...": whoever refuses the first offer gets the second one too. Write that offer twice, as the `else_ability` and as a `sub_ability` with `Not` `EffectOutcome`.
+- "The same name as another permanent you control" is `SharesQuality` with a `reference` that has `Another`: another than the permanent that is asked about.
 
 ## Words for Unfinity
 
