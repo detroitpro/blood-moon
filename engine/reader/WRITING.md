@@ -440,13 +440,13 @@ Moving cards:
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
 - `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
-- "Whenever a spell or ability an opponent controls causes ..." is the `constraint` `EventSourceControlledBy` with a `controller`: `Opponent`, `You`, or `TriggeringPlayer` when it causes something for its own controller. It works for discards, for permanents put into a graveyard, for what is put into exile, and for a shuffle.
+- Whose spell or ability makes the event happen is the `constraint` `EventSourceControlledBy` with a `controller`: `Opponent`, `You`, or `TriggeringPlayer` when it causes something for its own controller. It works for discards, for permanents put into a graveyard, for what is put into exile, and for a shuffle.
 - `ChangesZone` and `ChangesZoneAll` with the `destination` `Exile` hear what is exiled from the `origin`, or from anywhere. Without an `origin`, or from a hand or a library, that is only cards. `EventObjects` in a batched one are all of them.
 - `GrantStaticAbility` and `GrantReplacement` in `modifications` give a permanent an ability as if it were printed on it. "Equipped creature" (`EquippedBy`) and "enchanted creature" in there are what that permanent is on. With `"origin": "Resolution"` in the definition it is no ability but a rule for a while, which goes on when its source is gone; costs and attacks at a neighbour can be written like that.
 - `CantUntap` for a filter with the `controller` `TargetPlayer` or `TargetOpponent`, and the duration `UntilNextStepOf` the `Untap` step of the `Target`, holds everything that this player controls in that step.
-- `UntilNextStepOf` also takes the `Upkeep` of the `Controller`, and the `EndCombat` of the `Controller` for "during its controller's next combat phase".
+- `UntilNextStepOf` also takes the `Upkeep` of the `Controller`, and the `EndCombat` of the `Controller` for the next combat of the one who controls it.
 - `MoveCounters`: without a `counter_type` a `count` lets the player choose the kinds. The `selection` `StackTargetAnyNumber` is "any number" from one permanent to another, and `ResolutionDistributionAnyNumber` is from the source onto others, or from others onto the source.
-- "That player can't attack you" is `ProhibitActivity` with the activity `Attack` and `defended` as `Player`, `PlayerOrPlaneswalker`, `PlayerOrPermanents`, or `{"Planeswalker": {"subtype": "Jace"}}`. The printed words decide how long it lasts.
+- That somebody can't attack you is `ProhibitActivity` with the activity `Attack` and `defended` as `Player`, `PlayerOrPlaneswalker`, `PlayerOrPermanents`, or `{"Planeswalker": {"subtype": "Jace"}}`. The printed words decide how long it lasts.
 - `AttachmentRestriction` says what an Equipment can be attached to. A Fortification reads like an Equipment, and `AttachedTo` is the land.
 - A `Token` can have `replacements` in its text. `FirstDrawThisTurn` is a condition for a replaced draw.
 - `SearchLibrary` with the `target_player` `ParentTarget` searches the library of the last target player, and it's you who searches.
@@ -473,6 +473,10 @@ Moving cards:
 - `{"type": "Deed", "name": "DealOut"}`: a different opponent for each permanent that was just put onto the battlefield, who gets it.
 - `MustBeBlocked` with `exactly`: by so many creatures, and not by more. `MustAttackDefender` with the opponents whose `LifeTotal` is at least the `Max` of all of them is an attack on one with the most life.
 - `ForceBlock` with the `scope` `All` is a whole group that blocks what the trigger is about. `AttackTogether` is a static mode: if one of the group attacks, all of it attacks if able.
+- `PowerTripled` is a `kind` of `CrewContribution`, beside `ToughnessInsteadOfPower` and `PowerDelta`.
+- `SkipStep` with `optional: true` and `gain_life` is a step that its player may give up for that much life.
+- `LastDrawnThisTurn` is a property of a card in hand. `DistinctSubtypes` counts the creature types among `Objects`, also for counters that something enters with.
+- `GrantReplacement` of a `Draw` with a player as `target` is a replacement about that player for as long as the `duration` says.
 - `DoubleTriggers` with `emblems: true` is also about emblems that you own.
 - `{"UntilEndOfNextTurnOf": {"player": {"type": "ObjectController"}}}` is for the next turn of whoever controls the permanent then.
 - `RememberPlayer` makes a target player the one that `SourceChosenPlayer` means on this permanent.
