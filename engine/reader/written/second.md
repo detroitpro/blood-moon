@@ -1387,3 +1387,16 @@ Of the 39 other cards that newly play one is wrong, and reported: Harvest Mage m
 Part M's records are in open-m.json (50729fdd), my independent ones in [second-r-m2.json](second-r-m2.json), committed before I saw theirs (3bebce0d). Mine use many words that the importer doesn't take, so I compared the meaning: my reading of the text against part M's compiled form.
 
 33 of 34 stay as part M wrote them. The Raven's Warning needs a record for its second chapter too: phase's own words make it trigger once for each creature and not once for each player (number 99 in the list of engine faults). Mine has `DamageDoneOnceByController` there (CR 603.2c).
+
+## Part R: part P's second round of b4d3e995
+
+20 records of part P, compared with my independent ones in [second-r-p.json](second-r-p.json), which I committed before I opened part P's (1957b8fc). 13 of mine use words that the importer doesn't take, so there I compared my reading of the text with part P's compiled form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Quicksilver Dragon | Mine. The ability can target any spell, and only its effect asks for a single target. The new target has to be another creature, which part P's filter doesn't say. | CR 115.7a, 608.2c |
+| Joint Assault; Kosei, Penitent Warlord; Phyrexian Ingester; Confusion in the Ranks; Captured by the Consulate | The same rules, written another way. | |
+| Phyrexian Grimoire | The same. The opponent chooses, and `own_only` means the graveyard of the ability's controller. | CR 608.2d |
+| all others | The same rules. | |
+
+The 57 other cards of the round are right as well: 40 newly play against the base, and 17 played there already. Read against text and rulings, and for Discordant Dirge, Snort, Vexing Arcanix and Phyrexian Grimoire in the engine code.
