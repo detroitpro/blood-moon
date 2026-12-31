@@ -128,7 +128,7 @@ priv fn granted_alternative_plays(t: cards.Book, s: state.State, seat: state.Sea
         for object in s.own(seat, .Hand) {
             let .Some(cost) = may_foretell(t, s, seat, object, grant) else { continue }
             let play = Play.As { object, way: FORETELL }
-            if !out.contains(play) && can_pay_now(t, s, seat, cost) { out.push(play) }
+            if !out.contains(play) && can_pay_now(t, s, seat, cost, .Foretell) { out.push(play) }
         }
         return
     }
@@ -158,7 +158,7 @@ priv fn granted_rebound(t: cards.Book, s: state.State, object: state.Obj, seat: 
     0
 }
 
-@inline priv fn needs_separate_play(g: PlayGrant) -> bool { g.price > 0 || g.once || g.per_type || g.lands_only || g.sneak > 0 || g.permit.use_group > 0 || g.exiles_after || g.rider > 0 || g.permit.tax > 0 }
+@inline priv fn needs_separate_play(g: PlayGrant) -> bool { g.price > 0 || g.once || g.per_type || g.lands_only || g.sneak > 0 || g.permit.use_group > 0 || g.exiles_after || g.rider > 0 || g.permit.tax > 0 || g.permit.less > 0 || g.permit.enters_tapped || (g.source == state.NOTHING && (g.then > 0 || g.what != cards.NO_FILTER)) }
 
 priv fn has_paid_permit(grants: [PlayGrant], object: state.Obj) -> bool {
     grants.any({ g => g.front && !needs_separate_play(g) && pays_as_usual(g.permit) && (!g.permit.flashback || g.source != state.NOTHING) && g.permit.card is .Object { object: at, .. } && at == object })
@@ -192,11 +192,38 @@ priv fn permit_raise(s: state.State, seat: state.Seat, object: state.Obj) -> u8 
 
 priv fn permit_available(t: cards.Book, s: state.State, p: state.Permit, object: state.Obj) -> bool {
     let turn = s.turn()
+    if p.while_source && !(p.source is .Object { object: source, .. } && s.object(source).zone is .Battlefield && s.thing(source) == p.source) { return false }
     if p.later_turn && (turn.number <= p.since || (p.until is .NextTurnEnd && !s.is_active(p.seat))) { return false }
     if p.only == cards.ALWAYS { return true }
     let r = resolving_static(s, object, s.object(object))
     r.eye.you = p.seat
     holds(t, s, p.only, r)
+}
+
+/// "It has affinity for artifacts": the next spell that this player casts is the one with this permission.
+priv fn cheaper_with(t: cards.Book, p: state.Permit, object: state.Obj, mut s: state.State) {
+    if p.less == 0 { return }
+    let r = resolving_static(s, object, s.object(object))
+    r.eye.you = p.seat
+    let n = count_of(t, s, cards.AmountId { at: p.less - 1 }, r)
+    if n > 0 { state.commit(mut s, .AddNextDiscount { discount: state.NextDiscount { seat: p.seat, what: cards.NO_FILTER, amount: std.num.min(n, 100u32).to_u8(), source: state.NOTHING } }) }
+}
+
+/// What a filter of the permission is asked with. The source can be long gone.
+priv fn permit_eye(s: state.State, p: state.Permit) -> Eye {
+    let source = if p.source is .Object { object, .. } && s.thing(object) == p.source { object } else { state.NOTHING }
+    Eye { you: p.seat, their: p.seat, source, spell: source }
+}
+
+/// A permission for the top card of a library is over when another card is there (CR 611.2b).
+priv fn cover_permits(mut s: state.State) {
+    let covered: Vec<state.Thing> = []
+    for p in s.permits() {
+        if !p.on_top { continue }
+        let .Object { object, .. } = p.card else { continue }
+        if !(s.object(object).zone is .Library) || top_of(s, s.object(object).owner, 1) != [object] { covered.push(p.card) }
+    }
+    for card in covered { state.commit(mut s, .EndTopPermits { card }) }
 }
 
 priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, rules: [ActivePlayRule]) -> Vec<PlayGrant> {
@@ -211,7 +238,19 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
         }
         if (permit.slow && !slow) || !permit_available(t, s, permit, object) { continue }
         let front = permit.spell_kinds == 0 || permits_kind(permit.spell_kinds, printed(t, s, object).kinds)
-        out.push(PlayGrant { permit, index: index.to_u32(), front, back: !permit.front_only, life_cost: permit.life, exiles_after: permit.exile_on_grave })
+        let back = !permit.front_only
+        if permit.what != cards.NO_FILTER || permit.per_type {
+            let p = printed(t, s, object)
+            let turns = back && p.other != cards.NO_CARD && p.shape.can_play_other()
+            front = front && (permit.what == cards.NO_FILTER || fits_play_rule(t, s, object, seat, permit.what, permit_eye(s, permit), s.card_of(object)))
+            back = turns && (permit.what == cards.NO_FILTER || fits_play_rule(t, s, object, seat, permit.what, permit_eye(s, permit), p.other))
+            if permit.per_type {
+                front = front && spell_types_left(permit, p) != 0
+                back = back && spell_types_left(permit, t.card(p.other)) != 0
+                if !front && !back { continue }
+            }
+        }
+        out.push(PlayGrant { permit, index: index.to_u32(), front, back, life_cost: permit.life, exiles_after: permit.exile_on_grave, what: permit.what, then: permit.then })
     }
     let sees_top = rules.any({ x => x.rule.access is .RevealTop || x.rule.access is .LookAtTop })
     for x in rules {
@@ -221,6 +260,10 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
                 let all: Vec<state.Obj> = []
                 for n in 0..s.seats() { for o in s.own(state.Seat { n }, .Graveyard) { all.push(o) } }
                 all
+            } else if a.outside() && s.commanders().is_empty() {
+                let all = usable_grave(s, seat)
+                for o in s.outside_game(seat) { all.push(o) }
+                all
             } else { usable_grave(s, seat) },
             .Top if a.all_libraries => visible_tops(t, s, seat),
             .Top if sees_top => top_of(s, seat, 1),
@@ -229,7 +272,7 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
         }
         let eye = Eye { you: if a.everyone { s.object(x.source).controller } else { seat }, their: seat, source: x.source, spell: x.source }
         for object in candidates {
-            if !in_cast_zone(s.object(object).zone) || s.is_face_down(object) || !s.can_look_in_exile(seat, object) || grave_is_closed(s, seat, object) { continue }
+            if !(in_cast_zone(s.object(object).zone) || (a.outside() && s.is_outside_game(object))) || s.is_face_down(object) || !s.can_look_in_exile(seat, object) || grave_is_closed(s, seat, object) { continue }
             if a.linked && !s.was_exiled_by(object, s.thing(x.source)) { continue }
             let p = printed(t, s, object)
             let front = if p.shape.has_halves() {
@@ -290,16 +333,20 @@ priv fn fits_play_rule(t: cards.Book, s: state.State, object: state.Obj, seat: s
 priv fn permitted_way(t: cards.Book, s: state.State, object: state.Obj, seat: state.Seat, g: PlayGrant, i: u32, w: cards.Way) -> bool {
     if (g.permit.free || g.life_cost) && !(w.kind is .Prototype) { return false }
     if w.face == cards.NO_CARD && !(w.kind is .Morph || w.kind is .Disguise || w.kind is .Bestow) { return g.front }
-    let eye = Eye { you: seat, source: g.source, spell: object }
+    let eye = Eye { you: seat, source: if g.source == state.NOTHING { permit_eye(s, g.permit).source } else { g.source }, spell: object }
     fits_play_rule(t, s, object, seat, g.what, eye, w.face, i + 1)
 }
 
 /// The top cards visible through static abilities, before the view applies seat-specific names.
 pub fn visible_tops(t: cards.Book, s: state.State, viewer: state.Seat) -> Vec<state.Obj> {
     let out: Vec<state.Obj> = []
+    for p in s.permits() {
+        if p.on_top && p.card is .Object { object, .. } && top_of(s, s.object(object).owner, 1) == [object] { out.push(object) }
+    }
     if !t.has_play_rules() { return out }
     for n in 0..s.seats() {
         let seat = state.Seat { n }
+        if out.any({ o => s.object(o).owner == seat }) { continue }
         let can_see = active_play_rules(t, s, seat).any({ x => x.rule.access is .RevealTop || (s.sees_as(viewer, seat) && x.rule.access is .LookAtTop) })
         if can_see { for o in top_of(s, seat, 1) { out.push(o) } }
     }
