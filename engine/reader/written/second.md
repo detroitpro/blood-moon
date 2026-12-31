@@ -1722,3 +1722,26 @@ The 95 cards that play from phase's record: I read each compiled form against te
 | Witch-king, Sky Scourge | A Wraith that left the battlefield isn't counted. It counts with its last power. | official ruling |
 
 Icewrought Sentry, Sharae of Numbing Depths and Solitary Sanctuary also trigger when an opponent taps the creature for an ability of yours, such as Tangle Wire's. The rulings say that they don't.
+
+## Part R: part M's 16 single cards (open-m3.json), what each has to do
+
+Written before I opened part M's records. Most of them have a word of their own, so I wrote down the meaning and not a record.
+
+| Card | What has to be right |
+| --- | --- |
+| Backdraft | No target. The player and then the spell are chosen as it resolves, and only sorceries that were cast this turn. Half of all damage that spell dealt this turn, to anything, rounded down. |
+| Tsabo's Assassin | Any creature can be the target. The colors of all permanents are counted as it resolves, a permanent with two colors for both. A tie counts for all of its colors. No regeneration. |
+| Oracle en-Vec | The opponent chooses as it resolves, also none. In that player's next turn the chosen ones attack if able and every other creature can't, also one that came later. The end step of that turn destroys the chosen ones that didn't attack. Only in your turn. |
+| Musician | The counter always goes on. The ability comes only once, has no end, and belongs to the creature's controller. It asks for {1} for each music counter. |
+| Dimensional Breach | In each upkeep only the player whose upkeep it is returns one card they own, as long as one of these cards is in exile. It is not only the next upkeep. |
+| Guardian Beast | Only while it is untapped. Auras that are there stay. Other players can't gain control, and the owner of the Beast still can. |
+| Takeno, Samurai General | The points of all its bushido abilities together, also those it was given. Not Takeno itself. |
+| Primitive Justice | One target and one more for each payment, all different. Life only for each {1}{G}. |
+| Frankenstein's Monster | X cards or it doesn't enter at all. One counter for each card, and each can be another kind. |
+| Cyclopean Tomb | The land is a Swamp as long as it has a mire counter, also without the Tomb. After the Tomb died, one land in each of your upkeeps loses all mire counters, wherever they came from, and each land only once. |
+| Suffocation | The last red instant or sorcery spell that damaged you this turn, and its controller. The card is drawn in the next upkeep of anybody. |
+| Bomb Squad | Each Bomb Squad sees each creature with four counters. The damage comes from that creature, also when it regenerates. |
+| Glyph of Reincarnation | Only after combat. First all are destroyed, then the cards are chosen, one for each that died, from the graveyard of the player who controlled it as it was blocked. |
+| Ramses, Assassin Lord | The Assassin was declared as an attacker against that player this turn, and was an Assassin and yours at that time. |
+| Emblazoned Golem | Only colored mana for X, and one of each color at the most, so X is five at the most. |
+| Sanity Grinding | As many cards as there are blue symbols, hybrid ones too. The revealed cards go to the bottom in an order that you choose, after the milling. |
