@@ -1896,11 +1896,10 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
 
 ## Part Q's 173 records, the first half
 
-Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 81 are settled. These five aren't:
+Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. These four aren't:
 
 | Card | What is wrong | Rule |
 | --- | --- | --- |
-| Call the Spirit Dragons | The first ability asks for a creature. "Dragons you control" are all permanents of that type. | CR 109.2 |
 | Firemane Commando | "Another player" is a teammate too, and the record says an opponent. | CR 102.3 |
 | Kinzu of the Bleak Coven | The token is made also when the card couldn't be exiled. "If you do" asks for both, the life and the exile. | CR 608.2c |
 | Come Back Wrong | The record is right. The engine asks before the move whether it was a creature, so a land that was a creature for the turn comes back too. The text asks for a creature card in the graveyard. | CR 109.2a |
