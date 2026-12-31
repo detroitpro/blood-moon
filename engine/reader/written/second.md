@@ -608,6 +608,29 @@ The two agreed on all but one reading. Twenty-five of them still wait for a rule
 | Jin-Gitaxias | The hand size rule lasts while the same player controls the Saga. The last chapter returns the front face (CR 402.2, 611.2b). |
 | The Kami War | The defending player chooses a nonland card in the attacker's graveyard. Its mana value is read from the card also after it moved (CR 400.7j, 508.5, 608.2h). |
 
+## Batch 35
+
+The second writer drafted 57 of the 60 records from the printed text before reading the first drafts.
+No card is read in two different ways. The records differ only in the words for the same rule.
+
+| Card | Review decision |
+| --- | --- |
+| Pack Attack | Counts each player once who is attacked themselves. A player whose planeswalker or battle is attacked is not (CR 506.3, 508.1b). |
+| Thomil, the Destroyer | The token has a mana cost, so its mana value is seven (CR 111.3, 202.3). |
+| Floodgate | A trigger that watches the state of the game. The Islands are counted when the last ability resolves (CR 603.8, 608.2h). |
+| Harness Infinity | Hand and graveyard change places at once, also when one of them is empty (CR 701.12f). |
+| Celestial Judgment | One creature is chosen for each different power on resolution. They are no targets (CR 115.10a, 608.2d). |
+| Teferi's Moat | Only attacks against the controller are ruled out. Their planeswalkers can still be attacked (CR 508.1c). |
+| Sentinel's Mark | It counts only if the controller cast it themselves in one of their own main phases (CR 207.2c, 603.4). |
+| Soulblast, Corpse Cobble | The power of each creature that was given up is added together, as it last was on the battlefield (CR 608.2h). |
+| Withercrown | The granted ability is about the creature's controller, and only the creature itself can be sacrificed for it (CR 109.5, 118.12a). |
+| Chandra's Flame Wave | The player and their creatures are dealt damage in one event. The library is shuffled only if it was searched (CR 120.4, 701.23). |
+| Distended Mindbender | The two cards are discarded one after the other within one instruction. Only a trigger for a whole group of discarded cards could tell (CR 701.9a). |
+| Obscura Interceptor | The second part triggers when it has connived, so its target is chosen only then (CR 603.12, 701.50b). |
+| Bronze Cudgels | Each resolution of this ability this turn counts, this one and copies included. The size is set once (CR 608.2h, 611.2c). |
+| Evolving Door | The number of colours is read from the sacrificed creature as it last was. The exiled card is cast for its cost while the ability resolves (CR 608.2g, 608.2h). |
+| Biomantic Mastery | The two targets are different players. Each number is counted right before its draw (CR 115.3, 608.2c). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
