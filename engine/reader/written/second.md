@@ -1941,3 +1941,17 @@ Part Q repaired them in 7e84a50a, and part X read them again with the lab of tha
 Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
 
 Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
+
+## Part L: 60 records of its next round, read by part R
+
+Part R read the text, the rulings, the compiled forms and the new rules in the lab of f6c73355. 58 were right as they were, and two were changed.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Reyhan, Last of the Abzan | Changed as part R asked. My trigger heard the graveyard too, next to the one of phase's record, so a creature that died triggered it twice. Now it names only the command zone. | CR 603.2c |
+| Tazri, Stalwart Survivor | Changed as part R asked. The ability that is given is a mana ability, and without saying so it went over the stack. | CR 605.1a |
+| Aetherplasm, Doomsday Confluence, Idris, Profaner of the Dead, Spy Kit, Stangg | They were settled before in words that the importer doesn't know, or not all of them. These say the same and compile. | |
+| Stangg, Echo Warrior | Right, with a simplification: when he has left before the ability resolves, the Twin gets no copies of what he wore last. It is in the list of faults. | CR 608.2h |
+| Channel | Right, with a simplification: life for mana isn't offered in the middle of a payment. It is in the list of faults. | CR 605.3a |
+| Unstable Glyphbridge | Right, with a simplification: a planeswalker that was attacked and is gone by now counts for its owner. | CR 506.2 |
+| the other 50 | Right as written. | |
