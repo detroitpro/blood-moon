@@ -744,7 +744,7 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
-- `Landwalk` takes `ChosenType`, after a choice of a land type. `Saddle` and `Unearth` can be given: `Unearth` until end of turn, to the cards in a graveyard now. `JumpStart` can be given as flashback is.
+- `Landwalk` takes `ChosenType`, after a choice of a land type. `Saddle` and `Unearth` can be given: `Unearth` and `Embalm` until end of turn, to the cards in a graveyard now or to one target there. `JumpStart` can be given as flashback is.
 - A cost `Sacrifice` with `half: "Up"` is half of those, rounded up. `CantBeAttacked` is a static mode for a planeswalker.
 - `AttachToPlayerAsTurned` is a static mode of an Aura with enchant player: as a permanent turns into it, its controller chooses a player for it.
 - `ManaSpentToCast` with the scope `ResolvingActivation` takes `DistinctColors`: how many colors were spent on this activated ability.
