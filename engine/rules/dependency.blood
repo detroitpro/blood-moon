@@ -12,40 +12,108 @@ priv const ABILITIES: u32 = 6
 @inline priv fn abilities_depend(t: cards.Book, sources: [state.Obj], silences: bool) -> bool {
     (silences || t.has_word_askers()) && !sources.is_empty()
 }
+/// A static ability that may have to wait, and the effect that it waits for.
+@derive(Copy) priv struct Waiter { at: u64, by: Option<u64> = .None, done: bool = false }
+
 /// Applies this layer. An effect that depends on others waits for them, and otherwise the oldest one goes first (CR 613.7, 613.8b).
+/// What a boost is on was settled as it began, so only static abilities wait. There can be thousands of boosts, from an ability that
+/// costs nothing, and hardly ever more than a few that wait: nothing here compares each effect with each other one.
 @cold priv fn apply_abilities(t: cards.Book, s: state.State, sources: [state.Obj], mut affected: Map<u64, Vec<state.Obj>>) {
-    let boosts = s.boosts()
-    let waiting: Vec<AbilityEffect> = []
-    let next: u64 = 0
-    for source in sources {
-        let x = s.object(source)
-        while next < boosts.len() && boosts[next].stamp < x.stamp { waiting.push(AbilityEffect { source: state.NOTHING, at: next.to_u32() }); next += 1 }
-        let all = if x.zone is .Graveyard {
-            let span = grave_words(t, s, source)
-            CardAbilities { at: span.first, end: span.first + span.count }
-        } else { card_abilities(t, s, source, .Static) }
-        while next_card_ability(mut all) is .Some(at) {
-            let change = t.static_of(at).change
-            if (if change is .Be(id) { loan_layers(t.loan(id)) & (1u32 << ABILITIES) != 0 } else { change.layer() == ABILITIES }) { waiting.push(AbilityEffect { source, at }) }
+    let (all, silences) = ability_effects(t, s, sources)
+    let waiters = [Waiter { at: i } for i in 0..all.len() if all[i].source != state.NOTHING && (silences || t.asks_words(all[i].at)) && !began(t, all[i])]
+    let done = Vec.filled<bool>(all.len(), false)
+    let left = all.len()
+    // The oldest one that never waits. What was applied before it out of turn is `done`.
+    let plain: u64 = 0
+    while left > 0 {
+        while plain < all.len() && (done[plain] || waiters.any({ w => w.at == plain })) { plain += 1 }
+        let pick = plain
+        for k in 0..waiters.len() {
+            if waiters[k].done { continue }
+            if waiters[k].at > pick { break }
+            if !waits(t, s, all, done, mut waiters, k, affected) { pick = waiters[k].at; break }
         }
-    }
-    while next < boosts.len() { waiting.push(AbilityEffect { source: state.NOTHING, at: next.to_u32() }); next += 1 }
-    let settled = false
-    while !waiting.is_empty() {
-        let first: u64 = 0
-        if !settled {
-            let waits: Vec<Vec<u64>> = [[j for j in 0..waiting.len() if j != i && depends(t, s, waiting[i], waiting[j], affected)] for i in 0..waiting.len()]
-            // shortcut: once nothing waits, nobody asks again (CR 613.8c). Two effects could still decide about a third only together.
-            settled = waits.all({ w => w.is_empty() })
-            // Those that wait for each other in a circle go by age (CR 613.8b).
-            first = for i in 0..waiting.len() { if waits[i].all({ j => leads_to(waits, j, i) }) { break i } } else { 0 }
-        }
-        let e = waiting[first]
-        waiting = [waiting[i] for i in 0..waiting.len() if i != first]
+        if pick == all.len() { pick = for w in waiters { if !w.done { break w.at } } else { return } }
+        let e = all[pick]
         let objects = reached(t, s, e, affected)
         change_all(t, s, e, objects)
         if e.source != state.NOTHING && lasts(t, e) { affected.insert(static_key(e.source, e.at), objects) }
+        done[pick] = true
+        for w in mut waiters { if w.at == pick { w.done = true } }
+        left -= 1
     }
+}
+/// The effects of this layer from the oldest to the newest, and whether one of them takes all abilities.
+priv fn ability_effects(t: cards.Book, s: state.State, sources: [state.Obj]) -> (Vec<AbilityEffect>, bool) {
+    let boosts = s.boosts()
+    let all: Vec<AbilityEffect> = []
+    let silences = false
+    let next: u64 = 0
+    for k in 0..sources.len() + 1 {
+        let until = if k < sources.len() { s.object(sources[k]).stamp } else { std.u32.MAX }
+        while next < boosts.len() && (k == sources.len() || boosts[next].stamp < until) {
+            let b = boosts[next]
+            if b.loan != cards.NO_LOAN && s.object(b.on).zone is .Battlefield {
+                let loan = t.loan(b.loan)
+                if loan_layers(loan) & (1u32 << ABILITIES) != 0 { silences = silences || loan.silent; all.push(AbilityEffect { source: state.NOTHING, at: next.to_u32() }) }
+            }
+            next += 1
+        }
+        if k == sources.len() { break }
+        let source = sources[k]
+        let own = if s.object(source).zone is .Graveyard {
+            let span = grave_words(t, s, source)
+            CardAbilities { at: span.first, end: span.first + span.count }
+        } else { card_abilities(t, s, source, .Static) }
+        while next_card_ability(mut own) is .Some(at) {
+            let change = t.static_of(at).change
+            let here = if change is .Be(id) {
+                let loan = t.loan(id)
+                silences = silences || loan.silent
+                loan_layers(loan) & (1u32 << ABILITIES) != 0
+            } else { change.layer() == ABILITIES }
+            if here { all.push(AbilityEffect { source, at }) }
+        }
+    }
+    (move all, silences)
+}
+/// Whether waiter `k` has to wait. Those that wait for each other in a circle don't: they go by age (CR 613.8b).
+///
+/// shortcut: once it waits for an effect, it does so until that is applied, also when another one has made it independent (CR 613.8c).
+priv fn waits(t: cards.Book, s: state.State, all: [AbilityEffect], done: [bool], mut waiters: Vec<Waiter>, k: u64, affected: Map<u64, Vec<state.Obj>>) -> bool {
+    if waiters[k].by is .Some(j) && !done[j] { return true }
+    let me = all[waiters[k].at]
+    // The same boost on the same creature again does nothing new, so one of them is enough.
+    let tried: Vec<(state.Obj, u32, u32, u64)> = []
+    for j in 0..all.len() {
+        if done[j] || waiters.any({ w => w.at == j }) { continue }
+        if all[j].source == state.NOTHING {
+            let b = s.boosts()[all[j].at.to_u64()]
+            let key = (b.on, b.loan.at, b.chosen, b.blocked_gains)
+            if tried.contains(key) { continue }
+            tried.push(key)
+        }
+        if depends(t, s, me, all[j], affected) { waiters[k].by = .Some(j); return true }
+    }
+    for v in 0..waiters.len() {
+        if v == k || waiters[v].done || !depends(t, s, me, all[waiters[v].at], affected) { continue }
+        if !leads_back(t, s, all, waiters, v, k, affected) { waiters[k].by = .Some(waiters[v].at); return true }
+    }
+    false
+}
+/// Whether waiter `from` depends on `to`, or on another one that does.
+priv fn leads_back(t: cards.Book, s: state.State, all: [AbilityEffect], waiters: [Waiter], from: u64, to: u64, affected: Map<u64, Vec<state.Obj>>) -> bool {
+    let seen: Vec<u64> = [from]
+    let at: u64 = 0
+    while at < seen.len() {
+        for v in 0..waiters.len() {
+            if waiters[v].done || seen.contains(v) || !depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at], affected) { continue }
+            if v == to { return true }
+            seen.push(v)
+        }
+        at += 1
+    }
+    false
 }
 /// Whether it goes on in a later layer, for the same objects (CR 613.6).
 priv fn lasts(t: cards.Book, e: AbilityEffect) -> bool { t.static_of(e.at).change is .Be(id) && loan_layers(t.loan(id)).popcount() > 1 }
@@ -97,14 +165,4 @@ priv fn depends(t: cards.Book, s: state.State, e: AbilityEffect, other: AbilityE
     let after = reached(t, s, e, affected)
     for (o, look) in looks { s.see(o, look) }
     before != after
-}
-/// Whether `from` waits for `to`, or for something that does.
-priv fn leads_to(waits: Vec<Vec<u64>>, from: u64, to: u64) -> bool {
-    let seen: Vec<u64> = [from]
-    let at: u64 = 0
-    while at < seen.len() {
-        for k in waits[seen[at]] { if k == to { return true }; if !seen.contains(k) { seen.push(k) } }
-        at += 1
-    }
-    false
 }
