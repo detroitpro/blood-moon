@@ -358,3 +358,8 @@ Triggers and conditions:
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn` for some permanents only, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNonManaActivatedAbility` and `DoubleFaced` are properties.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
+- `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
+- `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
+- `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
+- `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
