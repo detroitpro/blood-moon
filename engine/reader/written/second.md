@@ -631,7 +631,7 @@ Phase wrote one sentence of each as a static ability that changes nothing, and w
 | Card | Difference between the two | Rule |
 | --- | --- | --- |
 | Archon of Coronation | The player is named as "you" in two ways. | CR 120.3a |
-| Radiant Destiny | None. | CR 702.131a |
+| Radiant Destiny | None. | CR 702.131c |
 | Seton's Desire | None. | CR 509.1c |
 | Unable to Scream | None. | CR 708.7 |
 | Wardscale Dragon | One also says "during combat". A creature is only attacking during combat. | CR 508.1k, 601.3 |
