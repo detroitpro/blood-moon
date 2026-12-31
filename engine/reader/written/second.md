@@ -1472,3 +1472,9 @@ My own versions are in `second-r-x.json`, written before I opened `open-x.json`.
 - **Mindblade Render:** part X is right. It triggers once for the whole combat damage event. My version would have triggered once for each Warrior.
 - **Fatal Grudge:** needs part T's `scope_timing`. In part T's lab it compiles to what the text says.
 - **Knollspine Dragon** with an empty hand: the engine lets the player discard no cards, and the draw follows.
+
+The next nine (32f2cbba) stay too: Carrionette, Emergent Sequence, Livio, Xathrid Gorgon, Induced Amnesia, Tamiyo Meets the Story Circle, Lockjaw, Martha Jones, Sizzling Soloist (with part U's words). Six compile to the same rules. The other three:
+
+- **Emergent Sequence:** part X also takes away other creature types, as "becomes a Fractal creature" says. That is the better one.
+- **Induced Amnesia:** the same number, counted in two ways.
+- **Carrionette:** the text exiles both in one instruction. My version does that with `ExileTogether`, and part X's exiles one after the other. Both give the same result in every case that I could think of.
