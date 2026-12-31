@@ -9,6 +9,8 @@ priv struct Reading {
     gift: bool = false
     from_giver: bool = false
     keeps_attackers: bool = false
+    /// "Two or more creatures you control attack a player": those that attack that same player.
+    counts_at_attacked: bool = false
     attachment_group: bool = false
     hideaway: bool = false
     dig_reveal: Option<cards.DigReveal> = .None
@@ -31,6 +33,11 @@ priv struct Reading {
     payment_may_have_limit: bool = false
     /// The effects before this branch are available as context but cannot be rewritten.
     branch_start: u64 = 0
+    /// Where the last instruction begins, and when this one is followed in its place.
+    instruction_start: u64 = 0
+    /// Whether something had been moved before that instruction.
+    had_moved: bool = false
+    replaces: Option<cards.ConditionId> = .None
     in_vote: bool = false
     ballot: Option<u32> = .None
     voter_scoped: bool = false
@@ -444,13 +451,13 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     let prev_ctrl_labels = r.controller_labels
     if choice.is_none() && player_batch.is_none() && !r.in_each && r.scope is .Some(who) &&
         (who is .EachPlayer || who is .EachOpponent || who is .EachTeammate || who is .DidIt || who is .OwnersOfExiled ||
-            who is .YouAndTarget(_) || who is .YouAndThat || who is .OpponentsOfThatPlayer || who is .Targets { .. }) &&
+            who is .YouAndTarget(_) || who is .YouAndThat || who is .OpponentsOfThatPlayer || who is .OpponentsAttackingToo || who is .Targets { .. }) &&
         tag(e.get("library_shuffle") ?? e) != "TerminalShuffle" {
         let has_followup = next is .Some(nx) && !nx.is_null() && text_in(nx, "sub_link") == "" && !has_field(nx, "player_scope") &&
             (is_outcome_cond(nx.get("condition") ?? nx) || mentions(nx.get("condition") ?? nx, "CurrentScopeSucceeded"))
         let owner_return = !r.may && (who is .EachPlayer || who is .OwnersOfExiled) && tag(e) == "ChangeZoneAll" && tag(e.get("target") ?? e) == "ExiledBySource"
         let shared_move = !r.may && !r.later && who is .EachPlayer && all_players_move(e)?
-        if !owner_return && !shared_move && (r.may || has_field(a, "unless_pay") || r.later || tag(e) == "SearchLibrary" || tag(e) == "ChangeZoneAll" || tag(e) == "Scry" || tag(e) == "Surveil" || who is .DidIt || who is .OwnersOfExiled || has_followup) {
+        if !owner_return && !shared_move && (r.may || has_field(a, "unless_pay") || r.later || tag(e) == "SearchLibrary" || tag(e) == "ChangeZoneAll" || tag(e) == "Scry" || tag(e) == "Surveil" || who is .DidIt || who is .OwnersOfExiled || who is .OpponentsAttackingToo || has_followup) {
             loop_who = .Some(who)
             r.scope = .Some(.Their)
             r.in_each = true
@@ -542,6 +549,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     let moved = r.moved_itself
     let other: Option<cards.Effects> = if a.get("else_ability") is .Some(x) && !x.is_null() { .Some(otherwise(a, x, mut r, mut b)?) } else { .None }
     let start = r.effects.len()
+    let had_moved = moved_just_now(r)
     if other.is_some() { if r.in_repeat { fail Unsupported { what: "repeat_for with else_ability" } }; r.branch_start = start; r.only = .Always }
     else if r.in_repeat { r.only = .Always }
     let before = r.targets.len()
@@ -713,7 +721,7 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     } else if a.get("distribute") is .Some(how) && !how.is_null() { divided(e, how, number_in(a, "declares_chosen_group"), mut r, mut b)? }
     else {
         let threshold = counter_duration(a, e, mut b)?
-        effect(e, duration_of(a), number_in(a, "declares_chosen_group"), mut r, mut b, text_in(a, "description"), threshold)?
+        if r.replaces.is_none() || tag(e) != "NoOp" { effect(e, duration_of(a), number_in(a, "declares_chosen_group"), mut r, mut b, text_in(a, "description"), threshold)? }
     }
     if r.join && tag(e) == "PutCounter" {
         if independent || link != "" || r.scope.is_some() || r.in_repeat || is_simultaneous || has_field(a, "unless_pay") {
@@ -757,9 +765,15 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
     }
     let how = tag(at(a, "condition") ?? a)
     if (how == "AdditionalCostPaidInstead" || how == "ConditionInstead" || how == "CastVariantPaidInstead") && r.targets.len() > before {
-        if how != "AdditionalCostPaidInstead" || !r.gift { fail Unsupported { what: "another target instead" } }
-        let paid = b.add_condition(.GiftPromised)
+        if how != "AdditionalCostPaidInstead" { fail Unsupported { what: "another target instead" } }
+        let paid = b.add_condition(if r.gift { .GiftPromised } else { .PaidExtra })
         for i in before..r.targets.len() { r.targets[i].only = paid }
+        if !r.gift {
+            // "If this spell was kicked, exile target nonland permanent instead": only one of the two has a target (CR 601.2c, 702.33d).
+            if start != 1 || r.branch_start != 0 { fail Unsupported { what: "another target instead of one of several instructions" } }
+            let unpaid = b.add_condition(.Not(paid))
+            for i in 0..before { r.targets[i].only = unpaid }
+        }
     }
     if tag(e) == "GenericEffect" && r.targets.len() == before + 1 {
         let description = std.text.ascii_lower_str(text_in(a, "description"))
@@ -794,6 +808,20 @@ priv fn chain(a: std.json.DocNode, activated: bool, mut r: Reading, mut b: cards
             unless(x, mut r, mut b)?
         }
     }
+    if r.replaces is .Some(this) {
+        if tag(e) == "NoOp" && next is .Some(then) && !then.is_null() {
+            // The new instruction has a condition too, and phase writes it as what follows on nothing.
+            let inner = Reading { branch_start: start, replaces: .None, ..r.clone() }
+            chain(then, activated, mut inner, mut b)?
+            if inner.targets.len() != r.targets.len() { fail Unsupported { what: "instead of something with a condition" } }
+            for k in start..inner.effects.len() { r.effects.push(inner.effects[k]) }
+            next = .None
+        }
+        if r.targets.len() != before { fail Unsupported { what: "another target instead" } }
+        join_instead(this, start, mut r, mut b)?
+    }
+    r.instruction_start = start
+    r.had_moved = had_moved
     if r.announces_for != cards.Ref.You && r.targets.len() == before { fail Unsupported { what: "a separate target chooser without a target" } }
     if r.several is .Some(_) { fail Unsupported { what: "several of something that isn't a target" } }
     if r.scope is .Some(.Defending) && r.other != "attack_target" {
@@ -1134,13 +1162,16 @@ priv fn when_you_do(a: std.json.DocNode, mut r: Reading, mut b: cards.Book) fail
     chain(a, false, mut then, mut b)?
     let does = b.add_spell(cards.Spell { targets: b.targets(then.targets), effects: b.effects(then.effects), divided: then.divided })
     let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does, payment_x: paid_x, payment_count: paid_repeatedly, passes_result, captures }])
+    // "When you put a creature onto the battlefield this way, it ...": that ability speaks of what just came.
+    let names_moved = r.effects[r.effects.len() - 1].what is .PutOntoField { .. } && mentions(a, "CostPaidObject")
+    let fires: cards.Effect = if names_moved { .TriggerMoved(place.first) } else { .Trigger(place.first) }
     let gate: Option<cards.If> = if a.get("condition") is .Some(x) && reflex_gate(x) is .Some(i) { .Some(only_if(item(at(x, "conditions")?, i), r, mut b)?) } else { .None }
     r.may = false
     r.only = .Done
     if gate is .Some(when) && !(when is .Done) {
-        let yes = b.effects([cards.always(.Trigger(place.first))])
+        let yes = b.effects([cards.always(fires)])
         add_step(mut r, .Branch { when, yes, no: b.effects([]) })
-    } else { add_step(mut r, .Trigger(place.first)) }
+    } else { add_step(mut r, fires) }
 }
 /// "When you discard a nonland card this way": the place of the condition besides "when you do". It is checked right
 /// away (CR 603.12).
@@ -1220,10 +1251,35 @@ priv fn otherwise(a: std.json.DocNode, x: std.json.DocNode, mut r: Reading, mut 
 /// "If it was kicked, it does this instead": the step before is for when it wasn't.
 priv fn instead(this: cards.ConditionId, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
     let last = r.effects.len()
-    if last == r.branch_start || r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may { fail Unsupported { what: "instead of something with a condition" } }
+    if last == r.branch_start { fail Unsupported { what: "instead of something with a condition" } }
+    if r.effects[last - 1].only != cards.If.Always || r.effects[last - 1].may {
+        if r.instruction_start < r.branch_start || r.instruction_start >= last { fail Unsupported { what: "instead of something with a condition" } }
+        // That instruction has a condition of its own, a choice or a price: both become the branches of one step.
+        r.replaces = .Some(this)
+        r.only = .Always
+        return
+    }
     // It is asked once. The first text may make it true: "threshold: instead ...".
     r.effects[last - 1].only = .When(b.add_condition(.Not(this)))
     r.only = .Otherwise
+}
+/// The last instruction and the one that begins at `start` become two branches (CR 608.2c).
+priv fn join_instead(this: cards.ConditionId, start: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let from = r.instruction_start
+    r.replaces = .None
+    if r.effects.len() == start || from >= start { fail Unsupported { what: "instead of something with a condition" } }
+    let old = r.effects.slice(from, start)
+    let new = r.effects.slice(start, r.effects.len())
+    // "If you do, put a counter on it": the question whether you did belongs to both.
+    let outer: cards.If = if old[0].only is .Done || old[0].only is .NotDone { old[0].only } else { .Always }
+    if old[0].only is .Otherwise || old[0].only is .AsBefore { fail Unsupported { what: "instead of something with a condition" } }
+    if outer != cards.If.Always { old[0].only = .Always }
+    // "You may return it to your hand. You may put it onto the battlefield instead": then all three are possible.
+    if old[0].may && new.len() == 1 && new[0].may {
+        for i in 0..old.len() { new.push(if i == 0 { cards.Do { only: .NotDone, ..old[0] } } else { old[i] }) }
+    }
+    r.effects.truncate(from)
+    r.effects.push(cards.Do { what: .Branch { when: .When(this), yes: b.effects(new), no: b.effects(old) }, may: false, only: outer })
 }
 /// "Unless its controller pays {1}": asks first, and then the step is for when they didn't.
 priv fn unless(x: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
@@ -1275,6 +1331,7 @@ priv fn each(x: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported }
             }
             if count == 1 { .Target(first) } else { .Targets { first, count } }
         }
+        "OpponentAttackingEnchantedPlayer" if r.is_trigger && !r.delayed && !r.reflex => { only(x, "player_scope", "|type|")?; .OpponentsAttackingToo }
         "OwnersOfCardsExiledBySource" => { only(x, "player_scope", "|type|")?; .OwnersOfExiled }
         "AnyOf" => {
             only(x, "player_scope", "|type|filters|")?
@@ -1597,7 +1654,7 @@ priv fn later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book
     // "Under that player's control at the beginning of their next upkeep".
     if step_target != 0 && subject.is_none() && mentions(what, "TriggeringPlayer") { subject = .Some(.Target(step_target - 1)); delayed_player = "TriggeringPlayer" }
     let keep: cards.Ref = .You
-    r.has_moved = moved_just_now(r) && (r.only != cards.If.NotDone || leaves_in_exile(r))
+    r.has_moved = if r.replaces.is_some() { r.had_moved } else { moved_just_now(r) && (r.only != cards.If.NotDone || leaves_in_exile(r)) }
     if names.len() > 1 { fail Unsupported { what: "something later, about two things" } }
     if moment is .Dies {
         let who = at(when, "filter")?
@@ -1736,7 +1793,7 @@ priv fn step_objects(e: cards.Effect) -> StepObjects {
         .Lend { what: .Picked, .. } | .Pump { what: .Picked, .. } | .PutCounters { what: .Picked, .. } |
         .GainControl { what: .Picked, .. } | .Tap(.Picked) | .Untap(.Picked) | .Goad { what: .Picked } => .KeepPicked,
         .Reveal { .. } | .Find { reveal: true, .. } | .LookAtTop { .. } | .ShowHand { .. } | .ExileTop { face_down: false, .. } => .Shown,
-        .Exile { .. } | .ExileWithCounters { .. } | .ExileTogether(_) | .PutOntoField { .. } | .ExileTop { .. } | .ExileThrough { .. } | .RevealUntil { .. } | .MoveAll { .. } |
+        .Exile { .. } | .ExileWithCounters { .. } | .ExileTogether(_) | .PutOntoField { .. } | .UnderControlOf { .. } | .ExileTop { .. } | .ExileThrough { .. } | .RevealUntil { .. } | .MoveAll { .. } |
         .Search { .. } | .SearchForEach { .. } | .Take { .. } | .TakeByCategory { .. } | .MoveTracked { .. } |
         .Counter(_) | .CounterToExile(_) | .CounterToHand(_) | .CounterAll(_) | .CounterEachUnlessPaid { .. } => .Moved,
         .Shuffle(_) => .Shuffled,

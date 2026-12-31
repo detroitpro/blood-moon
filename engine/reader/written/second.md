@@ -623,3 +623,24 @@ The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), th
 | Valor's Reach | First | CR 508.3d | The number is that of the whole declaration, also when several players of the team attack together. |
 | Your Nightmares Are Delicious | First | CR 107.1b | The hand size minus five is enough. A negative number of cards is zero. |
 | Your Plans Mean Nothing | Second | CR 115.1d | Any number of players can be the targets, without a limit in the record. |
+
+## Part K's combat drafts
+
+The first drafts are in [combat-2.json](combat-2.json), the independent second ones in [second-n-2.json](second-n-2.json). There are 107 second records. Three of them are not fully independent, because a lookup showed pieces of still older drafts: Norn's Decree, Rampaging Geoderm and Nemesis Phoenix. 75 pairs compile to the same rules. Fourteen cards had an accepted record already, and it stays. In fifteen more pairs only the words differ: Anowon, the Ruin Thief, Capricopian, General Jarkeld, Nemesis Phoenix, Path of Mettle, Rampaging Geoderm, Rite of Replication, Sab-Sunen, Luxa Embodied, Spellbinding Soprano, Tahngarth, First Mate, The Muckslinger Gang, Ursine Monstrosity, Valgavoth, Terror Eater, Wardscale Dragon and Winter, Misanthropic Guide. The others are settled like this.
+
+| Card | Preferred | Rule | Decision |
+| --- | --- | --- | --- |
+| Balduvian Warlord | First | CR 506.4, 509.1h | The creature leaves combat before it blocks again. Otherwise it would block both attackers. |
+| Dimir Strandcatcher | Second | CR 111.6 | Only cards count, and a token isn't a card. Only opponents count as attacked. |
+| Hero's Uncle | First | CR 608.2c | Who doesn't search doesn't shuffle. |
+| Hollow Warrior | First | CR 509.1d | The cost is for the creature that blocks, and not for each attacker it blocks. |
+| Ib Halfheart, Goblin Tactician | Both | CR 608.2h | The first draft takes the blockers from the history of this combat, because the attacker is gone. "Blocking" is added, so that a creature that an effect took out of combat isn't hit. |
+| Mirkwood Trapper | Second | CR 508.3e | Phase's own record of the first ability is right, so only the second one is written. |
+| Outmaneuver | Second | CR 510.1c | The text has no choice: the creatures assign their damage as though they weren't blocked. |
+| Predatory Focus | Second | CR 611.2c | The rulings: whoever chooses it can't have any creature deal damage to blockers, and it also applies to creatures that come later. |
+| Razorfield Ripper | First | CR 702.151b | While it is attached it isn't a creature. The record needs that static ability. |
+| Rigo, Streetwise Mentor | Second | CR 508.3e, 603.2c | It triggers once for each player or planeswalker that is attacked like this. |
+| Shredder, Shadow Master | First | CR 603.7 | The effect for the copies already sacrifices them at the end of combat. |
+| The Beamtown Bullies | Second | CR 400.7 | It could be read only in this form. What follows is about the new permanent, and the importer sees that now. |
+
+Both writers had the same fault in No Quarter: the importer compared the power of a creature with its own. The accepted record is the same, and the importer compares the two creatures of the block now (CR 509.3d).
