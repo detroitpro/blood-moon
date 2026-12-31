@@ -12,7 +12,8 @@ priv struct News {
     others_seat: state.Seat = NOBODY
     is_spell: bool = false
     /// Counters: which kind, and how many there were before. For exert and enlist, `had` holds its linked trigger plus one.
-    /// For a die it is the number it shows, with its number of sides 16 bits higher.
+    /// For a die it is the number it shows, with its number of sides 16 bits higher, and 24 bits higher how many its player
+    /// has rolled this turn, with this one, up to 255.
     /// For a loyalty ability it is the counters removed for it, and for another ability 1 if it's a power-up ability.
     /// For a loyalty ability it is how many were removed to activate it.
     counter: cards.Counter = cards.PLUS
@@ -135,13 +136,15 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
         if !aims_fit(t, s, g, ability, Eye { you: x.controller, source: o, spell: o }) { return }
     }
     if g.on is .GetsPlayerCounters && g.counter != n.counter { return }
+    if g.on is .RollsToVisit && ((g.roll_mask != 0 && (n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || n.amount < g.reach.to_u32()) { return }
+    if g.on is .PutsSticker && g.roll_mask != 0 && g.roll_mask & n.amount == 0 { return }
     if g.first_this_turn && !n.first_this_turn { return }
     if g.on is .Clashed && n.amount < g.reach.to_u32() { return }
     if g.on is .Expends && (n.had >= g.reach.to_u32() || n.amount < g.reach.to_u32()) { return }
     if g.on is .LosesCounters && ((g.counter != cards.EVERY_COUNTER && g.counter != n.counter) || (g.reach == 1 && n.amount != n.had)) { return }
     // The natural result is the number on the die (CR 706.2). `ANY_HIGHEST` is the most this die can show.
     if g.on is .RolledDie && g.exact_damage {
-        if n.planar_die || n.had & 0xFFFF != (if g.reach == cards.ANY_HIGHEST { n.had >> 16 } else { g.reach.to_u32() }) { return }
+        if n.planar_die || n.had & 0xFFFF != (if g.reach == cards.ANY_HIGHEST { (n.had >> 16) & 255 } else { g.reach.to_u32() }) { return }
     } else if g.on is .RolledDie && ((g.roll_mask != 0 && (n.planar_die || n.amount >= 32 || (g.roll_mask >> n.amount) & 1 == 0)) || (g.reach > 0 && (n.planar_die || n.amount < g.reach.to_u32()))) { return }
     if g.on is .PlanarDieRolled && g.roll_mask != 0 && (g.roll_mask >> n.amount) & 1 == 0 { return }
     if g.on is .FlippedCoin && ((g.reach == 1 && n.amount == 0) || (g.reach == 2 && n.amount != 0)) { return }
@@ -264,6 +267,8 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
 /// How often this has happened to that player this turn, this time too.
 priv fn nth(t: cards.Book, s: state.State, n: News, what: cards.FilterId, e: Eye) -> u32 {
     if n.on is .Draws { return s.player(n.who).drawn.to_u32() }
+    // Of several dice at once each one is told on its own, and this says which of the turn it was.
+    if n.on is .RolledDie { return n.had >> 24 }
     let count: u32 = 0
     if what != cards.NO_FILTER && !fits_filter(t, s, what, n.object, e) { return 0 }
     for h in s.happened() { if h.did == cards.Did.Cast && h.seat == n.who && (what == cards.NO_FILTER || it_was(t, s, h, what, e)) { count += 1 } }
@@ -508,19 +513,17 @@ priv fn place_player_counters(t: cards.Book, seat: state.Seat, kind: cards.Count
     if kind == cards.ENERGY { state.commit(mut s, .Energy { seat, by: std.num.min(amount, 65535u32).to_i32() }) }
     if kind == cards.RAD { state.commit(mut s, .Rad { seat, by: std.num.min(amount, 65535u32).to_i32() }) }
     if kind == cards.EXPERIENCE { state.commit(mut s, .Experience { seat, by: amount }) }
+    if kind == cards.TICKET { state.commit(mut s, .Tickets { seat, by: std.num.min(amount, 65535u32).to_i32() }) }
     if anyone_hears(t, s, cards.When.GetsPlayerCounters.bit()) { tell(t, News { on: .GetsPlayerCounters, object: state.NOTHING, who: seat, amount, counter: kind }, mut s) }
 }
 /// Doubling each kind of counter places all those kinds simultaneously (CR 701.9e).
 priv fn double_each_counter(t: cards.Book, what: cards.Ref, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let recipients = if what is .You || (what is .Target(i) && r.aimed[i.to_u64()].at is .Player(_)) { players(what, r, s) } else { [] }
     for seat in recipients {
-        let p = s.player(seat)
-        if p.out { continue }
+        if s.player(seat).out { continue }
         let changes: Vec<(cards.Counter, u32)> = []
-        for (kind, count) in [(cards.POISON, p.poison.to_u32()), (cards.ENERGY, p.energy.to_u32()), (cards.RAD, p.rad.to_u32()), (cards.EXPERIENCE, p.experience)] {
-            if count > 0 {
-                changes.push((kind, replaced(t, s, Proposal { on: .Counters, seat, actor: .Some(r.eye.you), counter: kind, amount: count })?))
-            }
+        for (kind, count) in s.counters_of_player(seat) {
+            changes.push((kind, replaced(t, s, Proposal { on: .Counters, seat, actor: .Some(r.eye.you), counter: kind, amount: count })?))
         }
         for (kind, n) in changes { place_player_counters(t, seat, kind, n, mut s) }
     }
@@ -714,6 +717,7 @@ priv fn move_all_with_notices(t: cards.Book, all: [state.Obj], to: state.Zone, m
     positions: [u32] = [], by: Option<state.Seat> = .None, resolved_spell: bool = false, move initial_destinations: Vec<state.Zone> = [],
     move individual_positions: Vec<u32> = []) -> MoveNotices needs { Ask } fails { Paused } {
     let destinations = move initial_destinations
+    if s.has_attraction_cards() { destinations = to_the_junkyard(all, to, move destinations, s) }
     let library = LibraryMoves { positions: move individual_positions }
     let finality = to == state.Zone.Graveyard && s.other_counters().any({ c => c.kind == cards.FINALITY })
     let commander_move = !s.commanders().is_empty() && (to == state.Zone.Hand || to == state.Zone.Library)
