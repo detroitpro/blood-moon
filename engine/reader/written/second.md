@@ -1866,6 +1866,20 @@ Part R wrote down what each card has to do before it opened my records (102a7e9d
 Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
 
 The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
+
+## Part L: 74 records of open-l.json
+
+Part R wrote its own versions of all of them first ([second-r-l2.json](second-r-l2.json)) and then compared the compiled forms. All 74 are settled. 70 stay as they were written, and four were changed (below). Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought were read last, in a newer lab. Part R read Stream of Thought against the text and the rulings only, because its own version doesn't compile.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Currency Converter | Changed as part R asked. Each token has a condition of its own. In my first version the Rogue also came when no card was exiled and nothing moved. | CR 608.2c |
+| Magnanimous Magistrate | Changed as part R asked. The ability triggers with too few counters too, because more can be added in response. Removing them is only offered when there are enough. | CR 603.4, 608.2d |
+| Shifty Doppelganger | Settled, and changed for the control of the card. The text names nobody, so it comes back under the control of the player whose ability it is. For Tatsumasa the text names the owner. | CR 110.2a |
+| Lurker | Settled, and changed. What attacked or blocked this turn can be a target, also when it is no creature any more. | CR 608.2i |
+| Myr Superion, Tolaria | Two older records of mine that compile now. Part R agrees with both. | CR 106.6, 702.22 |
+| Goblin Assassin | Stays refused. The flips of several players don't say whose coin it is, all flip before anybody sacrifices, and nobody wins or loses this flip. | CR 101.4, 705.2 |
+
 ## Part R: the last six records of part T's table so far, read by part X
 
 | Card | Decision | Rule |
@@ -1933,3 +1947,11 @@ Of the 33 cards that play from phase's record 30 are right. Part R found three w
 | Step Between Worlds | One player shuffled and drew before the next one decided. All decide first. | ruling, CR 101.4 | repaired in the importer |
 | Turtles in Time | The same. | ruling, CR 101.4 | repaired in the importer |
 | Zenos yae Galvus | Its back face chooses an opponent as it transforms. Ours was a trigger that players could respond to. | CR 603.6d | refused until the engine can do something as a permanent transforms |
+
+## Part Q's 173 records, the ones that were held back
+
+Part Q repaired them in 7e84a50a, and part X read them again with the lab of that commit: text, rulings, the compiled form and the engine code behind it. Part S read six of them at the same time and settled them with the same records. Ten are settled: Firemane Commando, Kinzu of the Bleak Coven, Winter, Chandra, Heart of Fire, Come Back Wrong, The Great Aurora, Thought Prison, Shiko and Narset, Viewpoint Synchronization, Pitchstone Wall. For all ten part X had written a record of its own from the printed text before it opened part Q's.
+
+Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
+
+Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
