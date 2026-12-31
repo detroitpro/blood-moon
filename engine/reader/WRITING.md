@@ -25,7 +25,7 @@ Use `all: true` when an unread face needs to be rebuilt, such as when phase drop
 an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
 the wrong lists even if phase reports it as complete. The replacement supplies all
 four lists. Omit `at` and `from`, account for each printed line,
-and use `keep` for line numbers represented by retained fields such as keywords.
+and use `keep` for line numbers represented by retained fields such as keywords. A keyword whose rule is in phase's triggers or abilities, such as bushido or casualty, is not enough in `keep`: write those parts too. `lab written` calls a card `lost` when parts of phase's record have no part of yours. When the card loses nothing, say why in `gone`.
 Use `fields` to revise those top-level rule fields when needed.
 
 ## A second half that the card file leaves out
@@ -292,6 +292,7 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `OpponentThenYouChoose` with a `filter`: you choose an opponent, they choose one of these that they control, and then you choose one of yours. `TrackedSet` in the next step is both, and `Fight` with `ParentTarget` twice lets them fight each other.
 - `ChooseFromZone` with `total_mana_value` instead of a `count` is "any number of cards with total mana value X or less". It takes `zone: "Graveyard"`, `zone_owner: "Controller"`, `chooser: "Controller"` and `candidate_source: "Direct"`.
 - `CastCopyWheneverVisited` follows a move into exile and a choice of an Attraction: for as long as that one stays, whenever you visit it, copy the exiled card, and you may cast the copy.
+- `RemoveAllSubtypes` with the `set` `Artifact`, in an effect that ends, takes away the artifact types it is printed with.
 - `GrantExtraLoyaltyActivations` with an `amount` and `SelfRef` lets the source use its loyalty abilities that many more times this turn.
 
 ## Words that the engine still lacks
