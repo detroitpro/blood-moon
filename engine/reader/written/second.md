@@ -1688,7 +1688,7 @@ Part R read them second, with its own versions of 24 written before it opened mi
 | Krang & Shredder | Mine. The window for one spell already leaves the choice, so `optional` is gone. It makes no difference in play: with it, the player was asked once too (`cast_now` in `rules/cast_offer.blood`). | CR 608.2d |
 | the other 29 | Both the same. | |
 
-Enduring Renewal, Gathering Stone and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
+Enduring Renewal and The Deck of Many Things are agreed by their words, but no lab compiles them yet, so they stay in [open-x.json](open-x.json) like Sizzling Soloist. Gathering Stone compiles since part L's round, and it is settled. Coin of Fate is settled too: a card exiled as a cost is recorded with the source before that is sacrificed, so the choice finds exactly those two (CR 607.2a). Telling Time is agreed by its words and waits for the look of part L that keeps cards on top. The nine Myojins and Patched Plaything can go again when the importer of part L reads their condition by itself.
 
 ## Part X: 25 older records of old-x.json
 
@@ -1852,6 +1852,20 @@ Part R wrote down what each card has to do before it opened my records (102a7e9d
 Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
 
 The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
+
+## Part L: 74 records of open-l.json
+
+Part R wrote its own versions of all of them first ([second-r-l2.json](second-r-l2.json)) and then compared the compiled forms. All 74 are settled. 70 stay as they were written, and four were changed (below). Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought were read last, in a newer lab. Part R read Stream of Thought against the text and the rulings only, because its own version doesn't compile.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Currency Converter | Changed as part R asked. Each token has a condition of its own. In my first version the Rogue also came when no card was exiled and nothing moved. | CR 608.2c |
+| Magnanimous Magistrate | Changed as part R asked. The ability triggers with too few counters too, because more can be added in response. Removing them is only offered when there are enough. | CR 603.4, 608.2d |
+| Shifty Doppelganger | Settled, and changed for the control of the card. The text names nobody, so it comes back under the control of the player whose ability it is. For Tatsumasa the text names the owner. | CR 110.2a |
+| Lurker | Settled, and changed. What attacked or blocked this turn can be a target, also when it is no creature any more. | CR 608.2i |
+| Myr Superion, Tolaria | Two older records of mine that compile now. Part R agrees with both. | CR 106.6, 702.22 |
+| Goblin Assassin | Stays refused. The flips of several players don't say whose coin it is, all flip before anybody sacrifices, and nobody wins or loses this flip. | CR 101.4, 705.2 |
+
 ## Part R: the last six records of part T's table so far, read by part X
 
 | Card | Decision | Rule |
@@ -1900,7 +1914,7 @@ They began to play with the rules of part M's third round, without a record of o
 
 ## Part Q's 173 records, the first half
 
-Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. These four aren't:
+Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read them. For 73 of them part X had written a record from the printed text first. The other 13 it only read (Blade of the Swarm, Dáin Ironfoot, Deadly Cover-Up, Empty City Ruse, False Peace, Fortified Beachhead, Fraying Sanity, Gwyndala, Heroic Return, Infinite Diversity, Kellan, Lavinia, Loot). 82 are settled. In Forth Eorlingas! the later trigger says `DamageDone` without a `valid_target`: "to one or more players" is one trigger in all (CR 603.2c). These four aren't settled:
 
 | Card | What is wrong | Rule |
 | --- | --- | --- |
@@ -1908,3 +1922,26 @@ Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read the
 | Kinzu of the Bleak Coven | The token is made also when the card couldn't be exiled. "If you do" asks for both, the life and the exile. | CR 608.2c |
 | Come Back Wrong | The record is right. The engine asks before the move whether it was a creature, so a land that was a creature for the turn comes back too. The text asks for a creature card in the graveyard. | CR 109.2a |
 | Chandra, Heart of Fire | The record is right. In a search of the graveyard and the library for any number of cards, the engine asks for at least as many as fit in the graveyard. | CR 701.23b |
+
+## Part X's first batch of open cards: 15 records and 33 cards from phase's record
+
+Part X wrote the 15 records. Part R wrote 14 of them from the printed text before it opened part X's, and for Champion of the Weird it had written down only its reading. All 15 are right and settled. Two of them play right but for something in the engine that isn't the record's:
+
+- Etched Slith: "when you do" triggers once for each counter that was put on it, and the engine triggers once in all (ruling, CR 603.2c).
+- Clockspinning: a permanent without a counter still brings the question whether to put one or to take one. It changes nothing.
+
+Of the 33 cards that play from phase's record 30 are right. Part R found three wrong:
+
+| Card | What was wrong | Rule | Now |
+| --- | --- | --- | --- |
+| Step Between Worlds | One player shuffled and drew before the next one decided. All decide first. | ruling, CR 101.4 | repaired in the importer |
+| Turtles in Time | The same. | ruling, CR 101.4 | repaired in the importer |
+| Zenos yae Galvus | Its back face chooses an opponent as it transforms. Ours was a trigger that players could respond to. | CR 603.6d | refused until the engine can do something as a permanent transforms |
+
+## Part Q's 173 records, the ones that were held back
+
+Part Q repaired them in 7e84a50a, and part X read them again with the lab of that commit: text, rulings, the compiled form and the engine code behind it. Part S read six of them at the same time and settled them with the same records. Ten are settled: Firemane Commando, Kinzu of the Bleak Coven, Winter, Chandra, Heart of Fire, Come Back Wrong, The Great Aurora, Thought Prison, Shiko and Narset, Viewpoint Synchronization, Pitchstone Wall. For all ten part X had written a record of its own from the printed text before it opened part Q's.
+
+Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
+
+Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
