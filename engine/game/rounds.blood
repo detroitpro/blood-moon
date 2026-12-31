@@ -1,0 +1,274 @@
+/// "I do this N times" (CR 733.2). The player with priority plays one round by hand and names how often it comes again. The
+/// others agree in turn order, or say after how many rounds they want to act themselves. Then every round is really played,
+/// with the same answers by the same players. So nothing can happen here that couldn't happen by hand.
+///
+/// It stops at once when an answer isn't possible any more, when a list has changed in which an answer is only a place, and
+/// when anybody but the player who asked for it has other things to choose from than in the first round.
+namespace game
+
+/// How much one request may do. Every answer counts as this many permanents, and looks at the permanents there are.
+/// shortcut: a longer row has to be asked for again, because the engine has no clock.
+priv const MOST_WORK: u64 = 4_000_000
+priv const ANSWER_WORK: u64 = 100
+/// A round with more answers than this is forgotten.
+priv const LONGEST_ROUND: u64 = 1_000
+
+/// Repeating stops before there are more things than this. No page can show them, and a server ends such a game.
+pub const MOST_THINGS: u64 = 1_000
+/// Cards, tokens and abilities on the stack, of everyone together.
+pub fn things(s: state.State) -> u64 {
+    let n = s.battlefield().len() + s.stack().len() + s.exile().len()
+    for i in 0..s.seats() { let who = state.Seat { n: i }; n += s.own(who, .Library).len() + s.own(who, .Hand).len() + s.own(who, .Graveyard).len() }
+    n
+}
+
+/// What an object is, without its number. Two of them that are alike are the same to choose from.
+@derive(Copy, Eq) priv struct Like { card: u16 = 0, how: u64 = 0, controller: u8 = 255, zone: u8 = 255, token: bool = false }
+/// How the next round finds the object of an answer again. It is the same one, if that is still there and wasn't made in the
+/// round. Otherwise it is one that is alike, with so many newer ones.
+@derive(Copy) priv struct Role { object: state.Obj, incarnation: u32, like: Like, fresh: bool, newer: u32 }
+priv struct Step { who: state.Seat, asked: rules.Question, answer: rules.Answer, about: Like, offers: Vec<Like>, roles: Vec<Role> }
+
+priv struct Rounds {
+    /// Who plays a round to repeat it.
+    by: Option<state.Seat> = .None
+    /// The version of the game when the round began. What is newer was made in it.
+    start: u64 = 0
+    /// How many things there were then, and how many more there are after it.
+    things: u64 = 0
+    grows: u64 = 0
+    steps: Vec<Step> = []
+    /// It has been repeated, so the next answer by hand isn't part of it.
+    closed: bool = false
+    /// So many rounds, and then so many answers of one more, are what everybody agreed to until now.
+    whole: u32 = 0
+    extra: u64 = 0
+    asking: Vec<state.Seat> = []
+    wanted: u32 = 0
+    played: u32 = 0
+}
+
+/// `wanted` and `played` are about the last request, also after its round is forgotten.
+@derive(Copy, Eq, Show, bind.Pack) pub struct RoundNews { pub wanted: u32 = 0, pub played: u32 = 0 }
+pub fn Game.round_news(g: Game) -> RoundNews { RoundNews { wanted: g.rounds.wanted, played: g.rounds.played } }
+/// Who is playing a round to repeat it. Only that player needs to know.
+pub fn Game.round_by(g: Game) -> Option<state.Seat> { g.rounds.by }
+
+/// Whether this player has priority with nothing half done.
+priv fn Game.at_priority(g: Game, seat: state.Seat) -> bool {
+    g.answers.is_empty() && g.asking is .Some(.Act { during: false, paying: false, .. }) && g.asked_by() == .Some(seat)
+}
+
+/// From now on everybody's answers are written down, until the player says how often they come again.
+pub fn Game.begin_round(mut g: Game, seat: state.Seat) fails { Refused } {
+    if !g.at_priority(seat) { fail .NotAllowed }
+    g.rounds = Rounds { by: .Some(seat), start: g.now.version(), things: things(g.now) }
+    watch(mut g)
+}
+
+/// `Game.answer` looks at a round only while the turn is watched.
+priv fn watch(mut g: Game) { g.repeats.seen = std.num.max(g.repeats.seen, UNWATCHED) }
+
+/// How often this player can have their round again now. 0 when there is none, or when they aren't back at priority.
+pub fn Game.most_rounds(g: Game, seat: state.Seat) -> u32 {
+    if g.rounds.by != .Some(seat) || g.rounds.steps.is_empty() || !g.at_priority(seat) { return 0 }
+    (MOST_WORK / ((ANSWER_WORK + g.now.battlefield().len()) * g.rounds.steps.len())).to_u32()
+}
+
+/// "I do that so many times." The others are asked first (CR 733.2b).
+pub fn Game.repeat_round(mut g: Game, seat: state.Seat, times: u32) fails { Refused } {
+    if times == 0 || times > g.most_rounds(seat) { fail .NotAllowed }
+    g.rounds.whole = times
+    g.rounds.extra = 0
+    g.rounds.wanted = times
+    g.rounds.played = 0
+    if !g.rounds.closed { g.rounds.grows = things(g.now).saturating_sub(g.rounds.things) }
+    g.rounds.closed = true
+    g.rounds.asking = []
+    let next = g.now.after(seat)
+    for _ in 1..g.now.seats() {
+        if next == seat { break }
+        if g.now.decision_maker(next) == next { g.rounds.asking.push(next) }
+        next = g.now.after(next)
+    }
+    ask_or_play(mut g)
+}
+
+priv fn ask_or_play(mut g: Game) {
+    if g.rounds.asking.is_empty() || g.rounds.whole == 0 { play_rounds(mut g); return }
+    let seat = g.rounds.asking[0]
+    let by = g.rounds.by ?? seat
+    g.asking = .Some(.Number { seat, spell: state.NOTHING, most: g.rounds.whole, only: [], purpose: .Rounds(by) })
+}
+
+/// Someone answers while a round is written down. Returns true when it was the answer to "how many rounds?".
+@cold priv fn hear_round(mut g: Game, seat: state.Seat, a: rules.Answer) -> bool {
+    if g.asking is .Some(.Number { purpose: .Rounds(_), .. }) {
+        let _ = g.rounds.asking.remove_copy(0) ?? seat
+        if a is .Number(n) && n < g.rounds.whole {
+            // They act at their first choice in the round after that one.
+            // shortcut: they may still choose the same as before, though they should do something else (CR 733.2c).
+            let place = for i in 0..g.rounds.steps.len() { if g.rounds.steps[i].who == seat { break i } } else { 0u64 }
+            g.rounds.whole = n
+            g.rounds.extra = place
+        }
+        ask_or_play(mut g)
+        return true
+    }
+    if g.rounds.closed || g.rounds.steps.len() >= LONGEST_ROUND { forget_round(mut g); return false }
+    let .Some(q) = g.asking else { return false }
+    let all = rules.objects_in(q)
+    let roles: Vec<Role> = []
+    for object in answered(a) { roles.push(role(g, object, all)) }
+    g.rounds.steps.push(Step { who: seat, asked: q.clone(), answer: a.clone(), about: like(g.now, subject(q)), offers: offers(g.now, q), roles })
+    false
+}
+priv fn forget_round(mut g: Game) { g.rounds = Rounds { wanted: g.rounds.wanted, played: g.rounds.played } }
+/// Some answers were taken back.
+priv fn unhear(mut g: Game, count: u64) { g.rounds.steps.truncate(g.rounds.steps.len().saturating_sub(count)) }
+
+priv fn play_rounds(mut g: Game) {
+    let r = std.mem.replace(mut g.rounds, Rounds {})
+    let by = r.by ?? return
+    // The question about the rounds took the place of the one that waits.
+    ask_anew(mut g)
+    let work: u64 = 0
+    let played: u32 = 0
+    let goes_on = true
+    while goes_on && work < MOST_WORK && (played < r.whole || (played == r.whole && r.extra > 0)) {
+        let last = played == r.whole
+        let start = g.now.version()
+        if r.grows > 0 && things(g.now) + r.grows > MOST_THINGS { break }
+        for i in 0..if last { r.extra } else { r.steps.len() } {
+            work += ANSWER_WORK + g.now.battlefield().len()
+            goes_on = answer_again(mut g, r.steps[i], start, by)
+            if !goes_on { break }
+        }
+        if last || !goes_on { break }
+        played += 1
+        goes_on = g.at_priority(by)
+    }
+    g.rounds = Rounds { wanted: r.wanted, played }
+    // At the same place with nothing changed the player can ask for more of it.
+    if goes_on && played == r.wanted { g.rounds.by = r.by; g.rounds.steps = r.steps; g.rounds.grows = r.grows; g.rounds.closed = true; watch(mut g) }
+}
+
+priv fn answer_again(mut g: Game, step: Step, start: u64, by: state.Seat) -> bool {
+    if g.asked_by() != .Some(step.who) { return false }
+    let .Some(q) = g.asking else { return false }
+    if !same_choice(g, q, step, by) { return false }
+    let all = rules.objects_in(q)
+    let found = [again(g, r, all, start) for r in step.roles]
+    if found.contains(state.NOTHING) { return false }
+    let a = rules.renamed(step.answer, { x => found_for(step.roles, found, x) }, { x => if x is .Object { object, .. } { g.now.thing(found_for(step.roles, found, object)) } else { x } })
+    if !rules.fits(q, a) { return false }
+    (try g.answer(step.who, a)).is_ok()
+}
+
+priv fn found_for(roles: [Role], found: [state.Obj], x: state.Obj) -> state.Obj {
+    for i in 0..roles.len { if roles[i].object == x { return found[i] } }
+    state.NOTHING
+}
+
+/// Whether it is the same question, as far as the answer needs it.
+priv fn same_choice(g: Game, q: rules.Question, step: Step, by: state.Seat) -> bool {
+    if std.EnumTag.tag(q) != std.EnumTag.tag(step.asked) || q.seat() != step.asked.seat() || like(g.now, subject(q)) != step.about { return false }
+    // The answer is a place in a list, so it has to be the same list.
+    let in_order = match q {
+        .Order { .. } | .Replace { .. } | .DamageSource { .. } | .RemoveCounter { .. } | .Modes { .. } | .Assign { .. } | .Divide { .. } | .Whom { .. } => true,
+        .Choose { of, names, .. } => { if !(step.asked is .Choose { of: before, names: were, .. } && before == of && were == names) { return false }; false }
+        _ => false,
+    }
+    if in_order { return offers(g.now, q) == step.offers }
+    // Whoever only agreed to it isn't rushed past something new.
+    step.who == by || same_set(offers(g.now, q), step.offers)
+}
+priv fn same_set(a: Vec<Like>, b: Vec<Like>) -> bool { a.all({ x => b.contains(x) }) && b.all({ x => a.contains(x) }) }
+
+/// The spell or ability that a question is about.
+priv fn subject(q: rules.Question) -> state.Obj {
+    match q {
+        .Pick { spell, .. } | .Divide { spell, .. } | .Target { spell, .. } | .Modes { spell, .. } | .Number { spell, .. } | .Choose { spell, .. } | .Kick { spell, .. }
+            | .Colour { spell, .. } | .May { spell, .. } | .DamageSource { spell, .. } | .RemoveCounter { spell, .. } => spell,
+        _ => state.NOTHING,
+    }
+}
+
+priv fn like(s: state.State, o: state.Obj, how: u64 = 0) -> Like {
+    if o == state.NOTHING { return Like { how } }
+    let x = s.object(o)
+    let zone = std.EnumTag.tag(x.zone).to_u8()
+    if s.ability(o) is .Some(a) {
+        return Like { card: s.card_of(o), how: how + (a.text.to_u64() << 9) + (if a.triggered { 256 } else { 0 }), controller: a.controller.n, zone, token: true }
+    }
+    Like { card: s.card_of(o), how, controller: x.controller.n, zone, token: x.token }
+}
+
+/// Everything that a question offers, in its order.
+priv fn offers(s: state.State, q: rules.Question) -> Vec<Like> {
+    let out: Vec<Like> = []
+    match q {
+        .Act { plays, .. } => {
+            for p in plays {
+                let kind = std.EnumTag.tag(p)
+                out.push(match p {
+                    .Pass | .RollPlanarDie => Like { how: kind },
+                    .Land(x) | .Cast(x) | .TurnFaceUp(x) => like(s, x, kind),
+                    .As { object, way, .. } => like(s, object, kind + (way.to_u64() << 9)),
+                    .Activate { source, ability } => like(s, source, kind + (ability.to_u64() << 9)),
+                    .Mana(tap) => like(s, tap.source, kind + (tap.ability.to_u64() << 9)),
+                })
+            }
+        }
+        .Order { abilities, .. } => { for a in abilities { out.push(like(s, a.source, (a.text.to_u64() << 1) + (if a.triggered { 1 } else { 0 }))) } }
+        .Replace { choices, .. } => { for x in choices { out.push(like(s, x.source, x.after.to_u64())) } }
+        .DamageSource { choices, .. } => { for x in choices { out.push(if x.source is .Object { object, .. } { like(s, object) } else { Like {} }) } }
+        .RemoveCounter { choices, .. } => { for x in choices { out.push(like(s, x.on, x.kind.n.to_u64())) } }
+        .Modes { able, .. } => { for n in able { out.push(Like { how: n.to_u64() }) } }
+        .Number { least, most, .. } => { out.push(Like { how: least.to_u64() }); out.push(Like { how: most.to_u64() }) }
+        _ => { for o in rules.objects_in(q) { out.push(like(s, o)) } }
+    }
+    out
+}
+
+/// The objects that an answer names.
+priv fn answered(a: rules.Answer) -> Vec<state.Obj> {
+    let out: Vec<state.Obj> = []
+    match a {
+        .Play(p) => { match p { .Pass | .RollPlanarDie => {}, .Land(x) | .Cast(x) | .As { object: x, .. } | .TurnFaceUp(x) | .Activate { source: x, .. } => out.push(x), .Mana(tap) => out.push(tap.source) } }
+        .Cards(all) => out.append_copy(all),
+        .Taps(taps) => { for t in taps { out.push(t.source) } }
+        .Blocks(blocks) => { for b in blocks { out.push(b.blocker); out.push(b.attacker) } }
+        .Thing(x) => { if x is .Object { object, .. } { out.push(object) } }
+        .Things(all) => { for x in all { if x is .Object { object, .. } { out.push(object) } } }
+        .Piles { top, rest } => { out.append_copy(top); out.append_copy(rest) }
+        _ => {}
+    }
+    out
+}
+
+priv fn is_fresh(g: Game, o: state.Obj, start: u64) -> bool { let x = g.now.object(o); x.token && x.stamp.to_u64() >= start & 0xffff_ffff }
+priv fn role(g: Game, object: state.Obj, all: [state.Obj]) -> Role {
+    let x = g.now.object(object)
+    let alike = like(g.now, object)
+    let fresh = is_fresh(g, object, g.rounds.start)
+    let newer: u32 = 0
+    for o in all { if o != object && like(g.now, o) == alike && is_fresh(g, o, g.rounds.start) == fresh && g.now.object(o).stamp > x.stamp { newer += 1 } }
+    Role { object, incarnation: x.incarnation, like: alike, fresh, newer }
+}
+/// The object that has this role in the round that began at `start`, or `NOTHING`.
+priv fn again(g: Game, r: Role, all: [state.Obj], start: u64) -> state.Obj {
+    let alike = [o for o in all if like(g.now, o) == r.like]
+    if !r.fresh && alike.contains(r.object) && (!r.like.token || g.now.object(r.object).incarnation == r.incarnation) { return r.object }
+    // When there aren't so many newer ones any more, it is the oldest that is left.
+    let best = state.NOTHING
+    let most: u32 = 0
+    for o in alike {
+        if is_fresh(g, o, start) != r.fresh { continue }
+        let stamp = g.now.object(o).stamp
+        let newer: u32 = 0
+        for other in alike { if is_fresh(g, other, start) == r.fresh && g.now.object(other).stamp > stamp { newer += 1 } }
+        if newer <= r.newer && (best == state.NOTHING || newer > most) { best = o; most = newer }
+    }
+    best
+}
