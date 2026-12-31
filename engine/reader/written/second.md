@@ -980,3 +980,26 @@ Both writers had the same fault in No Quarter: the importer compared the power o
 | Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
 
 Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
+
+## The 31 fronts of part S
+
+The first drafts are in batches 13 to 43 under the name of the front face. The second ones are in [part-s-first.json](part-s-first.json) and were
+written without reading them, because the list named the back faces. Two pairs compile to the same rules (Drowner of Truth, Hidetsugu Consumes
+All), one differs only in words, and the other 28 can't be compared by the importer yet, so I compared them by reading. Eight are accepted:
+Arlinn, Ballista Watcher, Drowner of Truth, Elbrus, Flesh, Hidetsugu Consumes All, Ore-Rich Stalactite and Ultra Magnus.
+
+| Card | Preferred | Rule or ruling | Decision |
+| --- | --- | --- | --- |
+| Arlinn, the Pack's Hope | Second | CR 205.1a | The back becomes a creature and nothing says that it is still a planeswalker. The first draft added the type. |
+| Elbrus, the Binding Blade | Equivalent | CR 301.5 | What it is attached to, or a creature it is attached to: an Equipment is only on a creature. |
+| Flesh | Second | CR 608.2c, ruling of 2013-04-15 | Without a card that was exiled the number is 0, so the counters need no condition. |
+| Ore-Rich Stalactite | Second | Ruling of 2023-11-10 | The player may cast the card that was chosen at random. The first draft left out the choice. |
+| Ultra Magnus, Tactician | Equivalent | CR 508.4 | The creature card is chosen on resolution. |
+| Invasion of Fiora | Second | CR 603.4 | The condition of the back's upkeep trigger is checked before it triggers too. |
+| Toralf, God of Fury | Second | Ruling of 2021-02-05 | The Hammer deals the damage of the ability that it gives. The first draft named no source. |
+| Urabrask | Second | CR 120.4 | The first chapter is one event for the opponent and their creatures. The first draft had two. |
+
+The two drafts of Ballista Watcher say the same. They also do for the other 20, where only the words for a rule that the engine doesn't have are different: Altar of the
+Wretched, Chandra, Curse of Leeches, Enduring Angel, Eye of Ojer Taq, Flamescroll Celebrant, Flotsam, Invasion of Arcavios, Invasion of Pyrulea,
+Invasion of Tarkir, Jacob Hauken, Megatron, Paleontologist's Pick-Axe, Research, Rise, Sasaya, Smoky Lounge, The Enigma Jewel, Throne of the Grim
+Captain and Torrent Sculptor. They wait for the rules in [needs-s.md](needs-s.md).
