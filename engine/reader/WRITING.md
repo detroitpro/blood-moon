@@ -623,3 +623,5 @@ Part V's words of the last evening:
 - `PayLifeEntering` takes a `most`: a number that the payment can't go over.
 - `SameNameAsSpellCastThisTurn` is a property of a card that has the name of a spell you cast this turn. `Modal` is a property of a spell with modes, and `EventContextSourceModesChosen` counts the modes that were chosen for it.
 - A `TapCreatures` cost with `SharesQuality` `CreatureType` is paid with creatures that all have one type in common.
+- `RemoveCounter` with `AmongObjects` and `loyalty` counters can be a part of a flashback cost: the count for "X" is 4294967295, and 4294967293 when X can't be 0.
+- `locked_until_owners_turn: true` on the `ChangeZone` to the `Hand` that takes the place of a death: everybody sees the card there, and its owner can't play it until their next turn.
