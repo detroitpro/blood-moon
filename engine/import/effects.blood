@@ -16,6 +16,7 @@ priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails {
         "Target" => { if r.has_moved { .Moved } else if r.last is .Some(k) && k.1 == 1 { .Target(dealing_target(k.0, r)?) } else if r.last.is_none() && r.parent_host { .Host } else { fail Unsupported { what: "damage by nobody" } } }
         "AttachedTo" if r.attaches != 0 => .Host,
         "GrantingObject" if r.from_giver && !r.delayed && !r.reflex => .Other,
+        "ChosenObject" if kept_pick(r).is_some() => .Picked,
         "AmassedArmy" => { if !r.effects.any({ x => x.what is .Amass { .. } }) { fail Unsupported { what: "damage by an Army that nobody amassed" } }; .Moved }
         "ParentTargetSlot" => {
             let slot = at(e, "source_slot")?.as_u64() ?? std.u64.MAX
@@ -30,6 +31,23 @@ priv fn read_damage_source(e: std.json.DocNode, r: Reading) -> cards.Ref fails {
         other => fail Unsupported { what: "damage by $other" },
     }
 }
+
+/// "It deals 1 damage to each opponent and planeswalker it has dealt damage to this game."
+priv fn damage_to_the_hurt(e: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(e, "damage to who was dealt damage", "|type|amount|target|player_filter|")?
+    let whom = at(e, "player_filter")?
+    only(whom, "opponents that were dealt damage", "|type|kind|source|window|")?
+    if text_in(whom, "kind") != "Any" || text_in(whom, "window") != "ThisGame" || tag(at(whom, "source")?) != "SelfRef" || r.scope.is_some() || r.may {
+        fail Unsupported { what: "damage to players that something else has dealt damage to" }
+    }
+    let when = b.add_condition(.HurtThemEver)
+    b.note_hurt_ever()
+    let hit = cards.Effect.DamageAll { amount: amount(at(e, "amount")?, r, mut b)?, what: on_board(at(e, "target")?, r, mut b)?, players: .Some(.DidIt) }
+    add_step(mut r, .WithPlayers { who: .EachOpponent, when, steps: b.effects([cards.always(hit)]) })
+}
+
+/// "Then the Army you amassed deals damage": the Army is what was moved last (CR 701.47).
+priv fn just_amassed(r: Reading) -> bool { r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Amass { .. } }
 
 priv fn read_damage_players(e: std.json.DocNode, r: Reading) -> cards.Ref fails { Unsupported } {
     match player_filter(e) {
@@ -233,6 +251,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         return
     }
     if kind != "Explore" { r.explore_subject = .None }
+    if kind == "GenericEffect" && lifts_shroud(e) && at_once_effect(e, duration, group, mut r, mut b)? { return }
     if kind == "GenericEffect" && r.on_permanent && r.attaches == 1 && turns_into_aura(e) { add_step(mut r, .BecomeAura); return }
     if kind == "GenericEffect" {
         if suspend_grant(e, group, mut r, duration, mut b)? { return }
@@ -296,6 +315,27 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, b.offer_cast(cards.CastOffer { from, filter: which, free: true, count: count.to_u32(), up_to: true }))
         return
     }
+    if at_once_effect(e, duration, group, mut r, mut b)? { return }
+    if kind == "ExileAsItResolves" {
+        only(e, kind, "|type|")?
+        if duration != "" || r.scope.is_some() || r.event != "spell" { fail Unsupported { what: "a spell that is exiled as it resolves, without that spell" } }
+        add_step(mut r, .ExileAsItResolves { what: .It })
+        return
+    }
+    if kind == "ExileTopAnyNumber" {
+        only(e, kind, "|type|player|")?
+        if duration != "" || r.scope.is_some() || r.may || tag(at(e, "player")?) != "Controller" { fail Unsupported { what: "the top card as often as another player likes" } }
+        add_step(mut r, .ExileTopAtWill { who: .You })
+        return
+    }
+    if kind == "ExileFromTopUntil" && has_field(e, "rest") {
+        if duration != "" || text_in(e, "rest") != "ShuffleIntoLibrary" || r.may { fail Unsupported { what: "exile from the top until, and the rest elsewhere" } }
+        let through = exile_until(e, group, mut r, mut b)?
+        if !(through is .ExileThrough { keep_all: false, stop: .Matches(_), .. }) { fail Unsupported { what: "exile from the top until, and the rest elsewhere" } }
+        if through is .ExileThrough { who, stop, count, .. } { add_step(mut r, .ExileThrough { who, stop, count, keep_all: true, different_name_from: .None }) }
+        add_step(mut r, .ShuffleRest)
+        return
+    }
     if kind == "GiftDelivery" { add_step(mut r, gift_delivery(e, mut b)?); add_step(mut r, .KeywordDone(.GivesGift)); return }
     if kind == "Mentored" {
         only(e, kind, "|type|")?
@@ -320,8 +360,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     }
     if combat_effect(e, duration, group, mut r, mut b, description)? { return }
     if kind == "CreateDamageReplacement" {
-        if duration != "" && duration != "UntilEndOfTurn" { fail Unsupported { what: "damage redirection with duration $duration" } }
-        let redirect = read_redirection(e, group, mut r, mut b)?
+        if duration != "" && duration != "UntilEndOfTurn" && duration != "UntilYourTurn" { fail Unsupported { what: "damage redirection with duration $duration" } }
+        let redirect = read_redirection(e, if duration == "UntilYourTurn" { .YourTurn } else { .EndOfTurn }, group, mut r, mut b)?
         add_step(mut r, redirect)
         return
     }
@@ -365,6 +405,10 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
     if kind == "GrantReplacement" && text_in(e.get("replacement") ?? e, "event") == "GainLife" {
         let rule = grant_no_life(e, duration, r)?
         add_step(mut r, rule)
+        return
+    }
+    if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) != "None" && (text_in(e.get("replacement") ?? e, "event") == "DamageDone" || text_in(e.get("replacement") ?? e, "event") == "Destroy") {
+        add_step(mut r, destroyed_instead(e, group, mut r, mut b)?)
         return
     }
     if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) == "None" &&
@@ -456,6 +500,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "DamageAll" => {
             only(e, kind, "|type|amount|target|player_filter|damage_source|additional_damage|direct_target|one_event|simultaneous|")?
+            if player_filter(e) == "OpponentDealtDamage" { return damage_to_the_hurt(e, mut r, mut b)? }
             let players: Option<cards.Ref> = if player_filter(e) == "" { .None } else { .Some(read_damage_players(e, r)?) }
             let t_ = at(e, "target")?
             if has_field(e, "direct_target") {
@@ -991,10 +1036,11 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         }
         "ChooseOneForEachValue" => {
             only(e, kind, "|type|property|filter|")?
-            if text_in(e, "property") != "Power" || r.scope.is_some() || r.may || r.later { fail Unsupported { what: "one of each of another quality" } }
+            let lands = text_in(e, "property") == "BasicLandType"
+            if (text_in(e, "property") != "Power" && !lands) || r.scope.is_some() || r.may || r.later { fail Unsupported { what: "one of each of another quality" } }
             let what = on_board(at(e, "filter")?, r, mut b)?
             r.tracked_pick = .Some(r.effects.len())
-            b.pick(cards.PickPlan { what: .Permanent(what), least: 0, most: std.u32.MAX, every_power: true })
+            b.pick(cards.PickPlan { what: .Permanent(what), least: 0, most: std.u32.MAX, every_power: !lands, each_land_type: lands })
         }
         "GrantExtraLoyaltyActivations" => {
             only(e, kind, "|type|amount|target|")?
@@ -1043,6 +1089,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .DistributeCounters { what: on_board(at(e, "target")?, r, mut b)?,
                 kind: counter_kind(text_in(e, "counter_type"), mut b)?,
                 count: amount(at(e, "count")?, r, mut b)? }
+        }
+        "AdjustMaximumHandSize" => {
+            only(e, kind, "|type|player|amount|duration|")?
+            if duration_of(e) != "Permanent" { fail Unsupported { what: "a hand size changed for a while" } }
+            .ChangeHandSize { who: about(at(e, "player")?, group, mut r, mut b)?, by: amount(at(e, "amount")?, r, mut b)? }
+        }
+        "Draw" if yes(e, "reveal") => {
+            only(e, "drawing and revealing", "|type|count|target|reveal|")?
+            if tag(at(e, "target")?) != "Controller" || fixed(e, "count")? != 1 || r.scope.is_some() { fail Unsupported { what: "several drawn cards that are revealed, or by another player" } }
+            .DrawRevealed
         }
         "JoinForces" => {
             only(e, kind, "|type|")?
@@ -1205,7 +1261,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 cards.Ref.EachPlayer
             } else { about(p, group, mut r, mut b)? }
             let player = match who {
-                .You | .EachPlayer | .EachOpponent | .Their | .ThatPlayer | .Defending | .TargetController(_) | .TargetOwner(_) | .ItsController | .OtherController | .HostController | .OtherOwner | .SourceOwner | .OtherOpponents | .OwnersOfExiled | .YouAndTarget(_) | .YouAndThat => true,
+                .You | .EachPlayer | .EachOpponent | .Their | .ThatPlayer | .Defending | .TargetController(_) | .TargetOwner(_) | .ItsController | .SourceController | .OtherController | .HostController | .OtherOwner | .SourceOwner | .OtherOpponents | .OwnersOfExiled | .YouAndTarget(_) | .YouAndThat => true,
                 .Target(n) => r.targets[n.to_u64()].what is .Player(_),
                 _ => false,
             }
@@ -1420,6 +1476,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 let attachment: cards.Ref = match tag(x) {
                     "SelfRef" | "OriginalSource" => .Itself,
                     "TriggeringSource" if r.is_trigger && r.event == "object" => about(x, group, mut r, mut b)?,
+                    "GrantingObject" if r.from_giver => about(x, group, mut r, mut b)?,
                     "ParentTarget" | "ParentTargetSlot" | "Typed" | "Or" | "TrackedSet" => about(x, group, mut r, mut b)?,
                     other => fail Unsupported { what: "attaching $other" },
                 }
@@ -1452,7 +1509,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     fail Unsupported { what: "a sacrifice by a different player or of a different object" }
                 }
                 .TheirSacrifice(.Picked)
-            } else if tag(what) == "SelfRef" || tag(what) == "SourceChosenObject" || (tag(what) == "GrantingObject" && r.from_giver) {
+            } else if tag(what) == "TrackedSet" && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .SecretPicks { .. } { .TheirSacrifice(.Picked) }
+            else if tag(what) == "SelfRef" || tag(what) == "SourceChosenObject" || (tag(what) == "GrantingObject" && r.from_giver) {
                 if e.get("count") is .Some(_) && fixed(e, "count")? != 1 { fail Unsupported { what: "Sacrifice of itself more than once" } }
                 .Sacrifice(about(what, group, mut r, mut b)?)
             } else if tag(what) == "ParentTarget" && !r.delayed && r.effects.len() > 0 && r.effects[r.effects.len() - 1].what is .Damage { from: .Target(src), .. } {
@@ -1528,6 +1586,14 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         "PayCost" => {
             only(e, kind, "|type|cost|payer|scale|")?
             let price = at(e, "cost")?
+            if tag(price) == "PerCounter" {
+                // "Pay this for each counter on it": the player is asked once, for all of it.
+                only(price, "a payment for each counter", "|type|base|counter|target|")?
+                if tag(at(price, "target")?) != "SelfRef" || tag(at(e, "payer")?) != "Controller" || !r.on_permanent || r.scope.is_some() || has_field(e, "scale") { fail Unsupported { what: "a payment for each counter on something else" } }
+                r.may = false
+                add_step(mut r, .PayPerCounter { who: you(r), counter: counter_kind(text_in(price, "counter"), mut b)?, cost: upkeep_payment(at(price, "base")?, r, mut b)? })
+                return
+            }
             if has_field(e, "scale") {
                 // "Pay {2} for each of them."
                 only(price, "a payment for each of something", "|type|cost|")?
@@ -1652,7 +1718,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 add_step(mut r, move_into_library(e, r, mut b)?)
                 return
             }
-            only(e, kind, "|type|origin|destination|target|enter_tapped|face_down|actor|enters_under|")?
+            only(e, kind, "|type|origin|destination|target|enter_tapped|face_down|actor|enters_under|enter_with_counters|")?
             let act = actor_of(e, r)?
             let prev_actor = r.actor
             let prev_side = r.actor_side
@@ -1689,12 +1755,15 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
             let under_caster = false
             if has_field(e, "enters_under") && !(tag(t_) == "TrackedSet" || tag(t_) == "LastCreated") {
-                if dest != "Battlefield" || from != "Graveyard" || text_in(e, "enters_under") != "You" ||
-                    tag(t_) != "Typed" || act.is_some() || r.scope.is_some() {
+                let exiled = from == "Exile" && tag(t_) == "And" && mentions(t_, "ExiledBySource") && r.on_permanent
+                if dest != "Battlefield" || (from != "Graveyard" && !exiled) || text_in(e, "enters_under") != "You" ||
+                    (tag(t_) != "Typed" && !exiled) || act.is_some() || r.scope.is_some() {
                     fail Unsupported { what: "a bulk move with a separate controller" }
                 }
                 under_caster = true
             }
+            let counters = if has_field(e, "enter_with_counters") { entry_counts(e, r, mut b)? } else { cards.NO_ENTRY_COUNTS }
+            if counters.count > 0 && !under_caster { fail Unsupported { what: "a bulk move with counters" } }
             let from_hand = from == "Hand"
             let face_down = yes(e, "face_down")
             if face_down && (!from_hand || dest != "Exile" || yes(e, "enter_tapped")) { r.actor = prev_actor; r.actor_side = prev_side; fail Unsupported { what: "a face-down group move outside hand-to-exile" } }
@@ -1784,7 +1853,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             if !shared_move && r.scope is .Some(s_) && !(s_ is .Their) { fail Unsupported { what: "ChangeZoneAll by each player" } }
             if origin is .Field && (to is .Field || to is .FieldTapped) { fail Unsupported { what: "ChangeZoneAll to where it is" } }
             if origin is .Hand && !(to is .Exile) { fail Unsupported { what: "a hand moved all at once to a place other than exile" } }
-            .MoveAll { what: b.add_filter(what), from: origin, to, face_down, under_caster }
+            .MoveAll { what: b.add_filter(what), from: origin, to, face_down, under_caster, counters }
         }
         "Mana" => {
             let x = mana_effect(e, r, mut b)?
