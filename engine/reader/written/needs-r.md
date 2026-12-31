@@ -11,7 +11,7 @@ Mechanisms that several cards need come first.
 
 | Cards | What is missing | Word or form in the record | Rule | Word missing | Waits |
 | --- | --- | --- | --- | --- | --- |
-| 17 | What a player noted while they drafted cards of this name: the highest number, names, colors, a player, a right guess, cards that were removed or exiled. Without a draft a number is 0 and the rest is empty | part S's word `DraftNote` with a `note` and a `card` is the clearest one, and I take it over. A constant is enough until drafts exist. The reader refuses 14 of these cards because of the word "draft" in their text | CR 905.2b, 607.2e | Aether Searcher, Animus of Predation, Arcane Savant, Caller of the Untamed, Cogwork Grinder, Cogwork Spy, Cogwork Tracker, Custodi Peacekeeper, Garbage Fire, Lore Seeker, Lurking Automaton, Noble Banneret, Paliano, the High City, Pyretic Hunter, Regicide, Spire Phantasm, Volatile Chimera | - |
+| 15 | What a player noted while they drafted cards of this name: the highest number, names, colors, a player, a right guess, cards that were removed or exiled. Without a draft a number is 0 and the rest is empty | `DraftNote` with a `note` and a `card`, part S's word. A constant is enough until drafts exist. Animus of Predation also needs `AddKeywordKindFrom`, and Caller of the Untamed a card that is chosen with X as the ability is activated | CR 905.2b, 607.2e | Animus of Predation, Caller of the Untamed | Aether Searcher, Arcane Savant, Cogwork Grinder, Cogwork Tracker, Custodi Peacekeeper, Garbage Fire, Lurking Automaton, Noble Banneret, Paliano, the High City, Pyretic Hunter, Regicide, Spire Phantasm, Volatile Chimera |
 | 4 | A special action: a player pays at any time they have priority, and a delayed trigger is gone, or an effect doesn't apply to them this turn | `end_cost` and `end_payer` on `CreateDelayedTrigger`; `ignore` with a cost, a payer and a duration on a static ability | CR 116.2c, 116.2d | Glass Asp, Nafs Asp, Lost in Thought, Quenchable Fire | - |
 | 4 | Mana of lands or of all sources is replaced until end of turn | `GrantReplacement` with `ProduceMana` and a duration. False Dawn also needs `only: "Colored"` and `SpendManaAsAnyColor.input_type`; Hall of Gemstone needs `only` with `ChosenColor` | CR 106.12b, 614.1a, 611.2c | False Dawn, Hall of Gemstone | Deep Water, Harvest Mage |
 | 4 | Another player looks, names or chooses while an effect resolves | `viewer` on `Dig`; `chooser` on `ChooseFromZone` and on `Choose` with a card name. In Forgotten Lore the choice is in a loop: `repeat_while` on a later step and `NotChosenObject` for all choices of the loop | CR 608.2d | Tahngarth's Glare, Flaming Gambit, Forgotten Lore | Vexing Arcanix |
@@ -198,15 +198,7 @@ No record of ours is needed. I read phase's record against the text and the ruli
 
 ## Played wrongly, no mark
 
-Cards whose own record in phase's data misses a part, that the engine plays, and that don't carry `confirmed_misparse`. Cards with the mark are on the lists of parts T to W. My records for these cards are in [unmarked-first.json](unmarked-first.json), and part S is their second writer.
-
-| Card | What is missing | Rule |
-| --- | --- | --- |
-| Taniwha | The upkeep trigger lets you choose one land as a target, and only that land phases out. It has to be all lands you control. Goes wrong in every game | CR 702.26b, 115.1 |
-| Assimilation Assessor | "Exile target opponent's graveyard" has no target and takes the graveyards of all opponents. Goes wrong with three or more players, or with an opponent who can't be the target. `target: {"type": "Player", "controller": "Opponent"}` compiles to the right rule | CR 115.1, 608.2b |
-| Release to Memory | The same line and the same mistake. More Spirits come out of it | CR 115.1, 608.2b |
-| Hunt Down | "Target creature blocks target creature" only has the first target. That creature has to block something, and the second creature is lost | CR 115.1, 509.1c |
-| Rimehorn Aurochs | The same line in its activated ability | CR 115.1, 509.1c |
+They have a list of their own: [unmarked.md](unmarked.md).
 
 ## Notes for the importer
 

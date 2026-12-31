@@ -73,6 +73,8 @@ Until 2026-12-30 we overlooked the mark. `cards.misread` in `ratchet.txt` counts
 - a record of our own in `engine/reader/written/accepted.json`, with `"correct": true` on the part that was wrong and two writers who agree;
 - a line in `engine/reader/written/checked.json` that says why it plays right all the same: `{"Card": "reason with the rule number"}`.
 
+Phase's file has the cards with aftermath only up to their first half. Such a card gets the other half from a record of ours: [a second half that the card file leaves out](../engine/reader/WRITING.md#a-second-half-that-the-card-file-leaves-out).
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.

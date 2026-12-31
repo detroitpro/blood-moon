@@ -16,13 +16,19 @@ One narrow case is done: a state trigger that never finds a target ends the game
 
 ## Step 1: mandatory loops
 
-`Game` counts how many answers in a row were a pass or had only one possibility. Any real choice sets the count to zero. Nothing else happens until the count is high, for example 60 for each player.
+**Built** in `engine/game/repeats.blood`, `engine/state/trace.blood` and `engine/rules/quiet.blood`.
 
-From then on the engine keeps a fingerprint of each position in which the active player gets priority: everything the rules can see, without the timestamps and the running numbers of objects. When the same fingerprint comes a third time, two full copies are compared. If they are equal, and nobody had a choice in between, the game is a draw.
+`Game` counts how many answers in a row were quiet, within one turn. Quiet are a pass, a question with only one possible answer, and declining something optional, also the payment in "unless you pay" (CR 733.6). Any other answer sets the count to zero: playing something, saying yes to something optional (CR 104.4b), and a choice among targets, orders or modes. Nothing else happens until there were 60 quiet answers for each player.
 
-- **Ordinary games pay** one addition and one comparison for each answer. The fingerprints cost only games that are already in a long quiet stretch.
+From then on the engine writes down each position in which the active player has priority: everything the rules can see, without the numbers that only count up. Those are the object numbers of tokens, how often a card changed zones, and points in time, of which only the order stays. One position is kept and compared with those that follow. When it doesn't come back, a newer one takes its place and is waited for twice as long, so a loop of any length is found with one position in memory.
+
+When the same position came back twice, every player's view says that the game is a draw the next time. When it comes back a third time, it is one.
+
+A player who could stop the loop and only passes doesn't change that: nobody has to stop it (CR 733.5). They see the warning, and they have one more round in which to act.
+
+- **Ordinary games pay** one look at the answer. The comparison costs only games that are already in a long quiet stretch of one turn.
 - **Work (estimates here and below):** about 200 lines, most of them for comparing two positions while object numbers differ. About eight tests.
-- **Risk:** a draw that comes too early ends a real game. So a position that differs in anything, also in life totals or in the size of a library, never counts as the same one. A loop that changes a number either ends by itself or goes on, and players can agree on a draw.
+- **Risk:** a draw that comes too early ends a real game. So a position that differs in anything, also in life totals or in the size of a library, never counts as the same one. What isn't marked as a mere running number is compared exactly, so a forgotten mark can only hide a loop. A loop that changes a number either ends by itself or goes on, and players can agree on a draw.
 
 ## Step 2: "I do this a thousand times"
 
@@ -35,7 +41,7 @@ Because each round is really played, no new rule is needed, and nothing can go w
 
 ## Step 3: fragmented loops (CR 733.3)
 
-This needs step 1 without its condition that nobody had a choice. When a position repeats and several players made choices, the first of them in turn order has to answer differently. That takes a list of answers which are no longer allowed, for each question of the loop.
+This needs step 1 without its condition that all answers were quiet. When a position repeats and several players made choices, the first of them in turn order has to answer differently. That takes a list of answers which are no longer allowed, for each question of the loop.
 
 - **Work:** about 200 lines more, and it is easy to get wrong. A player would be forced to do something they don't want.
 - **Gain:** very rare at a real table, where people talk to each other.
