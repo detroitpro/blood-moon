@@ -1906,7 +1906,7 @@ Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twiligh
 
 ## Part R: 23 cards of part P's round that play from phase's record
 
-Read in part P's lab of fc56fd32, with their rulings and the code of what they give to cards in other zones. All are right: seven that give miracle, cycling or dredge to cards in a hand or a graveyard, three with encore, one each with warp and mayhem, and ten that give types to spells and to cards that aren't on the battlefield.
+Read in part P's lab of fc56fd32, with their rulings and the code of what they give to cards in other zones. All are right: seven that give miracle, cycling or dredge to cards in a hand or a graveyard, three with encore, one each with warp and mayhem, and ten that give types to spells and to cards that aren't on the battlefield. Yixlid Jailer (0777ef06) is right too, except that a card with flash keeps it in the graveyard while something else lets its owner cast it from there (CR 702.8a). Part P repairs that.
 
 ## Part R: 15 cards of the table of part T that play from phase's record since part T's rules
 
