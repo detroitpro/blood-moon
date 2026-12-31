@@ -626,3 +626,5 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
+- `ExileWithAttached` with `note_counters`, and later `ReturnWithAttached` with `enter_tapped` and `noted_counters`: what was exiled with its Auras comes back tapped, with the counters it had. In a delayed trigger its target is `OriginalParentTarget`.
+- `play_origin_qualifier: "ExiledWithSource"` on a `PlayCard` or `SpellCast` trigger: only a card that this object exiled.
