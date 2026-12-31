@@ -73,8 +73,34 @@ fn no_written_text(n: std.json.DocNode) fails { WrittenProblem } {
     }
 }
 
+/// A part of an entry that isn't used, because something else is read in its place.
+@derive(Eq, Show)
+pub struct Skipped {
+    /// `triggers[0]`, or `the whole face`. A back face says so.
+    pub part: str
+    /// Phase's own record is used. Otherwise it is what our grammar reads.
+    pub by_phase: bool
+}
+
+/// What may take the place of a written part.
+@derive(Copy, Eq)
+pub enum Reading {
+    /// As in a game: what our grammar reads comes first, and a part that phase knows stays, unless it is marked as wrong.
+    InGame
+    /// Without our grammar.
+    WithoutGrammar
+    /// Nothing. The entry is used as it is, to compare it with the others.
+    AsWritten
+}
+
 /// Validate an entry against the original phase card and apply it after grammar repairs.
 pub fn mend_written(card: std.json.DocNode, entry: str, use_grammar: bool = true) -> str fails { std.json.Bad, WrittenProblem } {
+    let skipped: Vec<Skipped> = []
+    mend_written_telling(card, entry, if use_grammar { .InGame } else { .WithoutGrammar }, mut skipped)?
+}
+
+/// The same, and says which parts of the entry it left out.
+pub fn mend_written_telling(card: std.json.DocNode, entry: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { std.json.Bad, WrittenProblem } {
     let doc = std.json.Doc.parse(entry)?
     let root = doc.root()
     require_written(root.is_array() && root.len() > 0, "expected one or more face entries")?
@@ -91,12 +117,17 @@ pub fn mend_written(card: std.json.DocNode, entry: str, use_grammar: bool = true
     }
     let other = card.get("other_face")
     require_written(back.is_none() || other.is_some(), "back face does not exist")?
-    let joined = if other is .Some(n) { mend_written_face(n, back, "", use_grammar)? } else { "" }
-    mend_written_face(card, front, joined, use_grammar)?
+    let joined = if other is .Some(n) {
+        let behind: Vec<Skipped> = []
+        let json = mend_written_face(n, back, "", how, mut behind)?
+        for x in behind { skipped.push(Skipped { part: "${x.part} of the back", by_phase: x.by_phase }) }
+        json
+    } else { "" }
+    mend_written_face(card, front, joined, how, mut skipped)?
 }
 
-fn mend_written_face(n: std.json.DocNode, proposal: Option<std.json.DocNode>, other: str, use_grammar: bool) -> str fails { std.json.Bad, WrittenProblem } {
-    let found = if use_grammar { repairs(n, proposal.is_some()) } else { Repair {} }
+fn mend_written_face(n: std.json.DocNode, proposal: Option<std.json.DocNode>, other: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { std.json.Bad, WrittenProblem } {
+    let found = if how is .InGame { repairs(n, proposal.is_some()) } else { Repair {} }
     let .Some(src) = proposal else { return render(n, found.edits, other, found.warnings_read) }
     require_written(paper(n), "excluded card type or digital text")?
     let parts = field_written(src, "parts")?
@@ -109,13 +140,14 @@ fn mend_written_face(n: std.json.DocNode, proposal: Option<std.json.DocNode>, ot
     let printed = text_in(n, "oracle_text").split("\n")
     if whole {
         let rebuilt = written_whole(n, src, parts, printed, other)?
-        if correction.is_some() { return rebuilt }
+        if correction.is_some() || how is .AsWritten { return rebuilt }
         let cleaned = std.json.Doc.parse(render(n, found.edits, "", found.warnings_read))?
         if unread_face(cleaned.root()) { return rebuilt }
+        skipped.push(Skipped { part: "the whole face", by_phase: found.edits.is_empty() })
         return render(n, found.edits, other, found.warnings_read)
     }
     require_written(src.get("keep").is_none() && src.get("fields").is_none(), "keep and fields require all: true")?
-    written_patch(n, parts, printed, found, other)?
+    written_patch(n, parts, printed, found, other, how, mut skipped)?
 }
 
 fn raw_written(n: Option<std.json.DocNode>) -> str {
@@ -141,7 +173,7 @@ fn written_part(p: std.json.DocNode, printed: str) -> Part fails { WrittenProble
     Part { list, json: "${raw[0..raw.len() - 1]},\"description\":${quote(printed)}}" }
 }
 
-fn written_patch(n: std.json.DocNode, parts: std.json.DocNode, lines: [str], move found: Repair, other: str) -> str fails { WrittenProblem } {
+fn written_patch(n: std.json.DocNode, parts: std.json.DocNode, lines: [str], move found: Repair, other: str, how: Reading, mut skipped: Vec<Skipped>) -> str fails { WrittenProblem } {
     let name = text_in(n, "name")
     let edits = found.edits
     let anchors: Map<str, (u64, str, bool)> = Map.new()
@@ -175,7 +207,8 @@ fn written_patch(n: std.json.DocNode, parts: std.json.DocNode, lines: [str], mov
             require_written(written_description_matches(old, printed, name, lane), "$slot description does not match the printed lines")?
         }
         // Phase or the grammar may have recovered the record since the file was written.
-        if edits.any({ x => x.list == lane && x.at == at }) || (!correct && !unread(old) && !warned) { continue }
+        if edits.any({ x => x.list == lane && x.at == at }) { skipped.push(Skipped { part: slot, by_phase: false }); continue }
+        if !correct && !(how is .AsWritten) && !unread(old) && !warned { skipped.push(Skipped { part: slot, by_phase: true }); continue }
         anchors.insert(slot, (edits.len(), printed.clone(), correct))
         edits.push(Edit { list: lane, at, parts: [part] })
         if warned { read.push(printed.clone()) }
@@ -227,16 +260,39 @@ fn written_line_key(text: str, name: str) -> str {
     std.text.join(words, " ").replace(" ,", ",").replace(" .", ".")
 }
 
+/// A kept line keeps what phase's record says about it. Most kept lines are keywords and have no record.
+fn keep_records(n: std.json.DocNode, lines: [str], line: u64, has_fields: bool, mut all: Vec<Part>, mut at: Vec<u64>) fails { WrittenProblem } {
+    for list in LISTS {
+        let .Some(old) = n.get(list.key()) else { continue }
+        let items = old.elems()
+        while items.next(old) is .Some(x) {
+            if text_in(x, "description") == "" || !written_description_matches(x, lines[line], text_in(n, "name"), list) { continue }
+            // An unread cost or permission can be in the entry's own `fields`.
+            if unread(x) { require_written(has_fields || only_keywords(lines[line], text_in(n, "name")), "kept line $line is unread in phase's record and needs a part")?; continue }
+            all.push(Part { list, json: std.text.from_utf8_lossy(x.raw_bytes()) })
+            at.push(line)
+        }
+    }
+}
+
+/// "Flying, haste" and "Equip {2}": no sentence and no ability with a cost.
+fn only_keywords(line: str, name: str) -> bool {
+    let bare = written_line_key(line, name)
+    !bare.contains(".") && !bare.contains(":")
+}
+
 const WRITTEN_RULE_FIELDS: str = "|keywords|additional_cost|casting_options|casting_restrictions|strive_cost|solve_condition|modal|"
 
 fn written_whole(n: std.json.DocNode, src: std.json.DocNode, parts: std.json.DocNode, lines: [str], other: str) -> str fails { WrittenProblem } {
     let all: Vec<Part> = []
+    let at: Vec<u64> = []
     let covered: Set<u64> = Set.new()
     let items = parts.elems()
     while items.next(parts) is .Some(p) {
         written_fields(p, "|list|line|last|record|")?
         let (first, last, printed) = written_span(p, lines)?
         all.push(written_part(p, printed)?)
+        at.push(first)
         for i in first..=last { let _ = covered.insert(i) }
     }
     if src.get("keep") is .Some(keep) {
@@ -245,7 +301,14 @@ fn written_whole(n: std.json.DocNode, src: std.json.DocNode, parts: std.json.Doc
         while items.next(keep) is .Some(item) {
             let i = item.as_u64() ?? std.u64.MAX
             require_written(i < lines.len && covered.insert(i), "invalid or repeated keep line $i")?
+            keep_records(n, lines, i, src.get("fields").is_some(), mut all, mut at)?
         }
+    }
+    // With kept records the parts go into the printed order. Otherwise they stay as they were written.
+    if all.len() > parts.len() {
+        let printed: Vec<Part> = []
+        for i in 0..lines.len { for k in 0..all.len() { if at[k] == i { printed.push(all[k].clone()) } } }
+        all = printed
     }
     for i in 0..lines.len {
         let text = lines[i].trim()
