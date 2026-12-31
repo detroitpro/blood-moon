@@ -1988,3 +1988,16 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+
+## Part M: eight of the last ten cards of its list
+
+Part R wrote its own versions first (521388e6, second-r-m3.json), and then read the compiled forms with the lab of f20b8ed3. All eight stayed as part M wrote them.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of New Phyrexia | Both the same. The last ability of the back also triggers when no creature was tapped, and X is 0 then. | ruling, CR 603.12 |
+| The Book of Vile Darkness | Both the same. Vecna has four triggered abilities, one of them the Book's own, because the Book is exiled too. They stand in the token's own text, so they are copied with it. When the Eye or the Hand that was exiled is really another card or a token, Vecna still has the printed abilities. | text, rulings |
+| Fblthp, Lost on the Range | Mine. A card with a plot cost of its own can use either cost. | ruling, CR 702.170a |
+| Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
+
+Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.
