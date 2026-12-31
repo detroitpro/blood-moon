@@ -873,6 +873,26 @@ Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 2
 | Widespread Brutality | The Army deals the damage, with the power it has after it grew (CR 608.2c). |
 | Withering Wisps | The Swamps are counted for each activation (CR 602.5b). |
 
+### Second round of facts, entries and single rules
+
+Both drafts said the same, and the engine has the rule now: Slippery Bogbonder, Minthara, Invasion of Fiora (batch 23); Churning
+Reservoir (35); Captured by the Consulate, Halls of Mist, Invasion of Pyrulea (36); Mindstorm Crown (38); Inferno Trap (40); Thirsting Axe, Giant Turtle (41);
+Adrestia, Farideh, The Ghoul, Voracious Dragon, Happily Ever After, Thromok, Animus of Predation, Caller of the Untamed (drafts of
+other parts, which differ only in their words).
+
+| Card | Review decision |
+| --- | --- |
+| Disciple of Caelus Nin | Each player chooses in turn order and sees the earlier choices. All others phase out together (CR 101.4, 702.26). |
+| Lethal Exploit | The modified creatures are counted once, as the spell is cast (CR 601.2, 608.2h). |
+| Molten Sentry | Nobody calls the coin, so nobody wins the flip. The size is copiable, and a copy that enters flips its own coin (CR 705.2, 707.2, official rulings). |
+| Equinox | Corrected: any spell is a legal target, and on resolution the ability asks whether that spell would destroy a land right now. Choices, chance and damage don't count (official rulings). |
+| Ulamog's Despoiler | Both cards or none (CR 614.1c). A card that is face down in exile is chosen like any other, although its owner should pick it by chance. |
+| Dragon's Disciple | A shown card and a Dragon that is there give the same one counter, never two (official rulings). |
+| Deadpool, Trading Card | The other creature is chosen as he enters and is no target (CR 612.5, 614.12). |
+| Rescuer Sphinx, Overlaid Terrain, Sheltered Valley | What is entering can't be returned or sacrificed for its own entry (CR 614.12). |
+| Monstrous War-Leech, Pharika's Spawn, Scaleguard Sentinels | How it was cast is known as it enters (CR 614.12). |
+| Regicide, Paliano, and the other cards of a draft | A game here has no draft, so nothing was noted: Regicide has no legal target, and Paliano adds no mana (official rulings). |
+
 ## Batch 21 independent review
 
 The independent records for all 60 cards are preserved in the first commit of
@@ -1311,7 +1331,7 @@ The first drafts are in [part-n-first.json](part-n-first.json), my independent o
 
 ## Part R: Unfinity, part Q's records
 
-Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my independent ones in [second-q.json](second-q.json). I committed each of mine before I opened theirs: 62 cards, 48 sticker sheets and Nim Deathmantle. I compared the compiled forms, with part Q's importer. 95 of the 111 are the same form. The other 16 are here. All 111 are accepted, and 110 compile. Captain Rex Nebula waits for a word.
+Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my independent ones in [second-q.json](second-q.json). I committed each of mine before I opened theirs: 62 cards, 48 sticker sheets and Nim Deathmantle. I compared the compiled forms, with part Q's importer. 95 of the 111 are the same form. The other 16 are here. All 111 are accepted, and all compile.
 
 | Card | Decision | Rule |
 | --- | --- | --- |
@@ -1321,8 +1341,6 @@ Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my inde
 | Hall of Mirrors | First. The chosen creature doesn't become a copy of itself, so it stays legendary. My property only works while targets are chosen. | CR 707.2 |
 | Last Voyage of the _____ | First. It becomes an Aura and returns the creature with or without the sticker. Mine made both depend on it. | ruling of 2022-10-07 |
 | Clandestine Chameleon; Lineprancers; Myra the Magnificent; Pair o' Dice Lost | First. Mine say the same, in words that the importer doesn't have. | CR 608.2d, 509.1c, 603.7c |
-| Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. The importer only takes creature types away, so the card is refused until it can do both. | CR 205.1a, ruling of 2022-10-07 |
+| Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. | CR 205.1a, ruling of 2022-10-07 |
 
 Finishing Move was wrong in my first version: the damage depended on the sticker. The note of part Q named it before I compared, and I corrected it (CR 608.2c). Comet, Stellar Pup needs no record.
-
-**Missing word:** `RemoveAllSubtypes` with the set `Artifact` for an effect that ends (Captain Rex Nebula).

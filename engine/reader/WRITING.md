@@ -25,7 +25,7 @@ Use `all: true` when an unread face needs to be rebuilt, such as when phase drop
 an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
 the wrong lists even if phase reports it as complete. The replacement supplies all
 four lists. Omit `at` and `from`, account for each printed line,
-and use `keep` for line numbers represented by retained fields such as keywords.
+and use `keep` for line numbers represented by retained fields such as keywords. A keyword whose rule is in phase's triggers or abilities, such as bushido or casualty, is not enough in `keep`: write those parts too. `lab written` calls a card `lost` when parts of phase's record have no part of yours. When the card loses nothing, say why in `gone`.
 Use `fields` to revise those top-level rule fields when needed.
 
 ## A second half that the card file leaves out
@@ -259,7 +259,18 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `OpponentThenYouChoose` with a `filter`: you choose an opponent, they choose one of these that they control, and then you choose one of yours. `TrackedSet` in the next step is both, and `Fight` with `ParentTarget` twice lets them fight each other.
 - `ChooseFromZone` with `total_mana_value` instead of a `count` is "any number of cards with total mana value X or less". It takes `zone: "Graveyard"`, `zone_owner: "Controller"`, `chooser: "Controller"` and `candidate_source: "Direct"`.
 - `CastCopyWheneverVisited` follows a move into exile and a choice of an Attraction: for as long as that one stays, whenever you visit it, copy the exiled card, and you may cast the copy.
+- `RemoveAllSubtypes` with the `set` `Artifact`, in an effect that ends, takes away the artifact types it is printed with.
 - `GrantExtraLoyaltyActivations` with an `amount` and `SelfRef` lets the source use its loyalty abilities that many more times this turn.
+
+## Facts, entries and drafts
+
+- Of this turn: `CounterRemovedThisTurn` with a `player`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer` with a `minimum`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CreaturesThatDealtDamageToYouThisTurn`, `DealtDamageToCreatureThisTurn` with a `source` and `combat`, `CrewedThisTurnBy`, `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`. `DamageDealtThisTurn` takes a filter as its `source`, which is asked about the source as it was then.
+- Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with the `damage_kind` `CombatOnly`, `SourceInBlockSince` with `ControllersLastUpkeep`, and `HandSizeAtTurnStart`.
+- As a spell was cast: the number `ControlledAsCast` with a `filter`.
+- As a permanent enters, `execute` can be a `Discard`, `Sacrifice`, `Bounce`, `Mill`, `TurnFaceDown` with the scope `All`, `Process`, or a `FlipCoin` with two `EnterAs`. What is entering is never among the things that it chooses. A `condition` on the replacement is for the whole action, and one on `PutCounter` for those counters.
+- `Devour` with a `multiplier` of `DevouredCreatureCount` is devour X. With a `filter`, `DevouredCreatureCount` counts only some of them.
+- `DraftNote` with a `note` (`Name`, `Player`, `Colors`, `CreatureType`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. A game here has no draft, so it is 0 or nothing.
+- `min_choices` on `ConditionalMaxChoices` is the least number of modes when the condition is true. "Choose any number instead" is 0.
 
 ## Words that the engine still lacks
 
@@ -293,13 +304,11 @@ Costs and mana:
 
 Facts that have to be remembered:
 
-- Of this turn: `CounterRemovedThisTurn`, `DiedWithCounterThisTurn`, `EnteredThisTurnUnderPlayer`, `PermanentsDestroyedThisTurn` and `SpellsCounteredThisTurn` (each with `by`), `CouldHaveAttackedThisTurn`, `TappedForSourceCostThisTurn`, `DealtDamageToSourceThisTurn`, `SourceInBlockThisTurn` with what it blocked or was blocked by (`with`), and `AttackedThisTurnBy`.
-- Of an earlier turn: `AttackedDuringControllersLastTurn`, `EnteredSinceControllersLastTurnEnded`, `DealtDamageSinceYourLastTurn` with a `damage_kind`, and `SourceInBlockSince` with `ControllersLastUpkeep`.
+- Of this turn: `DealtDamageToSourceThisTurn`, `SourceInBlockThisTurn` with what it blocked or was blocked by (`with`), and `AttackedThisTurnBy`.
 - Of the game: `DealtDamageBySourceThisGame`, also inside `PlayerMatching`, `NthSpellThisGame` with `n`, and `SourceWasNthSpellCast` with a `window`.
-- As a spell was cast: `ControlledAsCast` with a `filter`. As it was blocked: `ControllerWhenLastBlocked`.
+- As it was blocked: `ControllerWhenLastBlocked`.
 - Who made or put something: `CreatedBySource` for a token, `CounterPutBySource` for a counter, `UsedToCraft` for the materials, and `Creator` as the scope of a number for the permanent that made this token.
 - `NoteNumber` with a `value` and later `NotedNumber`; `NotedCreatureTypeCount` for creature types.
-- `DraftNote` with a `note` (`Name`, `Player`, `HighestNumber`, `ExiledCards` and so on) and the `card` is what was noted in a draft. Without a draft it is 0 or nothing.
 
 Moving cards:
 
