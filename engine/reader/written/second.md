@@ -1437,6 +1437,8 @@ Read against text, rulings and engine as well, and right: Brine Hag, Callous Gia
 
 What an instruction for one card does is only in the engine code, so I read those functions against the rulings. Wrong there, and reported to part L: Boreas Charger, Sphinx Ambassador, Signal the Clans and Auratouched Mage (no shuffle when nothing is searched), Queen Kayla bin-Kroog (cards that went to exile instead), Vortex Elemental (when it is gone already), Stick Together (a player who can't be made to sacrifice), Bell Borca, Spectral Sergeant (after a change of control), Thieves' Auction (an Aura that can't enter can be chosen again later).
 
+Read again after part L's fixes (45319a62): all nine are right, and so are Helm of Obedience and Explosion of Riches. Left for later: in Explosion of Riches every player should choose before anybody draws, and Auratouched Mage offers too many Auras when it is gone already.
+
 ## Part R: part M's round of 14edaa17
 
 34 new records and Saproling Infestation. My independent versions that compile are in [second-r-m.json](second-r-m.json). For the others I had words that the importer doesn't take, and compared part M's compiled form with my reading of the text.
