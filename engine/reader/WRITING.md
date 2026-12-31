@@ -96,3 +96,53 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - Use `ChooseAndExileRest` with `zone: "Graveyard"` and `chooser_scope: "EachOpponentSelf"` for opponents who keep cards in their own graveyards and exile the rest together. `ChooseFromZone` with `zone_owner: "TargetedPlayer"` makes a choice from the announced player's graveyard and accepts either that player or the controller as chooser.
 - Use `Earthbend` with a controlled land as `target` and a counter `count`. The importer also recognizes phase's equivalent sequence of animation, counters, delayed return, and keyword registration.
 - More words for combat, from the drafts of part K: `ReselectAttacked` (`attackers`, `to`: `Any`, `AnotherPlayer`, `Join` or `TargetPlayer`), `ChangeBlocks` (`target`, `how`: `Remove`, `Another`, `SwapBlockers`, `SwapAttackers`), `ExchangePower` (`target`, `with`), `CopiesAttackOtherOpponents` (it also sacrifices the copies at the end of combat), and `attack_destination` on `ChangeZone` (`Player` or `EachPlayer`, with `scope`: `Player` or `PlayerOrPlaneswalker`). Conditions: `ControlsMost`, `OneOtherAttacker`, `AttacksDifferentPlayers`, `NoOtherAttackerAtDefender`, `FirstAttackWithTotalPower` (`minimum`), and `AnyPlayerMatches` over `BeingAttacked`. Statics: `HasteAgainstOpponents`, `SizeElsewhere`, `DamageToPlayer` (`as`: `Infect` or `NoLifeLoss`) and `MaximumHandSize`. An attack trigger with `per_defender: true` triggers once for each attacked player or planeswalker. For the controller of the creatures that dealt combat damage write `ParentTargetController`; `TriggeringPlayer` is who was hit.
+- For a basic land type, use `Choose` with `choice_type: "BasicLandType"`. With `persist: true` in an entry replacement, a static ability reads it with `SetChosenBasicLandType` (it is that type) or `AddChosenSubtype` with `kind: "BasicLandType"` (in addition to its other types). Without `persist`, a following `GenericEffect` in the same text reads the choice made on resolution.
+- A `Destroyed` trigger hears a spell or ability destroying something. `valid_card` is what is destroyed, and `valid_target` is the player whose spell or ability does it, who is then `TriggeringPlayer`.
+- `die_result: {"Natural": 20}` on a `RolledDieOnce` trigger asks for the number on the die, and `{"Natural": "Highest"}` for the most that die can show. The other forms ask for the result after modifiers.
+- In a `CantBeCast` rule and in the `dynamic_count` of `ModifyCost`, `ScopedPlayer` is the player who wants to cast the spell.
+- `cast_cost_modifier` with `mode: "Raise"` on `PlayFromExile` makes spells cast with that permission cost more.
+- `ReplaceWith` for land mana takes `amount: 1` for a single mana and `minimum_amount` when it applies only from that much mana on.
+- `Prevention.amount: {"AllBut": N}` prevents all but N of the damage. `{"Freerunning": {"type": "NonMana", "data": COST}}` is a freerunning cost other than mana.
+- For a rule that lasts for a while, such as "you may activate loyalty abilities twice this turn", use `CreateEmblem` with a `duration`: `UntilEndOfTurn`, `UntilYourTurn`, or `UntilEndOfNextTurnOf` the `Target`. `recipient` is the player the rule belongs to, and "you" inside it is that player. Changes of characteristics don't belong here, because they only apply to what is there when the effect begins (CR 611.2c).
+- `countered_spell_zone: {"type":"Library","position":POSITION}` puts a countered spell into its owner's library. `ControllerChoosesTopOrBottom` lets the player who counters it choose.
+- `CopySpellForOtherTargets` makes a copy for each other target the spell or ability could have. `filter` limits them to a group, and `copier: "TriggeringPlayer"` gives the copies to the caster.
+- An Aura with `Enchant` and a player attaches to that player. `AttachedTo` as `valid_target` and `EnchantedPlayer` as `controller` are the enchanted player.
+- When another player chooses something of theirs on resolution, give the filter `controller: "ScopedPlayer"` and `target_choice_timing: "Resolution"`. With `TriggeringPlayer` as the controller, the controller of the ability would choose.
+- `ControlsMost` is also true for a tie. `strictly: true` asks for more than each other player.
+- `Difference` is the distance between two numbers and never negative. For "more than", use `PositiveDifference`.
+- `WasMonarchAtTurnStart`, `UntappedLandsAtTurnStart`, and `LifeTotalAtTurnStart` look back to the beginning of the turn. A `LosesGame` trigger hears that a player lost, and `TriggeringPlayer` is that player.
+- `PermanentSacrificedToActivate` after `ActivatedAbilityIsNonMana` in an `And` limits an activation trigger to abilities that a permanent was sacrificed for.
+- `multi_target.max` can be `RepeatedPaymentCount` with a `min` of 0: "up to that many targets".
+- `CastWithAlternativeCost` takes any price: mana, energy, life, a discard. `timing_permission: "AsThoughHadFlash"` and `frequency: "OncePerTurn"` belong to it. The spell can come from the hand or, for a commander, from the command zone.
+- `GameLoss` as the event of a replacement needs `valid_player: "You"` and an `execute` that says what happens instead.
+- `Discard.filter` asks for one kind of card. For "discards all cards that ...", use a `ZoneCardCount` with `zone: "Hand"`, `scope: "ScopedPlayer"` and the same filter as the `count`.
+- `MaxUntapPerType` limits what untaps in a player's own untap step. Give `affected` when it is only for some players.
+- `LosePlayerCounters` with a `counter_kind`, `LoseUnspentMana`, and `ExchangeZones` with `zones: ["Graveyard","Library"]` are effects for a player. `CantBecomeMonarch` is a static mode for one.
+- `IsInitiative.player` can be `ScopedPlayer`, for example inside `AnyPlayerMatches` with `BeingAttacked`. `ScopedPlayerIsController` tells that player apart from the controller.
+- `CantPayCost.except_mana_abilities` lets mana abilities cost life.
+- `NoRepeatThisGame` on an activated ability is "choose one that hasn't been chosen". `min_x_value: 1` with a cost that removes any number of counters is "remove one or more".
+- The filter of `RevealUntil` can read `PreviousEffectAmount`, such as the result of a die.
+- `PlayFromExile` with `grantee: {"type":"ObjectOwner"}` can last `UntilEndOfNextTurnOf` the `ObjectOwner`: each owner's own next turn.
+- `ActivatedThisTurn` as a property is true for a permanent that had any of its abilities activated this turn.
+- `MoveCounters` with `mode: "Put"` and no `counter_type` puts as many counters of each kind on the `target` as the `source` has. The source keeps its own.
+- For a villainous choice, give `ChooseOneOf` the player who faces it as `chooser`: `EachOpponent`, `TriggeringPlayer`, `DefendingPlayer`, `ParentTargetController`, or a `PlayerAttribute`. Inside the two `branches`, `ScopedPlayer` is the player who chose, and `Controller` is still the controller.
+- `OpponentGuess` with a `Proposition` asks a player whether the mana value of the card just chosen from a hand is more than `rhs`. The `guesser` is `DefendingPlayer` or `TriggeringPlayer`. A condition reads the result as `{"type":"EffectOutcome","signal":{"Guessed":{"outcome":"Incorrect"}}}`.
+- For "for each player, target ...", write a filter with `controller: "TargetPlayer"` and a `multi_target` with a `min` of 0 or 1 and a `max` of `PlayerCount`. `All` includes yourself, `Opponent` doesn't, and a `PlayerAttribute` limits it to the players for whom it is true as the targets are chosen. In a graveyard, the controller is the owner.
+- After a `Sacrifice` of earlier targets, the `player_scope` `PerformedActionThisWay` with `action: "Sacrifice"` is each player who sacrificed something.
+- `FlipCoins` with `UntilLoss` and `most` stops at the first loss or after that many flips.
+- `CastVariantPaid` knows `Madness`. A madness cost can have an {X}, and the spell keeps it.
+- `TokensAgainstOpponents.token.count` can be more than one for each opponent. `haste` ends when the requirement to attack does.
+- `GraveyardCastPermission.graveyard_destination_replacement: "Exile"` exiles a spell cast like this instead of putting it into a graveyard.
+- `DigByCategory` with `each_required: 1` takes a card for each category that has one, and they go to hand.
+- `GrantNextSpellAbility` also takes `EntersWithCounters` with one `P1P1`.
+- `DamageReceived` with a player as `valid_source` hears each source that player controls on its own. `ParentTargetController` is then the controller of the source.
+- `Choose` with `TwoColors` and `persist`, then `IsChosenColor` for either of them, and `ChosenColorsOf` for how many of them an object has.
+- `Power` with `value: "Base"` is the base power.
+- `for_each_target: true` on an instruction repeats it and what follows for each target. Inside it, `ParentTarget` is that target. `for_each_player` with `All` or `Opponent` does the same for players: `ScopedPlayer` is that player, and `Controller` is still you.
+- `repeat_while` on the first instruction repeats the whole text while the condition is true afterwards: `EventOutcomeWon` for a clash, or `EffectOutcome` with `OptionalEffectPerformed` for "if you do".
+- `PlayFromExile.play_window` with a `condition` is a permission that can only be used while that is true. `graveyard_destination_replacement: "Exile"` exiles the spell afterwards.
+- `GraveyardCastPermission.grants_permanent` lists changes for the permanent that was played like this.
+- `ModifyCost.dynamic_count` can be `TargetCountOfSpell`, with a `filter` for only some targets.
+- `Choose` with `Opponent` and `selection: {"type":"Random"}`, or with `OtherPlayer`, names the player who is `ChosenPlayer` with `index` 0 afterwards.
+- A replacement of `Moved` with `ChooseOneOf` and only `PutCounter` branches is "enters with your choice of a counter".
+- `Dig.constraint` can be `DifferentPowers`. `ColorPairsAmong` counts the pairs of colours among objects that have exactly two. `CannotCastSpells` is mana for anything but spells.

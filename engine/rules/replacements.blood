@@ -29,6 +29,8 @@ priv struct Instead {
     source: state.Obj, text: u32, how: cards.Quantity = .Times(1), optional: bool = false
     change: cards.EventChange = .Amount, intrinsic: bool = false
     entering_count: Option<u32> = .None
+    /// Whose ability it was, when a resolved ability made it and its source may be gone.
+    by: Option<state.Seat> = .None
 }
 @derive(Copy)
 priv struct SpentShield { place: u32, amount: u32, dealer: state.Seat = NOBODY }
@@ -87,6 +89,7 @@ priv fn applies(t: cards.Book, s: state.State, event: Proposal, a: Instead) -> b
     if x.after_first_draw && first_draw_in_step(s, event.seat) { return false }
     if x.change is .Dredge(n) && s.own(event.seat, .Library).len() < n.to_u64() { return false }
     let r = resolving_static(s, a.source, s.object(a.source))
+    if a.by is .Some(seat) { r.eye.you = seat }
     if event.on is .Counters && x.subject != cards.NO_FILTER && event.object == state.NOTHING {
         let .Some(who) = x.counters_on_player else { return false }
         if !on_side(s, event.seat, who, r.eye) { return false }
@@ -257,7 +260,7 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
         let from = if event.source == state.NOTHING { state.Thing.Nothing } else { state.Thing.Object { object: event.source, incarnation: event.source_incarnation ?? s.object(event.source).incarnation } }
         for i in 0..s.guards().len() {
             let g = s.guards()[i]
-            if g.forbids_prevention || g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on) || (g.from != state.Thing.Nothing && g.from != from) { continue }
+            if g.forbids_prevention || g.left == 0 || (g.combat && !event.combat) || (g.on != state.Thing.Nothing && g.on != on && g.also_on != on) || (g.from != state.Thing.Nothing && g.from != from) { continue }
             if (g.scope is .Player && event.object != state.NOTHING) || (g.scope is .Object && event.object == state.NOTHING) { continue }
             let eye = Eye { you: g.controller, source: g.issuer, spell: g.issuer }
             if !on_side(s, event.seat, g.side, eye) ||
@@ -276,13 +279,21 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
                 if colours.to_u32() & mask == 0 { continue }
             }
             if event.unpreventable && g.change is .None { continue }
-            let redirects = g.change is .To(_) || g.change is .DealerController
+            let redirects = g.change is .To(_) || g.change is .ToKinds { .. } || g.change is .DealerController
             let how: cards.Quantity = match g.change {
                 .Amount(change) => change,
-                .To(_) | .DealerController => .Times(1),
+                .To(_) | .ToKinds { .. } | .DealerController => .Times(1),
                 .None => if g.left == state.ALL_OF_IT { .Prevent } else { .Minus(g.left) },
             }
             sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how, change: if redirects { .Redirect } else { .Amount } })
+        }
+    }
+    if event.on is .GainLife && !s.guards().is_empty() {
+        for i in 0..s.guards().len() {
+            let g = s.guards()[i]
+            if g.keyword is .ReplaceGainWithZero && g.on == state.Thing.Player(event.seat) {
+                sources.push(Instead { source: state.NOTHING, text: i.to_u32(), how: .Set(0) })
+            }
         }
     }
     if event.on is .Move && event.destination != state.Zone.Exile && s.boosts().len() != 0 &&
@@ -303,6 +314,9 @@ priv fn replacements_for(t: cards.Book, s: state.State, event: Proposal, excludi
     }
     if event.on is .Move && event.destination == state.Zone.Graveyard && s.object_view(event.object).zone is .Stack && s.chosen(event.object).bottom_on_grave {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ReplaceGraveyard(.Bottom) })
+    }
+    if event.on is .Move && event.destination == state.Zone.Graveyard && s.object_view(event.object).zone is .Stack && s.chosen(event.object).exile_on_grave {
+        sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ExileInstead })
     }
     if (event.on is .Damage || (event.on is .Destroy && event.by_effect)) && event.object != state.NOTHING && s.counters(event.object, cards.SHIELD) > 0 {
         sources.push(Instead { source: event.object, text: 0, intrinsic: true, change: .ShieldCounter, how: .Prevent })
@@ -414,6 +428,22 @@ priv fn rewrite(t: cards.Book, s: state.State, initial: Proposal, move candidate
                     add_entry_loan(event.object, loan, mut projections[0])
                 }
             }
+            .EnterWithChoice { kinds, choose } => {
+                let r = resolving_static(s, next.source, s.object(next.source))
+                let left = [i for i in 0..kinds.count]
+                for _ in 0..choose {
+                    if left.is_empty() { break }
+                    let pick = if left.len() == 1 { 0u64 } else {
+                        let names = [t.counter_name(t.entry_count(kinds, i).kind) for i in left]
+                        let answer = Ask.next() ?? fail Paused { question: .Choose { seat: event.seat, spell: event.object, of: .Label(left.len().to_u32()), names } }
+                        if answer is .Number(n) { n.to_u64() } else { 0 }
+                    }
+                    let place = left[pick]
+                    let c = t.entry_count(kinds, place)
+                    include_entry_count(mut counters, c.kind, count_of(t, s, c.amount, r), true)
+                    left.retain { i => i != place }
+                }
+            }
             .EnterRiot(loan) => {
                 if (Ask.next() ?? fail Paused { question: .May { seat: event.seat, spell: event.object } }) is .Yes {
                     include_entry_count(mut counters, cards.PLUS, 1, true)
@@ -491,6 +521,7 @@ priv fn entry_change(t: cards.Book, s: state.State, before: state.State, object:
         if a.change is .EnterWith { amount, .. } && (t.amount(amount) is .Count { .. } || t.amount(amount) is .PowerOf(.Itself)) {
             // Test eligibility on the projection, but measure the existing battlefield (CR 614.12).
             let r = resolving_static(s, a.source, s.object(a.source))
+    if a.by is .Some(seat) { r.eye.you = seat }
             a.entering_count = .Some(count_of(t, before, amount, r))
         }
     }
@@ -507,7 +538,11 @@ priv fn entry_change(t: cards.Book, s: state.State, before: state.State, object:
 
 @inline priv fn entry_sources(t: cards.Book, s: state.State) -> Vec<Instead> {
     if t.replaces() & cards.Proposed.Enter.bit() == 0 { return [] }
-    replacements_for(t, s, Proposal { on: .Enter, seat: s.turn().active, amount: 1 }, [])
+    let out = replacements_for(t, s, Proposal { on: .Enter, seat: s.turn().active, amount: 1 }, [])
+    for rule in s.standing() {
+        if rule.entry > 0 { out.push(Instead { source: rule.source, text: rule.entry - 1, change: t.replacement(rule.entry - 1).change, by: .Some(rule.seat) }) }
+    }
+    out
 }
 
 @inline priv fn replaced(t: cards.Book, s: state.State, event: Proposal, excluding: [state.Obj] = []) -> u32 needs { Ask } fails { Paused } {
@@ -520,24 +555,27 @@ priv fn redirect_recipient(t: cards.Book, s: state.State, event: Proposal, a: In
     let dealer = if event.source_controller != NOBODY { event.source_controller }
         else if event.source != state.NOTHING { s.object(event.source).controller } else { NOBODY }
     let current: state.Thing = if event.object == state.NOTHING { .Player(event.seat) } else { s.thing(event.object) }
+    let kinds = cards.Kinds.of([.Creature, .Planeswalker, .Battle]).bits
     let result: state.Thing = if a.source == state.NOTHING {
         match s.guards()[a.text.to_u64()].change {
             .None | .Amount(_) => .Nothing, .To(to) => to, .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
+            .ToKinds { to, kinds: wanted } => { kinds &= wanted; to },
         }
     } else {
         match t.replacement(a.text).redirect {
             .You => .Player(s.object(a.source).controller),
             .DealerController => if dealer == NOBODY { .Nothing } else { .Player(dealer) },
             .Host => { let o = s.object(a.source).host; if o == state.NOTHING { .Nothing } else { s.thing(o) } },
+            .HostController => { let o = s.object(a.source).host; if o == state.NOTHING { .Nothing } else { .Player(s.object(o).controller) } },
             .Itself => s.thing(a.source),
-            .Chosen => .Nothing,
+            .Chosen | .ChosenCreature | .ChosenCreatureOrPlaneswalker => .Nothing,
         }
     }
     if result == current { return .Nothing }
     match result {
         .Player(seat) => if s.player(seat).out { .Nothing } else { result },
         .Object { object, .. } => if s.object(object).zone == state.Zone.Battlefield && s.thing(object) == result &&
-            look(t, s, object).kinds.bits & cards.Kinds.of([.Creature, .Planeswalker, .Battle]).bits != 0 { result } else { .Nothing },
+            look(t, s, object).kinds.bits & kinds != 0 { result } else { .Nothing },
         .Nothing => .Nothing,
     }
 }
