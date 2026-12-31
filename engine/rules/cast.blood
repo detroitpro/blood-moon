@@ -574,10 +574,17 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
 priv fn can_announce_kicked(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, front: cards.Printed, more: cards.Cost, price: CastPrice, all: [Tap], pool: cards.Mana, has_restricted: bool, original_zone: Option<state.Zone>, sorcery_time: Option<bool>) -> bool {
     let .Some(id) = front.spell else { return false }
     let targets = t.spell(id).targets
-    if s.chosen(object).kicked || !(for i in 0..targets.count { if t.target(targets, i).only != cards.ALWAYS { break true } } else { false }) { return false }
+    if s.chosen(object).kicked || !(for i in 0..targets.count { if t.target(targets, i).only != cards.ALWAYS || widened(t, t.target(targets, i).what) { break true } } else { false }) { return false }
     let kicked = s.twin()
     state.commit(mut kicked, .Choose { chosen: state.Chosen { on: object, way: price.way, kicked: true, kicker_count: 1 } })
     can_announce(t, kicked, seat, object, cards.Printed { kicker: .None, ..front }, CastPrice { mana: price.mana.plus(more), ..price }, all, pool, has_restricted, original_zone, sorcery_time)
+}
+/// "Target creature with mana value 3 or less. If this spell was kicked, instead target creature": one target, with a condition in its filter.
+priv fn widened(t: cards.Book, what: cards.Target) -> bool {
+    let .Permanent(id) = what else { return false }
+    let .Either { of } = t.filter(id) else { return false }
+    for i in 0..of.count { if t.either(of, i) is .Is { tests, .. } { for k in 0..tests.count { if t.test(tests, k) is .While(_) { return true } } } }
+    false
 }
 /// Groups mana-producing permanents in `others` by identical mana-source profile so subset search is exact
 /// without exponential blowup when many lands are identical.
@@ -731,7 +738,10 @@ priv fn choose_modes(t: cards.Book, mut s: state.State, m: cards.Modes, e: Eye, 
             // The repeated form stores how many times each mode was announced.
             for x in chosen { c.modes += 1u32 << (x * 4) }
         }
-        if !chosen.is_empty() && anyone_hears(t, s, cards.When.FacesDilemma.bit()) { tell(t, News { on: .FacesDilemma, object: state.NOTHING, who: by }, mut s) }
+        if !chosen.is_empty() {
+            note_player_act(t, .FacedDilemma, by, mut s)
+            if anyone_hears(t, s, cards.When.FacesDilemma.bit()) { tell(t, News { on: .FacesDilemma, object: state.NOTHING, who: by }, mut s) }
+        }
     }
     if mode_rule is .Some(.OnceThisTurn) || mode_rule is .Some(.OnceForObject) || mode_rule is .Some(.OnceThisTurnTogether) {
         let incarnation = source_incarnation ?? s.object(e.source).incarnation
@@ -1631,12 +1641,16 @@ priv fn kicker_targets(t: cards.Book, s: state.State, p: cards.Printed, c: state
     }
     true
 }
+/// This land was played this turn, and is still what it became then.
+priv const PLAYED_USE: u32 = 4294966779
 /// Playing a land is a special action even when an effect grants the opportunity, and a separate event from putting a
 /// land onto the battlefield (CR 305.1, 701.18a).
 fn play_land(t: cards.Book, object: state.Obj, seat: state.Seat, mut s: state.State, tapped: bool = false) needs { Ask } fails { Paused } {
     let origin = s.object(object).zone
     state.commit(mut s, .PlayedLand { seat })
     if origin is .Exile { note_player_act(t, .LandFromExile, seat, mut s) }
+    // "Whenever a land enters without being played" asks about the land that it becomes now.
+    state.commit(mut s, .Use { used: state.Used { source: object, text: PLAYED_USE, giver: .Object { object, incarnation: s.object(object).incarnation + 1 } } })
     enter(t, [object], state.NOTHING, tapped, mut s, .Some(seat))?
     if anyone_hears(t, s, cards.When.PlaysLand.bit()) { tell(t, News { on: .PlaysLand, object, who: seat, origin }, mut s) }
 }
@@ -2236,6 +2250,17 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
     let to_mill: u64 = 0
     for i in 0..x.count.to_u64() {
         let g = x.gives[i]
+        if g.how is .CountersAmong {
+            let there: u32 = 0
+            for o in every_mine(t, s, g.what, e) { for row in counters_on(s, o) { there += row.count } }
+            if there < g.count.to_u32() { return false }
+            continue
+        }
+        if g.how is .SacrificeEvery {
+            if !every_mine(t, s, g.what, e).all({ o => can_be_sacrificed(t, s, o) }) { return false }
+            continue
+        }
+        if g.how is .RollDie { continue }
         if g.how is .OthersGain {
             for other in others_of(s, e.you) { if life_gain_forbidden(t, s, other) { return false } }
             continue
@@ -2248,7 +2273,7 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
         let able = to_give_up(t, s, g, e, taps_itself, for_play, crew_kind)
         if g.power > 0 {
             let sum: i32 = 0
-            for o in able { sum += std.num.max(if g.how is .CollectEvidence || g.how is .ExileFromGraveyard { value_of(t, s, o) } else { crew_power(t, s, o, crew_kind) }, 0) }
+            for o in able { sum += std.num.max(if g.how is .CollectEvidence || g.how is .ExileFromGraveyard { value_of(t, s, o) } else if g.how is .Sacrifice { power(t, s, o) } else { crew_power(t, s, o, crew_kind) }, 0) }
             if sum < g.power.to_i32() { return false }
         } else if able.len() < g.count.to_u64() { return false }
         if t.cost_group(g.what) is .Some(rule) && !can_group(t, s, able, g.count.to_u32(), rule) { return false }
@@ -2261,8 +2286,11 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
     }
     true
 }
+priv fn every_mine(t: cards.Book, s: state.State, what: cards.FilterId, e: Eye) -> Vec<state.Obj> {
+    [o for o in s.battlefield() if s.object(o).controller == e.you && fits_filter(t, s, what, o, e)]
+}
 priv fn to_give_up(t: cards.Book, s: state.State, g: cards.Give, e: Eye, taps_itself: bool, for_play: bool = false, crew_kind: u8 = 0) -> Vec<state.Obj> {
-    if g.how is .OthersGain { return [] }
+    if g.how is .OthersGain || g.how is .RollDie || g.how is .CountersAmong || g.how is .SacrificeEvery { return [] }
     if g.how is .Mill || g.how is .ExileTop { return top_of(s, e.you, g.count.to_u32()) }
     if g.how.crafts() { return craft_choices(t, s, g, e) }
     if g.how is .ExileFromGraveyard && t.cost_group(g.what) is .Some(.TopOfGraveyard) {
@@ -2320,8 +2348,13 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
         let picked: Vec<state.Obj> = match g.how {
             .Discard if rule.is_none() => choose_discard(able, e.you, count, true)?,
             .DiscardRandom => [],
-            .Mill | .ExileTop | .OthersGain => [],
+            .Mill | .ExileTop | .OthersGain | .RollDie | .SacrificeEvery | .CountersAmong => [],
             .CollectEvidence => choose_evidence(t, s, e.you, able, g.power)?,
+            // "Any number of creatures with total power 12 or greater."
+            .Sacrifice if g.power > 0 => {
+                let a = Ask.next() ?? fail Paused { question: .Crew { seat: e.you, able: [Strong { object: o, power: power(t, s, o) } for o in able], power: g.power.to_u32(), sacrifice: true } }
+                if a is .Cards(chosen) { chosen } else { [] }
+            }
             .ExileFromGraveyard if g.power > 0 => choose_evidence(t, s, e.you, able, g.power)?,
             .Sacrifice if rule.is_none() => choose_to_sacrifice(e.you, able, count, true)?,
             _ => {
@@ -2374,6 +2407,18 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 let top = top_of(s, seat, x.gives[i].count.to_u32())
                 if !top.is_empty() { remember_paid(t, spell, top[0], mut s) }
                 move_all(t, top, .Exile, mut s)?
+            }
+            .CountersAmong => {
+                let rows: Vec<state.Counters> = []
+                for o in every_mine(t, s, x.gives[i].what, Eye { you: seat, source: host, spell }) { for row in counters_on(s, o) { rows.push(row) } }
+                let _ = pay_counters_from(t, pick_counters(move rows, x.gives[i].count.to_u32(), seat, spell)?, mut s)
+            }
+            .SacrificeEvery => move_all(t, every_mine(t, s, x.gives[i].what, Eye { you: seat, source: host, spell }), .Graveyard, mut s, true)?,
+            .RollDie => {
+                let sides = x.gives[i].count.to_u32()
+                let rolled = roll_dice(t, seat, 1, sides, 0, spell, mut s)?
+                tell_rolls(t, seat, rolled, sides, mut s)
+                if !rolled.is_empty() { state.commit(mut s, .Choose { chosen: state.Chosen { x: shown_result(rolled[0]), ..s.chosen(spell) } }) }
             }
             .OthersGain => { for other in others_of(s, seat) { gain_life(t, other, x.gives[i].count.to_u32(), mut s)? } }
             .Sacrifice => {
