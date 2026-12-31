@@ -1,7 +1,7 @@
 /// Type-changing effects that can remove types use layer dependencies (CR 613.8).
 namespace rules
 
-@derive(Copy) priv struct TypeEdit {
+@derive(Copy, Eq) priv struct TypeEdit {
     source: state.Obj, on: state.Obj = state.NOTHING
     whose: cards.Whose = .Itself, only: cards.ConditionId = cards.ALWAYS
     adds: u32, removes: u32 = 0, replaces: bool = false
@@ -88,17 +88,29 @@ priv fn apply_type_edits(t: cards.Book, s: state.State, sources: [state.Obj], mu
     }
     while next < boosts.len() { collect_boost_type(t, s, boosts[next], mut all); next += 1 }
     if !all.any({ a => a.removes != 0 || a.replaces || a.lands != 0 || a.supertypes & NOT_LEGENDARY != 0 }) { return false }
-    while !all.is_empty() {
-        let affected = [type_subjects(t, s, a) for a in all]
-        let first = independent_type_edit(t, s, all, affected)
-        let edit = all[first]
-        let subjects = affected[first].clone()
+    // What a boost is on was settled as it began, so only static abilities wait for others. A creature that turns into something else and
+    // back for free can have thousands of boosts: nothing here compares each effect with each other one.
+    let waiters = [Waiter { at: i } for i in 0..all.len() if all[i].on == state.NOTHING]
+    let done = Vec.filled<bool>(all.len(), false)
+    let plain: u64 = 0
+    for _ in 0..all.len() {
+        while plain < all.len() && (done[plain] || all[plain].on == state.NOTHING) { plain += 1 }
+        let pick = plain
+        for k in 0..waiters.len() {
+            if waiters[k].done { continue }
+            if waiters[k].at > pick { break }
+            if !type_waits(t, s, all, done, mut waiters, k) { pick = waiters[k].at; break }
+        }
+        if pick == all.len() { pick = for w in waiters { if !w.done { break w.at } } else { break } }
+        let edit = all[pick]
+        let subjects = type_subjects(t, s, edit)
         for o in subjects {
             let before = s.seen(o)
             see_type_change(t, s, o, before, edited_type_look(before, edit))
         }
         if edit.key is .Some(key) { kept.insert(key, subjects) }
-        let _ = all.remove_copy(first) ?? edit
+        done[pick] = true
+        for w in mut waiters { if w.at == pick { w.done = true } }
     }
     true
 }
@@ -127,25 +139,46 @@ priv fn type_subjects(t: cards.Book, s: state.State, a: TypeEdit) -> Vec<state.O
     }
 }
 
-/// An effect depends on another if applying the latter changes which objects the former affects.
-/// Ignore dependencies within cycles, then take the oldest effect with no remaining dependency (CR 613.8b).
-priv fn independent_type_edit(t: cards.Book, s: state.State, all: Vec<TypeEdit>, affected: Vec<Vec<state.Obj>>) -> u64 {
-    let n = all.len()
-    let paths: Vec<Vec<bool>> = [Vec.filled(n, false) for _ in 0..n]
-    for i in 0..n {
-        let edit = all[i]
-        let before = [s.seen(o) for o in affected[i]]
-        for j in 0..before.len() {
-            let l = before[j]
-            s.see(affected[i][j], edited_type_look(l, edit))
+/// Whether applying `other` changes what `edit` applies to (CR 613.8a). It is tried, and taken back.
+priv fn type_depends(t: cards.Book, s: state.State, edit: TypeEdit, other: TypeEdit) -> bool {
+    let before = type_subjects(t, s, edit)
+    let subjects = type_subjects(t, s, other)
+    let looks = [s.seen(o) for o in subjects]
+    for i in 0..looks.len() { s.see(subjects[i], edited_type_look(looks[i], other)) }
+    let after = type_subjects(t, s, edit)
+    for i in 0..looks.len() { s.see(subjects[i], looks[i]) }
+    before != after
+}
+/// Whether waiter `k` has to wait. Those that wait for each other in a circle don't: they go by age (CR 613.8b).
+///
+/// shortcut: once it waits for an effect, it does so until that is applied, also when another one has made it independent (CR 613.8c).
+priv fn type_waits(t: cards.Book, s: state.State, all: [TypeEdit], done: [bool], mut waiters: Vec<Waiter>, k: u64) -> bool {
+    if waiters[k].by is .Some(j) && !done[j] { return true }
+    let me = all[waiters[k].at]
+    // The same change of the same permanent again does nothing new, so one of them is enough.
+    let tried: Vec<TypeEdit> = []
+    for j in 0..all.len() {
+        if done[j] || all[j].on == state.NOTHING || tried.contains(all[j]) { continue }
+        tried.push(all[j])
+        if type_depends(t, s, me, all[j]) { waiters[k].by = .Some(j); return true }
+    }
+    for v in 0..waiters.len() {
+        if v == k || waiters[v].done || !type_depends(t, s, me, all[waiters[v].at]) { continue }
+        if !type_leads_back(t, s, all, waiters, v, k) { waiters[k].by = .Some(waiters[v].at); return true }
+    }
+    false
+}
+/// Whether waiter `from` depends on `to`, or on another one that does.
+priv fn type_leads_back(t: cards.Book, s: state.State, all: [TypeEdit], waiters: [Waiter], from: u64, to: u64) -> bool {
+    let seen: Vec<u64> = [from]
+    let at: u64 = 0
+    while at < seen.len() {
+        for v in 0..waiters.len() {
+            if waiters[v].done || seen.contains(v) || !type_depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at]) { continue }
+            if v == to { return true }
+            seen.push(v)
         }
-        for j in 0..n { if j != i && type_subjects(t, s, all[j]) != affected[j] { paths[j][i] = true } }
-        for j in 0..before.len() { s.see(affected[i][j], before[j]) }
+        at += 1
     }
-    for k in 0..n { for i in 0..n { if paths[i][k] { for j in 0..n { if paths[k][j] { paths[i][j] = true } } } } }
-    for i in 0..n {
-        let independent = for j in 0..n { if paths[i][j] && !paths[j][i] { break false } } else { true }
-        if independent { return i }
-    }
-    0
+    false
 }
