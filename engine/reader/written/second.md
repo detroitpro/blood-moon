@@ -980,3 +980,17 @@ Both writers had the same fault in No Quarter: the importer compared the power o
 | Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
 
 Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
+
+## Part R: batches 42 and 43
+
+The first drafts are in [batch-42.json](batch-42.json) and [batch-43.json](batch-43.json), the independent second ones in [second-42.json](second-42.json) and [second-43.json](second-43.json). The two say the same rules for 87 of the 92 cards. The first drafts often use words of their own, so the accepted form is the second one, which keeps to phase's words. Cards that need a new word aren't accepted: see [needs-r.md](needs-r.md). The five differences:
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Gurzigost | Second | CR 510.1c, 608.2d | The ruling of 2008-04-01: the choice is made as the ability resolves. The first draft asks again as damage is assigned. |
+| Tourach's Chant | First | CR 603.2 | "That player" is who put the Forest onto the battlefield, also when somebody else controls it. My reading took its controller. The ruling for Thelon's Chant says the same. |
+| Deep Water | Second | CR 106.12b | The ruling of 2008-08-01: the amount of mana stays the same. The first draft makes it one. |
+| Pick the Brain | Second | CR 608.2c | The ruling of 2016-04-08: with delirium the search and the shuffle also happen when no card was exiled. |
+| Vexing Arcanix | Second | CR 608.2c | The ruling of 2004-10-04: with an empty library nothing happens. The first draft deals 2 damage then. |
+
+In three pairs the words could be read in two ways, and both writers mean the same. Common Cause: the creatures share one colour and can have others too. Krovikan Vampire: every fitting creature card comes back, also one that died after the ability triggered. Kai Winn, Faithless Leader: two triggers, one for the spell and one for the ability.
