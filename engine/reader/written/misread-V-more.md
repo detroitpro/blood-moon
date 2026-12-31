@@ -1,5 +1,7 @@
 # Part V: mistakes without a mark
 
+Fixed in the engine since then, each with a test: attackers of a battle, the chosen colour of a shield, damage redirected without its Aura, combat relations of a source that is gone, one trigger for each counter, shields with a chosen source, and `affected` of `IgnoreLandwalkForBlocking`.
+
 | Where | When it goes wrong | Rule |
 | --- | --- | --- |
 | Phase's records, and `engine/reader/words.blood`, which turns "you don't control" into `Opponent` | In a game with teams a teammate's creature is also one you don't control. 208 legal cards with these words have `Opponent` in a record that we use. The importer could read the words itself, as it already does for a mode that aims at a spell. The corrected records of part V say `NotYou`. | CR 102.3, 109.5 |
@@ -15,3 +17,4 @@
 | `g.chosen_source` in `engine/rules/replacements.blood` | A shield against a red source of your choice looks at the source again as it would deal the damage. Ours looks only as it is chosen, so a source that has changed its colour is still stopped. Burrenton Forge-Tender, Ajani's Aid, the Circles and Runes of Protection: 18 cards with such words. The comment there names the rule and says the opposite. | CR 609.7b |
 | `ability_cost_change` in `engine/rules/forbid.blood`, and mana abilities in `mana.blood` | Abilities of named sources cost more in every zone. Ours only reaches permanents, and a land that taps for mana doesn't pay it. Skyseer's Chariot. Its record is right. | CR 113.6, 118.7 |
 | `IgnoreLandwalkForBlocking` in `engine/import/combat_rules.blood` | The importer drops `affected`. No card in phase's data is wrong through this now, but a record with an affected creature would be accepted and hold for everybody. | CR 509.1b |
+| Nature Shields Its Own, first ability | Phase's record has the mode for attackers of yours (`YouAttackUnblocked`) and the condition that you are the defending player. Both are never true together, so the scheme never makes a Plant. It needs the mode `AttackerUnblocked`. | CR 508.5, 509.1h |
