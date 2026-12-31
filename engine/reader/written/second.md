@@ -1812,3 +1812,17 @@ My own versions are in second-r-x.json. They were compiled in part L's lab of 03
 | Heart-Shaped Herb | Part X's. In mine a sacrificed token made nobody the monarch, because the second "if you do" asked about the return. | text |
 | Bison Whistle | Part X's. Mine says the same in words that don't compile. | |
 | Gathering Stone | Both the same. | ruling |
+
+## Part R: part X's 33 records with the importer words of 7e7582c7
+
+29 versions of my own are in second-r-x.json, written before I opened part X's. 17 of them compiled in part X's lab.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | Part X's, with `RemoveAllSubtypes` added: the new creature types replace those it had. | CR 205.1a |
+| Behemoth of Vault 0 | Open. "When you do" is an ability of its own that players can respond to. It waits for part Q's `TriggerAbout`. | ruling |
+| Revival Experiment | Part X's. A battle is a permanent type too, and mine left it out. | CR 110.4 |
+| Elesh Norn | Part X's. Mine asked the player who was hit instead of the source's controller. | text |
+| Samite Elder, Éowyn, Fearless Knight | Part X's. Mine looked at the colors again later. | ruling |
+| Discover the Impossible, Aspiring Champion | Part X's. Mine never compiled. | |
+| the other 25 | Part X's. Mine say the same, or didn't compile. | |
