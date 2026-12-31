@@ -1620,3 +1620,30 @@ Part X read all 33 that compile. 32 are right, 31 are in accepted.json, and Monu
 Triton Tactics was wrong: at the end of combat the two targets stayed tapped, and not the creatures that they had blocked. In a delayed text `TrackedSet` is what the trigger remembers. After `SetTapState` with `All` it now means the creatures that were just tapped (CR 608.2c). The record is the same as before, and it stays in [open-T.json](open-T.json) until part X has read the new form.
 
 Known and harmless: with Noble Heritage the counters go down player by player, and only something that counts events would notice. In Ezuri's Predation nobody is asked which token fights which creature, because the tokens are alike.
+
+## Part X: 32 open cards, read by part R
+
+Part X wrote these records together with the words that the importer lacked. Part R wrote 29 of the 33 before looking and read the forms, the rulings and the changes in the engine. For Arcane Bombardment and Ruthless Technomancer part R only read the form, and for Discover the Impossible and Aspiring Champion part X's record replaces an older one of part R.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | It becomes a creature and is no enchantment any more, and creature types that it had are gone. Phase's record kept the enchantment. | ruling, CR 205.1a |
+| Revival Experiment | Six permanent types: a battle is one too. | CR 110.4 |
+| Elesh Norn | "That source's controller" pays or loses life, and not the player who was hit. | text |
+| Samite Elder; Éowyn, Fearless Knight | The colors are taken once, as the ability resolves. | rulings |
+| Conformer Shuriken | The counters are the distance of the two powers, and only when the other one is greater. | text |
+| T'Pring, Never Parted; Tamiyo, Field Researcher | Each creature is watched on its own, so both can trigger. | ruling |
+| Display of Dominance; Chief Montgomery Scott; Turtle Tracks; Darigaaz Reincarnated; All Hallow's Eve; Danitha, Benalia's Hope; Invoke Calamity; Discover the Impossible; Aspiring Champion; Blood on the Snow; Ward of Bones; Siren's Call; Deepglow Skate; Calamity, Galloping Inferno; Arcane Bombardment; Ruthless Technomancer; Hand of Vecna; River Song's Diary; Dragon's Fire; Fathom Trawl; Jinxed Choker; Ogre Geargrabber; Pale Wayfarer; Wishmonger | Both agree. | |
+
+Still open: Behemoth of Vault 0. "When you do" has to be an ability of its own that players can respond to (CR 603.12). Part Q's word for it comes later. In a team game Ward of Bones would also stop a teammate, because `PlayBan` asks every player.
+## Part M: the 30 records of open-m2.json are settled
+
+Part R wrote its own versions first (93c4976e on `t3/part-r-open`) and then read the compiled forms with the lab of 8d780db5. 28 records stayed as part M wrote them. Two changed after part R's reading: Maddening Imp keeps the group that was there, and ends before the combat phase, and Impact Resonance has at most X targets. All 30 are in `accepted.json`.
+
+## Part M: ten records of open-m3.json are settled
+
+Part R wrote down what each card has to do before it opened my records (102a7e9d on `t3/part-r-open`), and then read the compiled forms with the lab of 8d780db5: Backdraft, Tsabo's Assassin, Oracle en-Vec, Musician, Dimensional Breach, Guardian Beast, Takeno, Samurai General, Primitive Justice, Frankenstein's Monster, Cyclopean Tomb. They are in `accepted.json`. Two limits are known: lands of an earlier Cyclopean Tomb that is the same card count too, and only printed bushido counts for Takeno.
+
+Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
+
+The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
