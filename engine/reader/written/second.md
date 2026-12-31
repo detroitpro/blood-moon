@@ -1552,7 +1552,7 @@ One changed afterwards. Carrionette's text exiles the card and the creature in o
 
 ## Part L: 74 records of open-l.json
 
-Part R wrote its own versions of all of them first ([second-r-l2.json](second-r-l2.json)) and then compared the compiled forms. 72 stay as they were settled in the first reading or in a second one with a newer lab, and two were changed. Part R read Stream of Thought against the text and the rulings only, because its own version doesn't compile.
+Part R wrote its own versions of all of them first ([second-r-l2.json](second-r-l2.json)) and then compared the compiled forms. All 74 are settled. 70 stay as they were written, and four were changed (below). Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought were read last, in a newer lab. Part R read Stream of Thought against the text and the rulings only, because its own version doesn't compile.
 
 | Cards | Decision | Rule |
 | --- | --- | --- |
