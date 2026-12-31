@@ -1,0 +1,217 @@
+/// Rolling dice, and what changes a roll before anything looks at it (CR 706).
+namespace rules
+
+/// One die: the number it shows, and its result after everything that changed it. A result can be any number, also one that
+/// the die doesn't have.
+@derive(Copy, Eq) priv struct Roll { shown: u32, result: i32 }
+priv fn shown_result(x: Roll) -> u32 { std.num.max(x.result, 0).to_u32() }
+
+/// Rolls so many dice at once for this player. `more` comes from the instruction itself.
+priv fn roll_dice(t: cards.Book, seat: state.Seat, count: u32, sides: u32, more: i64, spell: state.Obj, mut s: state.State, planar: bool = false) -> Vec<Roll> needs { Ask } fails { Paused } {
+    let rolled: Vec<Roll> = []
+    let extra = if s.extra_dice().is_empty() || count == 0 { [] } else { [x for x in s.extra_dice() if x.roller == seat] }
+    for _i in 0..count + extra.len().to_u32() {
+        let shown = state.roll_die(mut s, sides)
+        rolled.push(Roll { shown, result: std.num.clamp(shown.to_i64() + more, 0i64, std.i32.MAX.to_i64()).to_i32() })
+    }
+    if !extra.is_empty() { ignore_extra_dice(seat, extra, spell, mut rolled, mut s)? }
+    if t.changes_rolls() && !rolled.is_empty() { change_rolls(t, seat, sides, more, spell, planar, mut rolled, mut s)? }
+    // "Until any player rolls a 1."
+    if rolled.any({ x => x.result == 1 }) && !planar && s.boosts().any({ b => b.until is .RollOfOne }) { state.commit(mut s, .Expire { until: .RollOfOne, seat }) }
+    rolled
+}
+/// Whoever waits for a roll hears of each die, and this turn remembers them.
+priv fn tell_rolls(t: cards.Book, seat: state.Seat, rolled: [Roll], sides: u32, mut s: state.State, planar: bool = false) {
+    if t.history() & cards.Did.RolledDie.bit() != 0 {
+        for x in rolled { state.note_history(mut s, state.Happened { did: .RolledDie, object: state.NOTHING, card: 0, seat, kinds: cards.Kinds { bits: 0 }, detail: .CombatNumber(if planar { std.u32.MAX } else { shown_result(x) }) }) }
+    }
+    if !anyone_hears(t, s, cards.When.RolledDie.bit()) { return }
+    let before = if t.history() & cards.Did.RolledDie.bit() != 0 { dice_rolled(s, seat, 0, std.u32.MAX).to_u32() - rolled.len.to_u32() } else { 0 }
+    let news: Vec<News> = []
+    for i in 0..rolled.len {
+        let base = News { on: .RolledDie, object: state.NOTHING, who: seat, reached: before + i.to_u32() + 1 }
+        news.push(if planar { News { planar_die: true, ..base } } else { News { amount: shown_result(rolled[i]), had: rolled[i].shown | (sides << 16), ..base } })
+    }
+    tell_all(t, news, mut s)
+}
+/// So many dice this turn had a result between these two. The planar die has no number, but is a die (CR 706.7).
+priv fn dice_rolled(s: state.State, seat: state.Seat, least: u32, most: u32) -> i32 {
+    let n: i32 = 0
+    for h in s.happened() { if h.did is .RolledDie && h.seat == seat && h.detail is .CombatNumber(x) && x >= least && x <= most { n += 1 } }
+    n
+}
+
+/// One of the dice, or none of them if that is allowed.
+priv fn choose_die(seat: state.Seat, spell: state.Obj, rolled: [Roll], none: str) -> Option<u64> needs { Ask } fails { Paused } {
+    let names: Vec<str> = [none.clone()]
+    for x in rolled { names.push("${x.result}") }
+    if none == "" && rolled.len == 1 { return .Some(0) }
+    let a = Ask.next() ?? fail Paused { question: .Choose { seat, spell, of: .Die, names } }
+    if a is .Number(n) && n > 0 { .Some((n - 1).to_u64()) } else { .None }
+}
+
+/// Each of these effects added a die and lets its player ignore one. That one was never rolled (CR 706.6).
+@cold priv fn ignore_extra_dice(seat: state.Seat, extra: [state.ExtraDie], spell: state.Obj, mut rolled: Vec<Roll>, mut s: state.State) needs { Ask } fails { Paused } {
+    for one in extra {
+        state.commit(mut s, .UseExtraDie(one))
+        let who = if s.player(one.by).out { seat } else { one.by }
+        if choose_die(who, spell, rolled, "")? is .Some(at) { let _ = rolled.remove_copy(at) ?? rolled[0] }
+    }
+}
+
+/// A permanent whose controller may change a roll now.
+@derive(Copy) priv struct Changer { source: state.Obj, text: u32, how: cards.RollChange }
+priv fn changers(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Changer> {
+    let out: Vec<Changer> = []
+    for source in s.battlefield() {
+        if s.object(source).controller != seat || s.is_face_down(source) || look(t, s, source).silent { continue }
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(text) {
+            if t.static_of(text).change is .ChangesRolls(how) { out.push(Changer { source, text, how }) }
+        }
+    }
+    out
+}
+
+/// First whatever rerolls dice, then an exchange, then what adds or takes away (CR 706.2b).
+@cold priv fn change_rolls(t: cards.Book, seat: state.Seat, sides: u32, more: i64, spell: state.Obj, planar: bool, mut rolled: Vec<Roll>, mut s: state.State) needs { Ask } fails { Paused } {
+    for x in changers(t, s, seat) {
+        let .Reroll(price) = x.how else { continue }
+        let cost = t.cost(price - 1)
+        if s.has_used(x.source, ROLL_CHANGE + x.text) || !can_pay_now(t, s, seat, cost) { continue }
+        let first = choose_die(seat, x.source, rolled, "Keep")? ?? continue
+        let _ = pay(t, seat, cost, x.source, mut s)?
+        state.commit(mut s, .Use { used: state.Used { source: x.source, text: ROLL_CHANGE + x.text } })
+        let again: Vec<u64> = [first]
+        while again.len() < rolled.len() {
+            let left = [i for i in 0..rolled.len() if !again.contains(i)]
+            let next = choose_die(seat, x.source, [rolled[i] for i in left], "No more")? ?? break
+            again.push(left[next])
+        }
+        for i in again {
+            let shown = state.roll_die(mut s, sides)
+            rolled[i] = Roll { shown, result: std.num.clamp(shown.to_i64() + more, 0i64, std.i32.MAX.to_i64()).to_i32() }
+        }
+    }
+    // The planar die has faces and no numbers, so nothing below can change it (CR 706.7).
+    if planar { return }
+    if sides == 6 { for x in changers(t, s, seat) { if x.how is .Exchange { power, toughness } { exchange_roll(t, seat, x.source, power, toughness, mut rolled, mut s)? } } }
+    let done: Vec<state.Obj> = []
+    while true {
+        let able = [x for x in changers(t, s, seat) if can_nudge(t, s, seat, x) && !done.contains(x.source)]
+        if able.is_empty() { return }
+        let x = able[0]
+        let at = choose_die(seat, x.source, rolled, "Keep")? ?? { done.push(x.source); continue }
+        if x.how is .NudgeForLife {
+            state.commit(mut s, .Use { used: state.Used { source: x.source, text: ROLL_CHANGE + x.text } })
+            let _ = lose_life(t, seat, 1, mut s)?
+        } else if take_counter_event(x.source, cards.PLUS, 1, mut s) is .Some(lost) && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell(t, lost, mut s) }
+        let names: Vec<str> = ["${rolled[at].result + 1}", "${rolled[at].result - 1}"]
+        let a = Ask.next() ?? fail Paused { question: .Choose { seat, spell: x.source, of: .Die, names } }
+        rolled[at].result += if a == .Number(0) { 1 } else { -1 }
+    }
+}
+/// `Used.text` for these static abilities, away from the numbers of activated ones.
+priv const ROLL_CHANGE: u32 = 3221225472
+priv fn can_nudge(t: cards.Book, s: state.State, seat: state.Seat, x: Changer) -> bool {
+    match x.how {
+        .NudgeForCounter => s.object(x.source).plus > 0,
+        .NudgeForLife => !s.has_used(x.source, ROLL_CHANGE + x.text) && s.player(seat).life >= 1 && !player_has_rule(s, seat, .CantLoseLife),
+        _ => false,
+    }
+}
+/// "You may exchange one result with this creature's base power or base toughness."
+@cold priv fn exchange_roll(t: cards.Book, seat: state.Seat, source: state.Obj, power: cards.LoanId, toughness: cards.LoanId, mut rolled: Vec<Roll>, mut s: state.State) needs { Ask } fails { Paused } {
+    let at = choose_die(seat, source, rolled, "Keep")? ?? return
+    let base_power = look(t, s, source).base_power
+    let base_toughness = base_toughness_of(t, s, source)
+    let names: Vec<str> = ["Base power $base_power", "Base toughness $base_toughness"]
+    let a = Ask.next() ?? fail Paused { question: .Choose { seat, spell: source, of: .Die, names } }
+    let result = rolled[at].result
+    if a == .Number(0) {
+        state.commit(mut s, .Boost { boost: state.Boost { on: source, loan: power, base_power: result, until: .Always, seat } })
+        rolled[at].result = base_power
+    } else {
+        state.commit(mut s, .Boost { boost: state.Boost { on: source, loan: toughness, base_toughness: result, until: .Always, seat } })
+        rolled[at].result = base_toughness
+    }
+}
+
+/// Its toughness before anything is added (CR 208.4b): the copiable one, or what the latest effect in layer 7b says. A look
+/// only keeps the power, because no other card asks for this.
+priv fn base_toughness_of(t: cards.Book, s: state.State, o: state.Obj) -> i32 {
+    let value = printed(t, s, o).toughness.to_i32()
+    for c in s.copy_effects(o) { value = c.token_toughness ?? value }
+    let latest: u32 = 0
+    for source in s.by_age_with_command() {
+        let x = s.object(source)
+        if x.zone is .Battlefield && look(t, s, source).silent { continue }
+        let all = card_abilities(t, s, source, .Static)
+        while next_card_ability(mut all) is .Some(i) {
+            let a = t.static_of(i)
+            let size = match a.change { .Be(id) => t.loan(id).base_toughness, .SetSize { toughness, .. } => toughness, _ => cards.NO_AMOUNT }
+            if size == cards.NO_AMOUNT || x.stamp < latest || !is_affected(t, s, a, source, x, o, false) { continue }
+            value = amount(t, s, size, resolving_static(s, source, x))
+            latest = x.stamp
+        }
+    }
+    for b in s.boosts() {
+        if b.on != o || b.loan == cards.NO_LOAN || b.stamp < latest { continue }
+        let loan = t.loan(b.loan)
+        if loan.flags & cards.LOAN_SNAPSHOT_TOUGHNESS != 0 { value = b.base_toughness; latest = b.stamp }
+        else if loan.base_toughness != cards.NO_AMOUNT { value = amount(t, s, loan.base_toughness, resolving_static(s, o, s.object(o))); latest = b.stamp }
+    }
+    value
+}
+/// "Store those results on it" (CR 706.8a).
+@cold priv fn store_rolls(r: Resolving, sides: u32, mut s: state.State) {
+    if itself(r, s) is .Some(on) && s.object(on).zone is .Battlefield {
+        for x in r.rolls { state.commit(mut s, .StoreRoll(state.StoredRoll { on, sides, result: x.to_i32() })) }
+    }
+}
+/// Any number of the stored results are rolled again, each with a die of its kind (CR 706.8b).
+@cold priv fn reroll_stored(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Some(on) = itself(r, s) else { return }
+    let seat = r.eye.you
+    let left = s.stored_rolls(on)
+    let again: Vec<state.StoredRoll> = []
+    while !left.is_empty() {
+        let at = choose_die(seat, on, [Roll { shown: 0, result: x.result } for x in left], if again.is_empty() { "Keep" } else { "No more" })? ?? break
+        again.push(left.remove_copy(at) ?? left[0])
+    }
+    for sides in [x.sides for x in again] {
+        // Dice of the same kind are rolled together.
+        let these = [x for x in again if x.sides == sides]
+        if these.is_empty() { continue }
+        again.retain { x => x.sides != sides }
+        for x in these { state.commit(mut s, .ForgetRoll(x)) }
+        let rolled = roll_dice(t, seat, these.len().to_u32(), sides, 0, r.eye.spell, mut s)?
+        tell_rolls(t, seat, rolled, sides, mut s)
+        for x in rolled { state.commit(mut s, .StoreRoll(state.StoredRoll { on, sides, result: x.result })) }
+    }
+}
+/// The largest number of stored results that are alike.
+@cold priv fn stored_alike(s: state.State, on: state.Obj) -> i32 {
+    let all = s.stored_rolls(on)
+    let most: i32 = 0
+    for x in all {
+        let n: i32 = 0
+        for y in all { if x.result == y.result { n += 1 } }
+        most = std.num.max(most, n)
+    }
+    most
+}
+
+/// "As this creature enters, roll a die twice": one after the other, for its power and then its toughness. The sizes are
+/// part of its copiable values (CR 707.2).
+@cold priv fn roll_for_size(t: cards.Book, seat: state.Seat, mut plan: Entrance, mut s: state.State) needs { Ask } fails { Paused } {
+    let sizes: Vec<i32> = []
+    for _i in 0..2 {
+        let rolled = roll_dice(t, seat, 1, 6, 0, plan.object, mut s)?
+        tell_rolls(t, seat, rolled, 6, mut s)
+        sizes.push(if rolled.is_empty() { 0 } else { rolled[0].result })
+    }
+    let base = if plan.copies.is_empty() { state.Copied { on: plan.object, card: plan.face, seat } } else { plan.copies[plan.copies.len() - 1] }
+    if !plan.copies.is_empty() { plan.copies.truncate(plan.copies.len() - 1) }
+    plan.copies.push(state.Copied { token_power: .Some(sizes[0]), token_toughness: .Some(sizes[1]), ..base })
+}
