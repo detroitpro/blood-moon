@@ -561,6 +561,50 @@ Moving cards:
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
 - `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
+- Whose spell or ability makes the event happen is the `constraint` `EventSourceControlledBy` with a `controller`: `Opponent`, `You`, or `TriggeringPlayer` when it causes something for its own controller. It works for discards, for permanents put into a graveyard, for what is put into exile, and for a shuffle.
+- `ChangesZone` and `ChangesZoneAll` with the `destination` `Exile` hear what is exiled from the `origin`, or from anywhere. Without an `origin`, or from a hand or a library, that is only cards. `EventObjects` in a batched one are all of them.
+- `GrantStaticAbility` and `GrantReplacement` in `modifications` give a permanent an ability as if it were printed on it. "Equipped creature" (`EquippedBy`) and "enchanted creature" in there are what that permanent is on. With `"origin": "Resolution"` in the definition it is no ability but a rule for a while, which goes on when its source is gone; costs and attacks at a neighbour can be written like that.
+- `CantUntap` for a filter with the `controller` `TargetPlayer` or `TargetOpponent`, and the duration `UntilNextStepOf` the `Untap` step of the `Target`, holds everything that this player controls in that step.
+- `UntilNextStepOf` also takes the `Upkeep` of the `Controller`, and the `EndCombat` of the `Controller` for the next combat of the one who controls it.
+- `MoveCounters`: without a `counter_type` a `count` lets the player choose the kinds. The `selection` `StackTargetAnyNumber` is "any number" from one permanent to another, and `ResolutionDistributionAnyNumber` is from the source onto others, or from others onto the source.
+- That somebody can't attack you is `ProhibitActivity` with the activity `Attack` and `defended` as `Player`, `PlayerOrPlaneswalker`, `PlayerOrPermanents`, or `{"Planeswalker": {"subtype": "Jace"}}`. The printed words decide how long it lasts.
+- `AttachmentRestriction` says what an Equipment can be attached to. A Fortification reads like an Equipment, and `AttachedTo` is the land.
+- A `Token` can have `replacements` in its text. `FirstDrawThisTurn` is a condition for a replaced draw.
+- `SearchLibrary` with the `target_player` `ParentTarget` searches the library of the last target player, and it's you who searches.
+- "Its controller sacrifices it" is a `Sacrifice` whose `target` is an `And` of `ParentTarget` and a `Permanent` with the `controller` `ParentTargetController`.
+- `CastFromZone` with a `duration` and an `And` of cards in exile and `ExiledBySource` is a leave to play them for a while. The printed words say whether it is one card or all. `Owned` by `You`, one card type, and `{"Non": ...}` narrow it down. Right after an `ExileTop` it is only about those cards.
+- `CastThisTurn` with the `caster` `You` is a property: a permanent that you cast this turn.
+- `ChooseAndSacrificeRest` also takes the five basic land types as `categories`.
+- `ProhibitActivity` with the activity `ActivateAbilities` bans a player from activating, with the `exemption` `ManaAbilities` only what makes no mana.
+- `PickFromNeighbors`: each player chooses among the permanents of the player next to them. It has a `filter` or also `categories` for one of each card type, a `direction` (`Left`, `Right`, or `ChosenLabel`), a `chooser` (`EachPlayer`, or `Controller` when you choose for all), and `gain: true` when everybody gets what was chosen for them. `TrackedSet` after it is what was chosen.
+- `starting_with: "NextOpponentAfterController"` on a `ChooseFromZone` with the `chooser` `{"Each": {"scope": "Opponents", "repetition": "Distinct"}}`: the opponents choose cards in your graveyard, each another one.
+- `RemoveReplacement` takes away "prevent all damage that would be dealt to this creature".
+- `UntilSecondUntap` is a duration: for the next two untap steps of whoever controls it then. `UntilEvent` also takes `SpellCast` with a `Creature` as `valid_card`: until any player casts a creature spell.
+- `ForAsLongAs` with the condition `IsTapped` of the `Target` lasts while the permanent that it is about stays tapped.
+- Counters on entry for each thing of the opponent chosen on entry: the `controller` `SourceChosenPlayer`. Several `PutCounter` in a row are several kinds of counters.
+- A delayed trigger can have a target of its own, and then `ParentTarget` in it is that target. In a batched `Attacks` it is all the attackers.
+- `ChooseFromZone` on the battlefield with `up_to: true` and a `zone_owner` `{"Each": "Players"}` is up to one for each player.
+- A `SearchLibrary` with `repeat_for` a `FilteredTrackedSetSize` and `target_player` `ParentTargetController` is a search for each land that was destroyed or sacrificed, and each player says once whether they do it.
+- `{"type": "OtherThanTriggerObject"}` next to `ExiledBySource` in a `CastFromZone` means the other cards that were exiled with this, without the one from just now. `ChangeZoneAll` from `Exile` with the `target` `ExiledBySource` puts all of them on the bottom in a random order.
+- `EachSourceDealsDamage` takes the `recipient` `Shared` with `Opponent`: each opponent.
+- `GrantCastingPermission` for a `TrackedSetFiltered` gives leave for only those of the exiled cards.
+- After a `for_each_target`, in the step with `after_loop: true`: an `ObjectCount` with the `filter` `ParentTarget` is how many of the targets are still on the battlefield.
+- `"enters_under": "OneUnderYou"` in a search by each opponent: each of them gives you one of the cards they found.
+- In an outcome with `VotedFor`, a `TargetOnly` or a `GainControl` of something with the `controller` `ScopedPlayer` is a choice and no target. The text decides whether it is a vote.
+- `{"type": "Deed", "name": "DealOut"}`: a different opponent for each permanent that was just put onto the battlefield, who gets it.
+- `MustBeBlocked` with `exactly`: by so many creatures, and not by more. `MustAttackDefender` with the opponents whose `LifeTotal` is at least the `Max` of all of them is an attack on one with the most life.
+- `ForceBlock` with the `scope` `All` is a whole group that blocks what the trigger is about. `AttackTogether` is a static mode: if one of the group attacks, all of it attacks if able.
+- `PowerTripled` is a `kind` of `CrewContribution`, beside `ToughnessInsteadOfPower` and `PowerDelta`.
+- `SkipStep` with `optional: true` and `gain_life` is a step that its player may give up for that much life.
+- `LastDrawnThisTurn` is a property of a card in hand. `DistinctSubtypes` counts the creature types among `Objects`, also for counters that something enters with.
+- `GrantReplacement` of a `Draw` with a player as `target` is a replacement about that player for as long as the `duration` says.
+- `DoubleTriggers` with `emblems: true` is also about emblems that you own.
+- `{"UntilEndOfNextTurnOf": {"player": {"type": "ObjectController"}}}` is for the next turn of whoever controls the permanent then.
+- `RememberPlayer` makes a target player the one that `SourceChosenPlayer` means on this permanent.
+- `{"type": "EventTime", "condition": {"type": "CastingWithEmerge"}}`: as you are casting a spell with emerge.
+- `CantAttack` or `CantBlock` with the condition `UnlessPay`, given with the `origin` `Resolution`, is a tax for a while. It keeps the X that was paid.
+- `WithKeywordKind` and `WithoutKeywordKind` know `CumulativeUpkeep`.
+- `SubstituteTextWord` after a `Choose` of `Labeled` changes: the list has each color word with the four others, then each basic land type with the four others.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:
@@ -590,6 +634,12 @@ Triggers and conditions:
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `RandomEvent` with a player as `valid_target` hears whatever that player leaves to chance: random discards, random targets and modes, coins and dice. What goes together is one event. `CaseSolved` hears who solves a Case.
+- `RevealDraws` with `who` is a static mode: these players reveal each card they draw. Then `Drawn` for the `SourceChosenPlayer` can have a `valid_card`.
+- `AddCounter` as the event of a replacement can have an `execute` when it is about a player. `ProhibitActivity` with the activity `GetCounters` of the type `Poison` is for the rest of the turn.
+- `MayDiscardAsInstant` and `MayCastWhileSearching` are static modes of a card about itself, in the hand and in the library.
+- `RemoveFromCombat` with the `scope` `All` takes a whole group out of combat, and the next steps can speak of it as `TrackedSet`. `UntilEndOfNextCombat` ends with the combat phase after this one.
+- `BlocksByChance` is an effect for the turn: piles that chance deals out take the place of the blocks. `Deed` with the name `DivideByRiver` or `TakeFromAnother` is a rule that one card has.
 - `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
 - `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
