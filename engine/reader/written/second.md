@@ -1904,3 +1904,18 @@ Part Q wrote the 86 records from Angry Mob to Mirror Shield, and part X read the
 | Kinzu of the Bleak Coven | The token is made also when the card couldn't be exiled. "If you do" asks for both, the life and the exile. | CR 608.2c |
 | Come Back Wrong | The record is right. The engine asks before the move whether it was a creature, so a land that was a creature for the turn comes back too. The text asks for a creature card in the graveyard. | CR 109.2a |
 | Chandra, Heart of Fire | The record is right. In a search of the graveyard and the library for any number of cards, the engine asks for at least as many as fit in the graveyard. | CR 701.23b |
+
+## Part X's first batch of open cards: 15 records and 33 cards from phase's record
+
+Part X wrote the 15 records. Part R wrote 14 of them from the printed text before it opened part X's, and for Champion of the Weird it had written down only its reading. All 15 are right and settled. Two of them play right but for something in the engine that isn't the record's:
+
+- Etched Slith: "when you do" triggers once for each counter that was put on it, and the engine triggers once in all (ruling, CR 603.2c).
+- Clockspinning: a permanent without a counter still brings the question whether to put one or to take one. It changes nothing.
+
+Of the 33 cards that play from phase's record 30 are right. Part R found three wrong:
+
+| Card | What was wrong | Rule | Now |
+| --- | --- | --- | --- |
+| Step Between Worlds | One player shuffled and drew before the next one decided. All decide first. | ruling, CR 101.4 | repaired in the importer |
+| Turtles in Time | The same. | ruling, CR 101.4 | repaired in the importer |
+| Zenos yae Galvus | Its back face chooses an opponent as it transforms. Ours was a trigger that players could respond to. | CR 603.6d | refused until the engine can do something as a permanent transforms |
