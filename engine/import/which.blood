@@ -350,6 +350,15 @@ priv fn player_condition(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> 
 }
 
 /// Where the objects are that a filter is about.
+/// The zones of the first "in any of these zones" inside, in the order of the data.
+priv fn zones_in(n: std.json.DocNode) -> Vec<str> {
+    if n.kind() == std.json.Kind.Array { for i in 0..n.len() { let found = zones_in(item(n, i)); if !found.is_empty() { return found } }; return [] }
+    if n.kind() != std.json.Kind.Object { return [] }
+    if tag(n) == "InAnyZone" { if n.get("zones") is .Some(all) { return [text(item(all, i)) for i in 0..all.len()] } }
+    let fields = n.fields()
+    while fields.next(n) is .Some(f) { let found = zones_in(f.value); if !found.is_empty() { return found } }
+    []
+}
 @derive(Copy, Eq) priv enum Place { Board, Graveyard, Stack, Library, Hand, Exile, Command, Several { zones: u32 } }
 /// The zones of `InAnyZone`, as a mask of `zone_bit`. One zone is that place.
 priv fn several_zones(p: std.json.DocNode) -> Place fails { Unsupported } {
@@ -537,12 +546,13 @@ priv fn require(n: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Book
         "Spell" => { only(n, "a spell target", "|type|")?; x.place = .Stack; x.tests.push(.IsSpell); return }
         "StackSpell" => { only(n, "a spell on the stack", "|type|")?; x.place = .Stack; if !x.tests.contains(.IsSpell) { x.tests.push(.IsSpell) }; return }
         "StackAbility" => {
-            only(n, "StackAbility", "|type|controller|kind|")?
+            only(n, "StackAbility", "|type|controller|kind|source_filter|")?
             x.place = .Stack
             let who = side(n)?
             if who != cards.Side.Anyone { x.side = who }
             let kind: u32 = match text_in(n, "kind") { "" => 0, "Activated" => 1, "Triggered" => 2, other => fail Unsupported { what: "StackAbility $other" } }
             x.tests.push(.IsAbility(kind))
+            if ability_source(n, r, mut b)? is .Some(from) { x.tests.push(.AbilityOf(from)) }
             return
         }
         "Named" => { only(n, "filter", "|type|name|")?; x.tests.push(.Named(b.add_name(std.text.lower(text_in(n, "name"))))); return }
@@ -760,6 +770,27 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
             .ChangedZoneThisTurn { from: history_zone(text_in(p, "from"))?, to: history_zone(text_in(p, "to"))? }
         }
         "InAnyZone" if !r.cost_origin => { x.place = several_zones(p)?; return }
+        "InAnyZone" if r.cost_origin => {
+            only(p, kind, "|type|zones|")?
+            let zones = at(p, "zones")?
+            let parts: Vec<cards.Filter> = []
+            for i in 0..zones.len() {
+                let zone = event_zone(text(item(zones, i)))?
+                if zone == std.u32.MAX { fail Unsupported { what: "a cost change with an unspecified casting origin" } }
+                parts.push(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.CastFromZone { zone }]) })
+            }
+            if parts.is_empty() { fail Unsupported { what: "a cost change without a casting origin" } }
+            .Fits(either(move parts, mut b))
+        }
+        "InAnyZone" if r.one_zone != "" && has_word(p, "zones", r.one_zone) => {
+            only(p, kind, "|type|zones|")?
+            x.place = match r.one_zone {
+                "Graveyard" => .Graveyard, "Hand" => .Hand, "Exile" => .Exile, "Library" => .Library, "Command" => .Command, "Battlefield" => .Board,
+                "Stack" => { if !x.tests.contains(.IsSpell) { x.tests.push(.IsSpell) }; .Stack }
+                other => fail Unsupported { what: "one of several zones: $other" },
+            }
+            return
+        }
         "InZone" if r.cost_origin => {
             only(p, kind, "|type|zone|")?
             let zone = event_zone(text_in(p, "zone"))?
@@ -1009,6 +1040,18 @@ priv fn property(p: std.json.DocNode, mut x: Asked, r: Reading, mut b: cards.Boo
         "NotSupertype" => match text_in(p, "value") { "Basic" => .NotBasic, "Legendary" => .NotLegendary, "Snow" => .NotSnow, "Ongoing" => .NotOngoing, other => fail Unsupported { what: "not supertype $other" } },
         "SameName" => { only(p, kind, "|type|")?; .SameName }
         "SameNameAsExiledBySource" => { only(p, kind, "|type|")?; .Shares { by: .Name, with: .Exiled } }
+        "DifferentNameFrom" => {
+            only(p, kind, "|type|filter|")?
+            let named = cards.Test.Shares { by: .Name, with: .Filter(on_board(at(p, "filter")?, r, mut b)?) }
+            .Not(b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([named]) }))
+        }
+        "CanEnchant" => {
+            only(p, kind, "|type|target|")?
+            let host = at(p, "target")?
+            only(host, "what an Aura could enchant", "|type|")?
+            if tag(host) != "ParentTarget" || r.last.is_some() || !(r.about_itself || r.event == "object") { fail Unsupported { what: "an Aura that could enchant ${tag(host)}" } }
+            .CouldEnchant { itself: r.about_itself }
+        }
         "SharesQuality" => {
             only(p, kind, "|type|quality|reference|relation|")?
             let qname = text_in(p, "quality")
@@ -1208,7 +1251,7 @@ priv fn is_steady(b: cards.Book, id: cards.AmountId, scoped: bool = false) -> bo
         .Happened { .. } | .EnteredThisTurn { .. } | .Distinct { .. } | .PermanentTypesAmong { .. } | .SharedMax { .. } | .ColoursAmong { .. } | .ColourPairsAmong { .. } | .Largest { .. } | .Smallest { .. } | .Total { .. } | .Party | .Domain | .Opponents | .EnergyOf(_) | .ExperienceOf(_) => true,
         .GainedBy(who) | .LostBy(who) | .DrawnBy(who) | .DiscardedBy(who) | .SpeedOf(who) => who is .You || who is .EachPlayer || who is .RecipientController || (scoped && who is .Their),
         .HighestSpeed | .OpponentsDealtDamage { .. } | .UnspentMana { .. } | .PlayersInGame => true,
-        .CreatureTypesOf(_) | .ToxicOf(_) | .DieResultCount { .. } | .ChosenColoursOf(_) | .CastTargets(_) | .BasePowerOf(_) | .ChosenDie { .. } | .LandPlays { .. } | .NotedLife | .EventKinds | .TotalOf { .. } | .PickedSpread(_) | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .KindsSacrificed(_) | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .PlayersGone | .TurnsTaken | .DevotionToChosenColour | .CountersPut { .. } | .CastThisGame { .. } => false,
+        .SecretNumber { .. } | .CastValues { .. } | .AttackPower | .CreatureTypesOf(_) | .ToxicOf(_) | .DieResultCount { .. } | .ChosenColoursOf(_) | .CastTargets(_) | .BasePowerOf(_) | .ChosenDie { .. } | .LandPlays { .. } | .NotedLife | .EventKinds | .TotalOf { .. } | .PickedSpread(_) | .DamageReceived { .. } | .DamageThisTurn { .. } | .Descended | .KindsSacrificed(_) | .LostLastTurnBy(_) | .LinkedExileSize | .EnergyLostThisTurn | .PlayerCounters { .. } | .ChosenCommanderValue | .DiscoveredValue | .BeingAttackedPlayers { .. } | .CombatDeclaredAttackers { .. } | .PlayersWhoDrew | .PlayersGone | .TurnsTaken | .DevotionToChosenColour | .CountersPut { .. } | .CastThisGame { .. } => false,
     }
 }
 priv fn keyword_bit(p: std.json.DocNode) -> u32 fails { Unsupported } {
@@ -1318,7 +1361,8 @@ priv fn prop_not(inner: std.json.DocNode, place: Place, r: Reading, mut b: cards
         return .NotPicked
     }
     let one = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place }
-    property(inner, mut one, r, mut b)?
+    // "For each time it has attacked": each creature counts only itself, and not the source of the effect.
+    if tag(inner) == "Another" { only(inner, "it and nothing else", "|type|")?; one.tests.push(.NotAffected) } else { property(inner, mut one, r, mut b)? }
     if one.place != place { fail Unsupported { what: "Not in another zone" } }
     .Not(b.add_filter(.Is { all_of: one.all_of, none_of: one.none_of, side: one.side, tests: b.tests(one.tests) }))
 }

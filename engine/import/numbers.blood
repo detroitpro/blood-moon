@@ -93,6 +93,7 @@ priv fn worked_out(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
 }
 priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
     let kind = tag(q)
+    if r.one_zone == "" && (kind == "ObjectCount" || kind == "PropertyAggregate") && mentions(q, "InAnyZone") { return over_zones(q, r, mut b)? }
     match kind {
         "Min" | "PositiveDifference" | "AbsoluteDifference" | "Add" | "Negate" | "IfThenElse" => worked_out(q, r, mut b)?,
         "KickerCount" => { only(q, "KickerCount", "|type|")?; .KickerCount }
@@ -327,6 +328,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             let who: cards.Side = match tag(player) {
                 "Controller" => .You,
                 "TriggeringPlayer" if has_that_player(r) => .ThatPlayer,
+                "ScopedPlayer" if r.scope.is_some() => .Their,
                 other => fail Unsupported { what: "what entered for $other" },
             }
             this_turn(.Entered, who, q.get("filter"), r, mut b)?
@@ -394,6 +396,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
                 return .SchemeCardsToGraveyard
             }
             match (text_in(q, "from"), text_in(q, "to")) {
+                ("Battlefield", "Graveyard") if mentions(q, "Modified") => modified_deaths(q, r, mut b)?,
                 ("Battlefield", "Graveyard") if !mentions(q, "Owned") => this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?,
                 // Only cards whose types it had there: a permanent is what it was on the battlefield (CR 603.10).
                 ("Battlefield", "Graveyard") if q.get("filter") is .Some(f) && tag(f) == "Typed" && names_a_type(f) && !mentions(q, "NonToken") => this_turn(.Died, .Anyone, q.get("filter"), r, mut b)?,
@@ -490,6 +493,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
                 only(from, "the cards of the event", "|type|")?
                 return .Event
             }
+            if tag(from) == "TurnJournal" { return cast_values(from, of, text_in(q, "function"), r, mut b)? }
             only(from, "PropertyAggregate", "|type|filter|")?
             if tag(from) != "Objects" { fail Unsupported { what: "PropertyAggregate of ${tag(from)}" } }
             let (what, zone) = in_place(at(from, "filter")?, r, mut b)?
@@ -533,6 +537,7 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         "DistinctCardTypes" => {
             only(q, "DistinctCardTypes", "|type|source|")?
             let from = at(q, "source")?
+            if tag(from) == "TrackedSet" { return moved_kinds(from, r, mut b)? }
             only(from, "DistinctCardTypes", "|type|zone|scope|")?
             if tag(from) != "Zone" || text_in(from, "zone") != "Graveyard" { fail Unsupported { what: "DistinctCardTypes in another place" } }
             .KindsIn(match text_in(from, "scope") { "Controller" => .You, "All" => .EachPlayer, "Opponents" => .EachOpponent, other => fail Unsupported { what: "DistinctCardTypes for $other" } })
@@ -544,6 +549,14 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
         "PlayerChosenNumber" => {
             only(q, "PlayerChosenNumber", "|type|player|")?
             let player = at(q, "player")?
+            if r.secret {
+                only(player, "a secret number", "|type|aggregate|")?
+                return match (tag(player), text_in(player, "aggregate")) {
+                    ("Controller", "") => .SecretNumber { yours: true },
+                    ("AllPlayers", "Max") => .SecretNumber { yours: false },
+                    (whose, how) => fail Unsupported { what: "a secret number of $whose $how" },
+                }
+            }
             only(player, "the number a player chose", "|type|")?
             if tag(player) != "Controller" || r.effects.len() == 0 || !(r.effects[r.effects.len() - 1].what is .Choose(.Number { .. })) {
                 fail Unsupported { what: "the number of a different player or choice" }
@@ -655,7 +668,10 @@ priv fn measure(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amo
             .Before
         }
         "AdditionalCostPaymentCountFor" => {
-            only(q, "AdditionalCostPaymentCountFor", "|type|origin|origin_ordinal|")?
+            only(q, "AdditionalCostPaymentCountFor", "|type|origin|origin_ordinal|measure|")?
+            // "For each creature sacrificed this way": one for each time the cost was paid.
+            if text_in(q, "measure") == "ObjectsPaid" && text_in(q, "origin") == "Printed" && number_in(q, "origin_ordinal") == 0 { return .KickerCount }
+            if has_field(q, "measure") { fail Unsupported { what: "another measure of an additional cost" } }
             let orig = text_in(q, "origin")
             if orig != "Replicate" && orig != "Squad" && orig != "Sacrifice" { fail Unsupported { what: "amount AdditionalCostPaymentCountFor $orig" } }
             if number_in(q, "origin_ordinal") != 0 { fail Unsupported { what: "amount AdditionalCostPaymentCountFor ordinal" } }
@@ -931,6 +947,32 @@ priv fn this_turn(did: cards.Did, who: cards.Side, filter_: Option<std.json.DocN
     }
     .Happened { did, who, what: b.add_filter(what), before_event, origins: origins.to_u32() }
 }
+/// "If a modified creature died under your control this turn": what it was as it died, and not what its card is.
+priv fn modified_deaths(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    let .Happened { who, what, .. } = this_turn(.Died, .Anyone, q.get("filter"), r, mut b)? else { fail Unsupported { what: "deaths of modified creatures" } }
+    let .Is { all_of, none_of, side, tests } = b.filter(what) else { fail Unsupported { what: "deaths of modified creatures in alternatives" } }
+    let left = [b.test(tests, i) for i in 0..tests.count if !(b.test(tests, i) is .Modified)]
+    let plain = cards.Filter.Is { all_of, none_of, side, tests: b.tests(left) }
+    if left.len() + 1 != tests.count.to_u64() || !known_in_history(plain, .Died, b) { fail Unsupported { what: "deaths of modified creatures with other terms" } }
+    .Happened { did: .ModifiedDied, who, what: b.add_filter(plain) }
+}
+/// "The total mana value of other spells you've cast this turn."
+priv fn cast_values(from: std.json.DocNode, of: cards.Quality, function: str, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    only(from, "a journal of the turn", "|type|journal|scope|filter|")?
+    let journal = at(from, "journal")?
+    only(journal, "a journal of the turn", "|type|")?
+    if tag(journal) != "SpellsCast" || !(of is .ManaValue) || (function != "Sum" && function != "Max") {
+        fail Unsupported { what: "$function of a journal of ${tag(journal)}" }
+    }
+    let kept = from.get("filter")
+    // A spell that counts the others has no trigger: it means itself.
+    let others = !r.is_trigger && kept is .Some(f) && tag(f) == "Typed" && size_in(f, "type_filters") == 1 && has_word(f, "type_filters", "Card") &&
+        size_in(f, "properties") == 1 && tag(item(at(f, "properties")?, 0)) == "OtherThanTriggerObject" && !has_field(f, "controller")
+    let .Happened { who, what, origins: 0, .. } = this_turn(.Cast, scoped(from, r)?, if others { .None } else { kept }, r, mut b, false, others)? else {
+        fail Unsupported { what: "the mana value of spells from one zone" }
+    }
+    .CastValues { who, what, most: function == "Max" }
+}
 /// Whether the filter asks for one card type that `cards_moved_this_turn` doesn't know.
 priv fn names_a_type(f: std.json.DocNode) -> bool {
     let .Some(types) = f.get("type_filters") else { return false }
@@ -1158,6 +1200,22 @@ priv fn turn_total(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.
 }
 priv fn quality(word: str) -> cards.Quality fails { Unsupported } { match word { "ManaCost" => .ManaCost, "CreatureType" => .CreatureType, "Name" => .Name, "Power" => .Power, "Toughness" => .Toughness, "ManaValue" => .ManaValue, other => fail Unsupported { what: "quality $other" } } }
 /// A filter on the battlefield (0), in graveyards (1), or in exile (2).
+/// "For each creature card you own in exile and in your graveyard", "a commander you own on the battlefield or in the
+/// command zone": one number for each zone, and then all of them together.
+priv fn over_zones(q: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Amount fails { Unsupported } {
+    let zones = zones_in(q)
+    let how = if tag(q) == "ObjectCount" { "Sum" } else { text_in(q, "function") }
+    if zones.is_empty() || (how != "Sum" && how != "Max") { fail Unsupported { what: "a number over several zones: $how" } }
+    let total: Option<cards.Amount> = .None
+    for zone in zones {
+        let next = measure(q, Reading { one_zone: zone.clone(), ..r.clone() }, mut b)?
+        total = .Some(match total {
+            .None => next,
+            .Some(before) => if how == "Sum" { .Sum { a: b.add_amount(before), b: b.add_amount(next) } } else { .Greatest { a: b.add_amount(before), b: b.add_amount(next) } },
+        })
+    }
+    total ?? fail Unsupported { what: "a number over no zones" }
+}
 priv fn in_place(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.FilterId, u32) fails { Unsupported } {
     let place = Place.Board
     let f = filter(n, mut place, r, mut b)?
@@ -1170,6 +1228,8 @@ priv fn in_place(n: std.json.DocNode, r: Reading, mut b: cards.Book) -> (cards.F
             else if chiefs && zones == zones_of([.Library, .Hand, .Battlefield, .Graveyard, .Stack, .Exile, .Command]) { cards.COMMANDERS_ANYWHERE }
             else { fail Unsupported { what: "all cards in several other zones" } }
         }
+        .Command if r.one_zone != "" => cards.IN_COMMAND, .Hand if r.one_zone != "" => cards.IN_HANDS,
+        .Library if r.one_zone != "" => cards.IN_LIBRARIES, .Stack if r.one_zone != "" => cards.ON_THE_STACK,
         _ => fail Unsupported { what: "all cards somewhere else" },
     }
     (b.add_filter(f), zone)
