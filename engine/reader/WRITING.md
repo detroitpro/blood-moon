@@ -513,6 +513,12 @@ Triggers and conditions:
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `RandomEvent` with a player as `valid_target` hears whatever that player leaves to chance: random discards, random targets and modes, coins and dice. What goes together is one event. `CaseSolved` hears who solves a Case.
+- `RevealDraws` with `who` is a static mode: these players reveal each card they draw. Then `Drawn` for the `SourceChosenPlayer` can have a `valid_card`.
+- `AddCounter` as the event of a replacement can have an `execute` when it is about a player. `ProhibitActivity` with the activity `GetCounters` of the type `Poison` is for the rest of the turn.
+- `MayDiscardAsInstant` and `MayCastWhileSearching` are static modes of a card about itself, in the hand and in the library.
+- `RemoveFromCombat` with the `scope` `All` takes a whole group out of combat, and the next steps can speak of it as `TrackedSet`. `UntilEndOfNextCombat` ends with the combat phase after this one.
+- `BlocksByChance` is an effect for the turn: piles that chance deals out take the place of the blocks. `Deed` with the name `DivideByRiver` or `TakeFromAnother` is a rule that one card has.
 - `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
 - `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
