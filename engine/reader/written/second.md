@@ -1011,3 +1011,14 @@ Four points that both writers read the same way, and that are easy to miss:
 | Wojek Apothecary | CR 615.11 | Each creature gets a shield of its own as the ability resolves. Creatures that come later get none. |
 | Ogre Enforcer | CR 704.5g, 704.5h | Only the check for lethal damage is about a single source. Deathtouch still destroys it. |
 | Sundering Titan | CR 608.2d | The rulings of 2020-08-07: a land with two basic types can be chosen twice, and your own lands have to be chosen if there is no other. |
+
+## Part R: the 77 cards of batches 20 to 34 without a second record
+
+The first drafts are in the files of batches 20 and 25 to 34, my independent ones in [second-r2.json](second-r2.json). 75 pairs say the same rules. 19 cards are accepted. The other 58 need a new word, which stands with its meaning in [needs-r.md](needs-r.md).
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Stalking Leonin | Second | CR 608.2c, 115.1 | Any creature that attacks you can be the target. Whether the chosen player controls it is asked as the ability resolves. The first draft makes it a condition of the target. |
+| Selective Adaptation | Second | CR 608.2d | The ruling: you pick for which of its keywords a card is chosen, and then another card is chosen for the other keyword. The first draft lets one card count for several. |
+
+The record of Demonfire was written again after the comparison, with the same rules: in the first form the exile only happened with an empty hand.
