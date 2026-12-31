@@ -493,5 +493,8 @@ Triggers and conditions:
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
 - `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
 - `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
+- A `ProduceMana` replacement takes `only: "White"` too, and `"mana_type":"ChosenColor"` is the colour that was chosen for the source. As an `AddTargetReplacement` with the duration `Permanent` it is about the target for good, and its `valid_card` is `SourceChosenObject`. `Choose` takes the `chooser` `TriggeringPlayer`.
+- `RemoveCounter` with 4294967294 (all) and the `target` `GrantingObject` empties the permanent that gave the ability.
 - `ExileMaterials` takes the `count` `{"type":"OneOfEach","count":4}` with a battlefield and a graveyard filter for each description, and `{"type":"SharingCardType","count":2}`. `{"CardType":{"options":"SharedByMaterials"}}` is the choice of a type that two of them share.
 - `JoinForces` with `apart: true` is "each player may pay any amount of mana", the player whose turn it is first. What each one paid is `PlayerChosenNumber` of the `ScopedPlayer`.
+- Mana from a mana cost: `{"type":"ManaCostOf","object":{"type":"AttachedTo"}}` is all of it, and `{"type":"ColoredSymbolsOf","object":{"type":"CostPaidObject"}}` is one mana for each coloured symbol of the card that was milled as the cost.
