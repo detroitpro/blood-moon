@@ -133,6 +133,7 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
             "UntilEndOfTurn" => .EndOfTurn, "" | "Permanent" => .Always,
             "UntilEndOfYourNextTurn" => .NextTurnEnd,
             "WhileHostOnBattlefield" | "UntilHostLeavesPlay" => .HostLeaves, "WhileControllingHost" => .WhileControllingHost, "WhileHostTapped" => .WhileHostTapped, "WhileControllingTappedHost" => .WhileControllingTappedHost,
+            "WhileHostTappedAndNoWeaker" => .WhileHostTappedAndNoWeaker,
             "WhileTheyAreMonarch" if r.heard is .Some(.BecomesMonarch) => .WhileMonarch,
             "WhileAttached" if r.heard is .Some(.Attached) => .WhileAttached,
             other => fail Unsupported { what: "$kind $other" },
@@ -161,6 +162,8 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
             }
             let gain = cards.Effect.GainControlAll { what: on_board(target, r, mut b)?, until }
             // "Each player gains control of all creatures they own": each of them, and not the one who says it (CR 110.2).
+            // "Each land they own that you control" would be about each of them twice. `GiveControlAll` says who gets what.
+            if r.in_each && mentions(target, "ScopedPlayer") && text_in(target, "controller") == "You" { fail Unsupported { what: "each player gaining control of what you control" } }
             if r.in_each && mentions(target, "ScopedPlayer") { gain = .UnderControlOf { who: .Their, steps: b.effects([cards.always(gain)]) } }
             add_step(mut r, gain)
         }
@@ -184,7 +187,7 @@ priv fn control_or_hold(e: std.json.DocNode, duration: str, group: u64, mut r: R
 }
 /// "Prevent the next 3 damage that would be dealt to it this turn."
 priv fn prevent(e: std.json.DocNode, group: u64, until: cards.Until, mut r: Reading, mut b: cards.Book, description: str) -> cards.Effect fails { Unsupported } {
-    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|prevention_duration|lifetime|caused_by|")?
+    only(e, "PreventDamage", "|type|amount|amount_dynamic|target|recipient_scope|scope|damage_source_filter|duration|prevention_duration|lifetime|caused_by|still_dealt|")?
     let by_aim = has_field(e, "caused_by")
     if by_aim && (tag(at(e, "caused_by")?) != "StackObjectTargetingRecipient" || tag(at(e, "target")?) != "ParentTarget" || text(at(e, "amount")?) != "All" || has_field(e, "damage_source_filter") || has_field(e, "lifetime")) {
         fail Unsupported { what: "prevention of damage with another cause" }
@@ -717,6 +720,7 @@ priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book,
     let kind = text_in(x, "event")
     if kind == "DamageDone" && tag(x.get("damage_modification") ?? x) == "LifeFloor" { return .Some(life_floor(x, mut b)?) }
     if kind == "DamageDone" { return .Some(damage_replacement(x, attaches, mut b)?) }
+    if kind == "DealtDamage" { return .Some(heals_first(x, mut b)?) }
     if kind == "ProduceMana" { return .Some(mana_replacement(x, mut b)?) }
     if kind == "BeginTurn" && !has_field(x, "execute") {
         only(x, "replacement of an extra turn", "|event|mode|description|condition|valid_player|")?
@@ -850,27 +854,42 @@ priv fn amount_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book,
 
 /// A mandatory multiplier or colour replacement for mana produced by an activated ability with a tap cost (CR 106.12).
 priv fn mana_replacement(x: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
-    only(x, "mana replacement", "|event|mode|valid_card|mana_modification|mana_replacement_scope|description|")?
+    only(x, "mana replacement", "|event|mode|valid_card|mana_modification|mana_replacement_scope|only|description|")?
     let mode = at(x, "mode")?
     let scope = at(x, "mana_replacement_scope")?
     let more = at(x, "mana_modification")?
     only(mode, "mana replacement mode", "|type|")?
     only(scope, "mana replacement scope", "|type|")?
-    if tag(mode) != "Mandatory" || tag(scope) != "TappedForMana" {
+    // "Spells and abilities you control that would add colored mana": also what nobody taps for.
+    let every = tag(scope) == "Any"
+    if tag(mode) != "Mandatory" || (tag(scope) != "TappedForMana" && !every) {
         fail Unsupported { what: "mana replacement other than a mandatory tap replacement" }
     }
-    let subject = on_board(at(x, "valid_card")?, Reading { on_permanent: true }, mut b)?
+    let subject = if every {
+        // "Spells and abilities you control."
+        let whose = at(x, "valid_card")?
+        only(whose, "every mana of a player", "|type|type_filters|controller|")?
+        if tag(whose) != "Typed" || size_in(whose, "type_filters") != 0 || text_in(whose, "controller") != "You" { fail Unsupported { what: "every mana of something else" } }
+        b.add_filter(.Is { all_of: 0, none_of: 0, side: .You, tests: b.tests([]) })
+    } else { on_board(at(x, "valid_card")?, Reading { on_permanent: true }, mut b)? }
     if tag(more) == "ReplaceWith" {
-        only(more, "mana replace", "|type|mana_type|amount|minimum_amount|")?
+        only(more, "mana replace", "|type|mana_type|amount|minimum_amount|only|")?
         let least = if has_field(more, "minimum_amount") { number_in(more, "minimum_amount")? } else { 1 }
         if least < 1 || least > 255 || (has_field(more, "amount") && number_in(more, "amount")? != 1) { fail Unsupported { what: "mana replaced from or by an unclear amount" } }
+        // "Instead of white mana", "instead of any other color".
+        let only_ = if has_field(more, "only") { text_in(more, "only") } else { text_in(x, "only") }
+        if every && (only_ == "" || has_field(more, "amount") || text_in(more, "mana_type").starts_with("Cho") || text_in(more, "mana_type").starts_with("Contr")) { fail Unsupported { what: "every mana replaced in another way" } }
+        let of: u8 = match only_ { "" => 63, "Colored" => 31, one => 1u8 << std.EnumTag.tag(colour(one)?).to_u8() }
+        if of != 63 && (least > 1 || has_field(more, "amount") || text_in(more, "mana_type") == "ControllerChoosesColor") { fail Unsupported { what: "a part of the mana replaced in another way" } }
+        if text_in(more, "mana_type") == "ChosenColor" { return cards.Replacement { on: .Mana, recipient: .Object, subject, change: .ReplaceMana { colour: cards.CHOSEN_MANA, one: false, of } } }
         if text_in(more, "mana_type") == "ControllerChoosesColor" {
             return cards.Replacement { on: .Mana, recipient: .Object, subject, change: .ChooseManaColour { one: has_field(more, "amount") } }
         }
         let col = colour(text_in(more, "mana_type"))?
         let one = has_field(more, "amount") || std.text.ascii_lower_str(text_in(x, "description")).contains("and amount")
-        return cards.Replacement { on: .Mana, recipient: .Object, subject, change: .ReplaceMana { colour: std.EnumTag.tag(col).to_u8(), one, least: least.to_u8() } }
+        return cards.Replacement { on: .Mana, recipient: .Object, subject, change: .ReplaceMana { colour: std.EnumTag.tag(col).to_u8(), one, least: least.to_u8(), of, every } }
     }
+    if every { fail Unsupported { what: "every mana multiplied" } }
     only(more, "mana multiplier", "|type|factor|")?
     let factor = number_in(more, "factor")?
     if tag(more) != "Multiply" || factor < 1 || factor > 255 {
@@ -1054,7 +1073,8 @@ priv fn devour_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<car
     let sacrifice = at(step, "effect")?
     if tag(sacrifice) == "Devour" { return .Some(devour_x(x, step, sacrifice, mut b)?) }
     let grants = step.get("sub_ability") is .Some(next) && next.get("effect") is .Some(then) && tag(then) == "PutCounter"
-    if tag(sacrifice) != "Sacrifice" || !grants { return .None }
+    let notes = step.get("sub_ability") is .Some(next) && next.get("effect") is .Some(then) && tag(then) == "NoteNumber"
+    if tag(sacrifice) != "Sacrifice" || !(grants || notes) { return .None }
     only(x, "devour event", "|event|execute|mode|valid_card|description|destination_zone|")?
     only(step, "devour sacrifice", "|kind|effect|description|sub_ability|")?
     only(sacrifice, "devour sacrifice", "|type|count|target|")?
@@ -1066,6 +1086,14 @@ priv fn devour_replacement(x: std.json.DocNode, mut b: cards.Book) -> Option<car
     }
     let next = at(step, "sub_ability")?
     only(next, "devour counters", "|kind|effect|description|")?
+    if notes {
+        // "Its power and toughness are each equal to the number of Forests sacrificed as it entered."
+        let note = at(next, "effect")?
+        only(note, "a noted number of sacrifices", "|type|value|")?
+        let of = at(note, "value")?
+        if tag(of) != "Ref" || tag(at(of, "qty")?) != "PreviousEffectCount" { fail Unsupported { what: "another number noted as it enters" } }
+        return .Some(cards.Replacement { on: .Enter, on_its_entry: true, change: .Devour(cards.Devour { what: on_board(what, Reading { on_permanent: true }, mut b)?, counters: cards.DEVOURS_FOR_NOTHING }) })
+    }
     let grant = at(next, "effect")?
     only(grant, "devour counters", "|type|counter_type|count|target|")?
     let count = at(grant, "count")?
@@ -1433,7 +1461,9 @@ priv fn damage_replacement(x: std.json.DocNode, attaches: u8, mut b: cards.Book,
             }
         }
     }
-    if has_field(x, "valid_card") {
+    // "To a creature", written twice, is still one recipient.
+    let twice = has_field(x, "valid_card") && text_in(x, "damage_target_filter") == "CreatureOnly" && is_plain_creature(at(x, "valid_card")?)
+    if has_field(x, "valid_card") && !twice {
         if has_field(x, "damage_target_filter") { fail Unsupported { what: "two damage recipients" } }
         out.subject = on_board(at(x, "valid_card")?, r, mut b)?
         out.recipient = .Object
