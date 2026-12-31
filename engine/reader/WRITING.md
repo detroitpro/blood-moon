@@ -595,6 +595,13 @@ Triggers and conditions:
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
 - `Deed` with the name `TakeFromPile`: a card of the face-down pile that this exiled goes to the hand.
+- `Deed` with one of these names is a rule that one card has: `ReturnFlipped` (the source comes back flipped), `ShuffleAwayBlocked` (it and what it blocks go into the libraries), `DiscardOrBury` and `GuardFromTarget` (each after a player as the only target), `HoldCardOrCreature` (after a player and a creature as targets), `DrainDefender` (in an attack trigger), `DestroyAndDisarm` with `filter` (after a creature as the only target).
+- `CantBecomeUntapped` in `AddStaticMode` is more than `CantUntap`, which is only about the untap step.
+- `SourceWasBlockedThisTurn` as a condition also works for a creature that has died.
+- `DamageAll` with `player_filter` `ControlsMatching` and a `filter` hits each player who controls something like that.
+- `LandForLand` as the mode of a static ability: an opponent with as many lands sacrifices one for each that comes.
+- `XFromOpponent` with `filter` in `casting_restrictions` of the `fields`: X is how many such cards are in an opponent's graveyard.
+- `AddKeyword` takes `Bushido` with a number in an effect that lasts, and `Cascade` in a static ability with a `condition` about the spell itself.
 - `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
 - `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
