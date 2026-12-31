@@ -735,7 +735,7 @@ was also checked against the official rulings for the card.
 | Cultivator Drone | The mana can pay a cost with {C} in it for a spell or an ability (CR 106.6, 107.4c). |
 | Nivea, Beloved Battlemage | The creature is removed from combat also if it was untapped already (CR 506.4, 608.2d). |
 | Swallow Whole | A copy puts the counter on the creature that was tapped for the original (CR 707.10). |
-| Tolabow, Loch Rascal | The rule about deck building has no effect in a game (CR 903.5). |
+| Tolabow, Loch Rascal | The rule about deck building is a filter over cards, plus one more color that all its instants and sorceries share (CR 903.5e). |
 | Sivvi's Valor | The damage goes to whoever controls the spell. It still comes from the same source (CR 614.9). |
 | Thunderkin Awakener | Its toughness is compared when it attacks and again on resolution. The returned card is sacrificed only if it is still the same permanent (CR 400.7, 608.2b, 603.7c). |
 | Combadge | The copy becomes a token. The trigger that it grants checks for the other creature twice (CR 603.4, 707.10f). |
@@ -1021,4 +1021,4 @@ Phase wrote one sentence of each as a static ability that changes nothing, and w
 | Pollywog Symbiote | Phase's trigger is used: its condition is also checked when the ability resolves. | CR 603.4 |
 | Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
 
-Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
+Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal had to wait for a deck check that knows their first line (CR 903.5e). It is a record of its own now, `Rulebreaker` with a filter over the cards of a deck, and `keep` no longer hides it.
