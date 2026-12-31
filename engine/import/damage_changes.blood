@@ -323,6 +323,8 @@ priv fn damage_filter(n: std.json.DocNode, group: u64, mut r: Reading, mut b: ca
             let from = about(n, group, mut r, mut b)?
             return (from, true, cards.NO_FILTER, false)
         }
+        // "Damage that would be dealt to this creature by" the spell that gives it this ability.
+        "GrantingObject" if r.from_giver => { only(n, "a damage source", "|type|")?; return (.Other, true, cards.NO_FILTER, false) }
         "ParentTargetSlot" => {
             only(n, "a damage source target slot", "|type|index|")?
             let i = at(n, "index")?.as_u64() ?? fail Unsupported { what: "damage from an unclear target slot" }
@@ -440,21 +442,22 @@ priv fn read_redirection(e: std.json.DocNode, until: cards.Until, group: u64, mu
         }
         other => fail Unsupported { what: "damage redirected to $other" },
     }
-    let amount = if has_field(e, "redirect_amount") {
+    let limit = if has_field(e, "redirect_amount") {
         let part = at(e, "redirect_amount")?
         only(part, "partial damage redirection", "|Next|")?
-        let n = at(part, "Next")?.as_u64() ?? fail Unsupported { what: "redirection without a fixed amount" }
-        if n == 0 || n > std.i32.MAX.to_u64() { fail Unsupported { what: "redirection with an invalid amount" } }
-        n.to_u32()
-    } else { 0 }
+        // "The next X damage": the X of the spell.
+        if at(part, "Next")?.as_u64() is .Some(n) {
+            if n == 0 || n > std.i32.MAX.to_u64() { fail Unsupported { what: "redirection with an invalid amount" } }
+            b.add_amount(.Fixed(n.to_i32()))
+        } else { amount(at(part, "Next")?, r, mut b)? }
+    } else { cards.NO_AMOUNT }
     let once = if has_field(e, "redirect_lifetime") {
         match tag(at(e, "redirect_lifetime")?) {
             "Continuous" => false, "OneOpportunity" => true,
             other => fail Unsupported { what: "redirection lifetime $other" },
         }
-    } else { amount == 0 }
-    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, exact, side, subject, scope, combat, destination, redirect, once, until, optional: yes(e, "optional"),
-        limit: if amount == 0 { cards.NO_AMOUNT } else { b.add_amount(.Fixed(amount.to_i32())) } })
+    } else { limit == cards.NO_AMOUNT }
+    b.redirect_damage(cards.Redirection { from, by_it, source, choose_source, to, exact, side, subject, scope, combat, destination, redirect, once, until, optional: yes(e, "optional"), limit })
 }
 
 /// "If damage from a black source is prevented this way", and "whenever damage from a creature is prevented this way":
@@ -508,12 +511,12 @@ priv fn report_by_source(then: std.json.DocNode, mut b: cards.Book) -> Option<ca
 }
 
 /// The sibling describes the prevention effect's result, not another step of the spell (CR 615.5).
-priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     if report_by_source(then, mut b)? is .Some(report) {
         let i = r.effects.len() - 1
         let .Prevent(id) = r.effects[i].what else { fail Unsupported { what: "a prevention result without a shield" } }
         r.effects[i].what = b.prevent_damage(cards.Prevention { report, ..b.prevention(id) })
-        return
+        return false
     }
     only(then, "what follows damage prevention", "|kind|effect|description|sub_link|sub_ability|condition|optional|optional_targeting|forward_result|repeat_for|repeat_timing|")?
     if yes(then, "optional") && deals_to_target(then)? {
@@ -525,12 +528,23 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         let hurt = cards.Do { what: .Damage { amount: b.add_amount(.Event), to: .Picked, from: .Itself }, may: true, only: .Always }
         let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([hurt]) })
         r.effects[i].what = b.prevent_damage(cards.Prevention { report: .Steps(does.at), aims: .Some(aims), ..b.prevention(id) })
-        return
+        return false
     }
     if yes(then, "optional") || yes(then, "optional_targeting") || yes(then, "forward_result") {
         fail Unsupported { what: "an optional prevention result" }
     }
-    if has_field(then, "sub_ability") { fail Unsupported { what: "several effects based on the damage prevented" } }
+    if has_field(then, "sub_ability") {
+        // "It deals that much damage to that source's controller and you draw that many cards": all of it about the one source.
+        let i = r.effects.len() - 1
+        let .Prevent(id) = r.effects[i].what else { fail Unsupported { what: "a prevention result without a shield" } }
+        if !b.prevention(id).once { fail Unsupported { what: "several effects based on the damage prevented" } }
+        let now = Reading { prevented: true, instruction: text_in(then, "description") }
+        chain(then, false, mut now, mut b)?
+        if !now.targets.is_empty() || now.effects.is_empty() || now.by_x { fail Unsupported { what: "what follows prevented damage" } }
+        let report = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(now.effects) }).at
+        r.effects[i].what = b.prevent_damage(cards.Prevention { report: .EachSource(report), ..b.prevention(id) })
+        return true
+    }
     if has_field(then, "condition") {
         let x = at(then, "condition")?
         only(x, "whether damage was prevented", "|type|comparator|lhs|rhs|")?
@@ -596,7 +610,13 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         tag(e.get("target") ?? e) == "Any" && !(shield.from is .Target(n) && r.targets[n.to_u64()].what is .Spell(_)) {
         fail Unsupported { what: "a targeted source with an unclear prevention lifetime" }
     }
+    // "Instead that source deals that much damage to you, and this deals that much damage to that source's controller."
+    if yes(e, "still_dealt") {
+        if !(report is .Reflect) || !shield.once || shield.amount != cards.NO_AMOUNT { fail Unsupported { what: "damage that is still dealt, with another result" } }
+        report = .ReflectToo
+    }
     r.effects[i].what = b.prevent_damage(cards.Prevention { report, aims: aim, ..shield })
+    false
 }
 
 /// "If damage is prevented this way, you may have it deal that much damage to target creature."
@@ -641,6 +661,7 @@ priv fn after_prevention(step: std.json.DocNode, attaches: u8, mut b: cards.Book
 
 /// Reads the additional instructions of a damage replacement (CR 614.6, 615.5).
 priv fn damage_replacement_effects(step: std.json.DocNode, prevention: bool, r: Reading, mut b: cards.Book) -> cards.Effects fails { Unsupported } {
+    if prevention && owner_shuffles_hurt(step)? { return b.effects([cards.always(.ShuffleIn { what: .It, from_graveyard: false, library_of: .Some(.ItsOwner) })]) }
     let effects: Vec<cards.Do> = []
     let next: Option<std.json.DocNode> = .Some(step)
     while next is .Some(a) {
@@ -746,6 +767,11 @@ priv fn damage_replacement_amount(n: std.json.DocNode, prevention: bool, mut b: 
             let factor = at(n, "factor")?.as_i64() ?? -1
             if factor < 1 || factor > 100 { fail Unsupported { what: "a damage replacement with another factor" } }
             .Times { a: damage_replacement_amount(at(n, "inner")?, prevention, mut b, previous)?, by: factor.to_i32() }
+        }
+        "DivideRounded" => {
+            only(n, "damage replacement amount", "|type|inner|divisor|rounding|")?
+            if number_in(n, "divisor")? != 2 || !(text_in(n, "rounding") == "Up" || text_in(n, "rounding") == "Down") { fail Unsupported { what: "another fraction of the damage" } }
+            .Half { a: damage_replacement_amount(at(n, "inner")?, prevention, mut b, previous)?, up: text_in(n, "rounding") == "Up" }
         }
         "Ref" => {
             only(n, "damage replacement amount", "|type|qty|")?

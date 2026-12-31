@@ -1,0 +1,184 @@
+/// Words of the cards that nobody had on a list: one-card instructions, and small facts.
+namespace import
+
+/// The instructions of `rules/rare_deeds.blood`.
+priv fn rare_deed(e: std.json.DocNode, name: str, r: Reading, mut b: cards.Book) -> cards.Deed fails { Unsupported } {
+    match name {
+        // Right after a token was made for a card that was exiled a moment before.
+        "LinkToTokens" => {
+            let n = r.effects.len()
+            let makes = n > r.branch_start && (r.effects[n - 1].what is .Token { .. } || r.effects[n - 1].what is .Copy(_))
+            if !makes || !r.effects.any({ step => step.what is .Exile { .. } }) { fail Unsupported { what: "tokens linked to nothing" } }
+            .LinkToTokens
+        }
+        "TakeCountersAnywhere" => .TakeCountersAnywhere,
+        "AnyoneAtRandom" => .AnyoneAtRandom,
+        "TwoFromOutside" => .TwoFromOutside,
+        "TakeTokens" => .TakeTokens,
+        "MergeCopies" => {
+            let x = cards.Loan {}
+            copy_modifications(at(e, "additional_modifications")?, mut x, r, mut b)?
+            let made = b.copy_token(cards.TokenCopy { of: .Picked, count: b.add_amount(.Fixed(1)), loan: b.add_loan(x),
+                power: b.add_amount(.TotalOf { what: .Moved, of: .Power }), toughness: b.add_amount(.TotalOf { what: .Moved, of: .Toughness }) })
+            let .Copy { plan } = made else { fail Unsupported { what: "a copy of nothing" } }
+            .MergeCopies { plan }
+        }
+        "TopOfPile" => { if !r.on_permanent { fail Unsupported { what: "a pile of no permanent" } }; .TopOfPile }
+        "BecomeExiled" => {
+            let x = cards.Loan {}
+            if !r.on_permanent || !r.about_itself { fail Unsupported { what: "a copy of a card exiled with something else" } }
+            copy_modifications(at(e, "additional_modifications")?, mut x, r, mut b)?
+            .BecomeExiled { loan: b.add_loan(x) }
+        }
+        "NumberTrap" => {
+            let most = number_in(e, "count")?
+            if !r.on_permanent || most == 0 || most > 60 { fail Unsupported { what: "a secret number without a range" } }
+            .NumberTrap { most: most.to_u32(), one: b.add_amount(.Fixed(1)) }
+        }
+        other => fail Unsupported { what: "the instruction $other" },
+    }
+}
+
+/// "Each opponent dealt combat damage this game by a creature named ...": the steps, for those players only.
+priv fn for_each_hurt(whose: std.json.DocNode, mut b: cards.Book) -> cards.ConditionId fails { Unsupported } {
+    only(whose, "players dealt damage this game", "|type|window|kind|source|")?
+    if text_in(whose, "window") != "ThisGame" || text_in(whose, "kind") != "CombatOnly" { fail Unsupported { what: "players dealt damage at another time" } }
+    let what = on_board(at(whose, "source")?, Reading { on_permanent: true }, mut b)?
+    // What the creature was as it dealt the damage counts, and nothing about the players or the turn.
+    let steady = b.filter(what) is .Is { all_of, none_of: 0, side: .Anyone, tests } && all_of == cards.Kinds.of([.Creature]).bits && tests.count == 1 && b.test(tests, 0) is .Named(_)
+    if !steady || b.hurt_kinds().len() >= 64 { fail Unsupported { what: "players dealt damage by other creatures than those with one name" } }
+    b.hurt_by_kind(what)
+}
+
+/// "Target creature with power less than or equal to that creature's power": the comparison with the target before it.
+priv fn is_earlier_power(p: std.json.DocNode) -> bool {
+    let value = p.get("value") ?? p
+    let q = value.get("qty") ?? value
+    tag(p) == "PtComparison" && text_in(p, "stat") == "Power" && text_in(p, "scope") == "Current" && text_in(p, "comparator") == "LE" && tag(q) == "Power" && tag(q.get("scope") ?? q) == "Target"
+}
+
+/// "Exchange control of target creature you control and target creature an opponent controls with power less than or equal to that creature's
+/// power." It is asked again as the exchange happens (CR 608.2b).
+priv fn exchange_for_weaker(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    let second = at(e, "target_b")?
+    let all = second.get("properties") ?? second
+    let compared = for i in 0..all.len() { if is_earlier_power(item(all, i)) { break true } } else { false }
+    if !compared { return false }
+    if r.several.is_some() || r.later { fail Unsupported { what: "a weaker creature among several targets" } }
+    let .Target(a) = about(at(e, "target_a")?, group, mut r, mut b)? else { fail Unsupported { what: "an exchange with something that isn't a target" } }
+    let after = Reading { compares_power: true, ..r.clone() }
+    let .Target(other) = about(second, group, mut after, mut b)? else { fail Unsupported { what: "an exchange with something that isn't a target" } }
+    if other != a + 1 { fail Unsupported { what: "an exchange with targets in between" } }
+    r = after
+    r.compares_power = false
+    let weaker = b.aim_constraints([.NoMorePower])
+    weaker.first = a
+    r.targets[other.to_u64()].constraints = weaker
+    add_step(mut r, .ExchangeControl { a: .Target(a), b: .Target(other), no_more_power: true })
+    true
+}
+
+/// "Instead that damage is dealt, but all other damage already dealt to it is healed."
+priv fn heals_before(step: std.json.DocNode) -> bool {
+    let e = step.get("effect") ?? step
+    tag(e) == "RemoveAllDamage" && tag(e.get("target") ?? e) == "SelfRef"
+}
+
+/// "Prevent that damage and that creature's owner shuffles it into their library."
+priv fn owner_shuffles_hurt(step: std.json.DocNode) -> bool fails { Unsupported } {
+    let named = at(step, "effect")?
+    if tag(named) != "TargetOnly" || tag(at(named, "target")?) != "PostReplacementDamageTarget" { return false }
+    only(step, "the creature that would be dealt damage", "|kind|effect|sub_ability|declares_chosen_group|")?
+    if number_or(step, "declares_chosen_group") is .Some(group) && group != 0 { fail Unsupported { what: "something else instead of damage to a creature" } }
+    only(named, "the creature that would be dealt damage", "|type|target|")?
+    let moves = at(step, "sub_ability")?
+    only(moves, "a shuffle instead of damage", "|kind|effect|sub_ability|")?
+    let e = at(moves, "effect")?
+    only(e, "a shuffle instead of damage", "|type|destination|target|library_shuffle|")?
+    if tag(e) != "ChangeZoneAll" || text_in(e, "destination") != "Library" || tag(at(e, "target")?) != "PostReplacementDamageTarget" ||
+        tag(at(e, "library_shuffle")?) != "TerminalShuffle" || !owner_shuffle(at(moves, "sub_ability")?)? { fail Unsupported { what: "something else instead of damage to a creature" } }
+    true
+}
+
+/// "This Vehicle becomes an artifact creature until end of turn" (CR 702.122a).
+priv fn drives_vehicle(mut b: cards.Book) -> cards.SpellId {
+    let loan = b.add_loan(cards.Loan { kinds: cards.Kinds.of([.Creature]).bits })
+    b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Lend { what: .Itself, loan, until: .EndOfTurn })]) })
+}
+
+/// "Until end of turn, target creature gains `This creature can't attack or block unless its controller pays {1} for each Cleric on the battlefield.`"
+priv fn lent_toll(definition: std.json.DocNode, targeted: Option<cards.Ref>, until: cards.Until, r: Reading, mut b: cards.Book) -> cards.LoanId fails { Unsupported } {
+    only(definition, "a toll for a creature", "|mode|affected|condition|description|")?
+    only(at(definition, "affected")?, "a toll for a creature", "|type|")?
+    let price = at(definition, "condition")?
+    only(price, "a toll for a creature", "|type|cost|scaling|")?
+    let scale = at(price, "scaling")?
+    if tag(at(definition, "affected")?) != "SelfRef" || tag(price) != "UnlessPay" || tag(scale) != "PerQuantityRef" || !(until is .EndOfTurn) ||
+        !(targeted is .Some(.Target(slot)) && r.targets[slot.to_u64()].what is .Permanent(_)) { fail Unsupported { what: "a toll for something else than one target" } }
+    let toll_cost = cost(at(price, "cost")?)? ?? fail Unsupported { what: "a toll without a cost" }
+    let toll = b.add_amount(measure(at(at(scale, "data")?, "quantity")?, r, mut b)?)
+    // It is counted for the creature that has it, so nothing in it can speak of the source or its controller.
+    let steady = b.amount(toll) is .Count { what, .. } && b.filter(what) is .Is { side: .Anyone, tests, .. } && (for i in 0..tests.count { if !(b.test(tests, i) is .Tribe(_) || b.test(tests, i) is .Subtype(_)) { break false } } else { true })
+    if !steady || toll_cost.xs > 0 { fail Unsupported { what: "a toll that counts something of one player" } }
+    b.add_loan(cards.Loan { toll, toll_cost: b.add_cost(toll_cost) })
+}
+
+/// Whether one of these makes what the Aura is attached to a copy of a chosen creature.
+priv fn copies_for_host(all: cards.Span, b: cards.Book) -> bool {
+    for i in all.first..all.first + all.count {
+        if b.replacement(i).change is .EnterAct(does) && b.spell(does).effects.count == 1 && b.effect(b.spell(does).effects, 0).what is .OneCard(.CopyForHost) { return true }
+    }
+    false
+}
+
+/// How much bloodthirst a trigger gives to the spell that was cast.
+priv fn gives_bloodthirst(s: std.json.DocNode, grant: std.json.DocNode, r: Reading) -> Option<i32> fails { Unsupported } {
+    let word = grant.get("keyword") ?? grant
+    let .Some(spec) = word.get("Bloodthirst") else { return .None }
+    only(s, "bloodthirst for a spell", "|mode|affected|modifications|description|")?
+    only(grant, "bloodthirst for a spell", "|type|keyword|")?
+    only(at(s, "affected")?, "bloodthirst for a spell", "|type|")?
+    let count = number_in(spec, "data")?
+    if tag(grant) != "AddKeyword" || tag(spec) != "Fixed" || count == 0 || count > 200 || tag(at(s, "affected")?) != "TriggeringSource" || r.event != "spell" || !r.is_trigger { fail Unsupported { what: "bloodthirst for something else than the spell that was cast" } }
+    .Some(count.to_i32())
+}
+/// The permanent enters with these counters if an opponent of its controller was dealt damage this turn. It is asked as it enters, and each
+/// bloodthirst counts for itself (CR 702.54a, 702.54b).
+priv fn bloodthirst_for_spell(count: i32, mut b: cards.Book) -> cards.Effect {
+    let when = b.add_condition(.OpponentDamagedThisTurn)
+    let more = b.add_amount(.IfThenElse { when, yes: b.add_amount(.Fixed(count)), no: b.add_amount(.Fixed(0)) })
+    .EnterWithMore { grant: b.add_mana_grant(.EntersWithCounters { what: cards.NO_FILTER, kind: cards.PLUS, count: more }), times: b.add_amount(.Fixed(1)), what: .It }
+}
+
+/// Whether other permanents enter with so many additional +1/+1 counters.
+priv fn others_enter_with(count: u32, all: cards.Span, b: cards.Book) -> bool {
+    for i in all.first..all.first + all.count {
+        let x = b.replacement(i)
+        if x.on is .Enter && !x.on_its_entry && x.change is .EnterWith { kind, amount } && kind == cards.PLUS && b.amount(amount) == cards.Amount.Fixed(count.to_i32()) { return true }
+    }
+    false
+}
+
+/// "Target player scries 3": the target is announced here, unless an instruction before it has already named the player.
+priv fn who_looks(n: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> cards.Ref fails { Unsupported } {
+    let named = r.their.is_some() || (r.last is .Some((slot, 1u32)) && r.targets[slot.to_u64()].what is .Player(_))
+    if tag(n) != "Player" || named || r.scope.is_some() || r.later { return somebody(n, r)? }
+    only(n, "the player who looks", "|type|")?
+    about(n, group, mut r, mut b)?
+}
+
+/// "Instead that damage is dealt, but all other damage already dealt to it is healed": the damage stays as it is, and the rest goes first.
+priv fn heals_first(x: std.json.DocNode, mut b: cards.Book) -> cards.Replacement fails { Unsupported } {
+    only(x, "healing before damage", "|event|execute|mode|description|")?
+    let step = at(x, "execute")?
+    only(step, "healing before damage", "|kind|effect|description|")?
+    only(at(step, "effect")?, "healing before damage", "|type|target|")?
+    if tag(at(x, "mode")?) != "Mandatory" || !heals_before(step) { fail Unsupported { what: "another replacement of damage that is dealt" } }
+    let subject = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Itself]) })
+    cards.Replacement { on: .Damage, how: .Times(1), recipient: .Object, subject, damage_effects: b.effects([cards.always(.OneCard(.Heal))]) }
+}
+
+/// Any creature, and nothing more about it.
+priv fn is_plain_creature(n: std.json.DocNode) -> bool {
+    tag(n) == "Typed" && size_in(n, "type_filters") == 1 && has_word(n, "type_filters", "Creature") && size_in(n, "properties") == 0 && text_in(n, "controller") == ""
+}
