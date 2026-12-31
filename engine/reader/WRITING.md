@@ -725,4 +725,5 @@ Words for a few cards each:
 - A `Moved` replacement can put cards on the `Bottom` of a library with `reveal: true`. With the condition `Not` `WasCycled` it leaves out a card that is discarded for cycling.
 - `DungeonsCompleted` is a number. `SnowOfSpellColorSpent` is a condition in a trigger for a spell that is cast. `RemoveKeyword` of `Soulbond` among the `additional_modifications` of a `CopyTokenOf` is a copy that loses soulbond.
 - `HoldWithPaid` after a target, and later `ReturnHeld` with `TrackedSet`: that card and the one given up as a cost come back together.
+- `SpareTheHighest` with `sides`: each player rolls such a die, and the source cannot attack the opponents with the highest result or their planeswalkers this combat.
 - Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
