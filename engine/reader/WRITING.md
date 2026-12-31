@@ -214,6 +214,16 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - The trigger mode `CardsExiled` with `which`: `FromYourHandOrByYou`, `FromOpponentsLibraryByYou` or `YourCreatures`. `EventObjects` are the cards and `EventContextAmount` is their number.
 - `PlayerActionsThisTurn.action` can be `TurnFaceUp`, `EnterFaceDown`, `ActivateFromGraveyard` or `PlayLandFromExile`. `TurnedFaceUpThisTurn` is a property.
 - `CopySpellForOtherTargets.picks` is `OneOfAnotherOpponent`, or `Paid` with a `price` for each copy.
+- `GrantAllActivatedAbilitiesOf` takes `kind: "Loyalty"`, `except_kind: "Loyalty"` or `except_mana: true`. Its `source` can be `SelfRef` and `SourceChosenObject`. `SpendManaAsAnyColor` with `only_granted: true` is for a card without abilities of its own.
+- `HasActivatedAbility` without `except_mana` is about any activated ability.
+- Paying to ignore an effect: the static ability has the condition `Not` of `HasIgnored` with a `player`, and a static ability with the mode `{"MayIgnoreEffect":{"cost":...,"payer":...}}` says who pays what. The player is `EnchantedController` or `ScopedPlayer`.
+- The mode `{"PlayBan":{"lands":true,"spells":...}}` with a condition is a ban for each player for whom it is true. `StrictlyGreatestPlayerValue` knows the metric `PermanentCount`.
+- `PayCost` with a cost `PerCounter` is paid once for all counters. The other case goes into `else_ability`.
+- After `SearchLibrary` with `reveal`, a `ChooseOneOf` of two moves lets the player choose the place. A condition of the search can stand on its move again. `SkipNextStep.scope: "this_turn"` ends with the turn.
+- `CreateDelayedTrigger` with `WhenNextEvent`, the mode `Regenerated` and `regenerated_this_way: true` belongs to the `Regenerate` just before it.
+- `SharesQuality.quality` can be `OneOfTypes` with `types`, compared with an earlier target. `Name` with `DoesNotShare` works among the targets of one group.
+- `ProtectFromSpells` with `spells`: they can't counter your spells or aim at your creatures this turn. `CopySpellForOtherTargets.picks` can be `OneForEachOpponent`.
+- `ManaValueOf` a `TrackedSet` works right after a `Draw` with `reveal`.
 - `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
 
 ## Words that the engine still lacks

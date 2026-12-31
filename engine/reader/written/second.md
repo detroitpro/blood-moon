@@ -1199,6 +1199,29 @@ Each second record was written from the printed text before the first draft was 
 | Drain Power | Equivalent. The other player chooses the abilities. | CR 605.3 |
 | Three Dog, Galaxy News DJ | Equivalent. The tokens are copies of the Aura as it last was. | CR 608.2h, 303.4g |
 | Exterminator Magmarch; Feather, Radiant Arbiter | Equivalent. A spell that aims at the same permanent twice counts as well. | CR 115.9c, 707.10e |
+| Ecological Appreciation, Turtles Forever | Equivalent. One search over both places, and all the names differ. Four Turtles or nothing. In a Commander game nothing comes from outside. | CR 701.23, 903.11 |
+| Verdant Mastery, Dina's Guidance | Equivalent. With too few lands the first instruction gets one first. The found card is shown before its place is chosen. | CR 608.2c |
+| Grim Reminder, Lobotomy, Pick the Brain | Equivalent. A spell counts with the name it had when it was cast. The chosen card stays in the hand until the search finds it. | CR 201.2, 608.2c |
+| Elfhame Sanctuary | Mine and the first agree: only the draw step of this turn is skipped. Phase skips the next one, whenever that is. | CR 614.10 |
+| Kasmina, Enigma Sage; Scheming Fence; Sharkey, Tyrant of the Shire; The Enigma Jewel | Equivalent. An ability belongs to the permanent that has it now, so loyalty is counted there. The materials of a craft are exiled with the card. | CR 113.3b, 607.2a, 702.167b |
+| Forgotten Lore, Shrouded Lore, Trade Secrets | Equivalent. Nobody is asked to pay when no other card is left to choose. | CR 608.2c |
+| Scalpelexis, Rally the Horde, Venture Forth, Thought Dissector | Equivalent. An empty library ends the process. With X = 0 nothing is revealed. | CR 608.2c, 701.20a |
+| Cyclone | Equivalent. One payment for all the counters, and the damage counts them after it. | CR 118.12 |
+| Wheel of Potential | Equivalent. All players decide before a hand is exiled. | CR 101.4 |
+| Seasons Past, Selective Adaptation | Equivalent. One card can stand for several abilities. Only a permanent card can be the one that enters. | CR 608.2d |
+| Cultural Exchange, Juxtapose | Equivalent. All creatures of an exchange change hands or none does. | CR 701.12a |
+| Invasion of Arcavios, Research, Legion Angel | Equivalent. Who finds the card in the graveyard doesn't have to search the library. | CR 400.11, 701.23 |
+| Raiding Party | Equivalent. Every player can spare lands of any player. | CR 608.2f |
+| Write into Being, Dubious Challenge | Equivalent. The opponent chooses first, and the rest comes afterwards. | CR 701.40a |
+| Dominion Saboteur, Dance of Many, Saproling Burst | Equivalent. The tokens are known also after the enchantment has left. Their size follows its counters. | CR 607.2, 707.9 |
+| Volrath's Curse, Lost in Thought, Damping Engine | Equivalent. Paying is a special action at any time that player has priority, and it is about this permanent only. | CR 116.2d |
+| Hibernation's End, Quenchable Fire, Sundering Titan | The settled records in the words that are read now. The trigger of the Fire is about the same target. | CR 603.7 |
+| Ob Nixilis, the Adversary | The settled record says "power X or greater" for a chosen X. Mine takes the power of the creature for X, because a smaller X never helps. | CR 702.153a |
+| Elkin Lair, Vortex Elemental, Infectious Rage | Equivalent. A card that was played isn't in exile any more at the end step. Only creatures that the Aura can enchant are in the draw. | CR 303.4f, 701.24 |
+| Pendant of Prosperity, Mohiam, Pyxis of Pandemonium, Invasion of Tarkir | Equivalent. A plotted card can be cast by its owner on a later turn. The damage waits for a trigger, also when no card was shown. | CR 603.12, 702.170 |
+| Debt of Loyalty, Matopi Golem, Soldevi Sentry | Equivalent. The trigger belongs to one shield. With several shields those that nothing waits for are used first. | CR 616.1, 701.19 |
+| Legerdemain, Gauntlets of Chaos | Equivalent. The shared type has to be one of those the text names, and is checked again on resolution. | CR 608.2b, 701.12 |
+| Tevesh Szat, Doom of Fools; Autumn's Veil; Zevlor, Elturel Exile | Equivalent. The Veil is about creatures that come later this turn too. | CR 611.2c, 707.10 |
 | Curse of Surveillance; Sivriss, Nightmare Speaker; Stardew Valley; Ingenious Mastery; Liege of the Tangle; Chandra, Pyromaster; Gandalf, Westward Voyager; Capricious Hellraiser; Rosheen, Roaring Prophet; Lethal Throwdown; Sigardian Zealot; Storm of Forms; Brad Boimler, Eager Ensign; Lim-Dûl's Hex; Freelance Muscle; Skyship Weatherlight; Starfleet Communicator; Lumbering Megasloth; Arbiter of the Ideal; Choice of Damnations; Dream Halls; Pia Nalaar, Chief Mechanic; Stitcher Geralf; Wurmquake; Glimpse the Cosmos; Risen Executioner; Neyam Shai Murad; Shackles of Treachery; Ecstatic Beauty; Smelting Vat; Tunnel Vision; Mitotic Manipulation; Teferi's Reproach; Hurkyl, Master Wizard | Equivalent. Only the form of the record differs. | |
 
 ## Four of part N's eight first drafts
