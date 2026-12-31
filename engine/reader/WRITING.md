@@ -678,6 +678,7 @@ Triggers and conditions:
 - The static mode `SparesLastLoyalty` leaves the planeswalkers in `affected` one loyalty counter. The trigger mode `TargetsChosen` hears every choice of targets, once for each spell or ability.
 - `CopyTokenOf` with a `source_filter` for cards in a graveyard makes a token for each of them. `MaximumX` takes a number that is counted, like the lands you control. The duration `WhileHostTappedAndNoWeaker` of `GainControl` ends when the source untaps or is weaker.
 - `GroupingsThisTurn` is how many spells and abilities made somebody guess or make piles. `NotedCreatureTypeCount` belongs to the instruction `NoteType`. A target `PlayerMatching` with `controller: "Opponent"` and `DealtDamageBySourceThisGame` is an opponent whom the source has damaged before.
+- `ChangeZoneAll` with `InAnyZone` and `HasChosenName` takes all cards with a chosen name from the graveyard, hand and library of a `TargetPlayer`. The shuffle after it names that player with `ParentTargetSlot` and the `index` 0.
 
 Words for a few cards each:
 
