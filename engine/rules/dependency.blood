@@ -5,43 +5,141 @@ namespace rules
 /// The layer in which abilities are given and taken (CR 613.1f).
 priv const ABILITIES: u32 = 6
 
-/// A static ability of `source`, or the boost in place `at` when that is nothing.
-@derive(Copy) priv struct AbilityEffect { source: state.Obj, at: u32 }
+/// A static ability of `source`, or the boost in place `at` when that is nothing. When something gave the source this ability, `text` is
+/// the card of the book that it comes from, and its time is that of the newer of the two (CR 613.7a).
+@derive(Copy) priv struct AbilityEffect { source: state.Obj, at: u32, stamp: u32, text: u16 = cards.NO_CARD }
 
-/// Whether anything can depend here: something loses all abilities, or something asks who has one.
+/// Whether anything can depend here: something loses all abilities, something asks who has one, or something gives whole static abilities.
 @inline priv fn abilities_depend(t: cards.Book, sources: [state.Obj], silences: bool) -> bool {
-    (silences || t.has_word_askers()) && !sources.is_empty()
+    ((silences || t.has_word_askers()) && !sources.is_empty()) || t.lends_texts()
 }
-/// A static ability that may have to wait, and the effect that it waits for.
+/// A static ability that may have to wait, and the effect that it waits for. In this layer only those that aren't applied yet are in the
+/// list. The layer of card types (`types.blood`) keeps them all, and marks those that are `done`.
 @derive(Copy) priv struct Waiter { at: u64, by: Option<u64> = .None, done: bool = false }
+/// Whether an effect is applied, and if not, whether it can wait for others.
+@derive(Copy, Eq) priv enum EffectMark { Plain, Waits, Applied }
 
 /// Applies this layer. An effect that depends on others waits for them, and otherwise the oldest one goes first (CR 613.7, 613.8b).
 /// What a boost is on was settled as it began, so only static abilities wait. There can be thousands of boosts, from an ability that
-/// costs nothing, and hardly ever more than a few that wait: nothing here compares each effect with each other one.
+/// costs nothing, and hardly ever more than a few that wait: nothing here compares each effect with each other one, and an ability that
+/// is given goes into the list that is there.
 @cold priv fn apply_abilities(t: cards.Book, s: state.State, sources: [state.Obj], mut affected: Map<u64, Vec<state.Obj>>) {
     let (all, silences) = ability_effects(t, s, sources)
-    let waiters = [Waiter { at: i } for i in 0..all.len() if all[i].source != state.NOTHING && (silences || t.asks_words(all[i].at)) && !began(t, all[i])]
-    let done = Vec.filled<bool>(all.len(), false)
+    if t.lends_texts() && s.has_copies() { all = in_order(all, copied_texts(t, s, mut silences)) }
+    let marks = Vec.filled<EffectMark>(all.len(), .Plain)
+    let waiters: Vec<Waiter> = []
+    find_waiters(t, all, silences, mut marks, mut waiters)
     let left = all.len()
-    // The oldest one that never waits. What was applied before it out of turn is `done`.
+    // The oldest one that never waits. What was applied before it out of turn has its mark.
     let plain: u64 = 0
     while left > 0 {
-        while plain < all.len() && (done[plain] || waiters.any({ w => w.at == plain })) { plain += 1 }
+        while plain < all.len() && marks[plain] != EffectMark.Plain { plain += 1 }
         let pick = plain
         for k in 0..waiters.len() {
-            if waiters[k].done { continue }
             if waiters[k].at > pick { break }
-            if !waits(t, s, all, done, mut waiters, k, affected) { pick = waiters[k].at; break }
+            if !waits(t, s, all, marks, plain, mut waiters, k, affected) { pick = waiters[k].at; break }
         }
-        if pick == all.len() { pick = for w in waiters { if !w.done { break w.at } } else { return } }
+        if pick == all.len() { if waiters.is_empty() { return }; pick = waiters[0].at }
         let e = all[pick]
         let objects = reached(t, s, e, affected)
         change_all(t, s, e, objects)
+        let knew = silences
+        let given: Vec<AbilityEffect> = if t.lends_texts() { whole_abilities(t, s, e, objects, mut silences) } else { [] }
         if e.source != state.NOTHING && lasts(t, e) { affected.insert(static_key(e.source, e.at), objects) }
-        done[pick] = true
-        for w in mut waiters { if w.at == pick { w.done = true } }
+        if marks[pick] == EffectMark.Waits { waiters.retain { w => w.at != pick } }
+        marks[pick] = .Applied
         left -= 1
+        // They join those that are left, and any of these can wait for them.
+        for x in given { join_effect(t, x, silences, mut all, mut marks, mut waiters, mut plain); left += 1 }
+        if silences != knew { find_waiters(t, all, silences, mut marks, mut waiters) }
     }
+}
+@inline priv fn can_wait(t: cards.Book, e: AbilityEffect, silences: bool) -> bool { e.source != state.NOTHING && (silences || t.asks_words(e.at)) && !began(t, e) }
+/// Those that can wait, from the oldest to the newest. When something takes all abilities, each static ability can.
+priv fn find_waiters(t: cards.Book, all: [AbilityEffect], silences: bool, mut marks: Vec<EffectMark>, mut waiters: Vec<Waiter>) {
+    waiters.clear()
+    for i in 0..all.len {
+        if marks[i] == EffectMark.Applied || !can_wait(t, all[i], silences) { continue }
+        marks[i] = .Waits
+        waiters.push(Waiter { at: i })
+    }
+}
+/// The place is always one in the list, or right behind it.
+priv fn put_at<T: Copy>(mut list: Vec<T>, at: u64, x: T) { try { list.insert(at, x)? } catch { _ => list.push(x) } }
+/// Puts one more effect behind those that are as old, and moves the places behind it.
+priv fn join_effect(t: cards.Book, x: AbilityEffect, silences: bool, mut all: Vec<AbilityEffect>, mut marks: Vec<EffectMark>, mut waiters: Vec<Waiter>, mut plain: u64) {
+    let (at, end) = (0u64, all.len())
+    while at < end {
+        let middle = (at + end) / 2
+        if all[middle].stamp > x.stamp { end = middle } else { at = middle + 1 }
+    }
+    let can = can_wait(t, x, silences)
+    put_at(mut all, at, x)
+    put_at(mut marks, at, if can { EffectMark.Waits } else { EffectMark.Plain })
+    for w in mut waiters {
+        if w.at >= at { w.at += 1 }
+        if w.by is .Some(j) && j >= at { w.by = .Some(j + 1) }
+    }
+    if can {
+        let k = waiters.len()
+        while k > 0 && waiters[k - 1].at > at { k -= 1 }
+        put_at(mut waiters, k, Waiter { at })
+    } else if at < plain { plain = at }
+}
+/// Both lists are in the order of their times, and so is what comes out. At the same time those of `all` are first.
+priv fn in_order(all: [AbilityEffect], more: [AbilityEffect]) -> Vec<AbilityEffect> {
+    let out: Vec<AbilityEffect> = Vec.with_capacity(all.len + more.len)
+    let k: u64 = 0
+    for x in all {
+        while k < more.len && more[k].stamp < x.stamp { out.push(more[k]); k += 1 }
+        out.push(x)
+    }
+    while k < more.len { out.push(more[k]); k += 1 }
+    out
+}
+/// What an effect that was just applied changes in whole abilities: a loss takes the given ones too, and one that comes later or with
+/// the loss stays (CR 613.7, 613.1f). Returns the effects of the static abilities that it gives.
+@cold priv fn whole_abilities(t: cards.Book, s: state.State, e: AbilityEffect, objects: [state.Obj], mut silences: bool) -> Vec<AbilityEffect> {
+    let id = if e.source == state.NOTHING { s.boosts()[e.at.to_u64()].loan } else if t.static_of(e.at).change is .Be(id) { id } else { return [] }
+    let loan = t.loan(id)
+    if loan.silent { for o in objects { s.take_texts(o) } }
+    if loan.text == cards.NO_CARD { return [] }
+    // So no more than `LENT_TEXTS` of thousands of boosts make a new list.
+    if !s.lend_text(loan.text, objects) { return [] }
+    for o in objects { if s.seen(o).silent { s.lose_the_rest(o) } }
+    text_effects(t, s, loan.text, objects, e.stamp, mut silences)
+}
+/// The effects in this layer of one given text, for everything that has just got it.
+priv fn text_effects(t: cards.Book, s: state.State, text: u16, objects: [state.Obj], since: u32, mut silences: bool) -> Vec<AbilityEffect> {
+    let out: Vec<AbilityEffect> = []
+    let all = t.statics_of(text)
+    for at in all.first..all.first + all.count {
+        if !in_this_layer(t, at, mut silences) { continue }
+        for o in objects { out.push(AbilityEffect { source: o, at, stamp: std.num.max(s.object(o).stamp, since), text }) }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.stamp, b.stamp) }
+    out
+}
+/// The static abilities that a copy has besides those of what it copies: they are there before the layer begins (CR 707.9a).
+priv fn copied_texts(t: cards.Book, s: state.State, mut silences: bool) -> Vec<AbilityEffect> {
+    let out: Vec<AbilityEffect> = []
+    for o in s.battlefield() {
+        for c in s.copy_effects(o) {
+            if c.loan == cards.NO_LOAN || t.loan(c.loan).text == cards.NO_CARD { continue }
+            if !s.lend_text(t.loan(c.loan).text, [o]) { continue }
+            for e in text_effects(t, s, t.loan(c.loan).text, [o], 0, mut silences) { out.push(e) }
+        }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.stamp, b.stamp) }
+    out
+}
+/// Whether this static ability does something in this layer. It also tells when one takes all abilities.
+priv fn in_this_layer(t: cards.Book, at: u32, mut silences: bool) -> bool {
+    let change = t.static_of(at).change
+    let .Be(id) = change else { return change.layer() == ABILITIES }
+    let loan = t.loan(id)
+    silences = silences || loan.silent
+    loan_layers(loan) & (1u32 << ABILITIES) != 0
 }
 /// The effects of this layer from the oldest to the newest, and whether one of them takes all abilities.
 priv fn ability_effects(t: cards.Book, s: state.State, sources: [state.Obj]) -> (Vec<AbilityEffect>, bool) {
@@ -53,9 +151,9 @@ priv fn ability_effects(t: cards.Book, s: state.State, sources: [state.Obj]) -> 
         let until = if k < sources.len() { s.object(sources[k]).stamp } else { std.u32.MAX }
         while next < boosts.len() && (k == sources.len() || boosts[next].stamp < until) {
             let b = boosts[next]
-            if b.loan != cards.NO_LOAN && s.object(b.on).zone is .Battlefield {
+            if b.loan != cards.NO_LOAN && s.object(b.on).zone is .Battlefield && !(b.until is .ItsNextTurn) {
                 let loan = t.loan(b.loan)
-                if loan_layers(loan) & (1u32 << ABILITIES) != 0 { silences = silences || loan.silent; all.push(AbilityEffect { source: state.NOTHING, at: next.to_u32() }) }
+                if loan_layers(loan) & (1u32 << ABILITIES) != 0 { silences = silences || loan.silent; all.push(AbilityEffect { source: state.NOTHING, at: next.to_u32(), stamp: b.stamp }) }
             }
             next += 1
         }
@@ -65,28 +163,20 @@ priv fn ability_effects(t: cards.Book, s: state.State, sources: [state.Obj]) -> 
             let span = grave_words(t, s, source)
             CardAbilities { at: span.first, end: span.first + span.count }
         } else { card_abilities(t, s, source, .Static) }
-        while next_card_ability(mut own) is .Some(at) {
-            let change = t.static_of(at).change
-            let here = if change is .Be(id) {
-                let loan = t.loan(id)
-                silences = silences || loan.silent
-                loan_layers(loan) & (1u32 << ABILITIES) != 0
-            } else { change.layer() == ABILITIES }
-            if here { all.push(AbilityEffect { source, at }) }
-        }
+        while next_card_ability(mut own) is .Some(at) { if in_this_layer(t, at, mut silences) { all.push(AbilityEffect { source, at, stamp: s.object(source).stamp }) } }
     }
     (move all, silences)
 }
-/// Whether waiter `k` has to wait. Those that wait for each other in a circle don't: they go by age (CR 613.8b).
+/// Whether waiter `k` has to wait. Those that wait for each other in a circle don't: they go by age (CR 613.8b). Nothing before `from` is plain.
 ///
 /// shortcut: once it waits for an effect, it does so until that is applied, also when another one has made it independent (CR 613.8c).
-priv fn waits(t: cards.Book, s: state.State, all: [AbilityEffect], done: [bool], mut waiters: Vec<Waiter>, k: u64, affected: Map<u64, Vec<state.Obj>>) -> bool {
-    if waiters[k].by is .Some(j) && !done[j] { return true }
+priv fn waits(t: cards.Book, s: state.State, all: [AbilityEffect], marks: [EffectMark], from: u64, mut waiters: Vec<Waiter>, k: u64, affected: Map<u64, Vec<state.Obj>>) -> bool {
+    if waiters[k].by is .Some(j) && marks[j] != EffectMark.Applied { return true }
     let me = all[waiters[k].at]
     // The same boost on the same creature again does nothing new, so one of them is enough.
     let tried: Vec<(state.Obj, u32, u32, u64)> = []
-    for j in 0..all.len() {
-        if done[j] || waiters.any({ w => w.at == j }) { continue }
+    for j in from..all.len {
+        if marks[j] != EffectMark.Plain { continue }
         if all[j].source == state.NOTHING {
             let b = s.boosts()[all[j].at.to_u64()]
             let key = (b.on, b.loan.at, b.chosen, b.blocked_gains)
@@ -96,7 +186,7 @@ priv fn waits(t: cards.Book, s: state.State, all: [AbilityEffect], done: [bool],
         if depends(t, s, me, all[j], affected) { waiters[k].by = .Some(j); return true }
     }
     for v in 0..waiters.len() {
-        if v == k || waiters[v].done || !depends(t, s, me, all[waiters[v].at], affected) { continue }
+        if v == k || !depends(t, s, me, all[waiters[v].at], affected) { continue }
         if !leads_back(t, s, all, waiters, v, k, affected) { waiters[k].by = .Some(waiters[v].at); return true }
     }
     false
@@ -107,7 +197,7 @@ priv fn leads_back(t: cards.Book, s: state.State, all: [AbilityEffect], waiters:
     let at: u64 = 0
     while at < seen.len() {
         for v in 0..waiters.len() {
-            if waiters[v].done || seen.contains(v) || !depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at], affected) { continue }
+            if seen.contains(v) || !depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at], affected) { continue }
             if v == to { return true }
             seen.push(v)
         }
@@ -117,15 +207,17 @@ priv fn leads_back(t: cards.Book, s: state.State, all: [AbilityEffect], waiters:
 }
 /// Whether it goes on in a later layer, for the same objects (CR 613.6).
 priv fn lasts(t: cards.Book, e: AbilityEffect) -> bool { t.static_of(e.at).change is .Be(id) && loan_layers(t.loan(id)).popcount() > 1 }
-/// It started in an earlier layer. Then neither what it applies to nor whether it is there can change any more (CR 613.6).
-priv fn began(t: cards.Book, e: AbilityEffect) -> bool { t.static_of(e.at).change is .Be(id) && loan_layers(t.loan(id)) & ((1u32 << ABILITIES) - 1) != 0 }
+/// It started in an earlier layer. Then neither what it applies to nor whether it is there can change any more (CR 613.6). A given
+/// ability comes only in this one.
+priv fn began(t: cards.Book, e: AbilityEffect) -> bool { e.text == cards.NO_CARD && t.static_of(e.at).change is .Be(id) && loan_layers(t.loan(id)) & ((1u32 << ABILITIES) - 1) != 0 }
 
 /// What an effect applies to as things are now. Nothing when its source has lost the ability.
 priv fn reached(t: cards.Book, s: state.State, e: AbilityEffect, affected: Map<u64, Vec<state.Obj>>) -> Vec<state.Obj> {
     if e.source == state.NOTHING { return [s.boosts()[e.at.to_u64()].on] }
     if began(t, e) { return affected.get(static_key(e.source, e.at)) ?? [] }
     let x = s.object(e.source)
-    if x.zone is .Battlefield && (s.seen(e.source).silent || s.seen(e.source).land_reset) { return [] }
+    if e.text != cards.NO_CARD { if !s.lent_texts(e.source).contains(e.text) { return [] } }
+    else if x.zone is .Battlefield && (s.seen(e.source).silent || s.seen(e.source).land_reset) { return [] }
     let a = t.static_of(e.at)
     let r = resolving_static(s, e.source, x)
     let each = reads_recipient(t, a.only)
