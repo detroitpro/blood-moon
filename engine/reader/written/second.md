@@ -1564,3 +1564,7 @@ Of the 952 cards in the list, 472 had records that nobody had settled. Every ver
 | the other 30 | The second. The first says the same in older words, or has the same form. | text |
 
 Not settled, although one version compiles: Monastery Raid (cast for its mana cost, the two cards could never be played), I Call for Slaughter (the scheme got haste and not the Devils) and Fyndhorn Druid ("blocked this turn" is about blocking, and the Druid has to have been blocked). The first two are written again in [old-x.json](old-x.json).
+
+One settled record changed. Reviving Vapors counted the mana value only if the card arrived in the hand. The text doesn't ask that: you gain life equal to that card's mana value, wherever it went (CR 608.2c). Without that word it plays.
+
+Five cards of the list play from phase's record and need none of ours: Maular, the Next Evolution; The Everforger; Urza's Engine; Shelkin Brownie; Wall of Caltrops. So do Standard Bearer, Coalition Flag and Word of Command.
