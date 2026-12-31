@@ -363,7 +363,6 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `SpentShield` with `of` is how much of a shield of that size is used up, for the spell that made it. It works in a later trigger of that spell too.
 - `SharedCardTypes` with the source `ExiledBySource` counts the types that the spell being paid for shares with the exiled cards.
 - `SearchLibrary` with the `source_zones` `Hand` and `Library` leaves the graveyard out.
-- `AddType` for `And` of `StackSpell` and one kind of spell that you control gives those spells a type. The same for permanents is a record of its own.
 - `CastCopyOfCard` with the cost `SelfManaCost` offers the copy for its own mana cost.
 - These `Deed` names are for one card each, in `import/lone_deeds.blood`: `ShuffleOwn`, `SlowFastest`, `SaintPile`, `TakeDread`, `ConscriptPile`, `PassAura` with a `filter`, `GambleOnSource` with a `filter`, `HeistAndCast` with a `filter`, and `LendInExile` with a `target` and a `definition` whose `activation_zone` is `Exile`.
 
