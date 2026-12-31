@@ -25,7 +25,7 @@ Use `all: true` when an unread face needs to be rebuilt, such as when phase drop
 an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
 the wrong lists even if phase reports it as complete. The replacement supplies all
 four lists. Omit `at` and `from`, account for each printed line,
-and use `keep` for line numbers represented by retained fields such as keywords.
+and use `keep` for line numbers represented by retained fields such as keywords. A keyword whose rule is in phase's triggers or abilities, such as bushido or casualty, is not enough in `keep`: write those parts too. `lab written` calls a card `lost` when parts of phase's record have no part of yours. When the card loses nothing, say why in `gone`.
 Use `fields` to revise those top-level rule fields when needed.
 
 ## A second half that the card file leaves out
