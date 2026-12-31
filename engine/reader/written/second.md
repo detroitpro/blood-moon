@@ -1922,6 +1922,6 @@ Of the 33 cards that play from phase's record 30 are right. Part R found three w
 
 ## Part Q's 173 records, the ones that were held back
 
-Part Q repaired them in 7e84a50a, and part X read them again with the lab of that commit: text, rulings, the compiled form and the engine code behind it. Ten are settled: Firemane Commando, Kinzu of the Bleak Coven, Winter, Chandra, Heart of Fire, Come Back Wrong, The Great Aurora, Thought Prison, Shiko and Narset, Viewpoint Synchronization, Pitchstone Wall. For all ten part X had written a record of its own from the printed text before it opened part Q's.
+Part Q repaired them in 7e84a50a, and part X read them again with the lab of that commit: text, rulings, the compiled form and the engine code behind it. Part S read six of them at the same time and settled them with the same records. Ten are settled: Firemane Commando, Kinzu of the Bleak Coven, Winter, Chandra, Heart of Fire, Come Back Wrong, The Great Aurora, Thought Prison, Shiko and Narset, Viewpoint Synchronization, Pitchstone Wall. For all ten part X had written a record of its own from the printed text before it opened part Q's.
 
 Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
