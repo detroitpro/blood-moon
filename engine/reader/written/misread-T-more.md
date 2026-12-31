@@ -17,6 +17,7 @@ Hamza, Might of the Yathan has the same `Endure` with `TriggeringSource`.
 | Spider-Man Noir | A creature other than the Spider attacks alone. The number for surveil is read from the counters on the Spider. | CR 608.2c |
 
 | Michelangelo, Improviser | A creature card and a land card are both in the hand. Only one of them can be put onto the battlefield. | CR 608.2d |
+| Disciples of the Inferno, the back of Invasion of Regatha | A noncreature source damages a battle or an opponent. The two extra damage are missing. Its corrected record is in [misread-T-first.json](misread-T-first.json). | CR 614.1a |
 | Volrath's Laboratory | Its token has no color and no type. | CR 111.3 |
 | Rising Chicane | It enters tapped for every player, not only for the one who went first. Desert Cenote has the same record, and we refuse it for another reason. | CR 614.12 |
 
