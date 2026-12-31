@@ -1003,3 +1003,56 @@ The two drafts of Ballista Watcher say the same. They also do for the other 20, 
 Wretched, Chandra, Curse of Leeches, Enduring Angel, Eye of Ojer Taq, Flamescroll Celebrant, Flotsam, Invasion of Arcavios, Invasion of Pyrulea,
 Invasion of Tarkir, Jacob Hauken, Megatron, Paleontologist's Pick-Axe, Research, Rise, Sasaya, Smoky Lounge, The Enigma Jewel, Throne of the Grim
 Captain and Torrent Sculptor. They wait for the rules in [needs-s.md](needs-s.md).
+## Part R: batches 42 and 43
+
+The first drafts are in [batch-42.json](batch-42.json) and [batch-43.json](batch-43.json), the independent second ones in [second-42.json](second-42.json) and [second-43.json](second-43.json). Only the record of Tourach's Chant was changed after the comparison. The two say the same rules for 87 of the 92 cards. The first drafts often use words of their own, so the accepted form is the second one, which keeps to phase's words. Cards that need a new word aren't accepted: see [needs-r.md](needs-r.md). The five differences:
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Gurzigost | Second | CR 510.1c, 608.2d | The ruling of 2008-04-01: the choice is made as the ability resolves. The first draft asks again as damage is assigned. |
+| Tourach's Chant | First | CR 603.2 | "That player" is who put the Forest onto the battlefield, also when somebody else controls it. My reading took its controller. The ruling for Thelon's Chant says the same. |
+| Deep Water | Second | CR 106.12b | The ruling of 2008-08-01: the amount of mana stays the same. The first draft makes it one. |
+| Pick the Brain | Second | CR 608.2c | The ruling of 2016-04-08: with delirium the search and the shuffle also happen when no card was exiled. |
+| Vexing Arcanix | Second | CR 608.2c | The ruling of 2004-10-04: with an empty library nothing happens. The first draft deals 2 damage then. |
+
+In three pairs the words could be read in two ways, and both writers mean the same. Common Cause: the creatures share one colour and can have others too. Krovikan Vampire: every fitting creature card comes back, also one that died after the ability triggered. Kai Winn, Faithless Leader: two triggers, one for the spell and one for the ability.
+
+## Part R: batches 44 and 45
+
+The first drafts are in [batch-44.json](batch-44.json) and [batch-45.json](batch-45.json), the independent second ones in [second-44.json](second-44.json) and [second-45.json](second-45.json). 70 of the 71 pairs say the same rules. 28 cards are accepted, and the others need a new word: see [needs-r.md](needs-r.md). For Hungering Yeti the rules are the same too, but its record was written again after the comparison: the first form compiled to a permission that only works on the battlefield.
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| North Star | Second | CR 609.4b | "For one spell this turn" is a spell of the player's choice. The first draft gives it to the next one. |
+
+Four points that both writers read the same way, and that are easy to miss:
+
+| Card | Rule | Decision |
+| --- | --- | --- |
+| Search the City | CR 608.2c | The check for an empty exile comes after "then", so it also happens when no card was put into a hand. The extra turn needs the sacrifice. |
+| Wojek Apothecary | CR 615.11 | Each creature gets a shield of its own as the ability resolves. Creatures that come later get none. |
+| Ogre Enforcer | CR 704.5g, 704.5h | Only the check for lethal damage is about a single source. Deathtouch still destroys it. |
+| Sundering Titan | CR 608.2d | The rulings of 2020-08-07: a land with two basic types can be chosen twice, and your own lands have to be chosen if there is no other. |
+
+## Part R: the 77 cards of batches 20 to 34 without a second record
+
+The first drafts are in the files of batches 20 and 25 to 34, my independent ones in [second-r2.json](second-r2.json). 75 pairs say the same rules. 19 cards are accepted. The other 58 need a new word, which stands with its meaning in [needs-r.md](needs-r.md).
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Stalking Leonin | Second | CR 608.2c, 115.1 | Any creature that attacks you can be the target. Whether the chosen player controls it is asked as the ability resolves. The first draft makes it a condition of the target. |
+| Selective Adaptation | Second | CR 608.2d | The ruling: you pick for which of its keywords a card is chosen, and then another card is chosen for the other keyword. The first draft lets one card count for several. |
+
+The record of Demonfire was written again after the comparison, with the same rules: in the first form the exile only happened with an empty hand.
+
+## Part R: the cards left over from batches 3 to 14
+
+39 cards, my independent records are in [second-r3.json](second-r3.json). 34 pairs say the same rules. 38 cards are accepted. Fyndhorn Druid needs a new word: see [needs-r.md](needs-r.md).
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Souls of the Faultless | Second | CR 506.2, 608.2c | The rulings: the attacking player loses the life, also when somebody else controls the source of the damage. The draft of batch 14 says this too. The one of batch 6 takes the controller of the source. |
+| Rumbling Ruin | Second | CR 608.2h, 611.2c | The ruling: the counters are counted once, as the ability resolves, and which creatures can't block follows their power all turn. |
+| Fyndhorn Druid | Second | CR 509.1h | It has to have been blocked. The word in the first draft means that it blocked. |
+| Garruk Relentless | Second | CR 120.1, 608.2c | The creature deals its damage to Garruk. The first draft keeps phase's record, where the creature deals it to itself. |
+| Astral Confrontation | Both in part | CR 601.2f, 506.2 | It counts the opponents that you attack at this moment. My first form also counted on another player's turn, and has a condition for it now. The first draft counts everybody that you attacked this combat, also when no attacker is left. |
