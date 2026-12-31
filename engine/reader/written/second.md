@@ -1352,3 +1352,18 @@ Read against text, rulings and engine as well, and right: Brine Hag, Callous Gia
 | all others | The same rules. | |
 
 What an instruction for one card does is only in the engine code, so I read those functions against the rulings. Wrong there, and reported to part L: Boreas Charger, Sphinx Ambassador, Signal the Clans and Auratouched Mage (no shuffle when nothing is searched), Queen Kayla bin-Kroog (cards that went to exile instead), Vortex Elemental (when it is gone already), Stick Together (a player who can't be made to sacrifice), Bell Borca, Spectral Sergeant (after a change of control), Thieves' Auction (an Aura that can't enter can be chosen again later).
+
+## Part R: part M's round of 14edaa17
+
+34 new records and Saproling Infestation. My independent versions that compile are in [second-r-m.json](second-r-m.json). For the others I had words that the importer doesn't take, and compared part M's compiled form with my reading of the text.
+
+All 35 stay as part M wrote them. Mine missed something in one: Farideh, Devil's Chosen looks at the highest of the dice, not at their sum (CR 706.4). Disciple of Caelus Nin and Dragon's Disciple have records that the importer still refuses.
+
+The 51 other cards that newly play are right as well, 42 of them with an older record: read against text, rulings and the engine code for facts of a turn, of earlier turns, and for what happens as a permanent enters.
+
+Against a ruling, and reported:
+
+| Card | What is wrong | Rule |
+| --- | --- | --- |
+| Scaleguard Sentinels | A copy of the spell also gets the counter because its player controlled a Dragon while the original was cast. Number 98 in the list of engine faults, together with eight cards from before. | CR 707.10, ruling of 2015-02-25 |
+| Adrestia | It asks whether a creature that crewed it is an Assassin now. It has to have been one as it was tapped. | ruling of the card |
