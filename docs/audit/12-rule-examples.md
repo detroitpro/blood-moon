@@ -57,10 +57,10 @@ command-zone activation (CR 902.3 to 902.7).
 28. **120.4d** Tested in [replacement_tests.blood](../../engine/rulebook/replacement_tests.blood).
 29. **120.4d** Tested in [batch_rules_tests.blood](../../engine/rules/batch_rules_tests.blood). A life floor changes the life lost and leaves the damage and lifelink alone.
 30. **120.5** Tested in [basics_tests.blood](../../engine/rulebook/basics_tests.blood).
-31. **123.6b** Format. Name stickers from Un-sets are outside the project's scope.
-32. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
-33. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
-34. **123.6c** Format. Name stickers from Un-sets are outside the project's scope.
+31. **123.6b** Tested in [stickers_tests.blood](../../engine/rulebook/stickers_tests.blood).
+32. **123.6c** Tested in [stickers_tests.blood](../../engine/rulebook/stickers_tests.blood).
+33. **123.6c** Tested in [stickers_tests.blood](../../engine/rulebook/stickers_tests.blood).
+34. **123.6c** Tested in [stickers_tests.blood](../../engine/rulebook/stickers_tests.blood).
 
 ## Chapter 2
 

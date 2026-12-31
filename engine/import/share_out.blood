@@ -1,0 +1,237 @@
+/// What an opponent chooses: a target, or some of the cards that were found or revealed.
+namespace import
+
+/// "Target creature of an opponent's choice they control" (CR 601.2c). Phase marks most of these targets, and leaves out a
+/// mark now and then. A text that says it has to end up with as many of them.
+priv fn opponents_choice(description: str, from: u64, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    let marked = [i for i in from..r.targets.len() if r.targets[i].chooser is .PickedOpponent]
+    if !description.contains("opponent's choice") && !description.contains("opponent chooses target ") {
+        if !marked.is_empty() { fail Unsupported { what: "an opponent's choice that the text doesn't name" } }
+        return
+    }
+    let text = std.text.ascii_lower_str(description)
+    let said = text.split("of an opponent's choice").len() + text.split("an opponent chooses target ").len() - 2
+    if marked.is_empty() && said == 1 && r.targets.len() > from &&
+        (r.targets.len() == from + 1 || text.trim_end().ends_with("of an opponent's choice.")) { marked = [r.targets.len() - 1] }
+    if marked.is_empty() && said == 1 && r.effects.any({ step => step.what is .Pick { plan } && b.pick_plan(plan).chooser is .PickedOpponent }) { return }
+    if marked.len() != said { fail Unsupported { what: "an opponent's choice of something else" } }
+    let own = text.split("of an opponent's choice they control").len() + text.split("an opponent chooses target creature they control").len() - 2
+    if own != 0 && own != said { fail Unsupported { what: "two opponent's choices with different terms" } }
+    for i in marked {
+        r.targets[i].chooser = .PickedOpponent
+        if own == 0 { continue }
+        // "They control" is about the opponent who chooses. Phase writes "you control".
+        let what = match r.targets[i].what { .Permanent(id) => id, _ => fail Unsupported { what: "an opponent's choice of something they don't control" } }
+        let .Is { all_of, none_of, side: .You, tests } = b.filter(what) else { fail Unsupported { what: "an opponent's choice of something they don't control" } }
+        if r.targets[i].constraints.count > 0 { fail Unsupported { what: "an opponent's choice of targets together" } }
+        r.targets[i].what = .Permanent(b.add_filter(.Is { all_of, none_of, side: .Opponent, tests }))
+        r.targets[i].constraints = b.aim_constraints([.ChoosersOwn])
+    }
+}
+
+/// How a text shares out cards that everybody has seen.
+struct Shares {
+    count: u32
+    /// A target has to be announced for it.
+    is_target: bool
+    /// You choose, not an opponent.
+    yours: bool = false
+    chosen: cards.Into
+    /// Where the others go. `None`: they stay on top of the library.
+    rest: Option<cards.Into> = .None
+    /// What the text says after that.
+    more: str = ""
+}
+
+/// "An opponent chooses one of them. Put that card into your graveyard and the rest into your hand."
+priv fn share_words(instruction: str) -> Option<Shares> {
+    let text = std.text.ascii_lower_str(instruction)
+    let is_target = text.contains("target opponent chooses ")
+    let yours = !is_target && !text.contains("an opponent chooses ")
+    let tail = after_words(text, if is_target { "target opponent chooses " } else if yours { "you choose " } else { "an opponent chooses " }) ?? return .None
+    let count: u32 = if tail.starts_with("one") { 1 } else if tail.starts_with("two") { 2 } else { return .None }
+    let more: str = tail[3..].clone()
+    if first_of(more, [" of those cards", " of them"]) is .Some(x) { more = x }
+    let (chosen, rest): (cards.Into, str) = if first_of(more, [". shuffle the chosen cards into your library and put "]) is .Some(x) { (.BottomOfLibrary, " and ".concat(x)) } else {
+        let .Some(put) = first_of(more, [". put that card ", ". put the chosen cards ", " and put it ", " and put them "]) else { return .None }
+        let .Some(found) = share_place(put) else { return .None }
+        found
+    }
+    let shares = Shares { count, is_target, yours, chosen, more: rest.clone() }
+    if first_of(rest, [" and the rest ", " and the other "]) is .Some(others) {
+        let (to, left) = share_place(others) ?? return .None
+        shares.rest = .Some(to)
+        shares.more = left
+    }
+    .Some(shares)
+}
+priv fn share_place(s: str) -> Option<(cards.Into, str)> {
+    for (words, to) in [("into your graveyard", cards.Into.Graveyard), ("into their graveyard", .Graveyard), ("into that player's graveyard", .Graveyard),
+        ("into your hand", .Hand), ("onto the battlefield tapped", .FieldTapped), ("onto the battlefield", .Field)] {
+        if s.starts_with(words) { return .Some((to, s[words.len()..].clone())) }
+    }
+    .None
+}
+/// What comes after one of these beginnings.
+priv fn first_of(s: str, starts: [str]) -> Option<str> {
+    for start in starts { if s.starts_with(start) { return .Some(s[start.len()..].clone()) } }
+    .None
+}
+priv fn after_words(s: str, words: str) -> Option<str> {
+    if (try s.split_once(words)) is .Ok(parts) { .Some(parts.after.clone()) } else { .None }
+}
+
+/// The steps after a search or a reveal that share out the cards, and how many of phase's steps that are. Empty when it is
+/// something else. Phase doesn't say which cards go where, so the text has to.
+priv fn shared_out(next: std.json.DocNode, r: Reading) -> Option<(Shares, u32)> fails { Unsupported } {
+    let step = next
+    let targeted = false
+    let taken: u32 = 1
+    if step.get("effect") is .Some(e) && tag(e) == "TargetOnly" {
+        only(e, "the opponent who chooses", "|type|target|")?
+        let who = at(e, "target")?
+        if !is_player(who) || text_in(who, "controller") != "Opponent" { return .None }
+        targeted = true
+        taken += 1
+        step = step.get("sub_ability") ?? return .None
+    }
+    let pick = step.get("effect") ?? return .None
+    if tag(pick) != "ChooseFromZone" || text_in(pick, "zone") != "Exile" || has_field(pick, "filter") || has_field(pick, "candidate_source") { return .None }
+    let .Some(shares) = share_words(r.instruction) else { return .None }
+    only(pick, "sharing out cards", "|type|count|zone|zone_owner|chooser|")?
+    let chooser = at(pick, "chooser")?
+    let fits = if shares.is_target { targeted && chooser.get("DeclaredPlayer").is_some() } else { !targeted && text(chooser) == (if shares.yours { "Controller" } else { "Opponent" }) }
+    if !fits || at(pick, "count")?.as_u64() != .Some(shares.count.to_u64()) { fail Unsupported { what: "sharing out cards on other terms" } }
+    let left = step.get("sub_ability")
+    for to in [Option.Some(shares.chosen), shares.rest] {
+        let .Some(into) = to else { continue }
+        let .Some(move_) = left else { fail Unsupported { what: "sharing out cards without a place" } }
+        only(move_, "sharing out cards", "|kind|effect|description|sub_ability|sub_link|")?
+        let e = at(move_, "effect")?
+        only(e, "sharing out cards", "|type|destination|target|enter_tapped|")?
+        let place = match into { .Hand => "Hand", .Graveyard => "Graveyard", .Field | .FieldTapped => "Battlefield", .Exile => "Exile", .TopOfLibrary | .BottomOfLibrary => "Library" }
+        if tag(e) != "ChangeZone" || text_in(e, "destination") != place || yes(e, "enter_tapped") != (into is .FieldTapped) { fail Unsupported { what: "sharing out cards to another place" } }
+        left = move_.get("sub_ability")
+        taken += 1
+    }
+    .Some((shares, taken))
+}
+/// Who shares them out: a new target, or an opponent of your choice.
+priv fn share_chooser(shares: Shares, mut r: Reading) -> cards.Decider fails { Unsupported } {
+    if shares.yours { return .You }
+    if shares.is_target {
+        r.targets.push(cards.slot(.Player(.Opponent)))
+        return decider(.Target(r.targets.len().to_u32() - 1))?
+    }
+    add_step(mut r, .ChooseAnOpponent {})
+    .Picked
+}
+
+/// In which ways the found cards have to differ.
+priv fn differences(rule: std.json.DocNode) -> u32 fails { Unsupported } {
+    only(rule, "found cards that differ", "|type|qualities|relation|")?
+    if tag(rule) != "SharesQualities" || text_in(rule, "relation") != "DoesNotShare" { fail Unsupported { what: "another library search constraint" } }
+    let ways: u32 = 0
+    let qualities = at(rule, "qualities")?
+    for i in 0..qualities.len() {
+        ways = ways | match text(item(qualities, i)) {
+            "Name" => cards.UNLIKE_NAME, "Power" => cards.UNLIKE_POWER, "ManaValue" => cards.UNLIKE_VALUE, "Toughness" => cards.UNLIKE_TOUGHNESS, "CardType" => cards.UNLIKE_TYPE,
+            other => fail Unsupported { what: "found cards with a different $other" },
+        }
+    }
+    ways
+}
+/// "Search your library for up to two creature cards with different names, put them into your hand." False when the found
+/// cards don't have to differ.
+priv fn search_unlike(e: std.json.DocNode, put: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
+    let .Some(rule) = e.get("selection_constraint") else { return false }
+    if rule.is_null() || text_in(rule, "relation") != "DoesNotShare" { return false }
+    let to = at(put, "effect")?
+    if tag(to) != "ChangeZone" || text_in(to, "origin") != "Library" { return false }
+    only(put, "a found card", "|kind|effect|description|sub_ability|sub_link|")?
+    only(to, "a found card", "|type|origin|destination|target|enter_tapped|")?
+    let found = tag(at(to, "target")?)
+    if (found != "Any" && found != "ParentTarget") || r.may || r.scope.is_some() || r.in_repeat || has_field(e, "target_player") || tag(at(e, "count")?) != "UpTo" {
+        fail Unsupported { what: "found cards that differ, on other terms" }
+    }
+    let unlike = differences(rule)?
+    let (every, count) = searched(e, r, mut b, true)?
+    let what = also_each(every, r, mut b)?
+    add_step(mut r, .Find { who: .You, what, count, reveal: yes(e, "reveal"), unlike })
+    add_step(mut r, match text_in(to, "destination") {
+        "Hand" => .ToHand(.Picked), "Exile" => .Exile { what: .Picked },
+        "Battlefield" => .PutOntoField { what: .Picked, tapped: yes(to, "enter_tapped"), yours: false },
+        other => fail Unsupported { what: "found cards that differ, to $other" },
+    })
+    true
+}
+
+/// "With different names that each have mana value X": phase keeps only the names.
+priv fn also_each(what: cards.FilterId, r: Reading, mut b: cards.Book) -> cards.FilterId fails { Unsupported } {
+    let words = std.text.ascii_lower_str(r.instruction)
+    let parts = words.split("different names that each have ")
+    if parts.len() == 1 { return what }
+    if parts.len() != 2 || !parts[1].starts_with("mana value x, ") { fail Unsupported { what: "found cards that differ, with something else that each has" } }
+    b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Fits(what), .ManaValueIs { than: .Exactly, n: b.add_amount(.X) }]) })
+}
+
+/// "Search your library for up to four cards with different names and reveal them. Target opponent chooses two of those
+/// cards." Gives how many of phase's steps that was.
+priv fn search_and_share(e: std.json.DocNode, next: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> Option<u32> fails { Unsupported } {
+    let .Some((shares, taken)) = shared_out(next, r)? else { return .None }
+    let .Some(rest) = shares.rest else { fail Unsupported { what: "found cards that go nowhere" } }
+    if shares.yours || r.may || r.scope.is_some() || r.in_repeat || has_field(e, "target_player") || !yes(e, "reveal") && !r.instruction.contains("reveal") {
+        fail Unsupported { what: "sharing out found cards on other terms" }
+    }
+    let unlike = if e.get("selection_constraint") is .Some(rule) && !rule.is_null() { differences(rule)? } else { 0u32 }
+    let up_to = tag(at(e, "count")?) == "UpTo"
+    if unlike != 0 && !up_to { fail Unsupported { what: "a number of cards that differ" } }
+    let (what, count) = searched(e, r, mut b, true)?
+    let require_count = !up_to && b.filter(what) is .Is { all_of: 0, none_of: 0, side: .Anyone, tests } && tests.count == 0
+    add_step(mut r, .Find { who: .You, what, count, require_count, reveal: true, unlike })
+    let by = share_chooser(shares, mut r)?
+    add_step(mut r, .ShareOut { count: shares.count, chosen: shares.chosen, rest })
+    let last = r.effects.len() - 1
+    r.effects[last].by = by
+    .Some(taken)
+}
+
+/// "Reveal the top three cards of your library. An opponent chooses one of them."
+priv fn reveal_and_share(e: std.json.DocNode, next: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book) -> Option<u32> fails { Unsupported } {
+    let .Some((shares, taken)) = shared_out(next, r)? else { return .None }
+    only(e, "revealing cards to share out", "|type|player|count|")?
+    if r.may || r.scope.is_some() || r.in_repeat { fail Unsupported { what: "sharing out revealed cards on other terms" } }
+    let who = at(e, "player")?
+    let library = if tag(who) == "Controller" { cards.Decider.You } else { decider(about(who, group, mut r, mut b)?)? }
+    let n = number_in(e, "count")
+    if n < 1 || n > 20 { fail Unsupported { what: "sharing out so many cards" } }
+    let silver = shares.more.starts_with(" and exile the other with a silver counter on it") && n == 2 && shares.count == 1
+    let ordered = shares.more.starts_with(". put the rest on top of their library in any order")
+    if !silver && !ordered && (shares.more.contains("the rest") || shares.more.contains("the other")) { fail Unsupported { what: "sharing out revealed cards to another place" } }
+    let rest: Option<cards.Rest> = match shares.rest {
+        .None => .None, .Some(.Hand) => .Some(.Hand), .Some(.Graveyard) => .Some(.Graveyard),
+        _ => fail Unsupported { what: "sharing out revealed cards to another place" },
+    }
+    let by = share_chooser(shares, mut r)?
+    let count = b.add_amount(.Fixed(n.to_i32()))
+    add_step(mut r, .Take { count, what: cards.NO_FILTER, least: shares.count, most: shares.count, to: shares.chosen, rest, reveal: .All, library })
+    let last = r.effects.len() - 1
+    r.effects[last].by = by
+    if silver || ordered {
+        let left = next.get("sub_ability")
+        for _ in 1..taken { if left is .Some(step) { left = step.get("sub_ability") } }
+        let .Some(then) = left else { fail Unsupported { what: "sharing out cards without the others" } }
+        only(then, "the cards that weren't chosen", "|kind|effect|description|sub_ability|sub_link|")?
+        let expected = if silver { "ChangeZone" } else { "PutAtLibraryPosition" }
+        if tag(at(then, "effect")?) != expected { fail Unsupported { what: "the cards that weren't chosen go to another place" } }
+        if silver {
+            // Two were revealed and one is gone, so the other one is on top.
+            add_step(mut r, .ExileTop { who: .You, count: b.add_amount(.Fixed(1)) })
+            add_step(mut r, .PutCounters { what: .Moved, count: b.add_amount(.Fixed(1)), kind: counter_kind("silver", mut b)? })
+        } else {
+            add_step(mut r, .OrderOnTop { count: b.add_amount(.Fixed((n - shares.count.to_u64()).to_i32())), who: library.who() })
+        }
+        taken += 1
+    }
+    .Some(taken)
+}

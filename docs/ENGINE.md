@@ -72,6 +72,8 @@ Until 2026-12-30 we overlooked the mark. `cards.misread` in `ratchet.txt` counts
 - a record of our own in `engine/reader/written/accepted.json`, with `"correct": true` on the part that was wrong and two writers who agree;
 - a line in `engine/reader/written/checked.json` that says why it plays right all the same: `{"Card": "reason with the rule number"}`.
 
+Phase's file has the cards with aftermath only up to their first half. Such a card gets the other half from a record of ours: [a second half that the card file leaves out](../engine/reader/WRITING.md#a-second-half-that-the-card-file-leaves-out).
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
@@ -139,6 +141,17 @@ communal Planechase formats for the recorder. The Phase export leaves paper
 card legalities empty for these variants, so the importer checks printing sets
 to identify the paper cards. Paper Vanguard uses `PVAN`, and its twenty-life
 and seven-card starting values use the signed modifiers on those printings.
+
+Sticker sheets and Attraction decks belong to every format, also Commander. Give
+them to `Setup` as `sheets` and `attractions`, one list per seat, and set
+`limited` for a limited game. `Setup.extras_problem` says whose lists break the
+deck rules: ten or more different ones, or in limited play up to three sheets
+and at least three Attractions. The engine picks three of each player's sheets
+at random and shuffles the Attractions. A player without them can play the same
+cards, and the parts about stickers and Attractions do nothing. The lights of an
+Attraction differ between its printings, and the card data has none. The importer
+knows one printing of each, and `Book.with_lights` makes another one. Add
+`unfinity` to a storm to give everybody both.
 
 ## One group of cards, from start to end
 
