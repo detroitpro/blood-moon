@@ -148,7 +148,7 @@ pub enum Thing { Player { seat: Seat }, Object { object: Obj, incarnation: u32 }
     pub controller: Option<Seat> = .None
 }
 @derive(Copy, Eq, Show, bind.Pack)
-pub enum GuardChange { None, To(Thing), DealerController, Amount(cards.Quantity), ToKinds { to: Thing, kinds: u32 } }
+pub enum GuardChange { None, To(Thing), DealerController, Amount(cards.Quantity), ToKinds { to: Thing, kinds: u32 }, Shield(cards.Quantity) }
 /// Damage prevented or redirected during a window (CR 614.9, 615). A `.Nothing` source or recipient allows any.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Guard {
@@ -275,6 +275,8 @@ pub struct Chosen {
     pub counters_paid: u32 = 0
     /// The power of all creatures given up for it, together.
     pub paid_power: i32 = 0
+    /// The mana value of everything given up for it, together.
+    pub paid_value: i32 = 0
     pub kicked: bool = false
     pub kicker_mask: u32 = 0
     pub kicker_count: u32 = 0
@@ -390,15 +392,17 @@ pub struct Paid {
 }
 pub const NOT_THERE: Paid = Paid { seen: false, power: 0, toughness: 0, value: 0 }
 /// One-shot modifiers for the next matching spell `seat` casts this turn (bitmask in `NextDiscount.grant`).
-pub const NEXT_FLASH: u8 = 1
-pub const NEXT_UNCOUNTERABLE: u8 = 2
-pub const NEXT_CONVOKE: u8 = 4
-pub const NEXT_IMPROVISE: u8 = 8
-pub const NEXT_STORM: u8 = 16
-pub const NEXT_CASCADE: u8 = 32
-pub const NEXT_FREE: u8 = 64
+pub const NEXT_FLASH: u16 = 1
+pub const NEXT_UNCOUNTERABLE: u16 = 2
+pub const NEXT_CONVOKE: u16 = 4
+pub const NEXT_IMPROVISE: u16 = 8
+pub const NEXT_STORM: u16 = 16
+pub const NEXT_CASCADE: u16 = 32
+pub const NEXT_FREE: u16 = 64
 /// The creature enters with one more +1/+1 counter.
-pub const NEXT_PLUS_COUNTER: u8 = 128
+pub const NEXT_PLUS_COUNTER: u16 = 128
+/// It goes to its owner's hand and not to a graveyard as it resolves.
+pub const NEXT_TO_HAND: u16 = 256
 /// A rider that no mana gave: one +1/+1 counter as it enters.
 pub const ONE_PLUS_COUNTER: cards.ManaGrantId = cards.ManaGrantId { at: 4294967295 }
 
@@ -409,7 +413,7 @@ pub struct NextDiscount {
     pub what: cards.FilterId
     pub amount: u8
     pub per: cards.FilterId = cards.NO_FILTER
-    pub grant: u8 = 0
+    pub grant: u16 = 0
     pub source: Obj = NOTHING
     pub chosen_tribe: u16 = 65535
 }
@@ -464,6 +468,8 @@ pub struct LinkedExile {
     pub stamp: u32
     pub grants_look: bool = true
     pub linked: bool = true
+    /// The player whose spell or ability exiled it, if it was one.
+    pub by: Seat = Seat { n: 255 }
 }
 @derive(Copy, Eq, Show, bind.Pack) pub struct Spliced { pub spell: Thing, pub text: u32 }
 /// Where a permanent returns from phasing. Indirect phasing tracks the attached object's host (CR 702.26g).
@@ -591,8 +597,9 @@ pub fn Was.colour_choice(w: Was) -> u32 { if w.chosen_colour == std.u8.MAX { car
 }
 
 /// Where the game is. Together with the rest of the state it says exactly what happens next.
-/// `Shuffling` and `Dealing` come before the first turn.
-@derive(Copy, Eq, Show, bind.Pack) pub enum Stage { Shuffling, Dealing, Playing, Over }
+/// `Shuffling` and `Dealing` come before the first turn. `GoingOn` is `Playing` after everybody has passed. The game only
+/// waits there if a player left before the consequence was over.
+@derive(Copy, Eq, Show, bind.Pack) pub enum Stage { Shuffling, Dealing, Playing, Over, GoingOn }
 
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Turn {
@@ -666,6 +673,8 @@ pub struct State {
     dungeon_runs: Vec<DungeonRun> = []
     rings: Vec<Ring>
     priv ballots: Vec<Ballot>
+    /// Finished votes of this turn, for what asks about them once players finish voting. `spell` is the number of the vote.
+    priv finished_votes: Vec<Ballot> = []
     priv objects: Vec<Object>
     /// Physical sideboard cards have consecutive object numbers after the starting decks.
     priv sideboard_first: u32 = 0
@@ -1027,6 +1036,8 @@ pub enum Change {
     Tempted { seat: Seat, bearer: Obj }
     Vote { ballot: Ballot }
     ClearBallots
+    /// Players finished voting: the ballots stay known as one more vote.
+    KeepVote
     EnterUnder { object: Obj, seat: Seat }
     EndBorrowing { seat: Seat }
     Attack { object: Obj, defender: Seat, at: Obj, declared: bool = true, band: u32 = 0 }
@@ -1100,6 +1111,7 @@ pub fn State.outside_game(s: State, seat: Seat) -> Vec<Obj> {
 @inline pub fn State.monarch(s: State) -> Option<Seat> { s.monarch }
 @inline pub fn State.initiative(s: State) -> Option<Seat> { s.initiative }
 pub fn State.ballots(s: State) -> [Ballot] { s.ballots }
+pub fn State.finished_votes(s: State) -> [Ballot] { s.finished_votes }
 /// What was chosen for it, or `cards.NOT_CHOSEN`.
 pub fn State.remembered(s: State, on: Obj, memo: cards.Memo) -> u32 {
     if on == NOTHING || s.remembered.is_empty() || s.is_face_down(on) { return cards.NOT_CHOSEN }
@@ -1283,9 +1295,14 @@ pub fn State.was_exiled_by(s: State, o: Obj, host: Thing) -> bool {
     let want = s.thing(o)
     s.linked_exile.any({ link => link.card == want && link.source == host })
 }
-pub fn record_exile(mut s: State, card: Thing, source: Thing) {
+/// "Cards you exiled": whether a spell or ability of this player exiled it.
+pub fn State.was_exiled_by_player(s: State, o: Obj, seat: Seat) -> bool {
+    let want = s.thing(o)
+    s.linked_exile.any({ link => link.card == want && link.by == seat })
+}
+pub fn record_exile(mut s: State, card: Thing, source: Thing, by: Seat = Seat { n: 255 }) {
     if s.linked_exile.any({ link => link.card == card && link.source == source }) { return }
-    commit(mut s, .LinkExile { link: LinkedExile { card, source, stamp: 0, grants_look: false, linked: false } })
+    commit(mut s, .LinkExile { link: LinkedExile { card, source, stamp: 0, grants_look: false, linked: false, by } })
 }
 pub fn State.public_hand_cards(s: State, viewer: Seat) -> Vec<Obj> {
     let out: Vec<Obj> = []
@@ -1692,6 +1709,7 @@ pub fn commit(mut s: State, change: Change) {
             if !s.spell_costs.is_empty() { s.spell_costs.retain { c => c.until != cards.Until.EndOfTurn } }
             if s.guards.len() > 0 { s.guards.retain { g => g.until != cards.Until.EndOfTurn && g.until != cards.Until.EndOfCombat } }
             s.shields.clear()
+            if !s.finished_votes.is_empty() { s.finished_votes.clear() }
             for u in mut s.special_mana { u.until_eot = false; u.until_eoc = false }
             if s.bans.len() > 0 { s.bans.retain { b => b.until_planeswalk || (b.until is .Some(seat) && (!same_team(format, seat, active) || b.since == now)) } }
             s.next_discounts.clear()
@@ -1728,7 +1746,7 @@ pub fn commit(mut s: State, change: Change) {
                 if host != NOTHING {
                     let source = s.object(host)
                     let host_until = if until is .Always { cards.Until.HostLeaves } else { until }
-                    if source.zone != Zone.Battlefield || (host_until is .WhileHostTapped && !source.tapped) || (host_until is .WhileControllingHost && source.controller != seat) { return }
+                    if source.zone != Zone.Battlefield || (host_until is .WhileHostTapped && !source.tapped) || (host_until is .WhileAttached && source.host != object) || (host_until is .WhileControllingHost && source.controller != seat) { return }
                     s.looks.rare_lists = true
                     s.host_controls.retain { h => !(h.on == object && h.host == host && h.seat == seat && h.until == host_until) }
                     s.host_controls.push(HostControl { on: object, seat, host, stamp: now, until: host_until })
@@ -1916,7 +1934,7 @@ pub fn commit(mut s: State, change: Change) {
         .CopyEffect { copied } => {
             let face = physical_face(s, copied.on)
             let at = copy_past(s, copied.on)
-            if copied.until is .WhileHostTapped { s.looks.rare_lists = true }
+            if copied.until is .WhileHostTapped || copied.until is .WhileAttached { s.looks.rare_lists = true }
             s.copies.insert_copy(at, Copied { stamp: stamp(s), ..copied }) ?? ()
             if copied.abilities_of != cards.NO_CARD { s.merged_abilities = true }
             set_copied_card(mut s, face)
@@ -1948,7 +1966,9 @@ pub fn commit(mut s: State, change: Change) {
         }
         .Attach { object, to } => {
             if s.player_hosts.len() > 0 { s.player_hosts.retain { h => h.aura != object } }
+            let left = s.objects[object.n.to_u64()].host != to
             s.objects[object.n.to_u64()].host = to
+            if left && s.looks.rare_lists { stop_while_attached(mut s, object) }
             if to == NOTHING { end_bestow(mut s.chosen, object) }
             // It counts as new from now on (CR 613.7e).
             let field = s.players.len() * LISTS
@@ -2119,6 +2139,13 @@ pub fn commit(mut s: State, change: Change) {
         .Monarch { seat } => {
             if !s.player(seat).out && s.monarch != .Some(seat) {
                 s.monarch = .Some(seat)
+                // "For as long as they're the monarch" (CR 611.2b).
+                let released = [c.on for c in s.control_effects if c.until is .WhileMonarch]
+                if !released.is_empty() {
+                    s.control_effects.retain { c => !(c.until is .WhileMonarch) }
+                    s.looks.at.set(0)
+                    for o in released { apply_control(mut s, o) }
+                }
                 let format = s.format
                 for h in mut s.held {
                     if h.host is .Player(issuer) && !same_team(format, seat, issuer) { h.host = .Nothing }
@@ -2135,6 +2162,12 @@ pub fn commit(mut s: State, change: Change) {
         .Tempted { seat, bearer } => tempt(mut s, seat, bearer),
         .Vote { ballot } => { s.ballots.push(ballot) }
         .ClearBallots => { s.ballots.clear() }
+        .KeepVote => {
+            s.looks.rare_lists = true
+            let last: u32 = 0
+            for b in s.finished_votes { last = std.num.max(last, b.spell.n) }
+            for b in s.ballots { s.finished_votes.push(Ballot { spell: Obj { n: last + 1 }, ..b }) }
+        }
         .Attack { object, defender, at, declared, band } => {
             s.attackers.push(Attacker { object, defender, at, declared })
             if band != 0 {
@@ -2734,6 +2767,15 @@ priv fn release_host_control(mut s: State, source: Obj, ends: (HostControl) -> b
     for o in released { apply_control(mut s, o) }
 }
 
+/// What lasts as long as this is attached to something ends as it moves elsewhere (CR 611.2b).
+priv fn stop_while_attached(mut s: State, source: Obj) {
+    if s.copies.any({ b => b.source == source && b.until is .WhileAttached }) {
+        remove_copies(mut s, { b => b.source == source && b.until == cards.Until.WhileAttached })
+        s.looks.at.set(0)
+    }
+    release_host_control(mut s, source, { h => h.until is .WhileAttached })
+}
+
 priv fn stop_while_tapped(mut s: State, source: Obj) {
     let before = s.boosts.len() + s.standing.len() + s.copies.len()
     s.boosts.retain { b => b.source != source || b.until != cards.Until.WhileHostTapped }
@@ -2862,6 +2904,8 @@ pub fn mix(mut s: State, mut these: Vec<Obj>) {
     s.drawn = r.position()
     s.version += 1
 }
+/// How many random numbers the game has used. Two games with the same seed and the same number go on alike.
+pub fn State.randomness(s: State) -> u64 { s.drawn }
 /// A random number below `most`.
 pub fn random_below(mut s: State, most: u32) -> u32 requires most > 0 {
     let r = rand_compat.Rng.resume(s.seed, s.drawn)
@@ -2919,6 +2963,7 @@ pub fn State.twin(s: State) -> State {
         saved_counters: s.saved_counters.clone(),
         rings: s.rings.clone(),
         ballots: s.ballots.clone(),
+        finished_votes: s.finished_votes.clone(),
         goaded: s.goaded.clone(), player_hosts: s.player_hosts.clone(), attack_orders: s.attack_orders.clone(),
         attacked_this_combat: s.attacked_this_combat,
         attacked_this_turn: s.attacked_this_turn,
@@ -3018,7 +3063,7 @@ priv fn rare_lists_present(s: State) -> bool {
     s.format != Format.Regular || s.remembers_activated_abilities || !s.handovers.is_empty() || !s.replacing.is_empty() || !s.entry_takes.is_empty() || !s.departed.is_empty() || !s.departed_abilities.is_empty() || !s.gone_aims.is_empty() || !s.gone_copies.is_empty() ||
         !s.encoded.is_empty() || !s.class_levels.is_empty() || !s.used_ever.is_empty() || !s.bans.is_empty() ||
         !s.control_effects.is_empty() || !s.entry_control.is_empty() || !s.forced.is_empty() || !s.shields.is_empty() ||
-        !s.name_choices.is_empty() || !s.saved_counters.is_empty() ||
+        !s.name_choices.is_empty() || !s.saved_counters.is_empty() || !s.finished_votes.is_empty() ||
         !s.dungeon_runs.is_empty() || !s.goaded.is_empty() || !s.player_hosts.is_empty() || !s.pairs.is_empty() || !s.prepared.is_empty() ||
         !s.counter_durations.is_empty() || !s.commanders.is_empty() || !s.attack_orders.is_empty() ||
         !s.held.is_empty() || !s.phased.is_empty() || !s.melds.is_empty() || !s.separated.is_empty() ||
@@ -3054,6 +3099,7 @@ priv fn rare_lists_present(s: State) -> bool {
     copy_list(from.attack_orders, mut to.attack_orders)
     copy_list(from.name_choices, mut to.name_choices)
     copy_list(from.saved_counters, mut to.saved_counters)
+    copy_list(from.finished_votes, mut to.finished_votes)
     if !from.mutations.is_empty() || !to.mutations.is_empty() { to.mutations = from.mutations.clone() }
     if !from.split_mutations.is_empty() || !to.split_mutations.is_empty() { to.split_mutations = from.split_mutations.clone() }
     copy_list(from.devoured, mut to.devoured)

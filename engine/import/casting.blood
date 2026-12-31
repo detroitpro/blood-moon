@@ -93,9 +93,11 @@ priv fn any_number_cost(n: std.json.DocNode) -> Option<u32> {
     let .Some(paid) = data.get("cost") else { return .None }
     let taps = tag(paid) == "EffectCost" && tag(paid.get("effect") ?? paid) == "SetTapState"
     if yes(data, "repeatable") || !(number_in(paid, "count") == 4294967295 || text_in(paid, "count") == "any-number" || taps) { return .None }
-    let .Some(all) = n.get("static_abilities") else { return .None }
-    for i in 0..all.len() { if given_up_discount(item(all, i)) is .Some(less) { return .Some(less) } }
-    .None
+    if n.get("static_abilities") is .Some(all) {
+        for i in 0..all.len() { if given_up_discount(item(all, i)) is .Some(less) { return .Some(less) } }
+    }
+    // The spell itself counts them, and its cost stays the same.
+    if n.get("abilities") is .Some(all) && mentions(all, "AdditionalCostPaymentCountFor") { .Some(0) } else { .None }
 }
 
 priv fn cast_price_of(n: std.json.DocNode, mut b: cards.Book) -> cards.Price fails { Unsupported } {
@@ -455,13 +457,21 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
         cast_later(e, group, mut r, mut b)?
         return true
     }
-    only(e, "CastFromZone", "|type|target|without_paying_mana_cost|mode|driver|additional_cost|constraint|cast_transformed|alt_ability_cost|")?
+    only(e, "CastFromZone", "|type|target|without_paying_mana_cost|mode|driver|additional_cost|constraint|cast_transformed|alt_ability_cost|once_per|graveyard_destination_replacement|")?
+    let share: cards.OfferShare = match text_in(e, "once_per") { "" => .Each, "Owner" => .OnePerOwner, other => fail Unsupported { what: "one cast for each $other" } }
+    let exiles = match text_in(e, "graveyard_destination_replacement") { "" => false, "Exile" => true, other => fail Unsupported { what: "a cast card that goes to $other" } }
     let driver = at(e, "driver")?
+    let together = cards.NO_AMOUNT
     let count = if (driver.as_str() ?? "") == "DuringResolution" { 1u32 } else if driver.get("ResolutionWindow") is .Some(window) {
         only(driver, "CastFromZone driver", "|ResolutionWindow|")?
         only(window, "ResolutionWindow", "|bounds|")?
         let bounds = at(window, "bounds")?
-        only(bounds, "ResolutionWindow bounds", "|max_casts|")?
+        only(bounds, "ResolutionWindow bounds", "|max_casts|max_total_mv|")?
+        if has_field(bounds, "max_total_mv") {
+            if share != cards.OfferShare.Each || has_field(e, "constraint") || !yes(e, "without_paying_mana_cost") { fail Unsupported { what: "two limits for one cast offer" } }
+            share = .Together
+            together = b.add_amount(.Fixed(number_in(bounds, "max_total_mv").to_i32()))
+        }
         if has_field(bounds, "max_casts") {
             let n = at(bounds, "max_casts")?.as_u64() ?? fail Unsupported { what: "a variable cast count" }
             if n == 0 || n > std.u32.MAX.to_u64() { fail Unsupported { what: "an invalid cast count" } }
@@ -471,12 +481,12 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
     if how_long != "" { fail Unsupported { what: "CastFromZone with duration $how_long" } }
     if r.scope.is_some() { fail Unsupported { what: "CastFromZone with a player scope" } }
     let lands = cast_lands(e)?
-    let extra_mana: Option<u32> = if has_field(e, "additional_cost") { .Some(b.add_cost(cost(at(e, "additional_cost")?)? ?? cards.FREE)) } else { .None }
+    let extra_mana: u32 = if has_field(e, "additional_cost") { b.add_cost(cost(at(e, "additional_cost")?)? ?? cards.FREE) + 1 } else { 0 }
     let alternative = if has_field(e, "alt_ability_cost") {
         if yes(e, "without_paying_mana_cost") { fail Unsupported { what: "two alternative costs during one cast offer" } }
         offer_alternative(at(e, "alt_ability_cost")?, mut b)?
     } else { cards.OfferCost.Printed }
-    let offer = cards.CastOffer { count, lands, alternative, transformed: yes(e, "cast_transformed"), free: yes(e, "without_paying_mana_cost"), extra_mana, up_to: driver.get("ResolutionWindow").is_some() || (!(alternative is .Printed) && may_cast_in_instruction(r)) }
+    let offer = cards.CastOffer { count, lands, alternative, transformed: yes(e, "cast_transformed"), free: yes(e, "without_paying_mana_cost"), extra_mana, share, exiles, value: together, up_to: driver.get("ResolutionWindow").is_some() || (!(alternative is .Printed) && may_cast_in_instruction(r)) }
     let constraint = e.get("constraint")
     if constraint is .Some(c) && !c.is_null() {
         if !offer.free || offer.lands || tag(c) != "ManaValue" {
@@ -573,9 +583,11 @@ priv fn casting_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             if filters.len() != 2 { fail Unsupported { what: "cast with several filters" } }
             let first = item(filters, 0)
             let second = item(filters, 1)
-            let (linked, what) = if tag(first) == "ExiledBySource" { (first, second) } else { (second, first) }
-            if tag(linked) != "ExiledBySource" { fail Unsupported { what: "cast with a combined filter outside an exile batch" } }
-            offer.what = exiled_here(linked, r, offer.up_to)?
+            let (linked, what) = if tag(first) == "ExiledBySource" || (tag(first) == "TrackedSet" && tag(second) != "ExiledBySource") { (first, second) } else { (second, first) }
+            let shown = tag(linked) == "TrackedSet"
+            if shown && just_shown_zone(r) != .Some(Place.Exile) { fail Unsupported { what: "a limited cast from cards that weren't just exiled" } }
+            if tag(linked) != "ExiledBySource" && !shown { fail Unsupported { what: "cast with a combined filter outside an exile batch" } }
+            offer.what = if shown { .Moved } else { exiled_here(linked, r, offer.up_to)? }
             let place = Place.Stack
             offer.filter = b.add_filter(filter(what, mut place, r, mut b)?)
             if place != Place.Stack { fail Unsupported { what: "cast an exile batch filtered by another zone" } }
