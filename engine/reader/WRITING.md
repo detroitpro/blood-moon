@@ -504,3 +504,16 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
+- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
+- `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
+- `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
+- `Deed` of `RiseFromEvidence` with a `count`: exile this card and collect evidence, and it returns tapped. `Deed` of `EachSortsTop` with a `count` and a `filter`, and `Deed` of `DealAgain`, are one card each.
+- `PlayerActionsThisTurn` takes `FaceDilemma`. `Riot` can be the keyword of `AddKeywordUntilEndOfTurn` for spent mana, with the duration `Permanent`.
+- Costs: `Sacrifice` with the `requirement` `all`, or `aggregate` with a `TotalPower`. `EffectCost` with a `RollDie`, and the result is X. `RemoveCounter` with the selection `AmongObjects` in the `extra_cost` of `ExileCastPermission` with the mode `Additional`.
+- `GrantCastingPermission` of `PlayFromExile` takes the `grantee` `TriggeringSourceController`. `ExiledThisWay` is a pile source, and a pile can go to the `Battlefield` with `enters_under: "You"`.
+- `AtNextPhaseForPlayer` takes the `player` `ChosenPlayer` right after `Choose` of an `Opponent`. In that instruction `PlayerAttackedPlayer` with `ChosenPlayer` as `attacker` asks about the turn that is going on.
+- In a later instruction of a blocking trigger, `EventTargetController` is the controller of the other creature.
+- `per_player_condition`: `YouCastSpellThisTurn` with `CantAttack` for creatures of an `Opponent`, `YouAttackedThisTurn` with `CantBeCast` for `Opponents`.
+- `Choose` with `secret: true`, `persist: true` and three `options` of `CreatureType`. `RevealChosenType` is the cost that reveals it.
+- Properties `PrepareSpell` and `WasPlayed`, the keyword kind `Modular`, and `DistinctFrom` the `GrantingObject` in a trigger that an Equipment gives.
+- `CastCopyOfCard` with the cost `SelfManaCost`: the copy costs what the card costs. `ManifestDread` takes `repeat_for`, and `TrackedSet` afterwards is all of those creatures.
