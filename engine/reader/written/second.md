@@ -1022,3 +1022,15 @@ The first drafts are in the files of batches 20 and 25 to 34, my independent one
 | Selective Adaptation | Second | CR 608.2d | The ruling: you pick for which of its keywords a card is chosen, and then another card is chosen for the other keyword. The first draft lets one card count for several. |
 
 The record of Demonfire was written again after the comparison, with the same rules: in the first form the exile only happened with an empty hand.
+
+## Part R: the cards left over from batches 3 to 14
+
+39 cards, my independent records are in [second-r3.json](second-r3.json). 34 pairs say the same rules. 38 cards are accepted. Fyndhorn Druid needs a new word: see [needs-r.md](needs-r.md).
+
+| Card | Who was right | Rule | Reason |
+| --- | --- | --- | --- |
+| Souls of the Faultless | Second | CR 506.2, 608.2c | The rulings: the attacking player loses the life, also when somebody else controls the source of the damage. The draft of batch 14 says this too. The one of batch 6 takes the controller of the source. |
+| Rumbling Ruin | Second | CR 608.2h, 611.2c | The ruling: the counters are counted once, as the ability resolves, and which creatures can't block follows their power all turn. |
+| Fyndhorn Druid | Second | CR 509.1h | It has to have been blocked. The word in the first draft means that it blocked. |
+| Garruk Relentless | Second | CR 120.1, 608.2c | The creature deals its damage to Garruk. The first draft keeps phase's record, where the creature deals it to itself. |
+| Astral Confrontation | Both in part | CR 601.2f, 506.2 | It counts the opponents that you attack at this moment. My first form also counted on another player's turn, and has a condition for it now. The first draft counts everybody that you attacked this combat, also when no attacker is left. |

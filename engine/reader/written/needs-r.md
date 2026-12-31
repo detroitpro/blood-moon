@@ -26,6 +26,7 @@ Mechanisms that several cards need come first.
 | 3 | What a prevention does next depends on the source of the damage | `PostReplacementDamageSourceMatchesFilter` after `PreventDamage`, and you and your creatures as recipients (`ControllerAndControlledPermanents`). Samite Ministration has a trigger instead: `prevented_this_way`. Phase's Honorable Passage waits for the same | CR 615.5, 603.7 | Samite Ministration, Judgment of Alexander | Shadowbane |
 | 3 | Landwalk for snow lands of one type, or of a land type that is chosen | `Landwalk` with `Snow Swamp` or `Snow Forest`; `Landwalk` with `chosen_land_type` and `snow`. Phase's Traveler's Cloak and Camato Scout need the chosen type | CR 702.14a, 702.14c | Barbarian Guides, Legions of Lim-Dûl, Rime Dryad | - |
 | 3 | A cumulative upkeep is paid, or isn't paid | trigger modes `CumulativeUpkeepPaid` with `ManaSpentOnPayment` by colour, and `CumulativeUpkeepUnpaid`. For Heart of Bogardan the damage to the target and to the creatures is one event | CR 702.24a, 603.10a | Heart of Bogardan, Balduvian Fallen, Thought Lash | - |
+| 3 | Blocked or was blocked: this turn by a creature of a kind, or since your last upkeep | conditions `SourceInBlockThisTurn` with a filter on the other creature as it was then, and `SourceInBlockSince`. For Fyndhorn Druid `role: "Attacker"`: it became blocked, and not that it blocked, asked as it last was | CR 509.1g, 509.1h, 608.2h | Sea Troll, Wiitigo, Fyndhorn Druid | - |
 | 3 | The cards that a search found go several ways, also by an opponent's choice | `RemainingTracked` for the rest; `SearchZones` with `selection_constraint`, `OutsideGame` and `all_or_none`; `ChooseFromZone` by an opponent among `Tracked` cards; `enters_under` a chosen player | CR 701.23, 608.2c, 608.2d | Verdant Mastery, Ecological Appreciation, Turtles Forever | - |
 | 3 | Craft with described materials, and what happens with them later | `shared_quality` and `each` on `ExileMaterials`; property `UsedToCraft`; `CopyChosen` for an equipped creature; `options_shared_by` for a card type | CR 702.167a, 702.167c | Eye of Ojer Taq, Throne of the Grim Captain, Paleontologist's Pick-Axe | - |
 | 3 | Secret choices that are revealed together, and a secret choice of a player | `RevealChosenNumbers` with `PlayerChosenNumber`, as phase writes Menacing Ogre; `secret` on `Choose` and the cost `RevealChosenPlayer` | CR 607.2d, 608.2d | Stalking Leonin | Goblin Game, Expert-Level Safe |
@@ -44,8 +45,7 @@ Mechanisms that several cards need come first.
 | 2 | Names first printed in one old set | property `OriginallyPrintedIn` with a list of names behind it | CR 206.3a, 206.3b | City in a Bottle, Golgothian Sylex | - |
 | 2 | Moving cards as a payment: two from a graveyard, one from a hand to the top of a library by the player who would discard | `MoveCardPayment` with `count: 2`, or `from: "Hand"`, `position: "Top"` and the target as `chooser` | CR 118.12 | - | Gurzigost, Tainted Specter |
 | 2 | A permanent that attacked during its controller's last turn | property `AttackedDuringControllersLastTurn`. Phase's Giant Turtle needs it too | CR 502.3, 508.1k | Goblin Rock Sled, Tangle Kelp | - |
-| 2 | Blocked or was blocked: this turn by a creature of a kind, or since your last upkeep | conditions `SourceInBlockThisTurn` with a filter on the other creature as it was then, and `SourceInBlockSince` | CR 509.1g, 509.1h, 608.2h | Sea Troll, Wiitigo | - |
-| 2 | Can't be the target of some sources only: white ones, or spells but not abilities | `by` on `CantBeTargeted`. Phase's Rebel Informer needs it too. Raiding Party also needs a counted number of choices for each player, and one step after all of them | CR 115.4, 702.16b | Raiding Party, Lurker | - |
+| 2 | Can't be the target of some sources only: white ones, or spells but not abilities | `by` on `CantBeTargeted`. Phase's Rebel Informer needs it too. Raiding Party also needs a counted number of choices for each player, and one step after all of them | CR 115.1, 702.16b | Raiding Party, Lurker | - |
 | 2 | Look at a target face-down creature | effect `LookAtFaceDown`, only for the player who controls the ability | CR 708.5, 701.20e | Aven Soulgazer, Smoke Teller | - |
 | 2 | When it regenerates this way | trigger mode `Regenerated`. For Debt of Loyalty the effect is a change of control without an end | CR 603.7, 701.19 | Matopi Golem, Debt of Loyalty | - |
 | 2 | What an attachment was attached to, after it was destroyed or sacrificed | `PreviousAttachmentHost`. So far only after `UnattachAll` with `remember_host` | CR 608.2h, 303.4 | - | Unforge, Cocoon |
@@ -55,6 +55,12 @@ Mechanisms that several cards need come first.
 | 2 | Which cards a deck may have because of its commander | `Rulebreaker` with a filter. The importer only reads one creature type so far | CR 903.5 | Maular, the Next Evolution, The Everforger | - |
 | 2 | Abilities taken from another permanent, only some kinds | `GrantAllActivatedAbilitiesOf` with `kind: "Loyalty"` or `except_kind`; mana of any colour only for the abilities it got (`only_granted`) | CR 113.3b, 606.3, 609.4b | Scheming Fence | Kasmina, Enigma Sage |
 | 2 | One choice over cards that a reveal or an event showed, in more than one zone | `candidate_source` `Revealed` or `EventObjects` on `ChooseFromZone`; for Kaya `BecomeCopy` of a card in exile for a target token | CR 608.2d, 701.20, 603.2c | Psychotic Episode, Kaya, Spirits' Justice | - |
+| 2 | The kicker of the spell that a trigger is about: whether it was kicked, how often, or whether a replaced event was that | property `WasKicked` on `valid_card` of `SpellCast`; `KickerCount` with the scope `EventSource`. Phase's own Hallar and Verazol use the same words | CR 702.33d, 702.33f, 603.2 | - | Rumbling Aftershocks, Saproling Infestation |
+| 2 | Counters as it enters, under a condition about how it was cast | an entry `Moved` replacement whose step has a `condition`: X is 5 or more, or three mana of one color were spent | CR 614.1c, 107.3m | - | Apocalypse Hydra, Henge Walker |
+| 2 | Something else than counters or tapped happens as it enters | an entry `Moved` replacement with `Discard` of the whole hand, or with `TurnFaceDown` of all other nontoken creatures | CR 614.1c, 614.12 | - | Heightened Awareness, Ixidron |
+| 2 | The defending player in a condition of a static ability, before an attack is declared | `DefendingPlayer` in `PlayerIsPoisoned` and in `GraveyardSize`, under `CantAttack`. It is asked for each player that it could attack | CR 508.1c, 508.5 | - | Chained Throatseeker, Vantress Gargoyle |
+| 2 | A count of cards in exile that have a property, or that an opponent owns | `ZoneCardCount` of `Exile` with more filters: has an Adventure, or owned by an opponent | CR 406.1, 611.3a | - | Howling Galefang, Warden of the Beyond |
+| 2 | How many lands of each type, or how many lands, another player controls | `BasicLandTypeCount` with `controller: "ScopedPlayer"`; `ControllerControls` with a number, asked for each permanent about its own controller | CR 305.6, 603.4 | - | Mask of Intolerance, Sheltering Prayers |
 
 ## Mechanisms for one card
 
@@ -112,14 +118,14 @@ Mechanisms that several cards need come first.
 | 1 | A chosen planeswalker type, and the last loyalty counter stays | `PlaneswalkerType`, `IsChosenPlaneswalkerType`, and `RemoveCounter` as a replacement event with `LeaveAtLeast` | CR 205.3j, 120.3c | Deification | - |
 | 1 | Exile cards with so many card types among them as a cost | `ExileWithAggregate` with `DistinctCardTypes` in an escape cost | CR 118.3, 702.138a | Nethergoyf | - |
 | 1 | Creature types are noted on a token | `NoteCreatureType` and `NotedCreatureTypeCount` | CR 608.2d, 205.3m | Volo, Itinerant Scholar | - |
-| 1 | A life total that would become 0 or less becomes something else | replacement event `LifeReduced` with `to_at_most`, and `TransformedThisWay` | CR 119.4, 614.1a | Enduring Angel | - |
+| 1 | A life total that would become 0 or less becomes something else | replacement event `LifeReduced` with `to_at_most`, and `TransformedThisWay` | CR 614.1a, 704.5a | Enduring Angel | - |
 | 1 | A card revealed from the opening hand watches the first spell of each opponent | an opening action with `Reveal`; `NthSpellThisGame`; `expiry: "RestOfGame"` | CR 103.6b, 603.7 | Chancellor of the Annex | - |
 | 1 | A target opponent does the same, and the exiled cards gain suspend | `enter_with_counters` from a hand, twice with two players, then `AddKeyword` `Suspend` for the cards without it | CR 608.2c, 702.62 | The Wedding of River Song | - |
 | 1 | Auras enter attached to a permanent, any number from two zones | `attach_to` on `ChangeZone`, and `Attach` with `count: "any"` | CR 303.4f | Bruna, Light of Alabaster | - |
 | 1 | When one of the exiled cards is played, its owner draws | `WheneverEvent` with `PlayCard` for a `TrackedSet`, and `TriggeringObjectOwner` | CR 603.7c, 305.1 | Apple of Eden, Isu Relic | - |
-| 1 | Two colours circled when the deck was made | `ColorsCircledInDeck` and mana of `CircledColors` | CR 100.7, 707.2 | Cryptic Spires | - |
+| 1 | Two colours circled when the deck was made | `ColorsCircledInDeck` and mana of `CircledColors` | CR 100.2, 707.2 | Cryptic Spires | - |
 | 1 | One planar die more, and one is ignored | `RollDice` with `die: "Planar"` | CR 706.6, 901.3 | Ichor Elixir | - |
-| 1 | Cast while searching the library | static mode `MayCastWhileSearchingLibrary` | CR 601.3e, 701.23 | Panglacial Wurm | - |
+| 1 | Cast while searching the library | static mode `MayCastWhileSearchingLibrary` | CR 601.3, 701.23 | Panglacial Wurm | - |
 | 1 | Two chosen groups of the same size change hands for good | `ExchangeControlGroups` with `first` and `second` | CR 701.12, 608.2d | Cultural Exchange | - |
 | 1 | A copy for each other opponent | `one_for_each` on `CopySpellForOtherTargets`, with your choice of the player or a permanent | CR 707.10 | Zevlor, Elturel Exile | - |
 | 1 | Draws become cards from an opponent's library, and each player may play what they exiled | `exiled_by` on `ExileTop`, `grantee: "ExilingPlayer"` on `ExileCastPermission` | CR 614.11, 406.6 | Shared Fate | - |
@@ -127,8 +133,8 @@ Mechanisms that several cards need come first.
 | 1 | A spell waits in exile and comes back onto the stack as a copy of itself | `PutOnStackAsCopy`, a delayed trigger with `expiry: "WhileCardIsExiled"` | CR 707.10, 603.7 | Ertai's Meddling | - |
 | 1 | The targets are changed by the player with the greatest revealed mana value | trigger mode `TargetsChosen`, chooser `RevealedGreatest` | CR 603.2, 115.7d | Psychic Battle | - |
 | 1 | Triggers that a card has while it is exiled | `GrantTrigger` for a card in exile, `threshold: 0` for the last counter, and `cast_cost_modifier` on `CastFromZone` | CR 113.6, 603.6 | Uvilda, Dean of Perfection | - |
-| 1 | Snow mana was spent for the spell | `Snow` in `ManaColorSpent` | CR 106.10, 107.4h | Berg Strider | - |
-| 1 | The effect goes on until end of turn after the enchantment left | `after_leaving` on a static ability | CR 611.3, 613.6 | Titania's Song | - |
+| 1 | Snow mana was spent for the spell | `Snow` in `ManaColorSpent` | CR 107.4h | Berg Strider | - |
+| 1 | The effect goes on until end of turn after the enchantment left | `after_leaving` on a static ability | CR 611.2a, 611.3 | Titania's Song | - |
 | 1 | A colour for spells and for cards in every other zone, and mana that only counts as colourless | `SetColor` for the stack and for owned cards; `SpendManaOnlyAsColorless` | CR 105.3, 609.4b | Celestial Dawn | - |
 | 1 | Chosen exiled cards become the library | `ChoiceResult` after another instruction moved cards | CR 608.2c, 401.4 | Mirror of Fate | - |
 | 1 | One poison counter, and no more this turn | `SetTo` on `AddCounter` for a player, and the activity `GetCounters` | CR 614.1a, 122.1f | Melira, the Living Cure | - |
@@ -145,6 +151,13 @@ Mechanisms that several cards need come first.
 | 1 | Each other player gains life as an alternative cost | `EffectCost` with `GainLife` for `AllExcept` you, in `casting_options` | CR 118.9 | - | Reverent Silence |
 | 1 | The next spell of each of two kinds has undaunted | `GrantNextSpellAbility` with `HasKeyword` `Undaunted` | CR 702.125, 611.2 | - | Võx, Child of the Collective |
 | 1 | Pay any amount of energy, and the amount is used three times | `PayCost` with `repeat: "AnyNumber"` for one energy, and `RepeatedPaymentCount` | CR 107.14, 608.2c | - | Wheel of Potential |
+| 1 | A trigger on the state of the loyalty counters, and damage from the target to the source | `StateCondition` with `CountersOn` `loyalty`, and `DealDamage` with `damage_source: "Target"` to `SelfRef` | CR 603.8, 120.3c | - | Garruk Relentless |
+| 1 | An Aura is returned from the graveyard attached to the source | `Attach` of what the step before moved | CR 303.4f, 608.2c | - | Hakim, Loreweaver |
+| 1 | A number that is counted once, while the set of creatures that it is compared with stays live | `NoteNumber` and `NotedNumber` in an emblem that lasts until end of turn | CR 611.2c, 608.2h | - | Rumbling Ruin |
+| 1 | The amount of an event used in two steps, the second about the attacking player | `EventContextAmount` again after a first effect, and `LoseLife` of the attacking player | CR 603.2, 608.2c, 506.2 | - | Souls of the Faultless |
+| 1 | Cards are put into exile, all of one event, from any zone | `ChangesZoneAll` with the destination `Exile` and no origin | CR 603.2c, 406.1 | - | Stonebinder's Familiar |
+| 1 | Damage by every creature except the target is prevented | `damage_source_filter` with `DistinctFrom` the target | CR 615.1, 608.2c | - | Terrifying Presence |
+| 1 | Spells may be cast from any graveyard, under a condition | `GraveyardCastPermission` with the pool `AnyGraveyard`, from chapter III of the back face | CR 601.3, 611.2a | - | Urabrask |
 
 ## Cards that stay out
 
@@ -166,4 +179,5 @@ None so far.
 
 - `CastWithFlash` with `SelfRef` is accepted by the importer, but the permission then only works while the permanent is on the battlefield, so the card can never use it. No accepted record has this form. It would be safer if the importer refused it.
 - After `DealDamage` with a `ConditionInstead`, a rider about `PriorDamageRecipients` only runs in the branch of the second amount. The importer accepts that form, so nothing warns. Demonfire has the two branches written out for this reason. Torch the Tower is the only other card with this form, and it is refused at the moment.
+- With `all: true`, a line in `keep` only keeps phase's record when the description of that record is the printed line. Records with a description of their own are dropped without a word, and the card can still count as playing: "Chapter 2", "CR 702.24a: ..." for cumulative upkeep, living metal, bushido, and the empty description of devoid. My first records of Megatron, Takeno, Balduvian Fallen and six others lost a part that way. They change one slot now, without `all`. A check that compares the kept lines with the records that stay would find this.
 - I read the compiled form of every record of mine that plays already, because an accepted record can still say too little.
