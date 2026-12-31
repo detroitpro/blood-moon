@@ -173,7 +173,7 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
     }
     if suppressed_trigger(t, s, n, o, kept.is_some(), heard) { return }
     let add_more = !g.once && kept.is_none() && !heard.rules.is_empty()
-    let event_player = if g.by_source_controller { about_ctrl } else { who }
+    let event_player = if !g.by_source_controller { who } else if g.on is .Enters { who_put(s, n) } else { about_ctrl }
     // "One or more": it triggers once, and "that many" is all of them.
     if g.batched || g.per_defender {
         for i in 0..heard.abilities.len() {
@@ -185,7 +185,8 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
                 else if g.counts is .HighestValue { heard.abilities[i].ability.amount = std.num.max(heard.abilities[i].ability.amount, counted.to_i32()) }
                 else if g.counts is .TotalPower { heard.abilities[i].ability.amount += power(t, s, n.object) }
                 else { heard.abilities[i].ability.amount += std.num.max(counted, 1u32).to_i32() }
-                if g.keeps_players { keep_player(i, n.who, mut heard) } else if g.keeps_attackers && can_be_kept(s, g, about) { heard.retained.push((i, about)) }
+                if g.keeps_players { keep_player(i, n.who, mut heard) }
+                else if g.keeps_attackers && can_be_kept(s, g, about) && (!(g.on is .Enters) || g.only == cards.ALWAYS || entered_as_asked(t, s, g.only, about, event_player, o, x)) { heard.retained.push((i, about)) }
                 if g.saves_departed_counters && g.on is .GetsCounters { heard.counters.push((i, n.counter, n.amount)) }
                 if add_more { extra_triggers(t, s, n, o, i, mut heard) }
                 return
@@ -278,6 +279,16 @@ priv fn listen_for(t: cards.Book, s: state.State, n: News, k: u32, o: state.Obj,
         if add_more { extra_triggers(t, s, n, o, heard.abilities.len(), mut heard) }
         heard.abilities.push(HeardAbility { ability, snapshot, giver })
     }
+}
+/// The player who puts it onto the battlefield, also when somebody else controls it there (rulings on Thelon's Chant and
+/// Nature's Wrath): the one whose spell or ability does it just now. A spell that becomes a permanent, a new token, and a card
+/// from the player's own hand or library are put there by the player who gets them.
+///
+/// shortcut: when each player returns cards from their own graveyard, it counts as done by who controls the effect.
+@cold priv fn who_put(s: state.State, n: News) -> state.Seat {
+    let own = n.origin is .Stack || n.origin is .Nowhere || n.origin is .Entering || ((n.origin is .Hand || n.origin is .Library) && s.object(n.object).owner == n.who)
+    if own || s.stack().is_empty() { return n.who }
+    s.object(top_of_stack(s)).controller
 }
 /// How often this has happened to that player this turn, this time too.
 priv fn nth(t: cards.Book, s: state.State, n: News, what: cards.FilterId, e: Eye) -> u32 {
@@ -585,6 +596,7 @@ priv fn after_damage(t: cards.Book, wounds: [Wound], mut s: state.State) needs {
     }
     if t.notes_dealers() { note_dealers(wounds, mut s) }
     if t.history() & cards.Did.HurtEver.bit() != 0 { note_hurt_ever(wounds, mut s) }
+    if t.history() & cards.Did.HitAs.bit() != 0 { note_hits(t, wounds, mut s) }
     if t.history() & cards.Did.DealtExcess.bit() != 0 {
         for w in wounds {
             if w.excess == 0 { continue }
@@ -783,9 +795,11 @@ priv fn move_all_with_notices(t: cards.Book, all: [state.Obj], to: state.Zone, m
             layout.positions = move library.positions
             library = move layout
         }
-        if rewritten.any({ change => change.exile_counter.is_some() || change.exiled_by != state.Thing.Nothing }) {
+        if rewritten.any({ change => change.exile_counter.is_some() || change.exiled_by != state.Thing.Nothing || change.exiled_with.is_some() }) {
+            let more = exiled_and_more(t, s, all, rewritten)
             let notices = move_with_components(t, all, to, mut s, sacrificed, destinations, from_top, positions, by, library, resolved_spell)?
             mark_exiled(all, rewritten, mut s)
+            for x in more { after_exiled(t, x, mut s)? }
             return notices
         }
     }
@@ -1064,11 +1078,19 @@ priv fn discard(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.Stat
 priv fn discard_revealed(t: cards.Book, all: [state.Obj], cycled: bool, mut s: state.State, by_effect: bool = false, revealed: bool = false, cycled_x: u32 = 0, cause: state.Seat = NOBODY) -> Vec<state.Obj> needs { Ask } fails { Paused } {
     let layout = LibraryMoves {}
     if t.replaces() & (cards.Proposed.Discard.bit() | cards.Proposed.Move.bit()) != 0 || !s.guards().is_empty() {
-        let events = [Proposal { on: .Discard, seat: s.object(o).owner, amount: 1, object: o, by_effect, destination: .Graveyard } for o in all]
+        let events = [Proposal { on: .Discard, seat: s.object(o).owner, actor: .Some(cause), amount: 1, object: o, by_effect, destination: .Graveyard } for o in all]
         let results = rewrite_together(t, s, events, !s.commanders().is_empty())?
         if results.any({ change => change.destination is .Library && change.library.is_some() }) { layout = library_moves(s, all, results)? }
-        move_group(t, all, .Graveyard, mut s, false, [result.destination for result in results], 1, [], [], false, layout, [], all)
-        mark_exiled(all, results, mut s)
+        let enters = [all[i] for i in 0..all.len() if results[i].destination is .Battlefield]
+        if enters.is_empty() {
+            move_group(t, all, .Graveyard, mut s, false, [result.destination for result in results], 1, [], [], false, layout, [], all)
+            mark_exiled(all, results, mut s)
+        } else {
+            // shortcut: a card that goes on top of a library at the same time goes there first.
+            let rest = [o for o in all if !enters.contains(o)]
+            if !rest.is_empty() { move_group(t, rest, .Graveyard, mut s, false, [results[i].destination for i in 0..all.len() if !(results[i].destination is .Battlefield)], 1, [], [], false, LibraryMoves {}, [], rest) }
+            put_into(t, enters, .Field, mut s)?
+        }
     } else {
         for object in all { state.commit(mut s, .Move { object, to: .Graveyard, tapped: false }) }
         note_discards(t, all, mut s)
@@ -1277,14 +1299,19 @@ priv const TAPPED_BEFORE: u32 = 4294966982
 }
 /// Taps them at the same moment. `from_attack` marks tapping for declaring attackers (CR 508.1f). `by` is the player whose effect does it.
 priv fn tap_all(t: cards.Book, all: [state.Obj], mut s: state.State, from_attack: bool = false, amount: u32 = 0, by: state.Seat = NOBODY) -> u32 {
+    // Every attack taps, and hardly a card listens.
+    let heard = anyone_hears(t, s, cards.When.BecomesTapped.bit())
     let news: Vec<News> = []
+    let count = 0u32
     for object in all {
         if s.object(object).tapped { continue }
         state.commit(mut s, .Tap { object, tapped: true })
-        news.push(News { on: .BecomesTapped, object, who: s.object(object).controller, others_seat: by, in_combat: from_attack, amount, first_this_turn: first_tap(t, object, mut s) })
+        count += 1
+        let first_this_turn = first_tap(t, object, mut s)
+        if heard { news.push(News { on: .BecomesTapped, object, who: s.object(object).controller, others_seat: by, in_combat: from_attack, amount, first_this_turn }) }
     }
-    let count = news.len().to_u32()
-    if count > 0 { tell_all(t, news, mut s); after_event(t, mut s) }
+    if heard && count > 0 { tell_all(t, news, mut s) }
+    if count > 0 { after_event(t, mut s) }
     count
 }
 
