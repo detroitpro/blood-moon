@@ -26,7 +26,7 @@ an instruction. Add `misplaced: true` to rebuild a face whose existing parts are
 the wrong lists even if phase reports it as complete. The replacement supplies all
 four lists. Omit `at` and `from`, account for each printed line,
 and use `keep` for line numbers represented by retained fields such as keywords.
-Use `fields` to revise those top-level rule fields when needed.
+Use `fields` to revise those top-level rule fields when needed. The other text of a cleave cost is the field `cleave_variant`, with all four lists.
 
 ## A second half that the card file leaves out
 
