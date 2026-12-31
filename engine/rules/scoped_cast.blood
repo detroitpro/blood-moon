@@ -21,6 +21,7 @@ priv fn scoped_plays(t: cards.Book, s: state.State, seat: state.Seat, object: st
         }
         if grant.lands_only { continue }
         let proposed = s.twin()
+        cheaper_with(t, grant.permit, object, mut proposed)
         if way == OTHER_FACE { state.commit(mut proposed, .Face { object, card: face }) }
         if !slow && !p.is(.Instant) && !p.keywords.has(.Flash) && !cast_with_flash(t, proposed, seat, object) { continue }
         let .Some(price) = scoped_price(t, p, grant) else { continue }
@@ -28,7 +29,9 @@ priv fn scoped_plays(t: cards.Book, s: state.State, seat: state.Seat, object: st
     }
     if grant.price == 0 && !grant.lands_only {
         let alternate: Vec<Play> = []
-        other_ways(t, s, seat, object, front, .Hand, slow, sources, restricted, pool, mut alternate, grant.permit.any_mana, grant.permit.free, .Some(grant.clone()), grant.permit.spell_kinds)
+        let priced = s.twin()
+        cheaper_with(t, grant.permit, object, mut priced)
+        other_ways(t, priced, seat, object, front, .Hand, slow, sources, restricted, pool, mut alternate, grant.permit.any_mana, grant.permit.free, .Some(grant.clone()), grant.permit.spell_kinds)
         for play in alternate { if play is .As { way, .. } { out.push(.As { object, way, permission }) } }
     }
 }
@@ -62,7 +65,12 @@ priv fn untaxed_price(t: cards.Book, p: cards.Printed, grant: PlayGrant) -> Opti
     if p.extra.count.to_u32() + alternate.extra.count.to_u32() > 3 ||
         p.extra.life.to_u32() + alternate.extra.life.to_u32() > 255 ||
         p.extra.energy.to_u32() + alternate.extra.energy.to_u32() > 255 { return .None }
-    .Some(CastPrice { mana: alternate.mana, extra: both(p.extra, alternate.extra), any_mana: grant.permit.any_mana })
+    // shortcut: with an additional cost, the card's own alternative costs aren't offered.
+    let mana = if grant.source != state.NOTHING && grant.rule.to_u64() < t.play_rule_count() && t.play_rule(grant.rule).adds_price {
+        let .Some(usual) = p.cost else { return .None }
+        usual.plus(alternate.mana)
+    } else { alternate.mana }
+    .Some(CastPrice { mana, extra: both(p.extra, alternate.extra), any_mana: grant.permit.any_mana })
 }
 
 /// The replay compares keyword-specific actions separately from ordinary spells.
@@ -79,8 +87,16 @@ priv fn scoped_grants(t: cards.Book, s: state.State, seat: state.Seat) -> Vec<Pl
 }
 
 /// "When they do, ..." after a permission was used. It is about the player who used it (CR 603.12).
-priv fn after_permission(t: cards.Book, grant: PlayGrant, seat: state.Seat, mut s: state.State) {
+priv fn after_permission(t: cards.Book, grant: PlayGrant, seat: state.Seat, object: state.Obj, mut s: state.State) {
     if grant.then == 0 { return }
+    if grant.source == state.NOTHING {
+        // A permission from a resolving ability. Its source can be gone, and the trigger is about the card (CR 603.7).
+        let .Object { object: source, incarnation } = grant.permit.source else { return }
+        state.commit(mut s, .Wait { ability: state.Ability {
+            object: state.NOTHING, controller: seat, source, incarnation, text: grant.then - 1, triggered: true, about: s.thing(object), who: seat,
+        } })
+        return
+    }
     let was = as_it_was(t, s, grant.source)
     state.commit(mut s, .Wait { ability: state.Ability {
         object: state.NOTHING, controller: s.object(grant.source).controller, source: grant.source, incarnation: was.incarnation,
@@ -99,17 +115,18 @@ priv fn cast_using_permission(t: cards.Book, object: state.Obj, seat: state.Seat
     let per_type = grant.source != state.NOTHING && grant.rule.to_u64() < t.play_rule_count() && t.play_rule(grant.rule).per_type
     let incarnation = if grant.once || per_type { s.object(grant.source).incarnation } else { 0 }
     // Which of its types it counts for is chosen as it is played (CR 601.2b).
-    let counts_as = if per_type { type_to_use(seat, object, unused_types(s, grant.source, p))? } else { 0 }
+    let counts_as = if per_type { type_to_use(seat, object, unused_types(s, grant.source, p))? }
+        else if grant.permit.per_type { type_to_use(seat, object, spell_types_left(grant.permit, p))? } else { 0 }
     if p.is(.Land) {
         let before = s.player(seat).lands_played
-        play_land(t, object, seat, mut s)?
+        play_land(t, object, seat, mut s, grant.permit.enters_tapped)?
         if grant.rider > 0 && s.object(object).zone is .Battlefield && t.mana_grant(cards.ManaGrantId { at: grant.rider - 1 }) is .GrantLoan { loan, until, .. } {
             state.commit(mut s, .Boost { boost: state.Boost { on: object, loan, until, seat } })
         }
         if grant.permit.use_group > 0 && s.player(seat).lands_played > before { state.commit(mut s, .SpendPermit { group: grant.permit.use_group }) }
         if per_type && s.player(seat).lands_played > before { use_type(grant.source, incarnation, counts_as, mut s) }
         if grant.once && s.object(grant.source).incarnation == incarnation { state.commit(mut s, .Use { used: state.Used { source: grant.source, text: PLAY_RULE_USE + grant.rule } }) }
-        if s.player(seat).lands_played > before { after_permission(t, grant, seat, mut s) }
+        if s.player(seat).lands_played > before { after_permission(t, grant, seat, object, mut s) }
         return
     }
     let priced: Option<CastPrice> = if way < SUSPEND {
@@ -118,10 +135,14 @@ priv fn cast_using_permission(t: cards.Book, object: state.Obj, seat: state.Seat
         if price is .Some(x) { .Some(taxed(x, grant.permit.tax)) } else { .None }
     } else { scoped_price(t, p, grant) }
     let .Some(price) = priced else { return }
+    cheaper_with(t, grant.permit, object, mut s)
     announce(t, object, seat, p, CastPrice { on_grave: if grant.exiles_after { .Exile } else { .Usual }, ..price }, mut s)?
     if grant.rider > 0 && s.object(object).zone is .Stack { state.commit(mut s, .AddRider { rider: state.Rider { on: object, grant: cards.ManaGrantId { at: grant.rider - 1 }, seat: .Some(seat) } }) }
-    if grant.permit.use_group > 0 { state.commit(mut s, .SpendPermit { group: grant.permit.use_group }) }
-    if s.object(object).zone is .Stack { after_permission(t, grant, seat, mut s) }
+    if grant.permit.enters_tapped && s.object(object).zone is .Stack { state.commit(mut s, .AddRider { rider: state.Rider { on: object, grant: state.ENTERS_TAPPED, seat: .Some(seat) } }) }
+    if grant.permit.per_type {
+        if s.object(object).zone is .Stack { state.commit(mut s, .SpendPermitType { group: grant.permit.use_group, kind: counts_as }) }
+    } else if grant.permit.use_group > 0 { state.commit(mut s, .SpendPermit { group: grant.permit.use_group }) }
+    if s.object(object).zone is .Stack { after_permission(t, grant, seat, object, mut s) }
     if per_type && s.object(object).zone is .Stack { use_type(grant.source, incarnation, counts_as, mut s) }
     if grant.once && s.object(grant.source).incarnation == incarnation && s.object(object).zone is .Stack { state.commit(mut s, .Use { used: state.Used { source: grant.source, text: PLAY_RULE_USE + grant.rule } }) }
 }

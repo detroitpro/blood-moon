@@ -15,7 +15,7 @@ priv fn revealed_type_filter(x: std.json.DocNode, r: Reading, mut b: cards.Book)
         said
     } else if has_field(x, "additional_filter") {
         let extra = at(x, "additional_filter")?
-        if tag(extra) == "SharesQuality" {
+        if tag(extra) == "SharesQuality" || tag(extra) == "Cmc" {
             // "If it's a creature card that shares a creature type with a creature you control."
             let asked = Asked { all_of: 0, none_of: 0, side: .Anyone, tests: [], place: .Library }
             property(extra, mut asked, r, mut b)?
@@ -46,6 +46,12 @@ priv fn asks_about_draw(r: Reading) -> bool {
 
 /// "If you do", "if you don't", or a condition.
 priv fn only_if(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.If fails { Unsupported } {
+    if r.knows_who_cannot && mentions(x, "CurrentScopeSucceeded") { return .Always }
+    // "If they didn't put the card on top": they said no, or it went somewhere else. The step before knows both.
+    if tag(x) == "Or" && mentions(x, "PutAtLibraryPositionArrived") && r.effects.any({ e => e.may && e.what is .Tuck { from_top: 1, .. } }) {
+        let ways = at(x, "conditions")?
+        if ways.len() == 2 && tag(item(ways, 0)) == "Not" && is_performed(at(item(ways, 0), "condition")?) && tag(item(ways, 1)) == "Not" { return .NotDone }
+    }
     if is_performed(x) { return tested_move_outcome(r, true, mut b) ?? .Done }
     if tag(x) == "EffectOutcome" && text_in(x, "signal") == "RevealUntilMatched" && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .RevealUntil { .. } {
         only(x, "whether a card was found", "|type|signal|")?
@@ -206,7 +212,14 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             .StepMask(steps)
         }
         "FirstCombatPhaseOfTurn" | "FirstCombatThisTurn" => { only(x, kind, "|type|")?; .FirstCombat }
+        "DuringExtraTurn" => { only(x, kind, "|type|")?; .IsExtraTurn }
+        "ChosenColorIs" if r.on_permanent => { only(x, kind, "|type|color|")?; .Chose { memo: .Colour, what: std.EnumTag.tag(colour(text_in(x, "color"))?).to_u32() } }
         "FirstEndStepOfTurn" => { only(x, kind, "|type|")?; .FirstEndStep }
+        // "As long as it hasn't dealt damage yet": since it is on the battlefield.
+        "SourceHasDealtDamage" => {
+            only(x, kind, "|type|kind|")?
+            .SourceDealtDamage(match text_in(x, "kind") { "" | "Any" => false, "CombatOnly" => true, other => fail Unsupported { what: "condition SourceHasDealtDamage $other" } })
+        }
         "SourceAttackedThisTurn" => { only(x, kind, "|type|")?; .SourceAttacked }
         "WasRequiredToAttackThisCombat" => {
             only(x, kind, "|type|creature|")?
@@ -311,9 +324,10 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         }
         "ControlsType" | "IsPresent" | "ControlsNone" => {
             only(x, kind, "|type|filter|")?
-            let what = on_board(at(x, "filter")?, r, mut b)?
+            // "If a creature card in your graveyard has flying."
+            let (what, zone) = if mentions(x, "InZone") { in_place(at(x, "filter")?, r, mut b)? } else { (on_board(at(x, "filter")?, r, mut b)?, 0u32) }
             let none = kind == "ControlsNone"
-            .Compare { left: b.add_amount(.Count { what, times: 1 }), than: if none { .Exactly } else { .AtLeast }, right: b.add_amount(.Fixed(if none { 0 } else { 1 })) }
+            .Compare { left: b.add_amount(.Count { what, times: 1, zone }), than: if none { .Exactly } else { .AtLeast }, right: b.add_amount(.Fixed(if none { 0 } else { 1 })) }
         }
         "RevealedMatchesFilter" | "RevealedCardMatches" => {
             only(x, kind, "|type|filter|")?
@@ -331,7 +345,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                 return b.add_condition(.MovedIs(what))
             }
             // Phase also writes this when nothing was revealed, and it's about the target.
-            if !shows(r) && shown_before_tokens(r).is_none() { let .Some(k) = r.last else { fail Unsupported { what: "a revealed card, and nothing was revealed" } }; if k.1 != 1 { fail Unsupported { what: "a revealed card, and nothing was revealed" } }; return b.add_condition(.TargetIs { n: k.0, what }) }
+            if !shows(r) && !revealed_before_damage(r) && shown_before_tokens(r).is_none() { let .Some(k) = r.last else { fail Unsupported { what: "a revealed card, and nothing was revealed" } }; if k.1 != 1 { fail Unsupported { what: "a revealed card, and nothing was revealed" } }; return b.add_condition(.TargetIs { n: k.0, what }) }
             .MovedIs(what)
         }
         "WasCast" => {
@@ -360,6 +374,18 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "SpellCastWithVariantThisTurn" => {
             only(x, kind, "|type|variant|")?
             .SpellCastAsThisTurn(cast_variant(text_in(x, "variant"))?)
+        }
+        // "If it targets a creature with power 3 or less", about the one target of an ability that costs less then.
+        "SpellTargetsFilter" if r.last is .Some(k) && k.1 == 1 && r.on_permanent && r.effects.len() == 0 && !(r.targets[k.0.to_u64()].what is .Player(_)) => {
+            only(x, kind, "|type|filter|")?
+            .TargetIs { n: (r.last ?? (0, 0)).0, what: on_board(at(x, "filter")?, r, mut b)? }
+        }
+        // "Counter target spell if it was kicked": the target is the one that this very instruction names.
+        "AdditionalCostPaid" if has_field(x, "subject") => {
+            only(x, kind, "|type|subject|")?
+            only(at(x, "subject")?, kind, "|type|")?
+            if tag(at(x, "subject")?) != "Target" || r.is_trigger || !r.targets.is_empty() || r.effects.len() != 0 { fail Unsupported { what: "AdditionalCostPaid with subject" } }
+            .TargetIs { n: 0, what: b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.WasKicked]) }) }
         }
         "AdditionalCostPaid" => {
             only(x, kind, "|type|source|variant|origin|origin_ordinal|")?
@@ -399,6 +425,8 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             let high = b.add_condition(.Compare { left: n, than: .AtMost, right: b.add_amount(.Fixed(top.to_i32())) })
             .Both { a: low, b: high }
         }
+        "TargetsAmongYours" => { only(x, kind, "|type|count|")?; .AimsAtYours(number_in(x, "count")?.to_u32()) }
+        "SourceExiledByItself" => { only(x, kind, "|type|")?; .ExiledItself }
         "SourceInZone" => {
             only(x, kind, "|type|zone|")?
             let name = text_in(x, "zone")
@@ -438,7 +466,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             } else {
                 if tag(who) != "Controller" { fail Unsupported { what: "condition $kind of others" } }
                 only(who, "condition $kind", "|type|scope|filter|")?
-                let side: cards.Side = match text_in(who, "scope") { "You" => .You, "Opponent" => .Opponent, "" | "All" => .Anyone, other => fail Unsupported { what: "condition $kind of $other" } }
+                let side: cards.Side = match text_in(who, "scope") { "You" => .You, "Opponent" => .Opponent, "" | "All" => .Anyone, "TriggeringPlayer" if has_that_player(r) => .ThatPlayer, other => fail Unsupported { what: "condition $kind of $other" } }
                 if who.get("filter") is .Some(f) && !f.is_null() {
                     let fid = on_board(f, r, mut b)?
                     let what = b.add_filter(.Is { all_of: 0, none_of: 0, side, tests: b.tests([.Attacking, .Fits(fid)]) })
@@ -492,7 +520,11 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                 let n = slot.as_u64() ?? std.u64.MAX
                 if n >= r.targets.len() { fail Unsupported { what: "TargetMatchesFilter outside its targets" } }
                 if lki { .TargetWas { n: n.to_u32(), what: b.add_filter(what) } } else { .TargetIs { n: n.to_u32(), what: b.add_filter(what) } }
-            } else if r.last is .Some(k) {
+            } else if r.each_target && !lki {
+                // The target that the repeated steps are about right now.
+                .RefIs { what: .Other, fits: b.add_filter(what) }
+            } else if r.last is .Some(k) && (lki || k.1 != 1 || !(r.targets[k.0.to_u64()].what is .Player(_)) || shown_cards(r).is_none()) {
+                // A player who is the target isn't what a filter for cards is about, once a card was shown.
                 if k.1 != 1 { fail Unsupported { what: "condition $kind of several targets" } }
                 if lki { .TargetWas { n: k.0, what: b.add_filter(what) } } else { .TargetIs { n: k.0, what: b.add_filter(what) } }
             } else if found {
@@ -500,6 +532,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             } else if shown_cards(r) is .Some(step) {
                 let (count, who) = match step {
                     .ExileTop { count, who, .. } | .Reveal { count, who } | .LookAtTop { count, who } | .Find { count, who, reveal: true, .. } => (count, who),
+                    .ShowHand { whose, count, random: true, .. } => (count, whose),
                     _ => fail Unsupported { what: "condition $kind without a card just shown" },
                 }
                 if lki || b.amount(count) != cards.Amount.Fixed(1) || !(who is .You || who is .ThatPlayer || who is .Target(_) || who is .TargetOwner(_) || who is .Their) {
@@ -520,6 +553,10 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             .ItIs(on_board(at(x, "filter")?, r, mut b)?)
         }
         "ZoneChangeObjectMatchesFilter" | "ZoneChangeObjectIsTapped" | "DiscardedCardMatchesFilter" | "TriggeringSpellMatchesFilter" | "EventObjectMatchesFilter" => {
+            // "Draw a card, then discard a card. If you discarded a nonland card": about the card of the step before, and no event.
+            if kind == "DiscardedCardMatchesFilter" && !(r.event_kind is .Some(.Discards)) && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Discard { .. } {
+                return b.add_condition(moved_this_way(x, r, mut b)?)
+            }
             let event = r.event_kind ?? fail Unsupported { what: "condition $kind away from its event" }
             if kind == "ZoneChangeObjectIsTapped" {
                 only(x, kind, "|type|")?
@@ -583,6 +620,28 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "SourcePowerAtLeast" => {
             only(x, kind, "|type|minimum|")?
             .Compare { left: b.add_amount(.PowerOf(.Itself)), than: .AtLeast, right: amount(at(x, "minimum")?, r, mut b)? }
+        }
+        // The damaged player owns what dealt the damage. It is asked once, as it happens.
+        "DamagedPlayerIsEventSourceOwner" if r.is_trigger && !r.reflex && !r.delayed => {
+            only(x, kind, "|type|")?
+            let theirs = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.Owned { side: .Their }]) })
+            .ForPlayer { who: .ThatPlayer, only: b.add_condition(.RefIs { what: .It, fits: theirs }) }
+        }
+        // Somebody with at least one poison counter is poisoned (CR 122.1f).
+        "PlayerIsPoisoned" | "IsPoisoned" => {
+            only(x, kind, "|type|player|")?
+            let who = at(x, "player")?
+            let poison = if tag(who) == "Opponent" {
+                only(who, "a poisoned opponent", "|type|aggregate|")?
+                if text_in(who, "aggregate") != "Max" { fail Unsupported { what: "all opponents being poisoned" } }
+                let each = b.add_amount(.PoisonOf(.Their))
+                b.add_amount(.AcrossPlayers { who: .EachOpponent, value: each, how: .Max })
+            } else {
+                let (one, how) = measured_player(who, r)?
+                if how.is_some() { fail Unsupported { what: "several players who may be poisoned" } }
+                b.add_amount(.PoisonOf(one))
+            }
+            .Compare { left: poison, than: .AtLeast, right: b.add_amount(.Fixed(1)) }
         }
         "OpponentPoisonAtLeast" => {
             only(x, kind, "|type|count|")?
@@ -671,7 +730,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "EventOutcomeWon" => {
             only(x, kind, "|type|")?
             // "Whenever you clash": that clash, whatever this trigger did since. Otherwise the clash of the step before (CR 701.30d).
-            let of_event = r.heard is .Some(.Clashed) && !r.effects.any({ step => step.what is .Clash { .. } })
+            let of_event = r.heard is .Some(.Clashed) && !r.reflex && !r.delayed && !r.effects.any({ step => step.what is .Clash { .. } })
             .Compare { left: b.add_amount(if of_event { .Event } else { .Before }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
         }
         "SourceIsMonstrous" => {
@@ -772,18 +831,18 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             only(x, kind, "|type|filter|")?
             .CrewedBy(on_board(at(x, "filter")?, r, mut b)?)
         }
-        "PlayerIsPoisoned" => {
-            only(x, kind, "|type|player|")?
-            let (who, how) = measured_player(at(x, "player")?, r)?
-            if how is .Some(_) { fail Unsupported { what: "several players who may be poisoned" } }
-            .Compare { left: b.add_amount(.PlayerCounters { who, kind: cards.POISON }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
-        }
         "EnteredThisTurnUnderPlayer" | "CounterRemovedThisTurn" | "DiedWithCounterThisTurn" | "DealtDamageToCreatureThisTurn" | "EventObjectDealtDamageThisTurnBy" => turn_fact(x, r, mut b)?,
         "NoMonarch" => { only(x, kind, "|type|")?; .NoMonarch }
         "ScopedPlayerIsController" if r.scope is .Some(.Their) => { only(x, kind, "|type|")?; .ScopedPlayerIs(.You) }
         "ControllerControlledMatchingAsCast" => {
             only(x, kind, "|type|filter|")?
             .NotedAsCast
+        }
+        "SourceWasNthSpellCast" => .NotedAsCast,
+        "TappedForCost" if r.is_trigger => {
+            only(x, kind, "|type|cost|")?
+            if text_in(x, "cost") != "Teamwork" { fail Unsupported { what: "$kind of ${text_in(x, "cost")}" } }
+            .Compare { left: b.add_amount(.Event), than: .Exactly, right: b.add_amount(.Fixed(1)) }
         }
         "WasMonarchAtTurnStart" => {
             only(x, kind, "|type|")?
@@ -872,7 +931,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "ManaSpentCondition" => {
             only(x, kind, "|type|text|")?
             let t_ = std.text.ascii_lower_str(text_in(x, "text"))
-            if t_ != "no mana was spent to cast it" && t_ != "no mana was spent to cast them" {
+            if t_ != "no mana was spent to cast it" && t_ != "no mana was spent to cast them" && t_ != "no mana was spent to cast that spell" {
                 fail Unsupported { what: "condition ManaSpentCondition $t_" }
             }
             let what = the_spell(if (r.event == "object" || r.event == "spell") && !r.about_itself { "TriggeringSpell" } else { "SelfObject" }, r)?
@@ -917,7 +976,7 @@ priv fn event_zone(name: str) -> u32 fails { Unsupported } {
 /// Event restrictions are settled once. An intervening if can still be checked on resolution.
 priv fn is_event_condition(n: std.json.DocNode) -> bool {
     match tag(n) {
-        "ZoneChangeObjectMatchesFilter" | "ZoneChangeObjectIsTapped" | "DiscardedCardMatchesFilter" | "TriggeringSpellMatchesFilter" | "EventObjectMatchesFilter" | "CrewedByExactly" | "WasRequiredToAttackThisCombat" => true,
+        "ZoneChangeObjectMatchesFilter" | "ZoneChangeObjectIsTapped" | "DiscardedCardMatchesFilter" | "TriggeringSpellMatchesFilter" | "EventObjectMatchesFilter" | "CrewedByExactly" | "WasRequiredToAttackThisCombat" | "DamagedPlayerIsEventSourceOwner" => true,
         "Not" => if n.get("condition") is .Some(x) { is_event_condition(x) } else { false },
         "And" | "Or" => {
             let .Some(all) = n.get("conditions") else { return false }
@@ -964,7 +1023,7 @@ priv fn collect_departure_steps(b: cards.Book, effects: cards.Effects, mut filte
                 collect_departure_steps(b, no, mut filters)
             }
             .Repeat { steps, .. } | .RepeatUntilDone(steps) => collect_departure_steps(b, steps, mut filters),
-            .OneOf(modes) | .Vote { of: modes, .. } | .FaceChoice { options: modes, .. } => {
+            .OneOf(modes) | .Vote { of: modes, .. } | .FaceChoice { options: modes, .. } | .PickOption { options: modes, .. } => {
                 for j in 0..modes.count { collect_departure_steps(b, b.mode(modes, j).effects, mut filters) }
             }
             .RollDie { rows, .. } => {
