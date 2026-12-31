@@ -88,6 +88,31 @@ I had written 66 of the 101 names when the work was swapped. Part T has the othe
 
 Academy Researchers, Anafenza, the Foremost, Arcane Artisan, Avatar of Fury, Banish into Fable, Bathe in Light, Crown of Awe, Crown of Fury, Cuombajj Witches, Dual Nature, Hunt for Specimens, Jodah's Avenger, Laquatus's Champion, Mercurial Transformation, Prophetic Titan, Spark Rupture, Spy Kit, Surge of Zeal, Tsabo's Web, Wood Sage, Zombie Cannibal.
 
+## Part T, second half (108 names, commit 2d5c50b0)
+
+83 are the same, 25 differ. In 3 of the 25 my version is right, in 2 T's, and in 20 both mean the same and only the word has to be chosen. 54 of my 107 records play, and 54 of T's.
+
+### One of the two is wrong or worse
+
+| Card | Take | Rule and reason |
+|---|---|---|
+| Indulge | T | CR 702.127a, 709. I found nothing wrong and wrote no record, because the half we have plays right. T saw that the other half, Excess, isn't in the card data at all. T's record names the missing half, so the card is refused. The same is true for 24 more cards we play, see misread-W-more.md. |
+| Kaervek's Hex | T | CR 608.2f. All of the damage is dealt at the same time. T uses `additional_damage`, which the engine has. Mine deals it in two steps, so a green creature is damaged twice. |
+| Justice | W | Ruling: damage by one source to several targets at once is added up and answered once. T hears each of them on its own. It needs `batched` for each source. |
+| Blink | W | CR 701.16a. The owner investigates. T makes a Clue for them instead, and abilities that hear somebody investigate stay silent. T's version plays now, mine needs `Investigate` with a `player`. |
+| Phyrexian Furnace | W | CR 404.2. `target_selection_mode: Bottommost` fits together with `Topmost` for Mistmoon Griffin in part U. T's `AtZoneEnd` describes the last card of the whole graveyard. For "the top creature card" that would be wrong when another card lies on top. One word should serve both cards. |
+
+### The same meaning, one word to choose
+
+| Take | Cards |
+|---|---|
+| T | Stangg, Echo Warrior (`TrackedSet` with `caused_by: Created`); Rampaging Raptor (`ProtectorMatches`); Kayla's Reconstruction (`keep_count_expr`, phase's own word); Icatian Skirmishers (`BandedWith` with a `subject`); Break the Ice (`CouldProduceMana` with `types`); Security Rhox (`AlternativeCostManaFrom`); Virtual Assistant (`CastWithVariant`); Pollen Lullaby (`ClashedPlayer`); Lila, Hospitality Hostess (`HasRarity`); Vodalian War Machine (`TappedForSourceCostThisTurn`); Border Guardian (`HasBorder`); Crux of Mirrodin (`RepresentedByCard`, already known); Apocalypse Chime (`OriginallyPrintedIn` with `by: Name`); Rat in the Hat and Assembled Ensemble (`ArtShows` with `what`); Graphic Violence (`IsChosenArtist`); New Magic Game Plus (`leave_on_battlefield`, `leave_in_exile`); The Karfell Rocker (`NameWordCount` with a `value`) |
+| W | Riptide Replicator (`chosen_creature_type`, the word that both writers used for Volrath's Laboratory); Brine Hag (`DealtDamageThisTurn` with `recipient: SelfRef`, because the importer already reads `recipient` there) |
+
+### To watch when merging
+
+Invasion of Regatha and Flame Channeler stand in T's first file and in mine. My file has only the back faces. T's file has both faces, so T's entries can replace mine for the front, and the back faces should be compared once.
+
 ## A trap for writers
 
 `sub_link: "SequentialSibling"` starts a new sentence. Without it, the step belongs to the one before and also takes over its condition. Two records can look the same and differ only in this. It decided Fervent Mastery and Rootwater Thief.
