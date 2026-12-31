@@ -24,6 +24,12 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
         let before = end
         while before > r.branch_start && (r.effects[before - 1].what is .Shuffle(_) || r.effects[before - 1].what is .Draw { .. }) { before -= 1 }
         if before < end && before > r.branch_start && supported_move(r.effects[before - 1].what) == "Exiled" { return .Moved }
+    } else {
+        // "Put the exiled card into your hand if it wasn't cast this way": it is still the card that was exiled.
+        let before = end
+        if before > r.branch_start && r.effects[before - 1].what is .CastNow { .. } { before -= 1 }
+        while before < end && before > r.branch_start && r.effects[before - 1].what is .Shuffle(_) { before -= 1 }
+        if before < end && before > r.branch_start && (supported_move(r.effects[before - 1].what) == "Exiled" || r.effects[before - 1].what is .Search { to: .Exile, .. }) { return .Moved }
     }
     if r.local_delayed_results { fail Unsupported { what: "a delayed event about an unbound result" } }
     if r.keeps_attackers && r.targets.is_empty() { return .Kept }
@@ -158,7 +164,7 @@ priv fn supported_move(e: cards.Effect) -> str {
         .RevealUntil { to: .Field, .. } | .RevealUntil { to: .FieldTapped, .. } => "Entered",
         .Take { to: .Field | .FieldTapped, options, .. } if options != cards.TAKE_FALLBACK => "Entered",
         .Counter(_) | .CounterToExile(_) | .CounterToHand(_) | .CounterToLibrary { .. } | .CounterAll(_) | .CounterEachUnlessPaid { .. } => "Countered",
-        .FromHand { to: .Exile, .. } | .Hold(_) | .HoldUntilOpposingMonarch(_) => "Exiled",
+        .FromHand { to: .Exile, .. } | .Hold(_) | .HoldAll(_) | .HoldUntilOpposingMonarch(_) => "Exiled",
         _ => "",
     }
 }
@@ -179,7 +185,7 @@ priv fn cause_of(q: std.json.DocNode, r: Reading) -> str {
     if named != "" { return named }
     let said = std.text.ascii_lower_str(r.instruction)
     let out = ""
-    for (words, cause) in [("revealed this way", "Revealed"), ("discarded this way", "Discarded"), ("exiled this way", "Exiled"), ("goaded this way", "Goaded"), ("sacrificed this way", "Sacrificed")] {
+    for (words, cause) in [("revealed this way", "Revealed"), ("discarded this way", "Discarded"), ("exiled this way", "Exiled"), ("goaded this way", "Goaded"), ("sacrificed this way", "Sacrificed"), ("counter put on a creature this way", "CounterPut"), ("tapped this way", "Tapped")] {
         if !said.contains(words) { continue }
         if out != "" { return "" }
         out = cause.clone()
@@ -188,7 +194,14 @@ priv fn cause_of(q: std.json.DocNode, r: Reading) -> str {
 }
 /// "Put any number of them into your hand and the rest into your graveyard": the rest were put there by the same step.
 priv fn caused(e: cards.Effect, cause: str) -> bool {
-    tracked_action(e) == cause || (cause == "PutIntoGraveyard" && e is .Take { rest: .Some(.Graveyard), .. })
+    tracked_action(e) == cause || (cause == "PutIntoGraveyard" && e is .Take { rest: .Some(.Graveyard), .. }) || (cause == "CounterPut" && e is .PutCounters { .. })
+}
+
+/// The step inside "each player may discard a card" that moved the cards. What it moves for each player adds up.
+priv fn in_loop(e: cards.Effect, cause: str, b: cards.Book) -> Option<u32> {
+    let .ForEach { steps, .. } = e else { return .None }
+    for i in 0..steps.count { if caused(b.effect(steps, i).what, cause) { return .Some(i) } }
+    .None
 }
 
 /// Install a counter on the earlier instruction named in this quantity.
@@ -202,8 +215,21 @@ priv fn prepare_move_counts(n: std.json.DocNode, mut r: Reading, mut b: cards.Bo
     if kind == "TrackedSetSize" || kind == "FilteredTrackedSetSize" {
         let cause = cause_of(n, r)
         if cause == "" { return }
+        // "For each counter put on a creature this way": every step that put some.
+        if cause == "CounterPut" {
+            let shared = b.track_moves()
+            for i in r.branch_start..r.effects.len() { if caused(r.effects[i].what, cause) && r.effects[i].count_moves == 0 { r.effects[i].count_moves = shared } }
+            return
+        }
         for i in 0..r.effects.len() - r.branch_start {
             let at = r.effects.len() - 1 - i
+            if in_loop(r.effects[at].what, cause, b) is .Some(k) && r.effects[at].what is .ForEach { who, steps } {
+                if b.effect(steps, k).count_moves != 0 { break }
+                let body = [b.effect(steps, n) for n in 0..steps.count]
+                body[k.to_u64()].count_moves = b.track_moves()
+                r.effects[at].what = .ForEach { who, steps: b.effects(body) }
+                break
+            }
             if !caused(r.effects[at].what, cause) { continue }
             if r.effects[at].count_moves == 0 { r.effects[at].count_moves = b.track_moves() }
             break
@@ -231,13 +257,14 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
     // "For each card they revealed this way".
     let cause = cause_of(q, r)
     // The words can be about a step that has another name for it, such as "reveal cards until ...": then it's the step just before.
-    if text_in(q, "caused_by") == "" && cause != "" && !r.effects[r.branch_start..].any({ e => e.count_moves != 0 && caused(e.what, cause) }) && !(r.sacrificed_any && cause == "Sacrificed") { cause = "" }
+    if text_in(q, "caused_by") == "" && cause != "" && !r.effects[r.branch_start..].any({ e => (e.count_moves != 0 && caused(e.what, cause)) || in_loop(e.what, cause, b).is_some() }) && !(r.sacrificed_any && cause == "Sacrificed") { cause = "" }
     let by_player = by_player || ((r.scope is .Some(.EachPlayer) || r.scope is .Some(.EachOpponent) || r.scope is .Some(.Their)) && std.text.ascii_lower_str(r.instruction).contains(" they revealed this way"))
     let idx = r.effects.len()
     let found: Option<cards.Do> = .None
     while idx > r.branch_start {
         idx -= 1
         let step = r.effects[idx]
+        if cause != "" && step.what is .ForEach { steps, .. } && in_loop(step.what, cause, b) is .Some(k) { step = b.effect(steps, k) }
         if step.count_moves != 0 && (cause == "" || caused(step.what, cause)) {
             found = .Some(step)
             break
@@ -249,6 +276,7 @@ priv fn moved_amount(q: std.json.DocNode, r: Reading, mut b: cards.Book, per_sea
         // "For each Spirit sacrificed this way", as an additional cost of any number of them (CR 601.2b).
         if r.sacrificed_any && cause == "Sacrificed" && !by_player && !has_field(q, "destination") && r.effects.all({ e => !(e.what is .SacrificeSome { .. } || e.what is .Sacrifice(_)) }) { return .KickerCount }
         if r.delayed && r.effects.is_empty() && !by_player && cause == "" && !has_field(q, "destination") && is_any_card_in_exile(q) { return .KeptInExile }
+        if r.reflex && !by_player && r.counted_event != "" && r.counted_event == cause { return .Event }
         if r.effects.is_empty() && !by_player && !has_field(q, "destination") && r.counted_event != "" &&
             (cause == r.counted_event || cause == "" && r.counted_event == "LookedAt") {
             if kind == "TrackedSetSize" { return .Event }
