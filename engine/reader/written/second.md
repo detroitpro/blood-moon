@@ -1455,6 +1455,100 @@ Only the form differs: Alchemist's Gambit, Descent into Madness, Divergent Trans
 | Tsabo's Web, Ravager Wurm | CR 113.1a, 605.1a | Only printed abilities count. A land that was given an activated ability by something else counts too. |
 | Blinding Beam | Its ruling, CR 611.2c | Creatures of other players that untap in that untap step have to stay tapped too. |
 | Descendants' Fury, Endemic Plague, Pyre of Heroes | CR 608.2h | The creature types of the sacrificed creature are read from its card. Types that an effect gave it or took from it are missing. |
+## Part R: part L's round of 172e4abf
+
+127 new records and 8 rewritten ones. My independent versions are in [second-r-l.json](second-r-l.json): 102 that compile. For the other 32 I wrote a version too, but with words that the importer doesn't take, so there I compared part L's compiled form with my reading of the text. Ob Nixilis, the Adversary has no version of mine; I only read part L's form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Autumn's Veil | Mine. `Card` in a filter for spells leaves out copied spells, and a copied blue spell is a blue spell. | CR 707.10, 700.1 |
+| Arni Brokenbrow | Mine, the same rule in the word that all other boast abilities use. | CR 702.142a |
+| Alaundo the Seer; Bloodthirsty Adversary; Chancellor of the Annex; Cultural Exchange; Damping Engine; Elfhame Sanctuary; Feather, Radiant Arbiter; Hibernation's End; Invasion of Tarkir; Lost in Thought; Seasons Past; Venture Forth; Zevlor, Elturel Exile | Part L. Mine missed something: the second target player has to be another one, the damage goes to any other target, the shuffle only follows a search, or phase's record stayed in place. | text of the card |
+| Tevesh Szat, Doom of Fools | Part L. My form asks whether what was sacrificed was a commander, and that question is always answered with no (number 97 in the list of engine faults). | CR 608.2h |
+| Fiery Encore; Skyway Robber | Part L. Both ways work. | CR 603.12, 702.138 |
+| all others | The same rules. | |
+
+What an instruction for one card does is only in the engine code, so I read those functions against the rulings. Wrong there, and reported to part L: Boreas Charger, Sphinx Ambassador, Signal the Clans and Auratouched Mage (no shuffle when nothing is searched), Queen Kayla bin-Kroog (cards that went to exile instead), Vortex Elemental (when it is gone already), Stick Together (a player who can't be made to sacrifice), Bell Borca, Spectral Sergeant (after a change of control), Thieves' Auction (an Aura that can't enter can be chosen again later).
+
+## Part R: part M's round of 14edaa17
+
+34 new records and Saproling Infestation. My independent versions that compile are in [second-r-m.json](second-r-m.json). For the others I had words that the importer doesn't take, and compared part M's compiled form with my reading of the text.
+
+All 35 stay as part M wrote them. Mine missed something in one: Farideh, Devil's Chosen looks at the highest of the dice, not at their sum (CR 706.4). Disciple of Caelus Nin and Dragon's Disciple have records that the importer still refuses.
+
+The 51 other cards that newly play are right as well, 42 of them with an older record: read against text, rulings and the engine code for facts of a turn, of earlier turns, and for what happens as a permanent enters.
+
+Against a ruling, and reported:
+
+| Card | What is wrong | Rule |
+| --- | --- | --- |
+| Scaleguard Sentinels | A copy of the spell also gets the counter because its player controlled a Dragon while the original was cast. Number 98 in the list of engine faults, together with eight cards from before. | CR 707.10, ruling of 2015-02-25 |
+| Adrestia | It asks whether a creature that crewed it is an Assassin now. It has to have been one as it was tapped. | ruling of the card |
+
+## Part R: part K's round of 93ed5788
+
+Part K's records are in open-k.json (93ed5788), my independent ones in [second-r-k.json](second-r-k.json), committed before I opened theirs. The 34 settled records are in accepted.json on the branch t3/part-r-k, directly on top of part K's commit.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Ral, Monsoon Mage | Part K, corrected. On the back, the first and the third loyalty ability had no `AsSorcery`. The engine only looks at that, so they could be used at any time. | CR 606.3 |
+| Cosima, God of the Voyage | Part K. The cards are drawn before it comes back, because the counters are gone as it leaves exile. The number is the same. | CR 608.2h, 122.2 |
+| Chiss-Goria, Forge Tyrant; The Holodeck | Part K. Affinity counts your artifacts, and the card has to be one that you own. Mine were too wide. | CR 702.41a |
+| Transmutation Font | The same record. The lab that I had is older than part K's last fix and still refuses it. | CR 201.2b |
+| all others | The same rules. | |
+
+Of the 39 other cards that newly play one is wrong, and reported: Harvest Mage makes one mana, whatever the land would have made. The importer accepts `"amount": 1` with `ControllerChoosesColor` and then forgets it (`engine/import/changes.blood`), so two mana of the chosen color come from a land that makes two.
+
+## Part R: part M's 34 records for its next round
+
+Part M's records are in open-m.json (50729fdd), my independent ones in [second-r-m2.json](second-r-m2.json), committed before I saw theirs (3bebce0d). Mine use many words that the importer doesn't take, so I compared the meaning: my reading of the text against part M's compiled form.
+
+33 of 34 stay as part M wrote them. The Raven's Warning needs a record for its second chapter too: phase's own words make it trigger once for each creature and not once for each player (number 99 in the list of engine faults). Mine has `DamageDoneOnceByController` there (CR 603.2c).
+
+## Part R: part P's second round of b4d3e995
+
+20 records of part P, compared with my independent ones in [second-r-p.json](second-r-p.json), which I committed before I opened part P's (1957b8fc). 13 of mine use words that the importer doesn't take, so there I compared my reading of the text with part P's compiled form.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Quicksilver Dragon | Mine. The ability can target any spell, and only its effect asks for a single target. The new target has to be another creature, which part P's filter doesn't say. | CR 115.7a, 608.2c |
+| Joint Assault; Kosei, Penitent Warlord; Phyrexian Ingester; Confusion in the Ranks; Captured by the Consulate | The same rules, written another way. | |
+| Phyrexian Grimoire | The same. The opponent chooses, and `own_only` means the graveyard of the ability's controller. | CR 608.2d |
+| all others | The same rules. | |
+
+The 57 other cards of the round are right as well: 40 newly play against the base, and 17 played there already. Read against text and rulings, and for Discordant Dirge, Snort, Vexing Arcanix and Phyrexian Grimoire in the engine code.
+
+## Part X: part R's first round of 82 open cards
+
+Part R's records are in [open-R.json](open-R.json) (9b2040d9), my independent ones in [second-x-r.json](second-x-r.json), committed before I opened theirs (2ea99777). Both sets compile with the lab up-lab-5eaa4b7f, so I compared the compiled forms: 44 are the same, 31 are the same rules written another way, and 7 can play differently (the first seven of the table).
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Sadistic Sacrament | Mine. With `"target_player": ParentTarget` the engine lets the target player look through the library and choose the cards. It has to be the spell's controller, and the importer only does that for a target that stands in the search itself. | CR 701.23a, 608.2c |
+| Desperate Measures | Mine. Part R's trigger asks whether it was still a creature. It only has to be that permanent, and to be put into a graveyard from the battlefield. | CR 700.4 |
+| Incite | Part R. Mine gave the creature a keyword, and an effect that takes away all abilities would have ended it. Having to attack isn't an ability. | CR 113.12, 613.11 |
+| Long River Lurker | Part R. "Other Frogs" are permanents with that type, not only creatures. I had kept phase's line. | CR 109.2 |
+| Myojin of Cryptic Dreams | Part R, corrected. It said only "cast from a hand". You have to cast it, and it has to be your hand (`controller` and `owner`). Mine lacked the second half. | text |
+| The Eagles Are Coming! | Part R. It counts what arrived in the hand, tokens too. Mine also counted a commander that goes to the command zone instead. | CR 903.9b, ruling of the card |
+| Momentum Rumbler | Part R. Mine asked in addition whether it is still a creature. | CR 603.4 |
+| Ad Nauseam | Part R. The life is lost before the card goes to the hand, the text has it the other way round. Nothing can happen in between, so it plays the same. | CR 608.2c |
+| Exponential Growth | Part R. +X/+0 each time, with the power it has by then. | CR 701.10b |
+| all others | The same rules. | |
+
+The 82 settled records are in accepted.json. No code belongs to this round, so no other card changes.
+
+Found on the way, by reading the engine:
+
+| What | Cards | Rule |
+| --- | --- | --- |
+| "Can't be blocked this turn" is a keyword in the engine (`CantBeBlocked` in a loan). A later effect that takes away all abilities ends it, and it shouldn't. | every card with these words, here Niko Aris and Long River Lurker | CR 113.12 |
+| The importer doesn't take the condition `CastFromZone` for counters on entering. `WasCast` with zone, controller and owner is the same and works. | 10 other Myojins and Patched Plaything are refused for it | |
+
+## Part X: the 38 records of open-x.json
+
+Part R read all of them second, with its own versions written first, and kept them. Its notes and versions are on t3/part-r (second-r-x.json). 37 are in accepted.json. Sizzling Soloist is agreed too, but it needs words of part U and stays in [open-x.json](open-x.json) until those are in.
+
+One changed afterwards. Carrionette's text exiles the card and the creature in one instruction, and mine moved one after the other. Now it uses part R's `ExileTogether`. An ability that triggers once for "one or more cards put into exile", as on Ketramose, the New Dawn, would have triggered twice (CR 603.2c).
 
 ## Part M: the 30 records of open-m2.json are settled
 

@@ -64,6 +64,13 @@ priv fn read_damage_players(e: std.json.DocNode, r: Reading) -> cards.Ref fails 
         "AllExcept" => everyone_except(at(e, "player_filter")?, r)?,
         "PlayerAttribute" => secret_group(at(e, "player_filter")?, r)? ?? fail Unsupported { what: "damage to players PlayerAttribute" },
         "ScopedPlayer" if r.scope is .Some(.Their) || r.actor is .Some(.Their) => .Their,
+        // "Each opponent who discarded their hand this way", after each player was asked (CR 608.2c).
+        "PerformedActionThisWay" if r.has_each => {
+            let who = at(e, "player_filter")?
+            only(who, "damage to those who did it", "|type|action|relation|")?
+            if text_in(who, "action") != "AcceptedOptionalEffect" { fail Unsupported { what: "damage to those who did ${text_in(who, "action")}" } }
+            match tag(at(who, "relation")?) { "All" => .DidIt, "Opponent" => .OpponentsDidIt, other => fail Unsupported { what: "damage to $other who did it" } }
+        }
         other => fail Unsupported { what: "damage to players $other" },
     }
 }
@@ -409,6 +416,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, rule)
         return
     }
+    if kind == "GrantReplacement" && text_in(e.get("replacement") ?? e, "event") == "ProduceMana" {
+        // "Until end of turn, if you tap a land for mana, it produces ...": a rule in the command zone that goes with the turn.
+        only(e, "a mana replacement that lasts for a while", "|type|duration|replacement|description|")?
+        if duration != "UntilEndOfTurn" || r.scope.is_some() || r.may { fail Unsupported { what: "a mana replacement with duration $duration" } }
+        let rule = mana_replacement(at(e, "replacement")?, mut b)?
+        let lasting = cards.Printed { name: b.add_name("Lasting Effect"), kinds: cards.Kinds { bits: 0 }, keywords: cards.Keywords { bits: 0 }, cost: .None, token: true,
+            rare: b.add_rare(cards.Rare { replacements: b.replacements([rule]), ..cards.NO_RARE }) }
+        add_step(mut r, .Emblem { who: .You, card: b.add(lasting).to_u32(), until: .EndOfTurn })
+        return
+    }
     if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) != "None" && (text_in(e.get("replacement") ?? e, "event") == "DamageDone" || text_in(e.get("replacement") ?? e, "event") == "Destroy") {
         add_step(mut r, destroyed_instead(e, group, mut r, mut b)?)
         return
@@ -594,6 +611,29 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             let target = about(second, group, mut r, mut b)?
             .ExchangeControl { a, b: target }
         }
+        // "Put this creature and target creature on top of their owners' libraries, then those players shuffle" (CR 701.24).
+        "ChangeZonesTogether" => {
+            only(e, kind, "|type|moves|")?
+            let moves = at(e, "moves")?
+            let first = if moves.len() == 2 { item(moves, 0) } else { fail Unsupported { what: "several other moves at once" } }
+            let second = item(moves, 1)
+            for move_ in [first, second] {
+                only(move_, "moves at the same time", "|type|destination|target|library_position|")?
+                if tag(move_) != "ChangeZone" || text_in(move_, "destination") != "Library" || tag(at(move_, "library_position")?) != "Top" { fail Unsupported { what: "moves at the same time to another place" } }
+            }
+            let .Some((k, 1)) = r.last else { fail Unsupported { what: "moves at the same time without one target" } }
+            if !r.on_permanent || r.may || tag(at(first, "target")?) != "SelfRef" || tag(at(second, "target")?) != "ParentTarget" { fail Unsupported { what: "moves at the same time of other things" } }
+            add_step(mut r, .ShuffleIn { what: .Target(k), from_graveyard: false, with_source: true })
+            r.shuffled_together = true
+            return
+        }
+        "ShuffleOwnersOfMovedCards" => {
+            only(e, kind, "|type|target|")?
+            // It is part of the move before it.
+            if !r.shuffled_together || tag(at(e, "target")?) != "TrackedSet" { fail Unsupported { what: "shuffling the libraries of moved cards" } }
+            r.shuffled_together = false
+            return
+        }
         "ExchangeControlGroups" => {
             only(e, kind, "|type|other_player|filter|untap_before|untap_after|")?
             if duration != "UntilEndOfTurn" || r.scope.is_some() || r.later || r.may { fail Unsupported { what: "reciprocal control outside one temporary instruction" } }
@@ -718,6 +758,13 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 _ => fail Unsupported { what: "effect Reveal" },
             }
         }
+        // "Reveals a card at random from their hand. If it's a land card, that player discards it": that card and no other.
+        "DiscardCard" if shown_cards(r) is .Some(.ShowHand { .. }) => {
+            let .Some(.ShowHand { whose, .. }) = shown_cards(r) else { return }
+            only(e, "discarding a card that was shown", "|type|count|target|")?
+            if tag(at(e, "target")?) != "ParentTarget" || number_in(e, "count")? != 1 || r.scope.is_some() { fail Unsupported { what: "discarding a card that was shown, on other terms" } }
+            .DiscardAll { who: whose, what: b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.JustMoved]) }) }
+        }
         "RevealTop" => {
             only(e, kind, "|type|player|count|save_as|")?
             if has_field(e, "save_as") && at(e, "save_as")?.as_u64() != .Some(0) {
@@ -785,6 +832,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     .Target(n)
                 }
                 "AnOpponent" if r.scope.is_none() => { add_step(mut r, .ChooseAnOpponent {}); .PickedOpponent }
+                // "Target player chooses a card name."
+                "TargetPlayer" if r.last is .Some(k) && k.1 == 1 && r.targets[k.0.to_u64()].what is .Player(_) => .Target((r.last ?? (0, 0)).0),
                 other => fail Unsupported { what: "choice by $other" },
             }
             let what = text_in(e, "choice_type")
@@ -836,7 +885,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 if r.scope.is_some() { fail Unsupported { what: "several choices of a player" } }
                 .ChoosePlayer { who, opponents: what == "Opponent", highest_life: yes(e, "highest_life"), lowest_life: yes(e, "lowest_life"), others: what == "AnotherPlayer" }
             } else {
-                let of = choice(e, mut b, chooser != "", r.instruction, r.name_rule)?
+                let of = if what == "Colors" { only(e, "one or more colors", "|type|choice_type|")?; cards.Choice.Colours } else { choice(e, mut b, chooser != "", r.instruction, r.name_rule)? }
                 let of = if r.many_colours && of is .Colour(_) { cards.Choice.Colours } else { of }
                 if who == cards.Ref.You { .Choose(of) } else { .ChooseFor { who, of } }
             }
@@ -869,7 +918,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             only(e, kind, "|type|chooser|branches|kind|")?
             let chooser = at(e, "chooser")?
             if has_field(e, "kind") && (text_in(e, "kind") != "Villainous" || tag(chooser) == "Controller") { fail Unsupported { what: "$kind of kind ${text_in(e, "kind")}" } }
-            if tag(chooser) != "Controller" { faced_choice(chooser, at(e, "branches")?, mut r, mut b)? } else {
+            if tag(chooser) != "Controller" { faced_choice(chooser, at(e, "branches")?, text_in(e, "kind") == "Villainous", mut r, mut b)? } else {
                 let all = at(e, "branches")?
                 let before = r.effects.len()
                 let options: Vec<cards.SpellId> = []
@@ -911,12 +960,15 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             }
         }
         "PhaseOut" => {
-            only(e, kind, "|type|target|scope|")?
+            only(e, kind, "|type|target|scope|phase_in|")?
             let target = at(e, "target")?
             let all = match if has_field(e, "scope") { tag(at(e, "scope")?) } else { "Single" } {
                 "All" => true, "Single" => false, other => fail Unsupported { what: "phasing out $other" },
             }
-            if all { .PhaseOutAll(on_board(target, r, mut b)?) }
+            if has_field(e, "phase_in") {
+                if !all || r.scope.is_some() { fail Unsupported { what: "phasing in and out on other terms" } }
+                .PhaseBoth { out: on_board(target, r, mut b)?, back: on_board(at(e, "phase_in")?, r, mut b)? }
+            } else if all { .PhaseOutAll(on_board(target, r, mut b)?) }
             else if tag(target) == "Typed" && text_in(target, "controller") == "You" && size_in(target, "type_filters") == 1 &&
                 (has_word(target, "type_filters", "Permanent") || !std.text.ascii_lower_str(r.instruction).contains("target ")) && size_in(target, "properties") == 0 {
                 .PhaseOutAll(on_board(target, r, mut b)?)
@@ -2018,7 +2070,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .Damage { amount: amount(at(e, "amount")?, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?, to, from: read_damage_source(e, r)? }
         }
         "CollectEvidence" => .CollectEvidence(evidence_amount(e)?.to_u32()),
-        "Investigate" => { only(e, kind, "|type|")?; .Token { who: you(r), card: clue(mut b).to_u32(), count: b.add_amount(.Fixed(1)), tapped: false, attacking: false } }
+        "Investigate" => { only(e, kind, "|type|player|")?; .Token { who: if has_field(e, "player") { about(at(e, "player")?, 0, mut r, mut b)? } else { you(r) }, card: clue(mut b).to_u32(), count: b.add_amount(.Fixed(1)), tapped: false, attacking: false } }
         "GainEnergy" => { only(e, kind, "|type|amount|")?; .GainEnergy { who: you(r), amount: amount(at(e, "amount")?, r, mut b)? } }
         "PayEnergy" => {
             only(e, kind, "|type|amount|")?
@@ -2167,6 +2219,32 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     let (count, up_to) = count_limit(at(e, "count")?, r, mut b)?
                     add_step(mut r, .BottomFromHand { what, count, up_to })
                 }
+                return
+            }
+            // "If the top card of target player's graveyard is a creature card, put it on top of that player's library" (CR 404.2).
+            if where_ == "Top" && mentions(target, "TopmostInGraveyard") {
+                let .Some((k, 1)) = r.last else { fail Unsupported { what: "the top card of a graveyard without its player" } }
+                only(target, "the top card of a graveyard", "|type|type_filters|properties|")?
+                only(position, "a place in a library", "|type|")?
+                let props = at(target, "properties")?
+                let whole = for i in 0..props.len() { if tag(item(props, i)) == "TopmostInGraveyard" && has_word(item(props, i), "among", "Card") && size_in(item(props, i), "among") == 1 { break true } } else { false }
+                if !(r.targets[k.to_u64()].what is .Player(_)) || r.may || !whole || props.len() != 3 || !mentions(target, "InZone") || !mentions(target, "TargetPlayer") || size_in(target, "type_filters") != 1 || fixed(e, "count")? != 1 {
+                    fail Unsupported { what: "the top card of a graveyard on other terms" }
+                }
+                let kind = kind_named(text(item(at(target, "type_filters")?, 0))) ?? fail Unsupported { what: "the top card of a graveyard of an unclear type" }
+                let any = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Target(k), tests: b.tests([.NotToken]) })
+                let fits = b.add_filter(.Is { all_of: cards.Kinds.of([kind]).bits, none_of: 0, side: .Anyone, tests: b.tests([]) })
+                add_step(mut r, b.pick(cards.PickPlan { what: .InGraveyard(any), least: 1, most: 1, topmost: true }))
+                lend_step(mut r, .Tuck { what: .Picked, from_top: 1 }, .When(b.add_condition(.PickedIs(fits))))
+                return
+            }
+            // "Target player chooses three cards from their hand and puts them on top of their library in any order" (CR 608.2d).
+            if where_ == "Top" && tag(target) == "Typed" && mentions(target, "Hand") && mentions(target, "Owned") && r.last is .Some(k) && k.1 == 1 && r.targets[k.0.to_u64()].what is .Player(_) && !r.may {
+                only(position, "a place in a library", "|type|")?
+                if size_in(target, "type_filters") != 1 || !has_word(target, "type_filters", "Card") || size_in(target, "properties") != 2 || text_in(target, "controller") != "" { fail Unsupported { what: "certain cards of a hand onto a library" } }
+                let count = amount(at(e, "count")?, r, mut b)?
+                let any = b.add_filter(nothing_special(mut b))
+                add_step(mut r, .UnderControlOf { who: .Target(k.0), steps: b.effects([cards.always(.OrderOnTop { from_hand: .Some(any), count })]) })
                 return
             }
             if tag(position) == "Bottom" && tag(target) == "Typed" && mentions(target, "Hand") && text_in(target, "controller") == "You" && fixed(e, "count")? == 1 {
