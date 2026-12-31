@@ -11,9 +11,9 @@
 - `EventContextAmount` in a trigger means the die after a roll, and the result after a discard. A comparison of a die with the damage of the event has to use `TriggerAmount`. Otherwise it is accepted and always false.
 - "Another" compares only the object's place (`targets.blood`, `.Another`) and not its incarnation. Massacre Girl leaves and returns while her trigger waits: the new object should get the penalty (CR 400.7), and doesn't. Found by reading, not played.
 - Hivis of the Scale. The record is right. Control that lasts while its player keeps the source, tapped, ends only when the source untaps or leaves. The importer drops the first half (`IsPresent`), so it goes on when another player takes the source (CR 611.2b). The same in Seasinger, Rubinia Soulsinger, Willow Satyr and Helm of Possession.
-- Ordeal of Erebos, Ordeal of Heliod and Ordeal of Nylea count the counters on the Aura and not on the creature, so they are never sacrificed. In my records Ordeal of Thassa and Ordeal of Purphoros use `EventObject`; the same change repairs these three.
+- Ordeal of Erebos, Ordeal of Heliod and Ordeal of Nylea count the counters on the Aura and not on the creature, so they are never sacrificed. Parts W, V and T have records for them.
 - "An opponent controls so many" is added up over all opponents. It has to be a single one, which matters with three players and more: Defense of the Heart, Razorlash Transmogrant, Tectonic Edge and Walking Dream. My record for Avatar of Fury counts the players who have enough.
-- Shyft gets one colour and not several, for the same reason as Prismwake Merrow.
-- Goblin Snowman can aim at every creature. It has to be one that it is blocking (`CombatRelation` with `SubjectIsBlocker`, as in Serene Master).
+- Shyft gets one colour and not several, for the same reason as Prismwake Merrow. The record is in [unmarked-u-first.json](unmarked-u-first.json).
+- Goblin Snowman can aim at every creature. It has to be one that it is blocking (`CombatRelation` with `SubjectIsBlocker`, as in Serene Master). The record is in [unmarked-u-first.json](unmarked-u-first.json).
 - `SameNameAsParentTarget` on a trigger without a target is accepted and matches nothing. For "with the same name" as the creature of the event it has to be `SharesQuality` with `Name` and `TriggeringSource`.
 - Can't Quite Recall also has a rule for building decks. No part of the record holds it, and nothing checks it.

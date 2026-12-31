@@ -50,13 +50,6 @@ I write it as `only_with_cost` on `CantBeActivated` and as `without_cost` on a t
 - Katabatic Winds
 - Artifact Possession (now only its first half works)
 
-## No record possible: the file refuses digital cards and drafting cards
-
-Both are outside of what we do, but `lab card` still plays them. Take them out of the engine, or let the file accept them. Sanguine Brushstroke loses the second thing it makes (`Conjure`). Smuggler Captain finds any card at all, and without a draft it should find nothing (CR 905.2).
-
-- Sanguine Brushstroke
-- Smuggler Captain
-
 ## Another player manifests dread (CR 701.62a)
 
 `ManifestDread` has no player. The engine has `UnderControlOf`. I write it as `target`.
@@ -272,3 +265,15 @@ I write it as `paying` with `AlternativeOrNoManaCost` on `CantBeCast`. Now nobod
 `EachSourceDealsDamage` has no such group of recipients. I write it as `EachPlayerAndTheirCreatures`. Now one damage comes from the spell, however many Revelers there are.
 
 - Rip to Pieces
+
+## A card whose name was noted in the draft (CR 905.2)
+
+Without a draft there is no such name, so the search finds nothing. Now it finds any card. I write it as the property `NameNotedInDraft`.
+
+- Smuggler Captain
+
+## No record: a digital card
+
+It conjures a card, and that exists only in the digital game. The lead refuses it in the engine.
+
+- Sanguine Brushstroke
