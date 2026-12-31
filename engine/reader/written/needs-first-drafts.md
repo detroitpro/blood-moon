@@ -218,11 +218,9 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Stick Together. per-player or per-target repeated choice: each player chooses a party assignment and sacrifices the rest of their creatures
 - Extract Brain. per-player or per-target repeated choice: an opponent selects an X-card subset of their hand for a private look and cast choice
 - Netherese Puzzle-Ward. dice rolling or coin flipping: remember both the die result and the die's own maximum for different triggers
-- Night Shift of the Living Dead. dice rolling or coin flipping: adjust a die result after rolling, with a once-per-turn budget and a signed choice
 - Model of Unity. voting, bidding, or secret choice: compare each opponent's vote with every choice the controller voted for
 - Squee's Revenge. dice rolling or coin flipping: choose an iteration count and track whether every coin flip succeeded
 - Master of Predicaments. voting, bidding, or secret choice: opponent guesses a predicate over a privately chosen card before a free cast choice
-- Six-Sided Die. dice rolling or coin flipping: a die result branches six ways, always maintaining the original target
 - Invoke Despair. per-player or per-target repeated choice: repeat sacrifice, fallback loss and draw separately for successive permanent types
 - Urborg. choose from a set of keywords or counter kinds: choose one of two distinct keyword removals on the declared target
 - Niv-Mizzet Reborn. remember choices or objects across steps: choose up to one exact match for each color pair from the same revealed group
@@ -277,7 +275,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Avacyn's Judgment. cast variant or alternative cost condition: switch the divided damage total when madness was paid, before targets and allocations are chosen
 - Intrepid Adversary. per-player or per-target repeated choice: track a repeatable payment and its reflexive trigger count
 - Territorial Aetherkite. remember choices or objects across steps: permit an arbitrary positive energy payment and use it in the separate reflexive trigger
-- Priority Boarding. dice rolling or coin flipping: keep a die result in a once-per-turn reveal trigger and conditionally offer the revealed card
 - Ecstatic Beauty. choose from a set of keywords or counter kinds: place time counters only on the cards with suspend from this particular exile batch
 - The Nipton Lottery. remember choices or objects across steps: choose and remember a creature at random before a later sweep of every other creature
 - Erestor of the Council. voting, bidding, or secret choice: compare each opponent's votes with the controller's choices and count the divergent opponents
@@ -289,7 +286,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Valiant Endeavor. dice rolling or coin flipping: choose one die result for destruction and use the unchosen result for token count
 - Teachings of the Archaics. remember choices or objects across steps: compare opponents' hand sizes with the controller's and select exactly one draw amount
 - Gluttonous Hellkite. remember choices or objects across steps: count sacrifices by all players from the cast trigger and apply them to the resolving permanent
-- Pair o' Dice Lost. remember choices or objects across steps: add two random results and constrain a selected set by its combined mana value
 - Hollow Marauder. per-player or per-target repeated choice: count exactly which of the targeted opponents failed to discard a qualifying card
 - Tainted Adversary. per-player or per-target repeated choice: repeat a payment, then use the paid count and twice that count in a reflexive trigger
 - Reckless Crew. remember choices or objects across steps: count Vehicles and Equipment separately, then attach to each created token
@@ -354,7 +350,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Stitcher Geralf. remember choices or objects across steps: select from the actual mill batch, then sum the exiled cards' powers from last known information
 - Whims of the Fates. divide cards into piles: prepare three piles per player, then randomly select one of each player's piles for sacrifice
 - Tide of War. dice rolling or coin flipping: use a shared coin result to choose between whole blocked and blocking creature groups
-- Xenosquirrels. remember choices or objects across steps: optionally pay a counter to adjust a die in either direction
 - Crosis, the Purger. combat declaration or attack and block requirements: choose a color after payment and apply it to the combat recipient's revealed hand
 - Rushblade Commander. combat declaration or attack and block requirements: grant haste to Warriors across all members of the controller's team
 - Gor Muldrak, Amphinologist. remember choices or objects across steps: compare all players for a minimum even with ties and give tokens only to the tied players
@@ -377,7 +372,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Spectral Adversary. per-player or per-target repeated choice: repeat a payment and later select up to that many other permanents to phase out
 - Bloodthirsty Adversary. linked exile or cast-from-zone permission: open a reflexive trigger with target cap and free casts determined by the repeated payment
 - Vazi, Keen Negotiator. mana spending restriction: count the controller's Treasure creations this turn and identify when Treasure mana pays for a cast or activation
-- Bamboozling Beeble. remember choices or objects across steps: roll one additional die only for the next roll and give the ignore decision to a different player
 - Discerning Taste. remember choices or objects across steps: aggregate only the creature cards actually placed into the graveyard by the look
 - Chandra, Flame's Fury. remember choices or objects across steps: apply damage to the chosen player's creatures as well as the player without declaring extra targets
 - Mana Short. mana spending restriction: clear the affected player's mana pool after tapping their lands
@@ -395,7 +389,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Splinter, Aging Champion. per-player or per-target repeated choice: draw for two distinct players in turn order from a leaves-field trigger
 - Drain Life. mana spending restriction: limit the variable mana payment to black and cap life gain using the damage recipient's prior characteristic
 - Lieutenants of the Guard. voting, bidding, or secret choice: count two distinct public vote choices and apply their totals to separate effects
-- Vedalken Squirrel-Whacker. dice rolling or coin flipping: bind two die outcomes to entering characteristics and enable a later exchange of one stored value
 - Volcano Hellion. custom or unparsed keyword mechanic: use a life-total-derived echo payment and distribute the selected damage from the unchanged source
 - Drain Power. mana spending restriction: force the selected player to activate each land's mana ability, then transfer every type of unspent mana
 - Collision of Realms. delayed trigger or lasting effect on exiled or tracked card: only players who actually shuffled qualifying creatures reveal until the required match
@@ -424,7 +417,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Angrath, Minotaur Pirate. combat declaration or attack and block requirements: associate mass damage with the defender of either a player target or a planeswalker target
 - Tetsuo, Imperial Champion. remember choices or objects across steps: read attached Equipment's maximum mana value for both modal effects
 - Selective Adaptation. keyword-kind check for parameterized keyword: pick at most one card per keyword category while preserving the choice of the eventual permanent
-- Centaur of Attention. dice rolling or coin flipping: store several separate die results on the permanent and replace a chosen subset on future combats
 - Not Forgotten. unmodeled zone or card property: offer a library-position choice for the original targeted card and create the token even after a bottom choice
 - Nahiri's Wrath. remember choices or objects across steps: snapshot aggregate mana value of the cards paid as a discard cost and preserve the declared target cap
 - Eureka. per-player or per-target repeated choice: repeat optional permanent placement around the table until an entire cycle declines
@@ -436,7 +428,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Conjured Currency. remember choices or objects across steps: target a permanent both unowned and uncontrolled, then perform the simultaneous exchange only if both objects qualify
 - Ink-Treader Nephilim. change or redirect targets: produce one distinct legal target per copy of the original spell
 - Archangel of Strife. per-player or per-target repeated choice: preserve a choice for every entering player and apply the correct benefit to each player's creatures
-- Captain Rex Nebula. remember choices or objects across steps: use a target's mana value as both characteristic values and attach a temporary granted Vehicle ability
 - Skyship Weatherlight. linked exile or cast-from-zone permission: choose at random from just this object's linked exiled cards
 - Rogues' Gallery. remember choices or objects across steps: cap optional targets at one per color without counting a multicolored card twice
 - Necromantic Summons. remember choices or objects across steps: choose an entry-counter branch by the caster's spell mastery on the same move
@@ -578,7 +569,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Garland, Royal Kidnapper. track turn or game history: retain control only while a specific other player stays monarch
 - Eye of the Storm. linked exile or cast-from-zone permission: copy linked exiled cards with the triggering caster bound separately from the enchantment controller
 - Haldan, Avid Arcanist. remember choices or objects across steps: permit cards that the player exiled and which still have a fetch counter
-- Magar of the Magic Strings. turn permanent face down or track face-down state: attach a privately noted card name to a face-down creature and allow the named copy to be cast later
 - Falkenrath Gorger. cast variant or alternative cost condition: grant madness across nonbattlefield zones with a cost derived from each card
 - Pyxis of Pandemonium. turn permanent face down or track face-down state: turn linked exiled cards face up, then move only the permanent cards under their owners' control
 - Spellweaver Helix. linked exile or cast-from-zone permission: identify one linked imprint match and optionally copy the other specific linked card
@@ -767,7 +757,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Zameck Guildmage. conditional or compound replacement effect: install a creature entry replacement and pay a counter removal off a controlled creature
 - Gideon of the Trials. limit or prevent game actions: combine self animation, damage prevention, and an emblem that changes losing conditions
 - Island Sanctuary. combat declaration or attack and block requirements: replace a draw during a particular step with a timed blocker on attacks against the controller
-- Exchange of Words. change text or color words: exchange text boxes while the same enchantment stays on the battlefield
 - Kasmina, Enigma Sage. copy or grant abilities referencing the granting permanent: give other planeswalkers the source's loyalty abilities across the applicable layers
 - Leori, Sparktouched Hunter. copy or grant abilities referencing the granting permanent: select a planeswalker type and copy later abilities of a matching source
 - Judgment of Alexander. conditional or compound replacement effect: prevent incoming damage and have each commander hit the particular prevented creature source
@@ -816,7 +805,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - The Everforger. commander deck-building rule: modify Commander deck legality for two specified card classes
 - Thrill-Kill Disciple. per-player or per-target repeated choice: pay a compound additional cost repeatedly and preserve the death-trigger token rider
 - Shackles of Treachery. copy or grant abilities referencing the granting permanent: grant a triggered Equipment-destruction effect to a target creature and preserve which creature is the source
-- Space Beleren. combat declaration or attack and block requirements: maintain player-selected sectors and enforce combat restrictions within each sector
 - Nahiri, the Unforgiving. combat declaration or attack and block requirements: apply an until-next-turn required attack to a particular creature without including planeswalkers as eligible defenders
 - Forcefield. combat declaration or attack and block requirements: choose an unblocked damage source and cap only its next qualifying damage event
 - Thrasher Brute. combat declaration or attack and block requirements: trigger on a team's Warrior entries while targeting a different team
@@ -846,20 +834,12 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Celebr-8000. dice rolling or coin flipping: die table distinguishes individual results from doubles and uses both in one resolution
 - Tax Collector. cost modification from target or activation condition: combine lasting opponent cost modifiers and detain in a modal triggered ability
 - Ichor Elixir. excluded format or silver-border mechanic: planar dice and ignoring one result from a planar roll are outside the supported formats
-- "Lifetime" Pass Holder. excluded format or silver-border mechanic: opening an Attraction and rolling to visit it are outside the supported formats
-- Monitor Monitor. excluded format or silver-border mechanic: opening Attractions and changing future dice rolls combine an excluded game element with a timing rule
-- Myra the Magnificent. excluded format or silver-border mechanic: Attraction openings and their cast-linked outlets are excluded
-- Soul Swindler. excluded format or silver-border mechanic: Attraction visits and openings are excluded
 - Shivan Sand-Mage. linked exile or cast-from-zone permission: name which permanents and suspended cards may receive or lose time counters in each mode
 - Shanna, Purifying Blade. track turn or game history: cap a variable resolution-time payment by the controller's life gain this turn
 - Marath, Will of the Wild. cost modification from target or activation condition: restrict the same paid X across counter removal, damage, and multiple optional counter targets
 - Gather Specimens. conditional or compound replacement effect: replace the controller of entering creatures for the remainder of the turn
-- Black Hole. excluded format or silver-border mechanic: counts visits to Attractions, an excluded mechanic
-- Squirrel Squatters. excluded format or silver-border mechanic: Attraction openings and quotas are excluded
-- The Most Dangerous Gamer. excluded format or silver-border mechanic: Attraction prizes and openings are excluded
 - Storyweave. conditional or compound replacement effect: attach an extra entry counter rider to every member of a single subsequent entering batch
 - Arzakon. excluded format or silver-border mechanic: a Vanguard-related record needs format eligibility and life-reset rules
-- Wicker Picker. excluded format or silver-border mechanic: sticker kicker is outside the supported formats
 
 ## Batch 08 (names 1,021 to 1,170)
 
@@ -869,7 +849,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Sabertooth Cobra. delayed trigger or lasting effect on exiled or tracked card: pay mana before a player's next upkeep to stop a delayed poison trigger
 - Fortunate Few. per-player or per-target repeated choice: each player picks an unchosen permanent they do not control before destroying the rest
 - Ghostfire Blade. cost modification from target or activation condition: reduce an equip cost when targeting a colorless creature
-- Resolute Veggiesaur. dice rolling or coin flipping: trigger on the third die rolled each turn
 - Guild Feud. remember choices or objects across steps: track creatures put onto the battlefield from two separate reveals and make them fight
 - Dreams of Steel and Oil. remember choices or objects across steps: combine a choice from an opponent's revealed hand with a choice from their graveyard
 - Lullmage's Domination. cost modification from target or activation condition: reduce a spell's cost from the target controller's graveyard size
@@ -919,7 +898,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Beamsplitter Mage. change or redirect targets: copy a spell that targeted only this creature and retarget the copy to another chosen creature
 - Niko Defies Destiny. mana spending restriction: spend mana only to foretell cards or cast spells with foretell
 - Dancing Sword. remove a single subtype or goad status: remove only the Equipment subtype when animating
-- The Space Family Goblinson. dice rolling or coin flipping: check whether three or more dice were rolled this turn
 - Elkin Lair. linked exile or cast-from-zone permission: put an unplayed card exiled from hand into graveyard at end step
 - Maze's Mantle. keyword-kind check for parameterized keyword: check whether the enchanted creature has any Toxic value
 - Disciple of Caelus Nin. limit or prevent game actions: each player picks five permanents to keep before phasing out the rest, and permanents cannot phase in
@@ -944,7 +922,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Watchers of the Dead. per-player or per-target repeated choice: each opponent chooses two graveyard cards to keep and exiles the rest
 - Rasputin Dreamweaver. track turn or game history: check whether this permanent started the turn untapped and enforce a counter cap
 - Casey & Raph, Hotheads. modal targeting across different players or targets: require each chosen mode to target a different player
-- Clandestine Chameleon. excluded format or silver-border mechanic: stickers and ability stickers are outside supported paper rules
 - Scotty, Miracle Worker. custom or unparsed keyword mechanic: grant beam me up from graveyard with a self-return restriction
 - Mindbender Spores. copy or grant abilities referencing the granting permanent: grant blocked creature a conditional untap lock and upkeep counter removal
 - Aven Shrine. remember choices or objects across steps: count cards in all graveyards sharing the triggering spell's name
@@ -955,7 +932,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Spoils of the Vault. remember choices or objects across steps: count only the exiled cards from a reveal-until effect to lose life
 - Split the Spoils. divide cards into piles: separate exiled graveyard cards into two piles for an opponent to choose
 - Molten Sentry. dice rolling or coin flipping: flip a coin as this enters to choose between two base stat and keyword profiles
-- Motion Sickness. excluded format or silver-border mechanic: Attraction visits are outside supported paper rules
 - Bewitching Leechcraft. conditional or compound replacement effect: replace untapping during untap step with removing a +1/+1 counter
 - Soldevi Digger. unmodeled zone or card property: move specifically the top card of a graveyard to the bottom of the library
 - Valko Indorian. commander deck-building rule: alter Commander color identity rules for Phyrexian cards
@@ -993,7 +969,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Swindler's Scheme. remember choices or objects across steps: compare card types between a revealed top card and triggering spell to counter and cast
 - Spiritualize. delayed trigger or lasting effect on exiled or tracked card: delayed trigger whenever target creature deals damage this turn
 - Volrath's Shapeshifter. unmodeled zone or card property: continuously copy the full text of the top card of your graveyard when it is a creature card
-- Ambassador Blorpityblorpboop. excluded format or silver-border mechanic: stickers and sticker power and toughness are outside supported paper rules
 - Equal Treatment. conditional or compound replacement effect: replace any source dealing one or more damage with dealing 2 damage instead for the turn
 - Kor Dirge. redirect damage replacement: redirect all damage from a chosen source to target creature you control onto another target creature
 - Bill Potts. rare trigger event or condition: trigger on an activated ability targeting only this creature and copy it
@@ -1158,7 +1133,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Nature's Blessing. custom or unparsed keyword mechanic: choose between a +1/+1 counter or permanent banding, first strike, or trample
 - Snowfall. mana spending restriction: add extra blue mana from Islands usable only for cumulative upkeep costs
 - General Jarkeld. combat declaration or attack and block requirements: swap blockers between two blocked attacking creatures if legal
-- _____ _____ Rocketship. excluded format or silver-border mechanic: name stickers and counting sticker letters are outside supported paper rules
 - Emblazoned Golem. mana spending restriction: spend only colored mana on kicker X with at most one mana of each color
 - Imperiosaur. mana spending restriction: spend only mana produced by basic lands to cast this spell
 - Shimatsu the Bloodcloaked. conditional or compound replacement effect: sacrifice any number of permanents as this enters to enter with that many counters
@@ -1166,18 +1140,14 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Struggle for Sanity. per-player or per-target repeated choice: alternate exiling cards from opponent's revealed hand until empty then split them
 - Snowblind. combat declaration or attack and block requirements: branch X on attacking vs controller's snow lands and cap toughness reduction at toughness minus 1
 - Paladin of Prahv. custom or unparsed keyword mechanic: forecast reveals from hand during upkeep to create a delayed damage life-gain trigger
-- A Good Day to Pie. excluded format or silver-border mechanic: name stickers are outside supported paper rules
-- Croakid Amphibonaut. excluded format or silver-border mechanic: stickered permanents are outside supported paper rules
 - Kjeldoran Royal Guard. redirect damage replacement: redirect all combat damage from unblocked creatures to you onto this creature
 - Cyclone. cost modification from target or activation condition: variable upkeep mana payment per wind counter gating global damage
 - Chaos Lord. track turn or game history: branch control transfer on permanent count parity and haste unless entered this turn
-- Unlawful Entry. excluded format or silver-border mechanic: art stickers are outside supported paper rules
 - Boarding Action. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
 - Kemba's Legion. combat declaration or attack and block requirements: block one additional creature per Equipment attached to this creature
 - Roiling Horror. custom or unparsed keyword mechanic: variable Suspend X with X nonzero plus CDA power and toughness from life difference
 - Krovikan Horror. unmodeled zone or card property: check graveyard order for a creature card directly above this card
 - Peace Talks. delayed trigger or lasting effect on exiled or tracked card: restrict attacks and targeting across both this turn and next turn
-- Grabby Tabby. excluded format or silver-border mechanic: stickered permanents are outside supported paper rules
 - Vizier of the Anointed. rare trigger event or condition: trigger when you activate an eternalize or embalm ability
 - Flying Drone. cost modification from target or activation condition: reduce activation cost if another flying creature entered under your control this turn
 - Pulse of the Dross. per-player or per-target repeated choice: target player chooses three cards in hand to reveal for you to discard one, then compare hand sizes
@@ -1186,7 +1156,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Cornered Market. limit or prevent game actions: block casting spells or playing nonbasic lands sharing a name with any nontoken permanent
 - Vampiric Embrace. track turn or game history: trigger when a creature dealt damage by enchanted creature this turn dies
 - Hipparion. combat declaration or attack and block requirements: blocking tax requiring mana payment to block creatures with power 3 or greater
-- Make a _____ Splash. excluded format or silver-border mechanic: name stickers and counting letters in stickers are outside supported paper rules
 - Pure Energy. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
 - Leeches. unmodeled zone or card property: remove only poison counters from target player and deal damage equal to counters removed
 - Glyph of Delusion. track turn or game history: target a creature blocked by target Wall this turn and grant counter-gated untap lock
@@ -1232,7 +1201,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Delif's Cube. combat declaration or attack and block requirements: delayed trigger on target creature attacking unblocked to assign no damage and add a counter
 - Reviving Vapors. remember choices or objects across steps: reveal top three, put one in hand, gain life equal to that chosen card's mana value, bin the rest
 - Lost in Thought. limit or prevent game actions: let enchanted creature's controller exile three graveyard cards to ignore the Aura's lock for the turn
-- Goblin Airbrusher. excluded format or silver-border mechanic: stickers and art stickers are outside supported paper rules
 - Lightning Surge. conditional or compound replacement effect: prevent damage prevention for a single spell's damage event under threshold
 - Thought Dissector. remember choices or objects across steps: reveal until an artifact card or X cards, put artifact under your control, sacrifice source
 - Krovikan Vampire. track turn or game history: reanimate creatures dealt damage by this creature that died this turn and sacrifice them when you lose control
@@ -1256,7 +1224,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Guard Dogs. remember choices or objects across steps: choose a permanent you control and prevent combat damage from target creature if they share a color
 - Keldon Battlewagon. remember choices or objects across steps: read the power of the creature tapped to pay an activation cost
 - Pure Intentions. rare trigger event or condition: delayed trigger returning cards discarded by opponent spells or abilities back to hand
-- Tusk and Whiskers. excluded format or silver-border mechanic: ability stickers and stickers are outside supported paper rules
 - Barrow Ghoul. unmodeled zone or card property: upkeep sacrifice unless you exile specifically the top creature card of your graveyard
 - Tidal Flats. per-player or per-target repeated choice: for each attacking nonflying creature, its controller may pay mana or its blockers gain first strike
 - Death-Mask Duplicant. copy or grant abilities referencing the granting permanent: copy a list of keywords including landwalk and protection from imprinted graveyard cards
@@ -1302,14 +1269,12 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Rhystic Syphon. conditional or compound replacement effect: skip both target player life loss and controller life gain if target player pays mana
 - Urza's Miter. rare trigger event or condition: trigger on an artifact dying only if it was not sacrificed
 - Transporter Malfunction. custom or unparsed keyword mechanic: beam me up casts from graveyard by returning a creature to hand
-- Wee Champion. excluded format or silver-border mechanic: stickers and art stickers are outside supported paper rules
 - Azra Bladeseeker. per-player or per-target repeated choice: each player on your team may discard and draw
 - Giant Albatross. track turn or game history: iterate every creature that dealt damage to this creature this turn with per-controller life payment
 - Balduvian Shaman. change text or color words: replace all instances of one color word with another on target white enchantment
 - Common Cause. remember choices or objects across steps: check whether all nonartifact creatures on the battlefield share a common color
 - Clockwork Swarm. limit or prevent game actions: cap total counters on this creature at four during an X-cost activated ability
 - Mount Velus Manticore. remember choices or objects across steps: reflexive trigger dealing damage equal to the number of card types of the discarded card
-- Sword-Swallowing Seraph. excluded format or silver-border mechanic: name stickers are outside supported paper rules
 - City in a Bottle. excluded format or silver-border mechanic: filtering cards by original printing expansion is outside supported paper rules
 - Deep Water. conditional or compound replacement effect: replace mana produced by tapping your lands this turn with blue mana
 - Dwarven Sea Clan. combat declaration or attack and block requirements: activate only before the end of combat step and check target controller's Island
@@ -1328,7 +1293,6 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Pyramids. conditional or compound replacement effect: replace next destruction of target land with removing marked damage without tapping
 - Lobotomy. remember choices or objects across steps: search three zones for all cards sharing the name of the nonbasic card just chosen from hand
 - Flowstone Sculpture. choose from a set of keywords or counter kinds: choose between a +1/+1 counter or permanent flying, first strike, or trample
-- _____ Balls of Fire. excluded format or silver-border mechanic: name stickers and counting letters in stickers are outside supported paper rules
 - Runesword. track turn or game history: delayed trigger when targeted creature leaves plus no-regenerate and die-to-exile for creatures it damages
 - Wood Elemental. conditional or compound replacement effect: sacrifice any number of untapped Forests on entry and set base stats to that sacrificed count
 - Fasting. conditional or compound replacement effect: optionally skip your draw step to gain 2 life
@@ -1341,9 +1305,7 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Arcane Savant. excluded format or silver-border mechanic: draft-time exile and copy-casting are outside supported paper rules
 - Tainted Specter. remember choices or objects across steps: target player discards unless topdecking from hand and damages all if they actually discarded
 - Mirrorwood Treefolk. redirect damage replacement: redirect the next damage dealt to this creature this turn to any target
-- Roxi, Publicist to the Stars. excluded format or silver-border mechanic: art stickers are outside supported paper rules
 - Wiitigo. track turn or game history: track whether this creature blocked or was blocked since your last upkeep
-- Scared Stiff. excluded format or silver-border mechanic: stickered permanents are outside supported paper rules
 - Dracoplasm. conditional or compound replacement effect: sacrifice any number of creatures on entry setting base power and toughness to their totals
 - Blazing Effigy. track turn or game history: sum damage dealt to this creature this turn specifically by other sources with the same name
 - Ward of Piety. redirect damage replacement: redirect the next 1 damage dealt to enchanted creature this turn to any target
@@ -1356,10 +1318,8 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Grim Reminder. track turn or game history: check which opponents cast a spell this turn sharing the name of a revealed library card
 - Torrent of Lava. copy or grant abilities referencing the granting permanent: while on the stack, grant all creatures a tap ability preventing damage from this spell
 - Reap Intellect. remember choices or objects across steps: exile up to X hand cards and search three zones for cards sharing each exiled card's name
-- Big Winner. excluded format or silver-border mechanic: stickered permanents are outside supported paper rules
 - Superior Numbers. remember choices or objects across steps: compute the excess of your creature count over a second target opponent's creature count
 - Shimian Night Stalker. redirect damage replacement: redirect all damage dealt to you this turn by target attacking creature onto this creature
-- Sanguine Sipper. excluded format or silver-border mechanic: stickered permanents are outside supported paper rules
 - Wojek Apothecary. remember choices or objects across steps: prevent next 1 damage to target creature and every other creature sharing a color with it
 - Quarum Trench Gnomes. conditional or compound replacement effect: permanently replace white mana produced by tapping target Plains with colorless mana
 - Stunted Growth. per-player or per-target repeated choice: target player chooses three cards from their hand and puts them on top of their library in any order
@@ -1424,60 +1384,41 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Pyretic Hunter. excluded format or silver-border mechanic: draft-time card count noting is outside supported paper rules
 - Noble Banneret. excluded format or silver-border mechanic: draft-time card name noting is outside supported paper rules
 - Bone Shaman. track turn or game history: grant a continuous rule disabling regeneration for creatures dealt damage by this creature this turn
-- Balloon Stand. excluded format or silver-border mechanic: Attraction visits are outside supported paper rules
-- Storybook Ride. excluded format or silver-border mechanic: Attraction visits are outside supported paper rules
-- Pick-a-Beeble. excluded format or silver-border mechanic: Attraction visits and prizes are outside supported paper rules
 - Advantageous Proclamation. excluded format or silver-border mechanic: Conspiracy deck-size modification is outside supported paper rules
 - Amulet of Quoz. excluded format or silver-border mechanic: ante is outside supported paper rules
-- Ancestral Hot Dog Minotaur. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Apex Observatory. remember choices or objects across steps: choose a card type shared among two exiled cards used to craft this artifact
 - Backup Plan. excluded format or silver-border mechanic: Conspiracy extra starting hand is outside supported paper rules
 - Ballista Wielder. remember choices or objects across steps: prevent blocking only if the target creature was actually dealt damage this way
 - Blitzwing, Adaptive Assailant. choose from a set of keywords or counter kinds: choose flying or indestructible at random at beginning of combat
 - Bound. remember choices or objects across steps: read the number of colors of the creature sacrificed as part of resolution
 - Bronze Tablet. excluded format or silver-border mechanic: ante is outside supported paper rules
-- Carnival Elephant Meteor. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Channel. mana spending restriction: special mana-ability-timing rule allowing paying 1 life for colorless mana until end of turn
 - Chaos Orb. excluded format or silver-border mechanic: physical dexterity flipping is outside supported paper rules
-- Contortionist Otter Storm. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Contract from Below. excluded format or silver-border mechanic: ante is outside supported paper rules
-- Cool Fluffy Loxodon. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Cosmium Catalyst. remember choices or objects across steps: choose an exiled card used to craft this artifact at random and cast it free
-- Cursed Firebreathing Yogurt. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Darkpact. excluded format or silver-border mechanic: ante is outside supported paper rules
-- Deep-Fried Plague Myr. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Demonic Attorney. excluded format or silver-border mechanic: ante is outside supported paper rules
-- Demonic Tourist Laser. excluded format or silver-border mechanic: sticker sheets are outside supported paper rules
 - Development. per-player or per-target repeated choice: repeat three times letting any opponent have you draw a card instead of creating a token
 - Dinosaur Headdress. remember choices or objects across steps: choose an exiled creature card used to craft this Equipment and make equipped creature copy it
 
 ## Batch 13 (names 1,771 to 1,876)
 
-- Eldrazi Guacamole Tightrope. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Elemental Time Flamingo. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Emissary's Ploy. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Enduring Angel. conditional or compound replacement effect: replace lethal life loss with transforming and setting life to 3 or losing the game
-- Eternal Acrobat Toast. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Expensive Taste. turn permanent face down or track face-down state: exile opponent's top two cards face down while allowing controller to look at and play them
 - Eye of Ojer Taq. custom or unparsed keyword mechanic: craft with two cards sharing a card type across battlefield and graveyard
 - Fall. remember choices or objects across steps: target player reveals two random hand cards and discards each nonland card revealed this way
 - Falling Star. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Familiar Beeble Mascot. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Flameshape. turn permanent face down or track face-down state: exile top two cards face down playable while you control a Wizard
 - Flamethrower Sonata. remember choices or objects across steps: reflexive trigger on discarding an instant or sorcery dealing its mana value in damage
 - Flesh. remember choices or objects across steps: put counters on a second target equal to the power of the creature card exiled from a graveyard
-- Geek Lotus Warrior. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Giant Mana Cake. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Gideon, Battle-Forged. combat declaration or attack and block requirements: force target opponent creature to attack specifically this planeswalker next turn
-- Goblin Coward Parade. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Happy Dead Squirrel. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Hauken's Insight. linked exile or cast-from-zone permission: once per turn cast or play a card exiled face down with this permanent free
 - Holy Frazzle-Cannon. remember choices or objects across steps: put counters on equipped creature and each other creature you control sharing a creature type with it
 - Invasion of Arcavios. unmodeled zone or card property: search library, graveyard, or outside the game for an instant or sorcery card
 - Invasion of Gobakhan. cost modification from target or activation condition: increase the cast cost by 2 specifically for the card exiled by this trigger
 - Invasion of Tarkir. remember choices or objects across steps: reveal any number of Dragon cards from hand for a reflexive damage trigger scaling with reveal count
 - Jacob Hauken, Inspector. turn permanent face down or track face-down state: exile from hand face down with look permission and optional transform payment
-- Jetpack Death Seltzer. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Jetsam. per-player or per-target repeated choice: cast up to one free spell from each opponent's graveyard with exile-on-graveyard replacement
 - Jeweled Bird. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Kaldring, the Rimestaff. conditional or compound replacement effect: play target snow permanent card from graveyard this turn with an enters-tapped rider
@@ -1486,33 +1427,17 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Megatron, Destructive Force. redirect damage replacement: redirect excess damage from a reflexive artifact-sacrifice trigger to creature's controller and convert
 - Metzali, Tower of Triumph. remember choices or objects across steps: choose and destroy a creature at random that attacked this turn
 - Misty Salon. unmodeled zone or card property: count unlocked doors across Room enchantments you control for token power and toughness
-- Misunderstood Trapeze Elf. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Muzzio's Preparations. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Mystic Doom Sandwich. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Narrow-Minded Baloney Fireworks. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Night Brushwagg Ringmaster. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Notorious Sliver War. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - O-Kagachi Made Manifest. per-player or per-target repeated choice: defending player chooses a nonland card in your graveyard to return and buff power by its mana value
 - Path of Mettle. combat declaration or attack and block requirements: count attackers sharing any of four keywords to trigger transform
-- Phyrexian Midway Bamboozle. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Playable Delusionary Hydra. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Polluted Cistern. remember choices or objects across steps: count distinct card types among the batch of cards just milled from library
 - Power Play. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Primal Elder Kitty. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Prowl, Stoic Strategist. rare trigger event or condition: trigger whenever a player plays a card exiled with this permanent
 - Rebirth. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Revel in Silence. limit or prevent game actions: prohibit opponents from activating planeswalkers' loyalty abilities this turn
 - Rise. remember choices or objects across steps: split card with Fall whose other half needs random reveal and conditional discard
-- Sassy Gremlin Blood. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Shahrazad. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Slimy Burrito Illusion. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Snazzy Aether Homunculus. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Sovereign's Realm. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Space Fungus Snickerdoodle. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Spooky Clown Mox. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Squid Fire Knight. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Squishy Sphinx Ninja. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Sticky Kavu Daredevil. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Sundering Titan. per-player or per-target repeated choice: choose one land of each basic land type on enter or leave and destroy them
 - Suppression Ray. remember choices or objects across steps: pay any amount of energy to put stun counters on up to that many creatures actually tapped this way
 - Tempest Efreet. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
@@ -1524,28 +1449,12 @@ Each card is listed once under its main blocker. These notes describe the missin
 - Toralf's Hammer. copy or grant abilities referencing the granting permanent: grant equipped creature an ability that unattaches and bounces this Equipment
 - Toralf, God of Fury. rare trigger event or condition: trigger on excess noncombat damage to an opponent's creature or planeswalker and redirect excess to another target
 - Trade Secrets. per-player or per-target repeated choice: opponent may repeat mutual draws arbitrarily many times
-- Trained Blessed Mind. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Trendy Circus Pirate. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Turntimber Symbiosis. conditional or compound replacement effect: add three +1/+1 counters on entry only if the creature put onto battlefield from Dig has mana value 3 or less
-- Unassuming Gelatinous Serpent. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Unexpected Potential. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Unglued Pea-Brained Dinosaur. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Unhinged Beast Hunt. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Unique Charmed Pants. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Unsanctioned Ancient Juggler. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Unstable Glyphbridge. per-player or per-target repeated choice: for each player choose a creature with power 2 or less to spare before destroying all others
-- Unstable Robot Dragon. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Urza's Dark Cannonball. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Uvilda, Dean of Perfection. copy or grant abilities referencing the granting permanent: grant an exiled card custom upkeep counter-removal and discounted cast triggers
-- Vampire Champion Fury. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Weird Angel Flame. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Werewolf Lightning Mage. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Wild Ogre Bupkis. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Worldknit. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 - Wretched Bonemass. copy or grant abilities referencing the granting permanent: sum power and copy keywords including protection from exiled cards used to craft this
-- Wrinkly Monkey Shenanigans. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Yawgmoth Merfolk Soul. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
-- Zombie Cheese Magician. excluded format or silver-border mechanic: sticker sheets, Conspiracies, ante, dexterity, or subgames are outside supported paper rules
 
 ## Part H left-out cards (revisited)
 

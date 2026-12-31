@@ -709,6 +709,8 @@ No card is read in two different ways. The records differ only in the words for 
 | Bronze Cudgels | Each resolution of this ability this turn counts, this one and copies included. The size is set once (CR 608.2h, 611.2c). |
 | Evolving Door | The number of colours is read from the sacrificed creature as it last was. The exiled card is cast for its cost while the ability resolves (CR 608.2g, 608.2h). |
 | Unblinking Observer | From a graveyard a card with disturb can only be cast for that cost, so mana for "a disturb cost" is mana for such a card there (CR 106.6, 702.146a). |
+| Mana-Charged Dragon | Each player pays in turn, the Dragon's controller first, and X is what all paid together (CR 101.4). |
+| Brightflame | A colourless target is dealt the damage alone. The life counts all damage that was really dealt (CR 105.2c, 120.4). |
 | Heartseeker, Hold for Ransom | The ability belongs to the creature, and the name in it means the permanent that grants it (CR 109.5, 201.5). |
 | Biomantic Mastery | The two targets are different players. Each number is counted right before its draw (CR 115.3, 608.2c). |
 
@@ -733,10 +735,11 @@ was also checked against the official rulings for the card.
 | Cultivator Drone | The mana can pay a cost with {C} in it for a spell or an ability (CR 106.6, 107.4c). |
 | Nivea, Beloved Battlemage | The creature is removed from combat also if it was untapped already (CR 506.4, 608.2d). |
 | Swallow Whole | A copy puts the counter on the creature that was tapped for the original (CR 707.10). |
-| Tolabow, Loch Rascal | The rule about deck building has no effect in a game (CR 903.5). |
+| Tolabow, Loch Rascal | The rule about deck building is a filter over cards, plus one more color that all its instants and sorceries share (CR 903.5e). |
 | Sivvi's Valor | The damage goes to whoever controls the spell. It still comes from the same source (CR 614.9). |
 | Thunderkin Awakener | Its toughness is compared when it attacks and again on resolution. The returned card is sacrificed only if it is still the same permanent (CR 400.7, 608.2b, 603.7c). |
 | Combadge | The copy becomes a token. The trigger that it grants checks for the other creature twice (CR 603.4, 707.10f). |
+| Arcanum Wings | Both Auras change places at the same moment, and only if the new one can enchant the same creature (CR 702.65a). |
 | Artificer's Hex | It doesn't trigger if the Equipment isn't attached to a creature. The one that has it on resolution is destroyed (CR 603.4). |
 | Defensive Formation | The defending player divides the damage of each creature that attacks them, trample included (CR 510.1c). |
 | Ninja's Kunai | The Equipment deals the damage as it last was. Only its own controller can sacrifice it (CR 608.2h, 701.21a). |
@@ -744,6 +747,131 @@ was also checked against the official rulings for the card.
 | Serene Sleuth | One Clue after the other, then every creature stops being goaded by anybody (CR 701.15, 701.16a). |
 | Tyrannical Pitlord | The choice is made as it enters and holds for that creature only, also if the Pitlord has left (CR 400.7, 607.2d, 608.2h). |
 | Rowen | The card is revealed as it is drawn, and the trigger waits until the whole draw is done (CR 603.3, 701.20a). |
+
+## Batch 37
+
+The second writer drafted all 57 open records from the printed text before reading the first drafts. The two agree on every
+card in this list, and the rulings were read as well.
+
+| Card | Review decision |
+| --- | --- |
+| Balefang the Unslayable | The token belongs to the opponent who creates it, and it stays goaded as long as it is there (CR 111.2, 701.15). |
+| Goblin Goon | Both numbers are compared as attackers or blockers are declared (CR 508.1c, 509.1b). |
+| Welcome to the Fold | The toughness is looked at once, on resolution. A copy also remembers that madness was paid (CR 608.2h, 702.35a, 707.10). |
+| Wumpus Aberration | The target decides, and the creature enters under their control (CR 110.2a, 608.2d). |
+| Anthem of Rakdos | It triggers for each attacker, and its own damage is doubled too (CR 508.3, 614.1a). |
+| Meletis Charlatan | The spell's controller also controls the copy and may choose its targets (CR 707.10, 707.10c). |
+| Undergrowth | One of two shields, depending on the cost that was paid (CR 601.2b, 615.1a). |
+| Loxodon Peacekeeper | Its controller chooses only if several players are tied (CR 608.2d). |
+| Avenging Druid | Without a land the whole library is put into the graveyard (CR 608.2c, 701.20a). |
+| Nether Shadow | A card is above another one if it was put into the graveyard later. It is checked twice (CR 404.2, 603.4). |
+| Laccolith Rig | It is about the creature that became blocked, also if the Aura has moved since (CR 603.10, 608.2h). |
+| Blazing Torch | The Torch deals the damage, and the creature's ability has the target (CR 109.5, 608.2h). |
+| Mind Carver | Its bonus is one or the other, and one opponent with eight cards is enough (CR 102.3). |
+| Darigaaz, the Igniter | The colour is chosen after the payment, and the hand is counted right after it was revealed (CR 608.2c, 608.2d). |
+| Spoils of the Vault | If no card has the name, the whole library is exiled and each card costs one life (CR 201.4, 608.2h). |
+| Guinan, Ancient Advisor | The counters that were really put on creatures count, two on one creature too (CR 122.6, 608.2h). |
+| Overgrown Pest | A card with two faces, transforming or modal (CR 712.1). |
+
+## Batch 38
+
+The second writer drafted 38 records from the printed text before reading the first drafts. The other cards need a
+mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Psychic Pickpocket | The target is chosen when it has connived (CR 603.12, 701.50b). |
+| Advice from the Fae | The number of cards depends on a strict majority of creatures (CR 107.1). |
+| Bone Dancer | The top creature card is the one that was put into that graveyard last (CR 404.2). |
+| Clay Champion | Each full pair of mana of a colour counts, as it was paid for the spell (CR 106.6, 608.2h). |
+| Goblin Flectomancer | All targets are changed or none (CR 115.7a). |
+| Flame Wave | One damage event for the target and the creatures of that player, or of the planeswalker's controller (CR 120.4). |
+| Krovikan Sorcerer, Casting of Bones | The discarded card is one of those that were just drawn (CR 608.2c). |
+| Cerebral Eruption | It goes from the stack straight to its owner's hand, so it is never in the graveyard (CR 608.2n). |
+| Coralhelm Chronicler | A card has a kicker ability if it has kicker or multikicker (CR 702.33a, 702.33c). |
+| Leonin Bola | The creature's ability unattaches the Equipment that grants it (CR 201.5, 701.3d). |
+| Blow Your House Down | Only Walls among the targets that are still legal are destroyed (CR 608.2b). |
+| Trophy Hunter | Flying is looked at as the creature last was on the battlefield (CR 603.10a). |
+| Primitive Etchings | The card is revealed as it is drawn (CR 701.20a). |
+| March of Burgeoning Life | The mana value of the target is compared with X, however much was paid (CR 107.3a, 601.2f). |
+| Goblin Lyre | The creatures of the planeswalker's controller count if a planeswalker is the target (CR 705.2). |
+| Brothers Yamazaki | Three or more of them follow the legend rule again (CR 704.5j). |
+
+## Batch 39
+
+The second writer drafted 29 records from the printed text before reading the first drafts. The other cards need a
+mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Shuriken | The equipped creature's subtype is looked at on resolution, or as it last was. The first draft saves it with the cost, and the two differ only if it changes in between (CR 608.2h). |
+| Check for Traps | If no card could be exiled, the controller loses the life (CR 608.2c). |
+| Invasive Surgery | The card types are counted after the spell was countered, so that card counts too (CR 608.2c, 701.6a). |
+| Timeline Inquiry | Teamwork is an additional cost, and the spell remembers if it was paid (CR 702.194a, 702.194b). |
+| Council of the Absolute | The name can't be that of a card that is only a creature or only a land (CR 201.4). |
+| Concussive Bolt | Creatures that arrive later can't block either, because nothing about the creatures themselves changes (CR 611.2c). |
+| Ballroom Brawlers | One choice for both creatures (CR 608.2d). |
+| Grisly Sigil | A copy made for casualty can already have dealt the damage that the original looks for (CR 702.153a). |
+| Haphazard Bombardment | Two permanents with a counter are enough for the trigger, but one with indestructible is never picked (CR 603.4, 702.12b). |
+
+## Batch 40
+
+The second writer drafted 34 records from the printed text before reading the first drafts. Twenty are settled; the
+other fourteen need a mechanism of their own. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Builder's Bane | Only artifacts that were put into a graveyard count, for the player who controlled them (CR 608.2h). |
+| Burning of Xinye | The second player chooses after the first four lands are gone (CR 608.2c). |
+| Creepy Puppeteer | Part N's record is used: it names the other attacker itself, also when that creature has left combat. |
+| Death Spark | "Directly above" is the next card that was put there, and the order of a graveyard doesn't change (CR 404.2). |
+| Demonic Hordes | The controller chooses which opponent chooses, and only when nothing was paid (CR 608.2d). |
+| Dream Leash, Enthralling Hold | An untapped permanent is no choice only while the spell is cast. The Aura can enter attached to one in another way (CR 303.4f, 601.2c). |
+| Nebuchadnezzar | Only the revealed cards are discarded, not another one with the same name that stayed hidden (CR 701.9a, 701.20a). |
+| Quarry Colossus | With fewer cards than that in the library, the creature goes to the bottom (CR 401.7). |
+| Torrent Sculptor | The ability for the discarded card triggers even if the draw was not possible (CR 603.12). |
+
+## Batch 41
+
+The second writer drafted 40 records from the printed text before reading the first drafts. Twenty-two are settled here,
+and part N had settled three of them (Heat Wave, Reclamation, Combo Attack). Kudzu of batch 40 is here because it
+shares its rule with Steam Vines. The two agree on every card in this list.
+
+| Card | Review decision |
+| --- | --- |
+| Chaos Lord | The number of permanents counts as the ability resolves, not as it triggers (CR 608.2h). "As though it had haste" is haste itself on a creature without an ability that costs {T}. |
+| Coalition Honor Guard | Only spells and activated abilities have to aim at a Flagbearer, and new targets don't (CR 601.2c, 602.2b, 707.10c). |
+| Cytoshape | The creature to copy isn't a target and is chosen on resolution (CR 115.10a, 608.2d). |
+| Dispossess | Any number of the cards that were found, so none is allowed (CR 701.19b). |
+| Friendly Fire | Damage to the creature and to its controller are two instructions here, like in phase's records of similar cards. |
+| Imperiosaur | Mana from another land's triggered ability comes from that ability's source (CR 106.12a). |
+| Kudzu, Steam Vines | The controller of the land, as it last existed, chooses the next one. The Aura may stay where it is and then dies (CR 303.4c, 608.2h). |
+| Rise | Fall reveals first, and only revealed cards are discarded (CR 701.9a). |
+| Suppress | The end step belongs to the next turn of that player, not to the current one. |
+| Three Wishes | The look lasts as long as the cards are exiled, longer than the permission to play them (CR 406.3). |
+| Vampiric Embrace | The enchanted creature gets the counter, not the one that died. |
+
+## Settled when the engine could play them
+
+Both drafts said the same, and only the engine was missing something: Squee, Dubious Monarch; Liesa, Shroud of Dusk;
+Raul, Trouble Shooter; Ninja Teen; Havengul Lich; Anrakyr the Traveller (batch 21); The Golden Throne; Aether Revolt
+(batch 23).
+
+| Card | Review decision |
+| --- | --- |
+| Academic Probation | The name is chosen on resolution and kept with the rule that lasts until your next turn (CR 611.2a). |
+| Alpine Moon | Only a nonbasic land card can be named. The land loses its types and abilities before it gains the new one (CR 305.7, 613.1f). |
+| Aquamorph Entity | The chosen size is part of the copiable values, and the choice is made again as it is turned face up (CR 614.1e, 707.2). |
+| Aura Barbs | Two waves: the second one comes after the first, and an Aura deals its damage itself (CR 608.2c). |
+| Celestial Convergence | With a tie for the highest life total the game is a draw, and nobody loses it (CR 104.4c). |
+| Harsh Justice, Pale Moon, Prairie Dog | A rule for the turn, which also reaches what arrives later (CR 611.2c). |
+| Invasive Surgery | Corrected: its controller looks for the cards, not the player whose cards they are (CR 701.19a). |
+| Lost Legacy | Only cards that were in the hand count for the draw (CR 608.2h). |
+| Maze's Mantle | Toxic counts from the card and from what gives it (CR 702.164b). |
+| Meddle, Rebound | The new target has to be another one and of the named kind, or nothing changes (CR 115.7a). |
+| Oath of Ghouls, Oath of Mages, Oath of Scholars | The player whose upkeep it is chooses the opponent. The comparison is a part of the target, so it is made again on resolution (CR 115.1, 608.2b). |
+| Widespread Brutality | The Army deals the damage, with the power it has after it grew (CR 608.2c). |
+| Withering Wisps | The Swamps are counted for each activation (CR 602.5b). |
 
 ## Batch 21 independent review
 
@@ -797,6 +925,12 @@ The independent records for all 60 cards are preserved in the first commit of
 | Drana, the Last Bloodchief | Puts the defending player's chosen graveyard card onto the battlefield with its counter and added subtype. | CR 508.5, 608.2d, 611.2e. The subtype is present as it enters and lasts for that incarnation. |
 | Serra the Benevolent | The emblem changes the loss of life caused by damage while its controller controls a creature. | CR 114.4, 120.4c, 120.4d, 614.1a. The ruling preserves lifelink and commander-damage tracking, and leaves ordinary life loss alone. |
 | Auspicious Starrix | Counts mutations on the merged permanent at resolution, or uses its last count after departure. The exile sequence remembers the matching cards for the shared entry. | CR 400.7j, 608.2c, 608.2h, 702.140d. The other exiled cards stay in exile. |
+
+## Part N's eight records
+
+Rowen, Primitive Etchings, Keranos and Arcanum Wings had a second record already. Inquisitor Eisenhorn, Elvish Refueler, Gather
+Specimens and Shaman's Trance have one now, in [second-part-n.json](second-part-n.json). All eight agree with
+[part-n-first.json](part-n-first.json).
 
 ## The drafts that compiled without a second reading
 
@@ -980,7 +1114,7 @@ Both writers had the same fault in No Quarter: the importer compared the power o
 | Pollywog Symbiote | Phase's trigger is used: its condition is also checked when the ability resolves. | CR 603.4 |
 | Invasion of New Capenna, Lavinia, Azorius Renegade | Phase's triggers say the same, so our parts are gone. | |
 
-Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal are out of `accepted.json` again. Their first line changes which cards a Commander deck can have (CR 903.5), and our deck check doesn't know those two rules yet. Their records are in the files of batches 35 and 36.
+Grizzlegom, Hurloon Hero and Tolabow, Loch Rascal had to wait for a deck check that knows their first line (CR 903.5e). It is a record of its own now, `Rulebreaker` with a filter over the cards of a deck, and `keep` no longer hides it.
 
 ## The 31 fronts of part S
 
@@ -1174,3 +1308,21 @@ The first drafts are in [part-n-first.json](part-n-first.json), my independent o
 | Arcanum Wings | Equivalent. If the Aura from the hand can't enchant the creature, nothing is exchanged. | CR 701.12, 702.65 |
 | Gather Specimens | Equivalent. It changes who controls creatures as they enter, whichever way they come, also tokens. | CR 614.1a, 616.1 |
 | Shaman's Trance | Equivalent. Other players' cards count as cards in your graveyard, so flashback can be used too. | CR 609.4a |
+
+## Part R: Unfinity, part Q's records
+
+Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my independent ones in [second-q.json](second-q.json). I committed each of mine before I opened theirs: 62 cards, 48 sticker sheets and Nim Deathmantle. I compared the compiled forms, with part Q's importer. 95 of the 111 are the same form. The other 16 are here. All 111 are accepted, and 110 compile. Captain Rex Nebula waits for a word.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Balloon Stand; Done for the Day; Goblin Airbrusher; Wee Champion; Magar of the Magic Strings; Nim Deathmantle; Unhinged Beast Hunt | Equivalent. Only a player can sacrifice what they control, a card in your graveyard is yours, and "instead" is two conditions that exclude each other. | CR 614.1a, 701.21a |
+| Black Hole | Mine. It is one instruction, so all creatures are destroyed at the same time and see each other die. The first draft destroys the first one alone. | CR 608.2c, 603.10a |
+| Roxi, Publicist to the Stars | Mine. "Up to two" already allows none, so there is no separate "you may". | CR 608.2d |
+| Hall of Mirrors | First. The chosen creature doesn't become a copy of itself, so it stays legendary. My property only works while targets are chosen. | CR 707.2 |
+| Last Voyage of the _____ | First. It becomes an Aura and returns the creature with or without the sticker. Mine made both depend on it. | ruling of 2022-10-07 |
+| Clandestine Chameleon; Lineprancers; Myra the Magnificent; Pair o' Dice Lost | First. Mine say the same, in words that the importer doesn't have. | CR 608.2d, 509.1c, 603.7c |
+| Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. The importer only takes creature types away, so the card is refused until it can do both. | CR 205.1a, ruling of 2022-10-07 |
+
+Finishing Move was wrong in my first version: the damage depended on the sticker. The note of part Q named it before I compared, and I corrected it (CR 608.2c). Comet, Stellar Pup needs no record.
+
+**Missing word:** `RemoveAllSubtypes` with the set `Artifact` for an effect that ends (Captain Rex Nebula).
