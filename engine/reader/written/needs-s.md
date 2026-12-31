@@ -94,7 +94,7 @@ line of Arcane Savant, Caller of the Untamed and Volatile Chimera happens before
   step looks back at the wrong one (`goes_on` in `chain`). With Flesh // Blood fused and a condition on the counters, Blood would deal no damage
   when Flesh's card is gone. The draft of Flesh has no condition for that reason.
 
-## A random card from all of Magic, and "Partner—King and Queen"
+## A random card from all of Magic, and "Partner:King and Queen"
 
 - The King of Grixis and The Queen of Wolves have records in `accepted.json` with words that nobody has built yet. Commander doesn't
   allow either card.

@@ -101,7 +101,12 @@ priv fn any_number_cost(n: std.json.DocNode) -> Option<u32> {
         for i in 0..all.len() { if given_up_discount(item(all, i)) is .Some(less) { return .Some(less) } }
     }
     // The spell itself counts them, and its cost stays the same.
-    if n.get("abilities") is .Some(all) && mentions(all, "AdditionalCostPaymentCountFor") { .Some(0) } else { .None }
+    if n.get("abilities") is .Some(all) && (mentions(all, "AdditionalCostPaymentCountFor") || sacrifices_any(n, paid)) { .Some(0) } else { .None }
+}
+/// "Sacrifice any number of creatures", and the spell counts them. Phase writes the same number for "sacrifice X creatures".
+priv fn sacrifices_any(n: std.json.DocNode, paid: std.json.DocNode) -> bool {
+    tag(paid) == "Sacrifice" && number_or(paid, "count") == .Some(4294967295) && n.get("abilities") is .Some(all) && mentions(all, "FilteredTrackedSetSize") &&
+        std.text.ascii_lower_str(text_in(n, "oracle_text")).contains("sacrifice any number of ")
 }
 
 priv fn cast_price_of(n: std.json.DocNode, mut b: cards.Book) -> cards.Price fails { Unsupported } {
@@ -124,7 +129,7 @@ priv fn spell_modes(list: std.json.DocNode, how: std.json.DocNode, words: std.js
     let prices = cards.ModeCosts {}
     if has_field(how, "mode_costs") {
         let costs = at(how, "mode_costs")?
-        if costs.len() != list.len() { fail Unsupported { what: "mode_costs without one price per mode" } }
+        if costs.len() != m.count.to_u64() { fail Unsupported { what: "mode_costs without one price per mode" } }
         let each: Vec<cards.Price> = []
         for i in 0..costs.len() {
             let mana = mana_of(item(costs, i))?
@@ -355,6 +360,8 @@ priv fn suspend_grant(e: std.json.DocNode, group: u64, mut r: Reading, duration:
     true
 }
 
+/// The way that a price asks for. Flashback is no way of its own on most cards, so other conditions can't ask for it like this.
+priv fn priced_variant(name: str) -> cards.WayKind fails { Unsupported } { if name == "Flashback" { .Flashback } else { cast_variant(name)? } }
 priv fn cast_variant(name: str) -> cards.WayKind fails { Unsupported } {
     match name {
         "Evoke" => .Evoke, "Escape" => .Escape, "Foretell" => .Foretell, "Warp" => .Warp,
@@ -429,9 +436,13 @@ priv fn madness_trigger(n: std.json.DocNode, place: u64, mut b: cards.Book) -> O
     only(step, "madness trigger", "|kind|effect|description|")?
     only(e, "MadnessCast", "|type|cost|")?
     if text_in(n, "mode") != "Discarded" || text_in(step, "kind") != "Spell" || zones.len() != 1 || text(item(zones, 0)) != "Exile" || tag(at(n, "valid_card")?) != "SelfRef" { fail Unsupported { what: "another madness trigger" } }
-    let cost = mana_of(at(e, "cost")?)?
+    let asked = at(e, "cost")?
+    // Madness for "{2}{B}, Pay 8 life."
+    let whole = if tag(asked) == "Composite" { b.price(price_for(asked, Reading { on_permanent: true }, mut b)?) } else { cards.Price { mana: mana_of(asked)?, extra: cards.NO_EXTRA } }
+    if whole.dynamic != cards.NO_AMOUNT || whole.alt != 0 { fail Unsupported { what: "madness for a cost that changes" } }
+    let cost = whole.mana
     // Only a card that asks how it was cast needs to know (CR 702.35).
-    let way = b.ways([cards.Way { kind: .Madness, from: .Exile, cost }]).first + 1
+    let way = b.ways([cards.Way { kind: .Madness, from: .Exile, cost, extra: whole.extra }]).first + 1
     let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.MadnessCast { price: b.add_cost(cost), way })]) })
     .Some(cards.Trigger { on: .Discards, whose: .Itself, place: place.to_u8(), does, discarded_to_exile: true })
 }
@@ -725,7 +736,7 @@ priv fn cast_choice_filter(n: std.json.DocNode, constraint: std.json.DocNode, mu
 
 /// A lasting grant applies to the object in its current zone (CR 400.7, 611.2a).
 priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards.Book, bottom_on_grave: bool = false) fails { Unsupported } {
-    only(e, "lasting CastFromZone", "|type|target|without_paying_mana_cost|mode|duration|driver|alt_ability_cost|")?
+    only(e, "lasting CastFromZone", "|type|target|without_paying_mana_cost|mode|duration|driver|alt_ability_cost|enters_tapped|")?
     if r.scope.is_some() || r.may { fail Unsupported { what: "a casting permission with a separate choice" } }
     let single_use = false
     if has_field(e, "driver") {
@@ -747,11 +758,25 @@ priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards
         add_step(mut r, .MayPlay { what: .LinkedExile, until, lands: false, free: yes(e, "without_paying_mana_cost"), spell_kinds, uses: if single_use { .One } else { .Any } })
         return
     }
+    let only_like = cards.NO_FILTER
     let what: cards.Ref = match tag(target) {
         "TrackedSet" => tracked_ref(target, r)?,
         "ParentTarget" | "SelfRef" => { only(target, "the card to play", "|type|")?; about(target, group, mut r, mut b)? }
         "Any" if r.has_moved => { only(target, "the card to play", "|type|")?; .Moved }
         "TrackedSetFiltered" | "ExiledBySource" => exiled_here(target, r)?,
+        // "Spells like this from among them": what was exiled just now, and a filter for the spell (CR 601.3e).
+        "And" if !single_use && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .ExileTop { .. } => {
+            only(target, "spells from among the cards just exiled", "|type|filters|")?
+            let parts = at(target, "filters")?
+            if parts.len() != 2 { fail Unsupported { what: "a lasting CastFromZone of cards with several filters" } }
+            let (linked, named) = if tag(item(parts, 0)) == "ExiledBySource" { (item(parts, 0), item(parts, 1)) } else { (item(parts, 1), item(parts, 0)) }
+            if tag(linked) != "ExiledBySource" { fail Unsupported { what: "a lasting CastFromZone of another group" } }
+            only(linked, "this exile group", "|type|")?
+            let place = Place.Stack
+            only_like = b.add_filter(filter(named, mut place, r, mut b)?)
+            if place != Place.Stack { fail Unsupported { what: "a lasting CastFromZone of cards from another zone" } }
+            .Moved
+        }
         "Typed" if !r.later => {
             let from = Place.Board
             let _ = filter(target, mut from, r, mut b)?
@@ -766,7 +791,9 @@ priv fn cast_later(e: std.json.DocNode, group: u64, mut r: Reading, mut b: cards
     if life && free { fail Unsupported { what: "a spell that is free and costs life" } }
     if bottom_on_grave && (lands || !free) { fail Unsupported { what: "a graveyard replacement on a paid cast or land play" } }
     add_step(mut r, .MayPlay { what, until, lands, free, after: if bottom_on_grave { .Bottom } else { .Usual }, uses: if single_use { .One } else { .Any } })
-    if life { add_step(mut r, .PlayForLife(what)) }
+    if life { add_step(mut r, .PermitTerms { what, term: .ForLife }) }
+    if only_like != cards.NO_FILTER { add_step(mut r, .PermitTerms { what, term: .Only(only_like) }) }
+    if yes(e, "enters_tapped") { add_step(mut r, .PermitTerms { what, term: .EntersTapped }) }
 }
 
 /// The legacy cast record encodes a graveyard replacement as a following move.
