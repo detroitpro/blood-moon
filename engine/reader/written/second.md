@@ -1802,3 +1802,13 @@ The four that waited, Break Out, Knight-Errant of Eos, Whiskervale Forerunner an
 | Ashnod's Cylix, Codie, Crabomination, Druid of the Emerald Grove, Etrata, Indomitable Creativity, Itazura, Lady Loki, Memories Returning, Moonlight Bargain, Stench of Evil, Swindler's Scheme, Sword-Point Diplomacy, Tempt with Immortality, The Parting of the Ways, Trepanation Blade | Mine. | |
 | Invasion of Alara | Open. If nobody casts one of the two cards, the one that isn't put into the hand has to go to the bottom too. `BottomOthers` with `all` does that now, and a lab has to compile it first. | text |
 | Umori, the Collector | Not written. The engine has no rule for companion yet, and the record left the word out. | CR 702.139 |
+
+## Part R: three more of part X's older list
+
+My own versions are in second-r-x.json. They were compiled in part L's lab of 03e6bc59, and all three wait for part L's round.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Heart-Shaped Herb | Part X's. In mine a sacrificed token made nobody the monarch, because the second "if you do" asked about the return. | text |
+| Bison Whistle | Part X's. Mine says the same in words that don't compile. | |
+| Gathering Stone | Both the same. | ruling |
