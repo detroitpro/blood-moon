@@ -655,4 +655,6 @@ The first drafts are in [combat-2.json](combat-2.json), the independent second o
 | Shredder, Shadow Master | First | CR 603.7 | The effect for the copies already sacrifices them at the end of combat. |
 | The Beamtown Bullies | Second | CR 400.7 | It could be read only in this form. What follows is about the new permanent, and the importer sees that now. |
 
+Three more drafts from the same file are accepted without an independent second record, because phase's own shorter records were in use and wrong: Cemetery Illuminator (phase loses that the spell has to share a card type with an exiled card), One with the Multiverse (it also casts from the top of the library for free) and Zefram Cochrane, Warp Pioneer (only on its controller's own turns). They were checked against the card texts after reading the drafts.
+
 Both writers had the same fault in No Quarter: the importer compared the power of a creature with its own. The accepted record is the same, and the importer compares the two creatures of the block now (CR 509.3d).
