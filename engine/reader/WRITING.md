@@ -625,3 +625,4 @@ Part V's words of the last evening:
 - A `TapCreatures` cost with `SharesQuality` `CreatureType` is paid with creatures that all have one type in common.
 - `RemoveCounter` with `AmongObjects` and `loyalty` counters can be a part of a flashback cost: the count for "X" is 4294967295, and 4294967293 when X can't be 0.
 - `locked_until_owners_turn: true` on the `ChangeZone` to the `Hand` that takes the place of a death: everybody sees the card there, and its owner can't play it until their next turn.
+- `from_permanent: true` on a `StackAbility` of the `kind` `Activated`: "from an artifact" without the word source means a permanent, so an ability of a card in a hand doesn't count (CR 109.2).
