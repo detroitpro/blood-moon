@@ -1530,6 +1530,20 @@ They play with phase's record or an older one of ours. I read each compiled form
 
 133 are right. **Dihada, Binder of Wills is wrong:** her second ability counts the cards that go to the graveyard, and `.Take` only counts the cards that were taken (`before_moves` gets `top` and not `rest`). So she never makes a Treasure (CR 608.2c).
 
+## Part R: part M's next 30 records (open-m2.json at 6600492a)
+
+My own versions are in [second-r-m.json](second-r-m.json), written before I opened part M's. 19 of them compile with part M's lab of 87df9be2. The compiled forms are the same, or say the same rules, for all but two.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Maddening Imp | Changed. "Each of those creatures" are the ones the active player controlled as the ability resolved. Part M's end step looks again and would also destroy a creature that came after combat. And "only before combat" ends with the first main phase, while `BeforeAttackersDeclared` still allows the beginning of combat. | CR 603.7c, 506.1 |
+| Impact Resonance | Part M, with X as the most targets. Every target has to get at least 1 damage. | ruling, CR 601.2d |
+| Reap, Emrakul's Evangel, Grime Gorger, Maddening Hex, Mysterio, Shape of the Wiitigo, Specter of Mortality | Part M. Mine used words that the importer doesn't have. | |
+| Agitator Ant, Radiant Lotus | Part M, by reading only: that lab refuses both. | |
+| Cosmic Cube, Kiora, Sovereign of the Deep, Perception Bobblehead, Velomachus Lorehold, Flamehold Grappler, Splinter, the Mentor, Insidious Dreams | Phase's record is right, as part M says in checked.json. | |
+
+The instructions of single cards in `listed_deeds.blood` follow the texts and rulings. One small thing: in Mist of Stagnation a player may untap fewer permanents than they have cards in the graveyard, also when every permanent is tapped and they would have to choose them.
+
 ## Part X: part T's round b55b6254
 
 48 new and 8 changed records of part T. My independent records are in [second-x-t.json](second-x-t.json). I wrote them from the printed text, the rulings and the rules, and committed them before I opened part T's. I had read the new words in WRITING.md, the importer's code with its comments and the titles of part T's commits first, so the two readings share their words. For Halfdane, Krovikan Vampire and Stalking Leonin I had also seen the earlier decisions above.
