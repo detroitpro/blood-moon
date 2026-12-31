@@ -36,6 +36,8 @@ priv struct Entrance {
     counters: Vec<EnteringCount>
     start_day: bool
     life_loss: u32
+    /// What replaces paying that life. The entering card is no longer in the library when it happens (CR 614.13b).
+    pays_instead: Option<DoInstead> = .None
     life_price: u32 = 0
     player_counters: Option<cards.EntryPlayerCounters> = .None
     discarded: state.Obj = state.NOTHING
@@ -165,6 +167,8 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
     if all.is_empty() { return }
     if under is .Some(seat) && s.player(seat).out { return }
     let settings = EntrySettings { host, tapped, under, loan: with_loan, face, face_down_card, transformed, meld, tapped_if }
+    let takes = !s.standing().is_empty() && s.standing().any({ a => a.takes_entries })
+    if takes { take_entries(t, all, under, settings, mut s)? }
     let sources = entry_sources(t, s)
     let plans: Vec<Entrance> = []
     let declined: Vec<state.Obj> = []
@@ -194,6 +198,7 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
         if !moving.is_empty() { move_all(t, moving, .Graveyard, mut s)? }
     }
     if plans.is_empty() {
+        if takes { state.commit(mut s, .ForgetEntries) }
         if still_there(s, simultaneous_sacrifice) is .Some(o) { move_all(t, [o], .Graveyard, mut s, true)? }
         return
     }
@@ -257,6 +262,9 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
     for i in 0..player_counts.len() {
         place_player_counters(player_counts[i].seat, player_counts[i].counter, player_amounts[i], mut s)
     }
+    if t.replaces() & cards.Proposed.PayLife.bit() != 0 {
+        for p in plans { if p.pays_instead is .Some(x) { do_instead(t, [x], mut s)? } }
+    }
     for i in 0..original_order.len() {
         if !(origins[i] is .Stack) { continue }
         let object = original_order[i]
@@ -270,6 +278,7 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
         tell_all(t, [News { on: .GetsCounters, object: x.object, who: x.who, counter: x.kind, amount: x.amount, had: x.had,
             first_counter_placement: x.first_counter_placement } for x in news], mut s)
     }
+    if takes { state.commit(mut s, .ForgetEntries) }
     let _ = check_ascend(t, mut s)
     after_departing(t, heard, from_grave, mut s)
     if departure is .Some((object, notices)) { finish_moves(t, [object], notices, [], mut s) }
@@ -278,7 +287,7 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
 }
 
 priv fn entry_controller(s: state.State, o: state.Obj, under: Option<state.Seat>) -> state.Seat {
-    under ?? (if s.object(o).zone == state.Zone.Stack { s.object(o).controller } else { s.object(o).owner })
+    s.entry_taker(o) ?? under ?? (if s.object(o).zone == state.Zone.Stack { s.object(o).controller } else { s.object(o).owner })
 }
 
 priv fn entry_face(t: cards.Book, s: state.State, o: state.Obj, settings: EntrySettings) -> Option<(u16, cards.Printed, bool)> {
@@ -308,7 +317,17 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
     let .Some((face, p, start_day)) = entry_face(t, s, object, settings) else { return .None }
     let chooser = entry_controller(s, object, settings.under)
     let copied = choose_entry_copy(t, s, object, chooser, p, face, settings, sources)?
-    if !copied.copies.is_empty() { p = t.card(copied.copies[0].card) }
+    if !copied.copies.is_empty() {
+        p = t.card(copied.copies[0].card)
+        // As a copy with daybound it would enter with its back face up at night. A spell whose back face can't be a
+        // permanent goes to the graveyard instead (CR 701.27j).
+        let own = printed(t, s, object)
+        if p.marks.has(.Daybound) && s.day_night() == 2 && s.object(object).zone is .Stack && !s.is_face_down(object) && own.shape.double_faced() &&
+            own.other != cards.NO_CARD && !t.card(own.other).is_permanent() {
+            costs.set(EntryCosts { declined: true, ..costs.get() })
+            return .None
+        }
+    }
     if lands_forbidden(t, s, chooser, true) {
         let projection = s.twin()
         let candidate = Entrance { object, face, host: settings.host, tapped: settings.tapped, chosen: [], copies: copied.copies.clone(), counters: [], start_day: false, life_loss: 0 }
@@ -365,6 +384,7 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
         costs.set(EntryCosts { discarded: chosen[0], ..costs.get() })
     }
     let life_loss = 0u32
+    let pays_instead: Option<DoInstead> = .None
     if how.unless_life > 0 {
         down = true
         if costs.get().life.is_some() || (available >= how.unless_life.to_i32() && !player_has_rule(s, chooser, .CantLoseLife)) {
@@ -373,7 +393,10 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
             costs.set(EntryCosts { life: .Some(paid), ..costs.get() })
             if paid > 0 {
                 down = false
-                life_loss = replaced(t, s, Proposal { on: .LoseLife, seat: chooser, amount: paid })?
+                let later: Vec<DoInstead> = []
+                let left = left_of(t, s, Proposal { on: .PayLife, seat: chooser, amount: paid, by_effect: false }, mut later)?
+                if !later.is_empty() { pays_instead = .Some(later[0]) }
+                life_loss = replaced(t, s, Proposal { on: .LoseLife, seat: chooser, amount: left })?
             }
         }
     }
@@ -425,7 +448,7 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
     let way = s.chosen(object).way
     let sneak = s.object(object).zone is .Stack && way > 0 && t.way(way - 1).kind is .Sneak
     let forced_tap = settings.tapped || sneak
-    let plan = Entrance { object, face, host, host_player, tapped: forced_tap || down, chosen, copies: copied.copies, counters: copied.counters, start_day: begins_day, life_loss, life_price: costs.get().life ?? 0, player_counters, discarded: costs.get().discarded }
+    let plan = Entrance { object, face, host, host_player, tapped: forced_tap || down, chosen, copies: copied.copies, counters: copied.counters, start_day: begins_day, life_loss, pays_instead, life_price: if pays_instead.is_some() { 0 } else { costs.get().life ?? 0 }, player_counters, discarded: costs.get().discarded }
     for c in with_effect { if c.if_kind.is_none() { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) } }
     if extra is .Some(c) { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect) }
     if p.kinds.has(.Battle) { include_entry_count(mut plan.counters, cards.DEFENSE, t.rare(p.rare).defense.to_u32(), true) }
@@ -544,7 +567,7 @@ priv fn place_entrant(p: Entrance, settings: EntrySettings, mut s: state.State) 
     else if settings.face != EntryFace.Up { state.commit(mut s, .TurnDown { object, ward: settings.face == EntryFace.Cloaked, manifested: true }) }
     for c in p.copies { state.commit(mut s, .CopyEffect { copied: c }) }
     for x in p.chosen { state.commit(mut s, .Remember { remembered: x }) }
-    if settings.under is .Some(seat) && s.object(object).controller != seat { state.commit(mut s, .EnterUnder { object, seat }) }
+    if (if s.entry_taker(object) is .Some(seat) { Option.Some(seat) } else { settings.under }) is .Some(seat) && s.object(object).controller != seat { state.commit(mut s, .EnterUnder { object, seat }) }
     add_entry_loan(object, settings.loan, mut s)
     add_entry_loan(object, p.declined_counters, mut s)
     for loan in p.extra_loans { add_entry_loan(object, loan, mut s) }

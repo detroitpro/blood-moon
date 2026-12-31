@@ -913,3 +913,15 @@ Nineteen more cards whose rules the engine had to learn first. The first drafts 
 | Hoarder's Greed, Insatiable Frugivore | Equivalent. The whole process repeats while the clash is won, or while three cards are exiled. | Rulings of 2007-10-01 and 2024-07-26 |
 | Wonderscape Sage | Equivalent. The five basic land types are not among the nonbasic ones. | CR 205.3i, 305.6 |
 | Denry Klin; Sail into the West, Smoke Spirits' Aid, Rip, Spawn Hunter, Niv-Mizzet, Guildpact, Territorial Aetherkite | Equivalent. Only the form of the record differs. | |
+## The last eighteen planes, schemes, phenomena and vanguards
+
+The first drafts are in [part-i-round4-first.json](part-i-round4-first.json), the independent second ones in [second-n.json](second-n.json). Twelve pairs compile to the same rules: Furnace Layer, Glimmervoid Basin, Kharasha Foothills, Mirri, Morphic Tide, Running Is Useless, Sea of Sand, Singing Towers of Darillium, Skybreen, Stensia, Strixhaven and Unyaro. The other six are settled like this.
+
+| Card | Preferred | Rule | Decision |
+| --- | --- | --- | --- |
+| Hotel of Fears | Second | CR 701.21a | A player can only sacrifice what they control, so the record says so. |
+| Into the Earthen Maw | First | CR 603.10a, 608.2f | One instruction exiles both creatures and the graveyard at the same time, so abilities that see something leave see all of it. |
+| Know Evil | First | CR 115.1d, 601.2c | Each of the three optional targets says that no player is chosen twice. |
+| Valor's Reach | First | CR 508.3d | The number is that of the whole declaration, also when several players of the team attack together. |
+| Your Nightmares Are Delicious | First | CR 107.1b | The hand size minus five is enough. A negative number of cards is zero. |
+| Your Plans Mean Nothing | Second | CR 115.1d | Any number of players can be the targets, without a limit in the record. |
