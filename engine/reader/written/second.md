@@ -1835,3 +1835,27 @@ The settled record corrected the second ability only. For the first one phase's 
 | Deadbridge Chant, Transmute Artifact, Vault 21: House Gambit | Mine. Part X read the record and the rule, and wrote no version of its own. | |
 
 Shadow of Mortality and Roiling Horror, which part X repaired in 85cfd2c5, are right: `Difference` is a distance and never negative, so one takes `PositiveDifference` and the other `Add` with `Negate`.
+
+## Part R: part X's 33 records with the importer words of 7e7582c7
+
+29 versions of my own are in second-r-x.json, written before I opened part X's. 17 of them compiled in part X's lab.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Lurking Evil | Part X's, with `RemoveAllSubtypes` added: the new creature types replace those it had. | CR 205.1a |
+| Behemoth of Vault 0 | Open. "When you do" is an ability of its own that players can respond to. It waits for part Q's `TriggerAbout`. | ruling |
+| Revival Experiment | Part X's. A battle is a permanent type too, and mine left it out. | CR 110.4 |
+| Elesh Norn | Part X's. Mine asked the player who was hit instead of the source's controller. | text |
+| Samite Elder, Éowyn, Fearless Knight | Part X's. Mine looked at the colors again later. | ruling |
+| Discover the Impossible, Aspiring Champion | Part X's. Mine never compiled. | |
+| the other 25 | Part X's. Mine say the same, or didn't compile. | |
+
+## Part R: 99 cards of part L's round that play from phase's record
+
+Read in part L's lab of 7c5f38c6, with their rulings. 98 are right.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Owlbear Cub | Refused until a `Dig` can say whom the card attacks. The text says "attacking that player", and phase's record leaves it out. | CR 508.4 |
+| Lurker | Part R's version stays, without a condition about a creature. | text |
+| Shifty Doppelganger, Currency Converter, Magnanimous Magistrate | Right in their changed form. | |
