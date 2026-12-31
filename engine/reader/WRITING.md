@@ -592,8 +592,8 @@ Triggers and conditions:
 - `ExileFromTopUntil` with `rest`: `ShuffleIntoLibrary` or `BottomRandom` is what becomes of the other cards that were exiled on the way.
 - The cost `Exile` with `"count":4294967293` (any number, at least one) and `"total_mana_value":{"type":"Ref","qty":{"type":"Variable","name":"X"}}` exiles permanents, and X is their total mana value.
 - `WaitWithCounters` with a `counter_type` and a `cost_reduction` comes after a card was exiled with such counters: one is removed in each of your upkeeps, and when the last one goes you may cast the card for that much less.
-- The property `ManaSpentFrom` with a `source_filter` is a spell for which mana from such a source was spent. A graveyard target worth "X plus 1" is a `Cmc` that is `EQ` to a `Sum` of X and 1.
-- `FreeCastFromZones` takes the zones `Hand` and `Graveyard` together, with `max_total_mv` for all of them and `"graveyard_replacement":{"type":"Exile"}`. With the zone `Graveyard`, `"zone_owner":{"Each":"Opponents"}` and `"once_per":"Owner"` it is one spell from each opponent's graveyard.
+- The property `ManaSpentFrom` with a `source_filter` is a spell for which mana from such a source was spent. A graveyard target worth "X plus 1" is a `Cmc` that is `EQ` to an `Offset` of X by 1.
+- `FreeCastFromZones` with the zone `Graveyard`, `"zone_owner":{"Each":"Opponents"}` and `"once_per":"Owner"` is one spell from each opponent's graveyard, and `"graveyard_replacement":{"type":"Exile"}` exiles it afterwards.
 - `SpendManaAsAnyColor` with `input_type` and `output_type` is one color as one other. The `mana_spend_permission` `ColorlessAsAnyColor` of a permission is for that card.
 - `Behold` as a cost with the `action` `ChooseOrWarped`: "choose a creature you control or a warped creature card you own in exile".
 - `SpendManaAsAnyColor` with the `input_type` `White` and `"other_mana":"Colorless"`: all other mana counts only as colorless. The `affected` `OwnNonlandCardsElsewhere` with `SetColor` white is "spells you control and nonland cards you own that aren't on the battlefield".
