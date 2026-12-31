@@ -282,7 +282,9 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `ChangeZoneAll` from exile with `enters_under: "You"` and `ExiledBySource` puts all cards exiled with the permanent onto the battlefield under your control. No link is needed, and what a replacement effect of the permanent exiled counts too.
 - `WasCast` and the condition of an entry know the zone `Library` too, and `ZoneChangeObjectMatchesFilter` takes the filter `Any`.
 - `Behold` with `action: "ExileChosen"` as an additional cost exiles the card, and `ExiledBySource` in a later ability is that card.
-- `Deed` `PayAnyLife` is "pay any amount of life", and `PreviousEffectAmount` is how much. `LookThenSacrifice` and `DismissAll` are for one card each.
+- `Deed` `PayAnyLife` is "pay any amount of life", and `PreviousEffectAmount` is how much. `LookThenSacrifice`, `ReturnFromExile` and `DismissAll` are for one card each.
+- `ConvokedCreatureCount` is how many creatures were tapped to convoke the spell that this permanent was.
+- A step about "when you cast that spell" may stand after the step that casts it. The importer puts the trigger first.
 - `Deed` with a `name` is an instruction that only one card has. `card_deed` in `import/all_at_once.blood` lists them with their fields. Look there before you write a new word.
 - For "for each of them", put `for_each_target: true` or a `for_each_object` on the instruction that is done for each: a filter, or `{"type":"LastCreated"}` for the tokens just made. Inside, `ParentTarget` is the one whose turn it is. After a step that moves something else, say `CurrentTarget` and `CurrentTargetController`.
 - `ChangeTargets` with a `new_target` lets the player choose, but only something of that kind. `ReselectTargetsAtRandom` picks by chance, never what `forbidden` describes, and with `include_last_copy` also for the copy just made. With `multi_target` and `target_choice_timing: "Resolution"` the spells are chosen on resolution.
