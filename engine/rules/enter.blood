@@ -51,6 +51,7 @@ priv struct Entrance {
     exiled: Vec<state.Obj> = []
     rolls_size: bool = false
     acts: bool = false
+    attacks: bool = false
     /// Cards of the hand that everybody gets to see.
     shown: Vec<state.Obj> = []
     mirrors: Vec<state.Obj> = []
@@ -186,7 +187,8 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
     let gives = t.gives_entries() && settings.face == EntryFace.Up && settings.face_down_card == cards.NO_CARD && all.any({ o => enters_for_opponent(t, s, o) })
     if gives { give_entries(t, all, under, mut s)? }
     let takes = gives || (!s.standing().is_empty() && s.standing().any({ a => a.takes_entries }))
-    if takes { take_entries(t, all, under, settings, mut s)? }
+    let used: Vec<(state.Obj, state.Standing)> = []
+    if takes { take_entries(t, all, under, settings, mut used, mut s)? }
     let sources = entry_sources(t, s)
     let plans: Vec<Entrance> = []
     let declined: Vec<state.Obj> = []
@@ -199,6 +201,9 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
         if costs.get().out is .Some(shuffled) { out.push((all[0], shuffled)) }
     } else {
         plans = choose_entrances(t, all, settings, with_effect, sources, s, individual, mut declined, mut out)?
+    }
+    if (takes || t.gives_entries()) && settings.face == EntryFace.Up && settings.face_down_card == cards.NO_CARD && plans.any({ p => !p.copies.is_empty() }) {
+        if move_copies(t, plans, under, settings, mut used, mut s)? { takes = true }
     }
     if plans.any({ p => p.discarded != state.NOTHING }) {
         discard(t, [p.discarded for p in plans if p.discarded != state.NOTHING], false, mut s)?
@@ -286,6 +291,10 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
     }
     if plans.any({ p => p.acts }) {
         let together = [p.object for p in plans]
+        if together.len() > 1 {
+            takes = true
+            for object in together { state.commit(mut s, .TakeEntry { object, seat: state.STILL_OUTSIDE }) }
+        }
         for plan in plans { if plan.acts { act_on_entry(t, plan.object, together, mut s)? } }
     }
     for i in 0..player_counts.len() {
@@ -307,12 +316,13 @@ priv fn enter(t: cards.Book, candidates: [state.Obj], host: state.Obj, tapped: b
         tell_all(t, [News { on: .GetsCounters, object: x.object, who: x.who, counter: x.kind, amount: x.amount, had: x.had,
             first_this_turn: x.first_this_turn } for x in news], mut s)
     }
-    if plans.any({ p => p.host != state.NOTHING }) { became_attached(t, [p.object for p in plans if p.host != state.NOTHING], mut s) }
+    if plans.any({ p => p.host != state.NOTHING }) { became_attached(t, [p.object for p in plans if p.host != state.NOTHING], mut s)? }
     if takes { state.commit(mut s, .ForgetEntries) }
     let _ = check_ascend(t, mut s)
     after_departing(t, heard, from_grave, mut s)
     if departure is .Some((object, notices)) { finish_moves(t, [object], notices, [], mut s) }
     if attacking { join_attack(t, original_order, mut s, against)? }
+    else if plans.any({ p => p.attacks }) { join_attack(t, [o for o in original_order if plans.any({ p => p.attacks && p.object == o })], mut s)? }
     if notify_entry { arrived(t, original_order, mut s, false, origins) }
 }
 
@@ -447,8 +457,9 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
                 down = false
                 let later: Vec<DoInstead> = []
                 let left = left_of(t, s, Proposal { on: .PayLife, seat: chooser, amount: paid, by_effect: false }, mut later)?
+                life_loss = left_of(t, s, Proposal { on: .LoseLife, seat: chooser, amount: left }, mut later)?
+                // One of the two at most: a payment that is replaced takes no life.
                 if !later.is_empty() { pays_instead = .Some(later[0]) }
-                life_loss = replaced(t, s, Proposal { on: .LoseLife, seat: chooser, amount: left })?
             }
         }
     }
@@ -480,12 +491,14 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
         // The number is drawn as it enters, and not while others still choose (CR 614.12a).
         chosen.push(state.Remembered { on: object, memo: .Number, what: from })
         chance = to - from + 1
-    } else if how.asks is .Some(of) {
-        if (Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of, names: t.allowed_names(of) } }) is .Number(n) {
+    } else if how.asks is .Some(said) {
+        let of = if said is .CardType(0) { cards.Choice.CardType(shared_by_materials(t, s, object)) } else { said }
+        if of != cards.Choice.CardType(0) && (Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of, names: t.allowed_names(of) } }) is .Number(n) {
             chosen.push(state.Remembered { on: object, memo: of.memo(), what: of.remember(n) })
         }
     }
-    if !loses_text && extras.asks_too is .Some(of) {
+    if !loses_text && !extras.names_host && extras.asks_too is .Some(printed_choice) {
+        let of = another_type(t, printed_choice, chosen)
         if (Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of, names: t.allowed_names(of) } }) is .Number(n) {
             chosen.push(state.Remembered { on: object, memo: of.memo(), what: n })
         }
@@ -538,18 +551,22 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
     if custom_loyalty { include_entry_count(mut plan.counters, cards.LOYALTY, s.chosen(object).starting_loyalty.to_u32(), true) }
     else if lent_loyalty > 0 { include_entry_count(mut plan.counters, cards.LOYALTY, lent_loyalty, true) }
     else if has_count && !needs_look {
-        let base = if how.asks is .Some(.Tribe) && t.amount(how.counters) is .Count { zone: 0, .. } {
-            // The type has been chosen. The entrant and the rest of its batch are still outside (CR 614.12).
+        let base = if (how.asks is .Some(.Tribe) || how.choose_opponent || how.choose_player) && t.amount(how.counters) is .Count { zone: 0, .. } {
+            // The type or the player has been chosen. The entrant and the rest of its batch are still outside (CR 614.12).
             let before = s.twin()
-            for x in plan.chosen { if x.memo is .Tribe { state.commit(mut before, .Remember { remembered: x }) } }
+            for x in plan.chosen { if x.memo is .Tribe || x.memo is .Opponent { state.commit(mut before, .Remember { remembered: x }) } }
             count_of(t, before, how.counters, r)
         } else { count_of(t, s, how.counters, r) }
         let count = if how.kind == cards.LOYALTY { loyalty_after_life(t, s, object, base) } else { base }
         include_entry_count(mut plan.counters, how.kind, count, true)
     }
-    if p.chapters > 0 && !(has_count && how.kind == cards.LORE) { include_entry_count(mut plan.counters, cards.LORE, 1, false) }
+    if p.chapters > 0 && !(has_count && how.kind == cards.LORE) {
+        // With read ahead its player chooses where it starts (CR 702.155a).
+        let from = if sagas_read_ahead(t, s, chooser) { Ask.next() ?? fail Paused { question: .Choose { seat: chooser, spell: object, of: .Number { from: 1, to: p.chapters.to_u32() } } } } else { Answer.Number(1) }
+        include_entry_count(mut plan.counters, cards.LORE, if from is .Number(n) { n } else { 1 }, false)
+    }
     let type_dependent = settings.tapped_if.is_some() || with_effect.any({ c => c.if_kind.is_some() })
-    if type_dependent || !sources.is_empty() || !s.standing().is_empty() || own_entries.count > 0 || needs_look || !devours.is_empty() || (!plan.counters.is_empty() && t.replaces() & cards.Proposed.Counters.bit() != 0) {
+    if type_dependent || !sources.is_empty() || !s.standing().is_empty() || own_entries.count > 0 || t.lends_texts() || needs_look || !devours.is_empty() || (!plan.counters.is_empty() && t.replaces() & cards.Proposed.Counters.bit() != 0) {
         let projection = s.twin()
         place_entrant(plan, settings, mut projection)
         let effect_tapped = forced_tap
@@ -577,7 +594,7 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
                 include_entry_count(mut plan.counters, cards.LORE, 1, false)
             }
         }
-        let modifiers = [x for x in sources if !(x.change is .EnterAsSource || x.change is .EnterAsRemembered || x.change is .KeptOut { .. })]
+        let modifiers = [x for x in sources if !(x.change is .EnterAsSource || x.change is .EnterAsHost || x.change is .EnterAsRemembered || x.change is .KeptOut { .. })]
         for k in own_entries.first..own_entries.first + own_entries.count {
             let a = t.replacement(k)
             if a.on == cards.Proposed.Enter && a.on_its_entry && !a.from_grave &&
@@ -585,9 +602,11 @@ priv fn plan_entrance(t: cards.Book, object: state.Obj, settings: EntrySettings,
                 modifiers.push(Instead { source: object, text: k, how: a.how, optional: a.optional, change: a.change })
             }
         }
+        if t.lends_texts() { for a in lent_own_entries(t, projection, object) { modifiers.push(a) } }
         if !modifiers.is_empty() || !s.standing().is_empty() {
             let result = entry_change(t, projection, s, object, effect_tapped, down, modifiers)?
             plan.tapped = result.tapped
+            plan.attacks = result.joins_attack
             for c in result.counters { include_entry_count(mut plan.counters, c.kind, c.amount, c.by_effect, c.actor, c.entry_memo) }
             for loan in result.loans { plan.extra_loans.push(loan); add_entry_loan(object, loan, mut projection) }
         }
@@ -653,8 +672,9 @@ priv fn choose_devour(t: cards.Book, s: state.State, seat: state.Seat, object: s
     let able = [s.thing(o) for o in s.battlefield() if s.object(o).controller == seat &&
         !reserved.any({ card => card == o }) && !plan.sacrificed.contains(o) && fits_filter(t, s, how.what, o, eye)]
     if able.is_empty() { return }
-    let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat, spell: object, able, least: 0, most: able.len().to_u32(), devour: how.counters } } else { return }
+    let .Things(chosen) = Ask.next() ?? fail Paused { question: .Pick { seat, spell: object, able, least: 0, most: able.len().to_u32(), devour: if how.counters == cards.DEVOURS_FOR_NOTHING { 0 } else { how.counters } } } else { return }
     for thing in chosen { if thing is .Object { object: card, .. } { plan.sacrificed.push(card) } }
+    if how.counters == cards.DEVOURS_FOR_NOTHING { return }
     let n = chosen.len().to_u32()
     include_entry_count(mut plan.counters, cards.PLUS, n * (if how.counters == 0 { n } else { how.counters }), true)
 }
@@ -715,4 +735,15 @@ priv fn starting_loyalty(t: cards.Book, s: state.State, object: state.Obj, copie
     for c in s.copy_effects(object) { if c.loan != cards.NO_LOAN && t.loan(c.loan).starting_loyalty > 0 { found = t.loan(c.loan).starting_loyalty } }
     for c in copies { if c.loan != cards.NO_LOAN && t.loan(c.loan).starting_loyalty > 0 { found = t.loan(c.loan).starting_loyalty } }
     found
+}
+
+/// "Choose two basic land types": the second is another one than the first (CR 607.2d).
+priv fn another_type(t: cards.Book, of: cards.Choice, chosen: [state.Remembered]) -> cards.Choice {
+    let .Label(count) = of else { return of }
+    for x in chosen {
+        if x.memo is .CardType && cards.remembered_land_type(x.what) is .Some(first) {
+            for i in 0..t.labels().len() { if t.labels()[i] == cards.LAND_SUBTYPES[first.to_u64()] { return .LabelBut { count, not: i.to_u32() } } }
+        }
+    }
+    of
 }
