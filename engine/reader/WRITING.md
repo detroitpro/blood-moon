@@ -717,3 +717,11 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `ProhibitActivity` of `AttackYou` takes `only_the_player: true`, which leaves out planeswalkers, and `attackers`, a filter of the only creatures it is about. It can last `UntilYourTurn`.
+- `AddTargetReplacement` of `None` with the event `GameLoss` and `single_use: true` is for the next time that player would lose. A `Mandatory` replacement for the entry of others can have `once: true`.
+- Static modes about the permanent itself: `ManaAbilitiesCostMore` with a `PayLife` of 1, and `DrawsBeforeConnive`. `IdlePlayersCantBeAttacked` is about every player who neither cast a spell nor put a nontoken permanent onto the battlefield in their last turn.
+- `KeepUnspentMana` with `colors` is an effect for the turn. `SkipNextStep` with the duration `UntilEndOfTurn` skips only a step of this turn.
+- `LifeGained` can have a `valid_source`, the spell that made that player gain life. `DamageDone` can have an `Or` as its source.
+- A `Moved` replacement can put cards on the `Bottom` of a library with `reveal: true`. With the condition `Not` `WasCycled` it leaves out a card that is discarded for cycling.
+- `DungeonsCompleted` is a number. `SnowOfSpellColorSpent` is a condition in a trigger for a spell that is cast. `RemoveKeyword` of `Soulbond` among the `additional_modifications` of a `CopyTokenOf` is a copy that loses soulbond.
+- Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
