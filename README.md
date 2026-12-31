@@ -4,7 +4,7 @@ A Magic: The Gathering game written in [Blood](https://github.com/anomalyco/bloo
 
 This is an unofficial fan project, not affiliated with Wizards of the Coast. It has no card text and no card images ([NOTICE.md](NOTICE.md)).
 
-Status: the engine plays more than 17,000 of 36,409 cards ([`ratchet.txt`](ratchet.txt) has the number), you can play it at [a table in the browser](apps/table/README.md), alone or online, flat or in 3D, and [12 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
+Status: the engine plays more than 29,000 of 36,409 cards ([`ratchet.txt`](ratchet.txt) has the number, and how many of them phase marks as misread and we still have to check), you can play it at [a table in the browser](apps/table/README.md), alone or online, flat or in 3D, and [12 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
 
 ## Start
 
