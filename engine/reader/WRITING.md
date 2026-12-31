@@ -25,7 +25,7 @@ Use `all: true` when an unread face needs to be rebuilt, such as when phase drop
 an instruction. Add `misplaced: true` to rebuild a face whose existing parts are in
 the wrong lists even if phase reports it as complete. The replacement supplies all
 four lists. Omit `at` and `from`, account for each printed line,
-and use `keep` for line numbers represented by retained fields such as keywords.
+and use `keep` for line numbers represented by retained fields such as keywords. A keyword whose rule is in phase's triggers or abilities, such as bushido or casualty, is not enough in `keep`: write those parts too. `lab written` calls a card `lost` when parts of phase's record have no part of yours. When the card loses nothing, say why in `gone`.
 Use `fields` to revise those top-level rule fields when needed.
 
 ## A second half that the card file leaves out
@@ -165,6 +165,16 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `PlayFromExile.duration` also takes `WhileHostOnBattlefield`, `{"UntilNextStepOf": {"step": "Upkeep", "player": ...}}`, `{"UntilEndOfCombatOnNextTurnOf": {"player": ...}}`, and `ForAsLongAs` with "they remain exiled".
 - `GraveyardCastPermission.pool: "OwnGraveyardOrOutside"` also takes that player's cards from outside the game. In a Commander game nothing comes in from there.
 - "Exile it. If you do, it gains 'Whenever ...'": write `gains_in_exile: true` on the `ChangeZone`, and the ability as a trigger of the card with `trigger_zones: ["Exile"]` and the condition `SourceExiledByItself`.
+- `restrictions` of mana also take `Foretell`, `CumulativeUpkeep`, `ClassLevel`, `FaceDownCreatureSpell`, `MorphCostOrTurnManifestedUp`, `{"AbilityActivationOf": "Artifact"}` and `{"SpellWithKeywordKind": "Foretell"}`. Write "only for this or that" as one `{"Any": [...]}`.
+- Costs of cards that belong together: `distinct_property: "Name"` on `Sacrifice` or `Discard`, `SharesQuality` with `Name` in the filter of a `Discard`, and `single_graveyard: true` on `Exile` from a `Graveyard`, which can be anybody's.
+- More costs: `Exile` with `zone: "Library"` is the top card. `EffectCost` takes `SetTapState` to `Tap` with the `EnchantedBy` creature, and `GainLife` for each other player (`PlayerMatching`, `AllExcept`, `Controller`).
+- `ModifyCost.cast_variant` (or the property `CastWithVariant`) changes what one way to cast costs: "dash costs you pay". `active_zones: ["Stack"]` with `Targets` `SelfRef` is a spell that makes those that target it cost more. `ReduceAbilityCost.frequency: "OncePerTurn"` is the first ability of an artifact each turn. In `cost_reduction` the condition `TargetsAmongYours` with a `count` asks how many targets are yours.
+- `PlayFromExile.spell_keyword` gives the spell `Undaunted` or `{"Affinity": filter}`, and `enters_tapped: true` lets what enters with it enter tapped. `CastFromZone` with a duration takes `enters_tapped` too.
+- `GraveyardCastPermission.enters_with_counters`: `[["P1P1", number]]`. `MadnessCast.cost` can be a `Composite` with life.
+- `AlternativeKeywordCost` takes `Echo` and `PowerUp` too. `ReduceActionCost` with the action `Morph` and `mode: "Raise"` makes everybody's morph costs dearer.
+- `GrantNextSpellAbility`: `WithoutPayingManaCost` is an offer, and `PayLifeInsteadOfManaCost` is life equal to the mana value. `CastWithKeyword` takes `Emerge` with `mana_cost` and `sacrifice_filter`.
+- `ClashedPlayer` is the opponent in the clash of this resolution. `CreateEmblem.recipient` can be `DamagedThisWay` with `kind: "Players"`. `GrantReplacement` with a `ProduceMana` replacement lasts until end of turn.
+- `TappedForCost` with `cost: "Teamwork"` is the condition of a trigger for a creature that becomes tapped, and `CastWithVariant` `Teamwork` is a spell cast using it. `SourceWasNthSpellCast` is settled as the spell is cast.
 - `GraveyardCastPermission.grants_permanent` lists changes for the permanent that was played like this.
 - `ExileCastPermission` with `who: "EachPlayer"`, `frequency: "OncePerTurn"` and `timing: "TheirTurnOnly"` is a permission each player has once in their own turn. `when_used` is what happens when somebody uses it.
 - `GrantCastingPermission` with `Foretold` turns a card just exiled face down and makes it foretold. Its `cost` is `SelfManaCostReduced`, or 0 for only the card's own foretell cost. The filter `Foretold` finds such cards.
@@ -263,6 +273,7 @@ Phase has some of these words and the importer added the rest. Phase often leave
 - `OpponentThenYouChoose` with a `filter`: you choose an opponent, they choose one of these that they control, and then you choose one of yours. `TrackedSet` in the next step is both, and `Fight` with `ParentTarget` twice lets them fight each other.
 - `ChooseFromZone` with `total_mana_value` instead of a `count` is "any number of cards with total mana value X or less". It takes `zone: "Graveyard"`, `zone_owner: "Controller"`, `chooser: "Controller"` and `candidate_source: "Direct"`.
 - `CastCopyWheneverVisited` follows a move into exile and a choice of an Attraction: for as long as that one stays, whenever you visit it, copy the exiled card, and you may cast the copy.
+- `RemoveAllSubtypes` with the `set` `Artifact`, in an effect that ends, takes away the artifact types it is printed with.
 - `GrantExtraLoyaltyActivations` with an `amount` and `SelfRef` lets the source use its loyalty abilities that many more times this turn.
 
 ## Words that the engine still lacks
