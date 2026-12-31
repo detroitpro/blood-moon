@@ -16,15 +16,16 @@ pub fn go_on_reusing_plays(t: cards.Book, mut s: state.State, mut spare: Vec<Pla
             for n in 0..s.seats() { state.commit(mut s, .Shuffle { seat: state.Seat { n } }) }
             if s.archenemy().is_some() { state.commit(mut s, .ShuffleSchemes) }
             if s.planar_controller().is_some() { state.commit(mut s, .ShufflePlanar) }
-            state.commit(mut s, .Now { turn: state.Turn { stage: .Dealing, ..s.turn() } })
+            state.commit(mut s, .Now { turn: state.Turn { stage: .Dealing, ending: false, ..s.turn() } })
         }
         .Dealing => {
             if t.has_companions() { choose_companions(t, still(s, s.turn().active), mut s)? }
             deal_hands(t, mut s)?
             let first = still(s, s.turn().active)
             if t.has_opening_actions() { opening_actions(t, first, mut s)? }
-            state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, active: first, holder: first, number: 1, step: .Untap, passes: 0, ..s.turn() } })
             if s.planar_controller().is_some() { starting_plane(t, first, mut s) }
+            if !s.left_out().is_empty() { finish_restart(t, mut s)? }
+            state.commit(mut s, .Now { turn: state.Turn { stage: .Playing, active: first, holder: first, number: 1, step: .Untap, passes: 0, ..s.turn() } })
             untap(t, mut s)?
             next_step(t, mut s)?
         }
@@ -82,9 +83,19 @@ priv fn draw_cards(t: cards.Book, seat: state.Seat, count: u32, mut s: state.Sta
     }
 }
 
+/// The card that this player draws next: the top one, or the bottom one while a permanent of theirs says so.
+@inline(always) priv fn next_draw(t: cards.Book, s: state.State, seat: state.Seat) -> state.Obj {
+    if t.has_printed_mark(.DrawsFromBottom) { bottom_draw(t, s, seat) } else { s.top_card(seat) }
+}
+@cold priv fn bottom_draw(t: cards.Book, s: state.State, seat: state.Seat) -> state.Obj {
+    if marked_permanents(t, s, seat, .DrawsFromBottom).is_empty() { return s.top_card(seat) }
+    for object in s.own(seat, .Library) { if !s.object(object).token { return object } }
+    state.NOTHING
+}
+
 @inline priv fn draw_card(t: cards.Book, seat: state.Seat, mut s: state.State, record: bool = false) -> bool {
     if draw_forbidden(t, s, seat) { return false }
-    let object = s.top_card(seat)
+    let object = next_draw(t, s, seat)
     if object == state.NOTHING { state.commit(mut s, .DrewFromEmpty { seat }); return false }
     // Each draw is a separate event (CR 121.2). A revealed draw can be tested by its characteristics.
     let planar = s.planar_controller().is_some()
@@ -120,7 +131,7 @@ pub fn draw(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) nee
 }
 
 priv fn draw_or_return(t: cards.Book, seat: state.Seat, mut s: state.State, record: bool = false) -> bool needs { Ask } fails { Paused } {
-    let top = s.top_card(seat)
+    let top = next_draw(t, s, seat)
     if !s.commanders().is_empty() && top != state.NOTHING && commander_destination(s, top, .Hand)? == state.Zone.Command {
         state.commit(mut s, .Move { object: top, to: .Command, tapped: false })
         return true
@@ -140,6 +151,7 @@ priv fn replace_draw(t: cards.Book, seat: state.Seat, used: [Instead], mut s: st
         win_game(result.winner, mut s)
         return false
     }
+    for a in result.draw_used { spend_draw_rule(t, a, seat, mut s) }
     if result.instead is .Some(x) {
         let before = [a for a in used]
         for a in result.draw_used { before.push(a) }
@@ -235,7 +247,10 @@ priv fn act(t: cards.Book, mut s: state.State, mut spare: Vec<Play>) -> bool nee
     let active = s.turn().active
     if s.stack().len() == 0 { next_step(t, mut s)?; return }
     resolve_top(t, mut s)?
-    if s.turn().interrupted() && s.turn().stage is .Playing { next_step(t, mut s)?; return }
+    if s.turn().interrupted() {
+        if s.turn().stage is .Playing { next_step(t, mut s)? }
+        return
+    }
     give_priority(t, active, mut s)?
 }
 
@@ -289,9 +304,9 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         }
         let combats = turn.combats + (if to == state.Step.BeginCombat { 1 } else { 0 })
         let end_steps = turn.end_steps + (if to == state.Step.End { 1 } else { 0 })
-        let later_mains = turn.later_mains + (if to == state.Step.Main2 { 1 } else { 0 })
+        let later_mains = turn.later_mains + (if to is .Main2 && turn.later_mains < 255 { 1 } else { 0 })
         state.commit(mut s, .Now { turn: state.Turn { step: to, drawn_in_step: 0, combats, end_steps, later_mains, ..s.turn() } })
-        if (to is .End || to is .Upkeep) && !s.permits().is_empty() {
+        if !s.permits().is_empty() && (to is .End || to is .Upkeep) {
             let over: cards.Until = if to is .End { .YourEndStep } else { .YourUpkeep }
             if s.permits().any({ p => p.until == over }) { state.commit(mut s, .Expire { until: over, seat: active }) }
         }
@@ -460,9 +475,10 @@ priv fn untap(t: cards.Book, mut s: state.State, previous_active: Option<state.S
     let due = [b.on for b in s.boosts() if b.until is .Untap && s.object(b.on).controller == active]
     // A resolving spell can prevent an untap even if the permanent loses all its abilities.
     let stopped = [b.on for b in s.boosts() if b.loan != cards.NO_LOAN && (b.loan != cards.STAYS_TAPPED_LOAN || s.is_active(b.seat)) && cards.Keywords { bits: t.loan(b.loan).gains }.has(.StaysTapped)]
+    let kept = keeps_some_tapped(s)
     for object in s.battlefield() {
         let o = s.object(object)
-        if !o.tapped || kept_from_untapping(t, s, object) { continue }
+        if !o.tapped || (kept && kept_from_untapping(t, s, object)) { continue }
         if s.is_active(o.controller) {
             if stopped.contains(object) || has(t, s, object, .StaysTapped) { continue }
             if marked(t, s, object, .MayStayTapped) &&

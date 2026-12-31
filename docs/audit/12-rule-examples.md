@@ -11,7 +11,6 @@ The numbers in this section point to examples that still need engine work.
 - Continuous effects on cards in graveyards (130).
 - Characteristics taken from a card that the same permanent exiled (218).
 - Separate generic mana symbols, for the companion condition of one card (215).
-- Restarting a game (CR 728), loops that end in a draw, and loops that a player shortens. They are decided and get built ([ADR 0007](../adr/0007-restarts-and-subgames.md), [ADR 0008](../adr/0008-loops-and-shortcuts.md)). Examples 229 to 234 wait for them, except what is about subgames and about fragmented loops (CR 733.3), which we leave out.
 
 ## Supplementary formats
 
@@ -273,12 +272,12 @@ command-zone activation (CR 902.3 to 902.7).
 226. **724.5** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controller declares an attacker, chooses its destination and divides its damage.
 227. **724.5a** Tested in [player_control_tests.blood](../../engine/rulebook/player_control_tests.blood). The controlled player pays a discard cost from their hand.
 228. **724.5b** Illustration. Defines real-world decisions outside the engine's game actions.
-229. **728.2** Engine gap. Restarting a game with cards brought in from elsewhere is unavailable.
-230. **730.5** Engine gap. Subgames are unavailable.
-231. **733.2a** Engine gap. Negotiated shortcuts and repetition counts are unavailable.
-232. **733.2b** Engine gap. Negotiated shortcuts for passing priority are unavailable.
-233. **733.3** Engine gap. The engine does not detect and break fragmented loops.
-234. **733.5** Engine gap. The engine does not detect mandatory loops or give the corresponding shortcut ruling.
+229. **728.2** Tested in [restart_tests.blood](../../engine/rulebook/restart_tests.blood). A card brought in from outside is in its owner's deck after the restart.
+230. **730.5** Left out by decision: subgames ([ADR 0007](../adr/0007-restarts-and-subgames.md)).
+231. **733.2a** Tested in [rounds_tests.blood](../../engine/rulebook/rounds_tests.blood). A number of tokens is named after the first one, while the other player's permanent untaps the creature each time.
+232. **733.2b** Partial. A player who shortens repeated rounds is tested in [rounds_tests.blood](../../engine/rulebook/rounds_tests.blood). "Go" isn't a proposal of its own: the page passes for its player until something happens, and everybody else is asked at each step.
+233. **733.3** Left out by decision: fragmented loops ([ADR 0008](../adr/0008-loops-and-shortcuts.md)).
+234. **733.5** Tested in [loops_tests.blood](../../engine/rulebook/loops_tests.blood). A player who could end the loop doesn't have to, and the game is a draw.
 
 ## Chapter 8
 

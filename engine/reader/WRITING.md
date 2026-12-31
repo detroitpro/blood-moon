@@ -321,6 +321,25 @@ Keep each group of 150 names in its own candidate file, starting with `written/b
 - `ChooseFromZone` with the `zone` `Hand` and `{"Each":"Opponents"}` as `zone_owner` and `chooser`: each of them chooses from their own hand. `count` on `TopmostInGraveyard` with `among: ["Card"]` is "one of the top two cards".
 - `GainControlAll` takes the `recipient` `ChosenPlayer` after a choice of an opponent.
 
+### Words that came with the open cards
+
+- `RemoveCounter` with `counter_type: "Any"` takes counters of any kind off one target. Its player chooses which.
+- `ChooseObjectsIntoTrackedSet` with the `chooser` `AnOpponent`: you say which opponent, and that player chooses on resolution.
+- `ChooseFromZone` with `zone: "Battlefield"`, a `chooser`, `up_to` and `starting_with` lets players choose in turn order.
+- `Choose` `OddOrEven` with `persist: true` goes with `ManaValueParity` of `SourceChosen`. `CardName` with `allowed: "Any"` is any name, for a face whose words can't be read.
+- `{"Protection": {"FromPlayer": "Chosen"}}` is protection from the player that the source remembers.
+- `PtComparison` of `TotalPowerToughness` can compare with a number that has to be worked out.
+- The constraint `OncePerGame` on a trigger lasts as long as the object exists.
+- `FirstTimeObjectCountersAddedThisTurn` as the condition of `CounterAdded` without a `counter_filter` counts all kinds together.
+- `CostPaidObject` as the target of a `CreateDelayedTrigger` of an activated ability is what was given up for it.
+- `ObjectManaValue` of `Demonstrative` after one card that a target player discarded, or after one found card that was exiled, measures that card.
+- `ManaSpentToCast` with the scope `AbilityTarget` is about the spell that is the target, also in a condition on the instruction that names it.
+- `entry_onset: "WithEntry"` with `Permanent` changes what enters, also after `ChangeZoneAll`. It takes `SetCardTypes` and `GrantAbility` too.
+- `ObjectPower` with the `object` `Enchanted` measures the enchanted creature from a trigger of the Aura.
+- `DivideRoundDown` with a `value` and a `divisor` that is a number of the game divides evenly. Without a divisor there is nothing.
+- `WinsClash` is a clash that you win. A trigger can work in the command zone when its condition has `SourceInZone` of `Command`.
+- `ZoneCardCount` with the scope `Owner` counts cards that you own, in exile too. `CardsExiledBySource` takes `card_types`.
+
 ## Words for Unfinity
 
 Phase has some of these words and the importer added the rest. Phase often leaves out a part of a text here, such as "with a name sticker on it", and calls the record complete. Compare every line with the printed text, and write such a slot again with `correct: true`. The importer refuses a record whose text speaks of a stickered object when no filter in it says so.
@@ -435,7 +454,7 @@ Moving cards:
 - `RemainingTracked` is what the last choice left of a group.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
-- `TopmostInGraveyard` is a property.
+- `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:
@@ -459,9 +478,14 @@ Triggers and conditions:
 - `batched_across: "AllObjects"` with `batched` triggers once for counters on several permanents.
 - `CumulativeUpkeepPaid` and `CumulativeUpkeepUnpaid`, with `ManaSpentOnPayment` and its `colors`. `EnergyGained`, `LoseControl`, `TargetsChosen`, and `RandomEvent` are triggers too.
 - `Regenerated` with `regenerated_this_way: true` in a delayed trigger hears only the shield of this ability.
-- `RevealedCardMatches` with a `filter` asks about the card just revealed. `PlayerIsPoisoned` asks what it says. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
+- `RevealedCardMatches` with a `filter` asks about the card just revealed. `ChosenColorIs`, `PlayerIsPoisoned` and `DuringExtraTurn` ask what they say. `DuringActivationOf` a `keyword`, inside `EventTime`, asks whether it happened while such a cost was paid.
 - `CastWithVariant` finds spells cast in one way, such as `Flashback` or `Teamwork`. `TappedForCost` asks whether this creature was tapped to pay it.
 - `NoRepeatThisTurn` with `shared: true` keeps one list for several triggers of a card.
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
 - `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `NthCastThisTurn` with `n` finds the spell that was cast as this one of the turn, counted over all players.
+- `CantBeCountered` with `Or` of a `StackSpell` and a `StackAbility` as `affected` is about everything on the stack.
+- `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
+- `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
+- `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
