@@ -384,6 +384,16 @@ Moving cards:
 - "That player can't attack you" is `ProhibitActivity` with the activity `Attack` and `defended` as `Player`, `PlayerOrPlaneswalker`, `PlayerOrPermanents`, or `{"Planeswalker": {"subtype": "Jace"}}`. The printed words decide how long it lasts.
 - `AttachmentRestriction` says what an Equipment can be attached to. A Fortification reads like an Equipment, and `AttachedTo` is the land.
 - A `Token` can have `replacements` in its text. `FirstDrawThisTurn` is a condition for a replaced draw.
+- `SearchLibrary` with the `target_player` `ParentTarget` searches the library of the last target player, and it's you who searches.
+- "Its controller sacrifices it" is a `Sacrifice` whose `target` is an `And` of `ParentTarget` and a `Permanent` with the `controller` `ParentTargetController`.
+- `CastFromZone` with a `duration` and an `And` of cards in exile and `ExiledBySource` is a leave to play them for a while. The printed words say whether it is one card or all. `Owned` by `You`, one card type, and `{"Non": ...}` narrow it down. Right after an `ExileTop` it is only about those cards.
+- `CastThisTurn` with the `caster` `You` is a property: a permanent that you cast this turn.
+- `ChooseAndSacrificeRest` also takes the five basic land types as `categories`.
+- `ProhibitActivity` with the activity `ActivateAbilities` bans a player from activating, with the `exemption` `ManaAbilities` only what makes no mana.
+- `UntilSecondUntap` is a duration: for the next two untap steps of whoever controls it then. `UntilEvent` also takes `SpellCast` with a `Creature` as `valid_card`: until any player casts a creature spell.
+- `ForAsLongAs` with the condition `IsTapped` of the `Target` lasts while the permanent that it is about stays tapped.
+- Counters on entry for each thing of the opponent chosen on entry: the `controller` `SourceChosenPlayer`. Several `PutCounter` in a row are several kinds of counters.
+- A delayed trigger can have a target of its own, and then `ParentTarget` in it is that target. In a batched `Attacks` it is all the attackers.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
 
 Changes and durations:
