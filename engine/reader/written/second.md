@@ -1177,7 +1177,7 @@ The first drafts are in [part-n-first.json](part-n-first.json), my independent o
 
 ## Part R: Unfinity, part Q's records
 
-Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my independent ones in [second-q.json](second-q.json). I committed each of mine before I opened theirs: 62 cards, 48 sticker sheets and Nim Deathmantle. I compared the compiled forms, with part Q's importer. 95 of the 111 are the same form. The other 16 are here. All 111 are accepted, and 110 compile. Captain Rex Nebula waits for a word.
+Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my independent ones in [second-q.json](second-q.json). I committed each of mine before I opened theirs: 62 cards, 48 sticker sheets and Nim Deathmantle. I compared the compiled forms, with part Q's importer. 95 of the 111 are the same form. The other 16 are here. All 111 are accepted, and all compile.
 
 | Card | Decision | Rule |
 | --- | --- | --- |
@@ -1187,8 +1187,6 @@ Part Q's first drafts are in [unfinity-first.json](unfinity-first.json), my inde
 | Hall of Mirrors | First. The chosen creature doesn't become a copy of itself, so it stays legendary. My property only works while targets are chosen. | CR 707.2 |
 | Last Voyage of the _____ | First. It becomes an Aura and returns the creature with or without the sticker. Mine made both depend on it. | ruling of 2022-10-07 |
 | Clandestine Chameleon; Lineprancers; Myra the Magnificent; Pair o' Dice Lost | First. Mine say the same, in words that the importer doesn't have. | CR 608.2d, 509.1c, 603.7c |
-| Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. The importer only takes creature types away, so the card is refused until it can do both. | CR 205.1a, ruling of 2022-10-07 |
+| Captain Rex Nebula | Both together. The permanent loses all its earlier subtypes, also artifact types such as Equipment. | CR 205.1a, ruling of 2022-10-07 |
 
 Finishing Move was wrong in my first version: the damage depended on the sticker. The note of part Q named it before I compared, and I corrected it (CR 608.2c). Comet, Stellar Pup needs no record.
-
-**Missing word:** `RemoveAllSubtypes` with the set `Artifact` for an effect that ends (Captain Rex Nebula).
