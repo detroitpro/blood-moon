@@ -628,7 +628,6 @@ Words for a few cards each:
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
 - `Deed` `TheirsAttackThis` with a `player`: during that player's next turn all creatures they control attack this permanent if able. `ForceAttack` with the duration `UntilEndOfYourNextTurn` lasts from now until the end of your next turn.
-- `Deed` `OthersCantBlock` after a `TargetOnly` of an opponent: they choose a creature they control, and their other creatures can't block this turn, also those that come later.
 - `Deed` `ExileNamesakes` after a `TargetOnly` of a player: their graveyard but basic lands is exiled, and any cards with those names from their library too.
 - `Deed` `BecomeOneThatLeft` with `from: "EventObjects"`, `kinds` and `until: "EndOfTurn"`: this creature may become a copy of one of the cards that the trigger is about.
 - `ShieldForPay` with `cost` and `amount` after an effect with one target: "until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage to it".
