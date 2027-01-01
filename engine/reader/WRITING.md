@@ -856,7 +856,7 @@ Words of part W's evening:
 
 - The trigger `Foretell`. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
 - `counted_targets` with a filter, on a trigger for `SpellCast`: `TargetCountOfSpell` is then the number of its different targets like that.
-- A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSourceController` is its controller.
+- A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSpellController` is its controller.
 - `Owner` as the player of `RevealUntil` is the owner of the source. `AddAllLandTypes` gives every land type.
 - `AddRestriction` of `DamagePreventionDisabled` with the `scope` `ParentTarget`: damage to that target can't be prevented or go elsewhere.
 - After `PreventDamage`, a `CreateDelayedTrigger` for the next end step puts counters on the target for what was prevented.
