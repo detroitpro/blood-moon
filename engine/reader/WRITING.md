@@ -918,6 +918,8 @@ Words of part W's evening:
 - `ForceAttack` with `required_defender` `OtherTarget` comes after two target players. Its `target` is every creature that the `TargetedPlayers` control, and each of them attacks the other player. It needs the `scope` `All`.
 - `TapOthersLands` with the `restrictions` `["SpellOnly"]` lasts until end of turn: lands that you don't control can be tapped for your spells.
 - `LikeLastExiled` with the `source` `ExiledBySource` is a modification of the permanent itself: the size and the creature types of the last creature card exiled with it. `keeps` lists the types that it has besides. It needs the condition that there is such a card, `CardsExiledBySource` with `card_types`.
-- Deeds: `TapForOpponents` with `execute`, in which `EventObject` is the creature that was tapped and `TriggeringPlayer` the opponent it was tapped for. `ExileGivenUp` exiles what was sacrificed for the activated ability, its source too.
+- Deeds: `TapForOpponents` with `execute`, in which `EventObject` is the creature that was tapped and `TriggeringPlayer` the opponent it was tapped for. `ExileGivenUp` exiles what was sacrificed for the activated ability. The source has to be among it.
 - "Any number of" creatures to sacrifice for an activated ability is the `count` 4294967295. With the source among the costs the filter needs `Another`.
 - `ParentTargetOwner` in a trigger for an attack is the owner of the creature that attacks.
+- `GivePlayerCounter` and `PlayerCounter` take the kind `Contract`. Another kind that only one card names is one line in `import/effects.blood` and one in `import/counters.blood`.
+- `CreateDelayedTrigger` with `WhenNextEvent` and the mode `LosesGame`: when the player that the trigger is about loses the game. Its `condition` is asked at that moment, and `TriggeringPlayer` is that player. The deed `CopyEstate` in it makes a token copy of each artifact and creature that they controlled.
