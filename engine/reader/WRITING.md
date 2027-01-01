@@ -409,6 +409,14 @@ The last cards, part B:
 - The event `Attached` takes a single `Choose` of a `Color` with `persist`, which is asked again each time. `Protection` from `ChosenColor` is from the last one.
 - `Choose` takes `CardType` without `options`: any card type. `Protection` and `PlayerProtection` take `ChosenCardType`.
 - `bound_actor: "You"` with `CantBeSacrificed` is "you can't sacrifice those creatures this turn".
+- `FlipCoins` takes the `flipper` `AllPlayers`. With the call `FaceOnly`, the `player_scope` `CoinCameUp` with a `face` of `Heads` or `Tails` on the next instruction is each player whose coin came up like that. All of them have flipped by then.
+- `Deed` with the name `NoteAnyType` notes a creature type that isn't noted for the permanent yet. `IsChosenCreatureType` in the next instruction is that type.
+- `ZoneChangeAggregateThisTurn` `from` the `Battlefield` `to` the `Graveyard`, with the `function` `Sum` and the `property` `Power`, is the total power of what died this turn. Its `filter` can't name a player.
+- `ReduceAbilityCost` with the `frequency` `OncePerTurn` takes `targets` that are creatures you control: the first ability you activate with such a target.
+- `activator_filter` `GrantingObjectCaster`, in an ability that a spell or ability gives for a while: only whoever gave it can activate it. `redirect_to` `SourceCreature` is this permanent for as long as it is a creature.
+- `PlayerMatching` with `AllExcept` the `TriggeringSourceController` is a target player other than the controller of what the trigger is about. `CreatedTokenMatches` with `created_by` `Opponent` asks who made the token copy.
+- `UnattachAll` with a `TrackedSet` in a later ability takes off the Equipment that was chosen before.
+- `SharesColorWithTriggeringMana` is a property in a `TapsForMana` trigger: a colour in common with the mana that the land made.
 
 ## Words for ordinary cards
 
