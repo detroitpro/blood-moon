@@ -748,3 +748,16 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `CantBeBlockedBy` with a `filter` of creatures whose `controller` is `{"ChosenPlayer":{"index":0}}` is "can't be blocked by creatures that player controls", after a `Choose` of a player.
+- `BecomeCopy` with the duration `WhileTargetTapped` ends when the creature that was copied untaps or leaves.
+- `GainControl` with the duration `WhileTargetEnchanted` is "for as long as that creature is enchanted".
+- `CounterAdded` with `"or_player": true`, `batched`, the `valid_card` `Permanent` and the `valid_target` `Controller` is "whenever you put one or more counters on a permanent or player".
+- `AdditionalLandDrop` with a `count` of X is for a spell or ability that says "you may play X additional lands this turn".
+- `CastFromZone` with `"caster":{"type":"OwnersOfCardsExiledBySource"}` is "the exiled card's owner may cast that card".
+- `CastFromZone` with the `target` `Typed` `Card`, `Owned` by `ParentTarget` and in the zone `Hand`, and the `optional_player` `ParentTarget`, is "target opponent may cast a spell from their hand". The spell is then `LastCreated`.
+- `AttackedThisTurn` with `"defender":"You"` in a filter is "that attacked you this turn".
+- `AddKeyword` with `{"Protection":"EachColorOfTriggeringSpell"}` is "protection from each of that spell's colors".
+- `ExchangeControl` with a `target_b` whose `Cmc` is `LE` the `ObjectManaValue` of `Target` compares it with `target_a`. The same with `PtComparison` and `Power` is for the power.
+- `GraveyardCastPermission` takes `mana_spend_permission`, like a permission for exile.
+- `ChangeZoneAll` of Auras from your graveyard with a `host_restriction`: only these can be enchanted this way.
+- `Mana` with `AnyCombinationOfObjectColors`, a `count` and the `scope` `Demonstrative` is mana of the colors of the card that was just revealed.
