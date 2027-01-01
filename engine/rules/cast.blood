@@ -90,6 +90,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
             for ability in own.first..own.first + own.count {
                 if t.ability(ability).from is .Exile && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source: object, ability }) }
             }
+            if tr.ability_boosts { lent_exile_plays(t, s, seat, object, slow, sources, has_restricted, pool, mut out) }
         }
     }
     if opens_graves(s, seat) { borrowed_grave_plays(t, s, seat, slow, flash, play_rules, sources, has_restricted, pool, mut out) }
@@ -100,7 +101,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
         }
         if !(rule.rule.access is .GraveyardActivation) { continue }
         let ability = rule.rule.activation - 1
-        for object in s.own(seat, if t.ability(ability).from is .Hand { .Hand } else { .Graveyard }) {
+        for object in s.own(seat, if t.ability(ability).from.works_in_hand() { .Hand } else { .Graveyard }) {
             let .Some(cost) = granted_activation_cost(t, s, object, rule) else { continue }
             let play = Play.Activate { source: object, ability }
             if !out.contains(play) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool, state.NOTHING, .Some(cost)) {
@@ -125,6 +126,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
             }
         }
     }
+    if t.has_stack_activations() && !s.stack().is_empty() { stack_plays(t, s, seat, slow, sources, has_restricted, pool, mut out) }
     if tr.has_abilities || t.has_command_activations() {
         for source in s.command() {
             let abilities = t.abilities_of(s.card_of(source))
@@ -191,6 +193,7 @@ priv fn legal_plays_reusing(t: cards.Book, s: state.State, seat: state.Seat, mov
     if t.has_search_tolls() { toll_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
     if t.has_licids() { licid_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
     if t.forbids_grave_lands() { drop_grave_lands(t, s, seat, mut out) }
+    if !s.guards().is_empty() { life_mana_plays(t, s, seat, mut out) }
     if t.forbids_some_lands() { drop_some_lands(t, s, seat, mut out) }
     if t.has_end_prices() && !s.delayed().is_empty() { ending_plays(t, s, seat, sources_for(t, s, seat, sources, has_restricted, .Effect), mut out) }
 }
@@ -248,6 +251,7 @@ priv fn other_ways(t: cards.Book, s: state.State, seat: state.Seat, object: stat
         let face = casting_text(t, p, i + 1)
         if !permits_kind(spell_kinds, face.kinds) || !(slow || face.is(.Instant) || has_flash(t, s, object, face) || w.quick || cast_with_flash(t, s, seat, object, i + 1)) { continue }
         // "As though it had flash" says nothing new when it can be cast anyway.
+        if slow && flash_by_target(w) { continue }
         if w.kind is .Sooner && (slow || p.is(.Instant) || has_flash(t, s, object, p)) && p.cost == .Some(w.cost) { continue }
         if w.only != cards.ALWAYS && !holds(t, s, w.only, resolving_static(s, object, s.object(object))) { continue }
         let way = i - p.ways.first + (if free { FREE_FACE_WAY } else if life_cost { LIFE_FACE_WAY } else { 0 })
@@ -460,6 +464,12 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
     let any_mana = price.any_mana
     let tr = traits(t, s)
     let limited = price.x_limit.what != cards.NO_FILTER
+    if cost.xs > 0 && counted_xs(t, s, p, seat, object) is .Some(counts) {
+        let least = std.u32.MAX
+        for x in counts { least = std.num.min(least, x) }
+        if counts.is_empty() { return false }
+        cost = cost_at_x(cost, least)
+    }
     if limited || tr.forbids || s.bans().len() > 0 {
         let slow = sorcery_time ?? sorcery_timing(s, seat)
         let forbidden = (tr.forbids || s.bans().len() > 0) && cast_forbidden(t, s, seat, object, slow, .Some(from))
@@ -511,7 +521,7 @@ fn can_announce(t: cards.Book, s: state.State, seat: state.Seat, object: state.O
         else { by -= harmonize_discount(t, s, choice); reserved = choice }
     }
     if col_red != NO_COLOUR_CHANGE { by -= left_over(cost, col_red); cost = in_colours(cost, col_red) }
-    if p.marks.has(.Assist) {
+    if has_assist(t, s, seat, p) {
         let ctx = PayFor.Spell { object, from, x_cost: false, kicked: false, way: price.way }
         let generic = changed(cost, by).generic.to_u32()
         if generic > 0 { by -= assist_budget(t, s, seat, ctx, generic) }
@@ -729,6 +739,7 @@ priv fn choose_modes(t: cards.Book, mut s: state.State, m: cards.Modes, e: Eye, 
             let bound = if t.amount(count) is .Event { std.num.max(event_amount ?? 0, 0).to_u32() } else { count_for(t, s, count, e) }
             (std.num.min(m.most, bound), 0u32)
         } else { (m.most, 0u32) }
+    if counts_modes_by_x(m) { most = std.num.min(most_x, 15) }
     // "Up to X", and X is 0: there is nothing to ask, and a trigger leaves the stack (CR 603.3c, 700.2).
     if most == 0 { return }
     // Chance chooses among those that could be chosen, as it goes on the stack.
@@ -843,7 +854,8 @@ priv fn costs_from(t: cards.Book, s: state.State, seat: state.Seat, object: stat
             r.eye.on = object
             if holds(t, s, a.only, r) {
                 let n: u32 = if per == cards.NO_AMOUNT { 1 } else if t.amount(per) is .CastTargets(which) { targets_of_cast(t, s, object, which, e, hopeful, by < 0) }
-                    else if t.amount(per) is .ChosenColoursOf(.Affected) { chosen_colours_of(t, s, object, source) } else { count_of(t, s, per, r) }
+                    else if t.amount(per) is .ChosenColoursOf(.Affected) { chosen_colours_of(t, s, object, source) }
+                    else if t.amount(per) is .CommanderSpellCasts { s.commander_times_cast(object).to_u32() } else { count_of(t, s, per, r) }
                 more += by.to_i32() * n.to_i32()
             }
         }
@@ -1036,7 +1048,7 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     if t.borrows_abilities() && ((s.has_used(source, use_id) && borrowed_once(t, s, source, ability)) || (t.lends_some_kinds() && !is_lent(t, s, source, ability))) { return false }
     if a.less != cards.NO_AMOUNT && s.turn().extra_turn_mark != 0 && is_power_up(t, a) && s.standing().any({ b => b.quiet_turn == s.turn().extra_turn_mark }) { return false }
     if is_spent(t, s, seat, source, a, use_id, if tr.forbids && is_power_up(t, a) { activation_limit(t, s, source, 2) } else { 1 }) { return false }
-    if tr.forbids && activate_forbidden(t, s, seat, source, a.adds.at != 0, a.is_loyalty, a.cycles) { return false }
+    if (tr.forbids && activate_forbidden(t, s, seat, source, a.adds.at != 0, a.is_loyalty, a.cycles)) || stopped_from_activating(s, seat) { return false }
     if a.tap && t.has_tap_bans() && tap_banned(t, s, source) { return false }
     if a.only_chosen_colour && s.remembered(source, .Colour) == cards.NOT_CHOSEN { return false }
     if a.only != cards.ALWAYS {
@@ -1081,7 +1093,7 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
         let usable = sources_for(t, s, seat, available, has_restricted, ctx)
         if cap.is_none() && !can_pay_counters_from(t, s, a, t.counter_cost(payment), e, mana, ctx, life, usable) { return false }
     }
-    if !tr.has_feature(.ManaConversion) && !extra.needs_x() && !has_restricted && !a.waterbend && s.special_mana().len() == 0 && !check_mana.has_flexible() {
+    if !tr.has_feature(.ManaConversion) && !extra.needs_x() && !has_restricted && a.waterbend == cards.Helpers.None && s.special_mana().len() == 0 && !check_mana.has_flexible() {
         if check_mana != cards.FREE {
             let (left, _) = use_pool(check_mana, pool)
             if !can_pay_concrete(left, available) { return false }
@@ -1092,8 +1104,8 @@ priv fn can_activate(t: cards.Book, s: state.State, seat: state.Seat, source: st
     let avail_life = if forbid_life { 0 } else { life_to_pay(s, seat, extra.life.to_i32()) }
     let ctx = PayFor.Ability { source, ability, x_cost: mana.xs > 0 || cap.is_some() }
     let base_srcs = sources_for(t, s, seat, available, has_restricted, ctx)
-    let sources = if a.waterbend {
-        let with_wb = with_helpers(t, s, seat, state.NOTHING, .Some(cards.Keywords.of([.Waterbend])), base_srcs)
+    let sources = if a.waterbend != cards.Helpers.None {
+        let with_wb = with_helpers(t, s, seat, state.NOTHING, a.waterbend.words(), base_srcs)
         if a.tap { [x for x in with_wb if x.source != source] } else { with_wb }
     } else { base_srcs }
     let eff_pool = if s.special_mana().len() == 0 { pool } else { pool_for(t, s, seat, ctx) }
@@ -1177,7 +1189,7 @@ priv fn price_now(t: cards.Book, s: state.State, seat: state.Seat, source: state
         }
     }
     ability_cost_change(t, s, seat, source, a, mut cost, hopeful, spell, target)
-    cost
+    if !s.boosts().is_empty() && s.boosts().any({ b => b.blue_pays }) { with_blue(t, s, source, a, cost) } else { cost }
 }
 priv fn amount_uses_target(t: cards.Book, id: cards.AmountId) -> bool {
     match t.amount(id) {
@@ -1246,7 +1258,7 @@ priv fn cast(t: cards.Book, object: state.Obj, seat: state.Seat, way: u32, mut s
             if found is .Some(offered) {
                 let price = offered
                 price.mana.generic += permit_raise(s, seat, object)
-                if grant.rule.once { state.commit(mut s, .Use { used: state.Used { source: grant.source, text: PLAY_RULE_USE + grant.index } }) }
+                if grant.rule.once { use_once(grant.source, grant.index, seat, mut s) }
                 announce(t, object, seat, p, price, mut s)?
                 return
             }
@@ -1347,7 +1359,10 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     let preparation = if from is .Exile { s.prepare_host(object) } else { state.NOTHING }
     let leaving = if from is .Graveyard { hearing(t, s) } else { Hearing {} }
     if from is .Graveyard { hear_grave_departure(t, s, object, mut leaving) }
+    let pile = pile_of(t, s, object)
+    let kept = if t.has_oddities() { counters_taken_along(t, s, object, .Stack) } else { [] }
     move_to_stack(object, seat, mut s)
+    if !kept.is_empty() { give_back_counters(object, kept, mut s) }
     after_departing(t, leaving, [object], mut s)
     let face = casting_face(t, price.way)
     if face != cards.NO_CARD { state.commit(mut s, .Face { object, card: face }) }
@@ -1371,7 +1386,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
             state.commit(mut s, .CastWith { object, from, mana })
             add_casting_triggers(t, object, seat, from, mut s)
             state.commit(mut s, .Note { did: .Cast, only_counts: t.history() & cards.Did.Cast.bit() == 0, object, seat, kinds: cards.Kinds.of([.Creature]) })
-            tell(t, News { on: .Casts, object, who: seat, origin: from }, mut s)
+            tell(t, News { on: .Casts, object, who: seat, origin: from, other: pile }, mut s)
             queue_granted_cast_triggers(t, object, seat, grant_storms, grant_cascades, mut s)
             return
         }
@@ -1473,6 +1488,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     }
     if p.buyback > 0 {
         let more = t.price(p.buyback - 1)
+        if t.has_cheap_buyback() { more = cards.Price { mana: cheaper_buyback(t, s, more.mana), ..more } }
         let x = both(extra, more.extra)
         let ctx = PayFor.Spell { object, from, x_cost: has_x, kicked: false, way: price.way }
         let sources = sources_for(t, s, seat, mana_sources(t, s, seat), true, ctx)
@@ -1513,7 +1529,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         }
     }
     let ctx = PayFor.Spell { object, from, x_cost: has_x, kicked: c.kicked || sticker_kicked(bought), way: price.way }
-    let with_assist = p.marks.has(.Assist) && has_x
+    let with_assist = has_assist(t, s, seat, p) && has_x
     let x_by = if with_assist { by - assist_budget(t, s, seat, ctx, 255) } else { by }
     if bends == BENDS_X { x_by -= bend_budget(t, s, seat, 255, mana_sources(t, s, seat)) }
     let words = p.spell ?? cards.SpellId { at: 0 }
@@ -1524,7 +1540,10 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         extra = goods
     } else {
         let cap = spell_mana_x_cap(t, s, p, eff_cost, e)
-        let permitted: Vec<u32> = if eff_cost.xs > 0 { permitted_xs(t, s, seat, object, 255, slow, from, price.x_limit) ?? [] } else { [] }
+        let counts = counted_xs(t, s, p, seat, object)
+        // "As though it had flash if X is 3 or less."
+        if price.way > 0 && t.way(price.way - 1).most_x > 0 { cap = .Some(std.num.min(cap ?? 255u32, t.way(price.way - 1).most_x.to_u32())) }
+        let permitted: Vec<u32> = if counts is .Some(all) { all.clone() } else if eff_cost.xs > 0 { permitted_xs(t, s, seat, object, 255, slow, from, price.x_limit) ?? [] } else { [] }
         let x_colour: Option<cards.Colour> = if cost.xs > 0 { colour_of_x(t, p) } else { .None }
         // The modes are chosen already. Each of them has to find its targets with this X.
         if p.modes.count > 0 && eff_cost.xs > 0 {
@@ -1534,7 +1553,13 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
                 if permitted.is_empty() { permitted = useful } else { permitted.retain { x => useful.contains(x) } }
             }
         }
+        // "Choose X" of them: X is how many were chosen.
+        if counts_modes_by_x(p.modes) { permitted = [said(t, cards.SpellId { at: 0 }, p.modes, c.modes).len().to_u32()] }
         let _ = choose_x(t, s, eff_cost, x_by, state.NOTHING, words, e, ctx, mut c, avail_life, cap, tap_for_harmonize.clone(), .Some(kw), extra, any_mana, least_x, x_colour, permitted)?
+        // Without paying its mana cost X is still what the text says (CR 107.3c).
+        if eff_cost.xs == 0 && counts is .Some(all) && !all.is_empty() {
+            c.x = if all.len() == 1 { all[0] } else if (Ask.next() ?? fail Paused { question: .Number { seat, spell: object, most: greatest(all), only: all.clone() } }) is .Number(n) { n } else { 0 }
+        }
         if cost.xs > 0 { cost = cost_at_x(cost, c.x, x_colour); eff_cost = cost_at_x(eff_cost, c.x, x_colour) }
     }
     if t.counts_x() && words.at != 0 { count_x(t, s, words, e, mut c) }
@@ -1553,7 +1578,10 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
         }
         strive_cap = extra_t + 1
     }
+    if t.has_life_costs() { strive_cap = std.num.min(strive_cap, targets_by_life(t, s, object, if forbid_life { 0 } else { s.player(seat).life - extra.life.to_i32() - life_tax })) }
     choose_targets(t, stack_spell_texts(t, s, object, p, c.modes), e, mut s, strive_cap)?
+    // "As though it had flash if it targets ..." is only asked as the targets are chosen. From here on it is the spell as printed (CR 601.3c).
+    if price.way > 0 && flash_by_target(t.way(price.way - 1)) { c.way = 0; state.commit(mut s, .Choose { chosen: state.Chosen { way: 0, ..s.chosen(object) } }) }
     let crime = targets_an_opponent(t, s, e)
     if p.rare != 0 && t.rare(p.rare).strive != 0 {
         let n_aims: u32 = 0
@@ -1593,7 +1621,7 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     let promised = promised_costs(extra, given)
     if harmony != state.NOTHING { promised.push((harmony, .Tap)) }
     let assisted = cards.NO_MANA
-    if p.marks.has(.Assist) {
+    if has_assist(t, s, seat, p) {
         assisted = assist(t, seat, object, ctx, changed(cost, by_final), promised, mut s)?
         by_final -= assisted.total().to_i32()
     }
@@ -1626,12 +1654,12 @@ priv fn announce_spell(t: cards.Book, object: state.Obj, seat: state.Seat, front
     if !bought.is_empty() { queue_given_copies(t, object, seat, bought, mut s) }
     let value = (if t.counts_cast_values() { std.num.clamp(value_of(t, s, object), 0, state.KICKED_NOTE.to_i32() - 1).to_u32() } else { 0u32 }) + (if is_kicked(t, s, object) { state.KICKED_NOTE } else { 0u32 })
     state.commit(mut s, .Note { did: .Cast, only_counts: t.history() & cards.Did.Cast.bit() == 0, object, seat, kinds: cast.kinds, colours: cast.colours, way: value })
-    cast_news(t, object, seat, from, crime, mut s)
+    cast_news(t, object, seat, from, pile, crime, mut s)
     queue_granted_cast_triggers(t, object, seat, grant_storms, grant_cascades, mut s)
 }
 
-priv fn cast_news(t: cards.Book, object: state.Obj, seat: state.Seat, from: state.Zone, crime: bool, mut s: state.State) {
-    let n = News { on: .Casts, object, who: seat, origin: from }
+priv fn cast_news(t: cards.Book, object: state.Obj, seat: state.Seat, from: state.Zone, pile: state.Thing, crime: bool, mut s: state.State) {
+    let n = News { on: .Casts, object, who: seat, origin: from, other: pile }
     // Each time something was chosen as a target counts, whatever becomes of the spell later (CR 115.9a).
     if t.counts_targets() { for a in s.aims() { if a.spell == object && a.at != state.Thing.Nothing { n.amount += 1 } } }
     if crime { let committed = crime_news(t, seat, mut s); tell_all(t, [n, committed], mut s) }
@@ -1698,13 +1726,14 @@ priv const PLAYED_USE: u32 = 4294966779
 /// land onto the battlefield (CR 305.1, 701.18a).
 fn play_land(t: cards.Book, object: state.Obj, seat: state.Seat, mut s: state.State, tapped: bool = false) needs { Ask } fails { Paused } {
     let origin = s.object(object).zone
+    let pile = pile_of(t, s, object)
     state.commit(mut s, .PlayedLand { seat })
     if origin is .Exile { note_player_act(t, .LandFromExile, seat, mut s) }
     // "Whenever a land enters without being played" asks about the land that it becomes now.
     state.commit(mut s, .Use { used: state.Used { source: object, text: PLAYED_USE, giver: .Object { object, incarnation: s.object(object).incarnation + 1 } } })
     if !(origin is .Hand) { note_player_act(t, .LandFromElsewhere, seat, mut s) }
     enter(t, [object], state.NOTHING, tapped, mut s, .Some(seat))?
-    if anyone_hears(t, s, cards.When.PlaysLand.bit()) { tell(t, News { on: .PlaysLand, object, who: seat, origin }, mut s) }
+    if anyone_hears(t, s, cards.When.PlaysLand.bit()) { tell(t, News { on: .PlaysLand, object, who: seat, origin, other: pile }, mut s) }
 }
 /// Whether adding `more` to `cost` fits in `Cost`'s byte counters and hybrid slots.
 priv fn fits_cost_sum(cost: cards.Cost, more: cards.Cost) -> bool {
@@ -1717,6 +1746,8 @@ priv fn fits_cost_sum(cost: cards.Cost, more: cards.Cost) -> bool {
     used <= cards.HYBRIDS
 }
 /// Some alternative costs change the wording of the spell (CR 702.96b).
+/// Flash that a spell only has for certain targets. The way has the text with only those (CR 601.3c).
+@inline priv fn flash_by_target(w: cards.Way) -> bool { w.quick && w.spell.is_some() && (w.kind is .Sooner | .Flashback) }
 fn casting_text(t: cards.Book, p: cards.Printed, way: u32) -> cards.Printed {
     if way > 0 {
         let w = t.way(way - 1)
@@ -2080,7 +2111,7 @@ priv fn seldom(t: cards.Book, p: cards.Printed, access: cards.PlayAccess) -> Opt
 priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
     let a = t.ability(text)
     let event = activating(t, s, source, seat, if a.is_loyalty { cards.ACTIVATED_LOYALTY | cards.ACTIVATED_NO_TAP } else { 0 })
-    if (a.from is .Graveyard || a.from is .Hand) && t.has_graveyard_activations() {
+    if (a.from is .Graveyard || a.from is .Hand || a.from.ninjutsu()) && t.has_graveyard_activations() {
         for grant in active_play_rules(t, s, seat) {
             if grant.rule.activation != text + 1 { continue }
             if granted_activation_cost(t, s, source, grant) is .Some(cost) { a.mana = cost; break }
@@ -2133,7 +2164,7 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     let promised: Vec<(state.Obj, cards.How)> = if keeps_source(a) { [(source, .Sacrifice)] } else { [] }
     if a.giver_cost is .Some(cost) { promised.push((giver, cost)) }
     choose_modes(t, mut s, a.modes, e, mut c)?
-    let helping: Option<cards.Keywords> = if a.waterbend { .Some(cards.Keywords.of([.Waterbend])) } else { .None }
+    let helping = a.waterbend.words()
     let base_cost = price_now(t, s, seat, source, a, true)
     // shortcut: a mana ability with a mana cost that helps to pay for the first ability of an artifact costs less too.
     let of_artifact = is_artifact_ability(t, s, source)
@@ -2215,7 +2246,13 @@ priv fn announce_ability(t: cards.Book, source: state.Obj, text: u32, seat: stat
     } else { [] }
     if craft { note_crafting(t, seat, .CraftBegan, mut s) }
     let spent = pay(t, seat, cost, but, mut s, helping, ctx, 0, if forbid_life { s.player(seat).life } else { extra.life.to_i32() }, 0, promised)?
+    if a.notes_colours {
+        let mask: u32 = 0
+        for i in 0u32..5 { if spent.of[i.to_u64()] > 0 { mask |= 1u32 << i } }
+        state.commit(mut s, .Remember { remembered: state.Remembered { on: object, memo: .Colour, what: 32 + mask } })
+    }
     if a.waterbend { bent(t, seat, state.TURN_WATERBENT, mut s) }
+    if t.masks() && a.does.at != 0 && t.effect(t.spell(a.does).effects, 0).what is .OneCard(.CastMasked { .. }) { c.noted = packed_mana(spent); state.commit(mut s, .Choose { chosen: c }) }
     if !(a.counters is .None) {
         c.counters_paid = if a.counters is .FromPermanents(_) { pay_counters_from(t, payments, mut s) }
             else { pay_counters(t, a, if a.counters is .AllOfGiver { giver } else { source }, c.x, counter_count, e, mut s)? }
@@ -2349,7 +2386,7 @@ priv fn can_give_up(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps_
         if g.power > 0 {
             let sum: i32 = 0
             for o in able { sum += std.num.max(if g.how is .CollectEvidence || g.how is .ExileFromGraveyard { value_of(t, s, o) } else if g.how is .Sacrifice { power(t, s, o) } else if g.how is .ExileForSymbols { symbols_on(t, s, o, g.blight) } else { crew_power(t, s, o, crew_kind) }, 0) }
-            if sum < g.power.to_i32() { return false }
+            if sum < g.power.to_i32() && !(g.how is .CollectEvidence && g.power == cards.EVIDENCE_FOR_TARGETS) { return false }
         } else if able.len() < g.count.to_u64() { return false }
         if t.cost_group(g.what) is .Some(rule) && !(rule is .OrWarped) && !(if g.how.crafts() { enough_to_craft(t, s, g, rule, able, e) } else { can_group(t, s, able, g.count.to_u32(), rule) }) { return false }
         if g.how is .RevealSharedColour && reveal_colour_groups(t, s, able, g.count.to_u32()).is_empty() { return false }
@@ -2372,7 +2409,9 @@ priv fn to_give_up(t: cards.Book, s: state.State, g: cards.Give, e: Eye, taps_it
     if g.how is .OthersGain || g.how is .RollDie || g.how is .CountersAmong || g.how is .SacrificeEvery || g.how.names() { return [] }
     if g.how is .Mill || g.how is .ExileTop { return top_of(s, e.you, g.count.to_u32()) }
     if g.how.crafts() { return craft_choices(t, s, g, e) }
+    if g.how is .TakeLoyalty { return loyalty_to_take(t, s, g, e) }
     if g.how is .TakePlus { return plus_to_take(t, s, g.what, e) }
+    if g.how is .BuryExiled { return [o for o in s.exile() if e.source != state.NOTHING && s.was_exiled_by(o, s.thing(e.source))] }
     if g.how is .ExileFromGraveyard && t.cost_group(g.what) is .Some(.TopOfGraveyard) {
         let top: Vec<state.Obj> = []
         let grave = s.own(e.you, .Graveyard)
@@ -2434,14 +2473,17 @@ priv fn choose_costs(t: cards.Book, s: state.State, x: cards.Extra, e: Eye, taps
             .Discard if rule.is_none() => choose_discard(able, e.you, count, true)?,
             .DiscardRandom => [],
             .Mill | .ExileTop | .OthersGain | .RollDie | .SacrificeEvery | .CountersAmong | .NameTribe | .NameNumber => [],
-            .CollectEvidence => choose_evidence(t, s, e.you, able, g.power)?,
+            .CollectEvidence => {
+                let needed = evidence_needed(t, s, e.spell, g.power)
+                if needed == 0 { [] } else { choose_evidence(t, s, e.you, able, needed)? }
+            }
             // "Any number of creatures with total power 12 or greater."
             .Sacrifice if g.power > 0 => {
                 let a = Ask.next() ?? fail Paused { question: .Crew { seat: e.you, able: [Strong { object: o, power: power(t, s, o) } for o in able], power: g.power.to_u32(), sacrifice: true } }
                 if a is .Cards(chosen) { chosen } else { [] }
             }
             .ExileForSymbols => choose_symbols(t, s, e.you, able, g)?,
-            .TakePlus => choose_plus(s, e, able, count)?,
+            .TakePlus | .TakeLoyalty => choose_plus(s, e, able, count)?,
             .ExileForX => choose_for_x(t, s, e.you, able, g.power.to_u32())?,
             .ExileFromGraveyard if g.power > 0 => choose_evidence(t, s, e.you, able, g.power)?,
             .Sacrifice if rule.is_none() => choose_to_sacrifice(e.you, able, count, true)?,
@@ -2509,6 +2551,11 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 if !rolled.is_empty() { state.commit(mut s, .Choose { chosen: state.Chosen { x: shown_result(rolled[0]), ..s.chosen(spell) } }) }
             }
             .TakePlus => take_plus(t, given[i], mut s),
+            .BuryExiled => {
+                let snap: Option<state.Paid> = if given[i].is_empty() { .None } else { .Some(paid_of(t, s, given[i][0])) }
+                move_all(t, given[i], .Graveyard, mut s)?
+                if snap is .Some(p) { save_paid(spell, p, mut s) }
+            }
             .NameTribe => name_as_cost(seat, spell, .Tribe, .Tribe, mut s)?,
             .NameNumber => name_as_cost(seat, spell, .Number { from: 0, to: x.gives[i].count.to_u32() }, .Number, mut s)?,
             .OthersGain => { for other in others_of(s, seat) { gain_life(t, other, x.gives[i].count.to_u32(), mut s)? } }
@@ -2516,20 +2563,20 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 let snap: Option<state.Paid> = if given[i].len() > 0 { .Some(paid_of(t, s, given[i][0])) } else { .None }
                 let together = paid_together(t, s, given[i])
                 move_all(t, given[i], .Graveyard, mut s, true)?
-                if snap is .Some(p) { save_paid(spell, p, mut s, together.0, together.1) }
+                if snap is .Some(p) { save_paid(spell, p, mut s, together) }
             }
             .Discard => {
                 let snap: Option<state.Paid> = if given[i].len() > 0 { .Some(paid_of(t, s, given[i][0])) } else { .None }
                 let together = paid_together(t, s, given[i])
                 discard(t, given[i], false, mut s, false, false, 0, cause)?
-                if snap is .Some(p) { save_paid(spell, p, mut s, together.0, together.1) }
+                if snap is .Some(p) { save_paid(spell, p, mut s, together) }
             }
             .DiscardHand => {
                 let all = [o for o in s.own(seat, .Hand) if o != spell]
                 let snap: Option<state.Paid> = if all.len() > 0 { .Some(paid_of(t, s, all[0])) } else { .None }
                 let together = paid_together(t, s, all)
                 discard(t, all, false, mut s, false, false, 0, cause)?
-                if snap is .Some(p) { save_paid(spell, p, mut s, together.0, together.1) }
+                if snap is .Some(p) { save_paid(spell, p, mut s, together) }
             }
             .DiscardRandom => {
                 let g = x.gives[i]
@@ -2545,7 +2592,14 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 discard(t, chosen, false, mut s, false, false, 0, cause)?
                 if snap is .Some(p) { save_paid(spell, p, mut s) }
             }
-            .CollectEvidence => { pay_evidence(t, seat, given[i], mut s)? }
+            .CollectEvidence => {
+                pay_evidence(t, seat, given[i], mut s)?
+                // "From among cards exiled with it": also what its own ability exiled as a cost (CR 607.2a).
+                if host != state.NOTHING {
+                    let h = state.Thing.Object { object: host, incarnation: host_inc }
+                    for o in given[i] { if s.object(o).zone == state.Zone.Exile { state.record_exile(mut s, s.thing(o), h) } }
+                }
+            }
             .Exile | .ExileSpell | .ExileFromGraveyard | .ExileFromHand | .ExileMaterials | .ExileAtLeastMaterials | .ExileForSymbols | .ExileForX | .ExileBeheld => {
                 let snap: Option<state.Paid> = if given[i].len() > 0 { .Some(paid_of(t, s, given[i][0])) } else { .None }
                 move_all(t, given[i], .Exile, mut s)?
@@ -2564,9 +2618,11 @@ priv fn give_up(t: cards.Book, x: cards.Extra, given: Vec<Vec<state.Obj>>, seat:
                 }
             }
             .Return => move_all(t, given[i], .Hand, mut s)?,
+            .Behold if spell != state.NOTHING && t.cost_group(x.gives[i].what) == .Some(.SharedTribe) => note_shared_type(t, seat, spell, given[i], mut s)?,
             .HandToTop => move_all(t, given[i], .Library, mut s)?,
             // The first one that was named lies on top of the others (CR 401.4).
             .GraveyardToBottom => move_all(t, given[i], .Library, mut s, false, 0)?,
+            .TakeLoyalty => take_plus(t, given[i], mut s, cards.LOYALTY),
             .Reveal | .RevealSharedColour | .Behold => { if spell == state.NOTHING { for o in given[i] { if !(x.gives[i].how is .Behold) || s.object(o).zone is .Hand { state.commit(mut s, .RevealCard { card: s.card_of(o) }) } } } }
             .Tap => { note_tapped_for(t, given[i], host, host_inc, mut s); if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; tap_all(t, given[i], mut s, false, if x.gives[i].power > 0 && s.ability(spell).is_none() { TAPPED_FOR_TEAMWORK } else { 0 }) }
             .Untap => { if given[i].len() > 0 { remember_paid(t, spell, given[i][0], mut s) }; for o in given[i] { stand_up(t, o, mut s) } }
@@ -2605,18 +2661,18 @@ priv fn paid_of(t: cards.Book, s: state.State, o: state.Obj) -> state.Paid {
         object: o, incarnation: x.incarnation, card: s.card_of(o), kinds: l.kinds.bits.to_u16(), colours: l.colours, flags,
     }
 }
-/// The power and the mana value of all of these together, before they move.
-priv fn paid_together(t: cards.Book, s: state.State, all: [state.Obj]) -> (i32, i32) {
-    let (power_, value): (i32, i32) = (0, 0)
-    for o in all { power_ += power(t, s, o); value += value_of(t, s, o) }
-    (power_, value)
+/// The power, the mana value and the card types of all of these together, before they move.
+priv fn paid_together(t: cards.Book, s: state.State, all: [state.Obj]) -> (i32, i32, u32) {
+    let (power_, value, kinds): (i32, i32, u32) = (0, 0, 0)
+    for o in all { power_ += power(t, s, o); value += value_of(t, s, o); kinds |= look(t, s, o).kinds.bits }
+    (power_, value, kinds)
 }
 /// Saves a pre-move snapshot onto `spell` with the object's post-move incarnation so effects can still find the card.
-priv fn save_paid(spell: state.Obj, move paid: state.Paid, mut s: state.State, more_power: i32 = 0, more_value: i32 = 0) {
+priv fn save_paid(spell: state.Obj, move paid: state.Paid, mut s: state.State, more: (i32, i32, u32) = (0, 0, 0)) {
     if spell == state.NOTHING { return }
     if paid.object != state.NOTHING { paid.incarnation = s.object(paid.object).incarnation }
     let before = s.chosen(spell)
-    state.commit(mut s, .Choose { chosen: state.Chosen { paid, paid_power: before.paid_power + more_power, paid_value: before.paid_value + more_value, ..before } })
+    state.commit(mut s, .Choose { chosen: state.Chosen { paid, paid_power: before.paid_power + more.0, paid_value: before.paid_value + more.1, paid_kinds: before.paid_kinds | more.2, ..before } })
 }
 /// "Damage equal to the sacrificed creature's power."
 priv fn remember_paid(t: cards.Book, spell: state.Obj, o: state.Obj, mut s: state.State) {
