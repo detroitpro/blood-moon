@@ -785,3 +785,15 @@ Part V's words of the last evening:
 - `life_amount: ["EQ", 1]` on a `LifeLost` trigger: exactly so much, in one event. With the constraint `EventSourceControlledBy` it is only what a spell or ability takes, and no damage.
 - `same_ability: true` on a trigger: it is the second event of the ability right before it, with the same `execute`. `AbilityUseCountThisTurn` counts both together.
 - `Deed` with the name `TakeFromPile` belongs in a `CreateDrawReplacement`.
+
+Words of part W's evening:
+
+- The trigger `Foretell`. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
+- `counted_targets` with a filter, on a trigger for `SpellCast`: `TargetCountOfSpell` is then the number of its different targets like that.
+- A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSourceController` is its controller.
+- `Owner` as the player of `RevealUntil` is the owner of the source. `AddAllLandTypes` gives every land type.
+- `AddRestriction` of `DamagePreventionDisabled` with the `scope` `ParentTarget`: damage to that target can't be prevented or go elsewhere.
+- After `PreventDamage`, a `CreateDelayedTrigger` for the next end step puts counters on the target for what was prevented.
+- `CountersPersistAcrossZones` without a hand and a library. `GrantingObjectCaster` is the player whose spell gave the ability.
+- `GrantAbility` works in a static ability with the `active_zones` `Graveyard`.
+- Deeds in `rules/last_deeds.blood`: `OnlyOneBlocks`, `RideAway` and `TheyRevealToCast` with a `filter`, and in `rules/card_deeds.blood` `DrawAttacks` and `ExiledForIt`.
