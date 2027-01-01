@@ -97,26 +97,29 @@ priv fn apply_type_edits(t: cards.Book, s: state.State, sources: [state.Obj], mu
     // What a boost is on was settled as it began, so only static abilities wait for others. A creature that turns into something else and
     // back for free can have thousands of boosts: nothing here compares each effect with each other one.
     let waiters = [Waiter { at: i } for i in 0..all.len() if all[i].on == state.NOTHING]
+    let resets = all.any({ a => a.land_reset })
+    let known: Vec<SharedAnswer> = []
     let done = Vec.filled<bool>(all.len(), false)
-    let plain: u64 = 0
+    let (plain, waiting): (u64, u64) = (0, 0)
     for _ in 0..all.len() {
         while plain < all.len() && (done[plain] || all[plain].on == state.NOTHING) { plain += 1 }
+        while waiting < waiters.len() && waiters[waiting].done { waiting += 1 }
         let pick = plain
-        for k in 0..waiters.len() {
+        for k in waiting..waiters.len() {
             if waiters[k].done { continue }
             if waiters[k].at > pick { break }
-            if !type_waits(t, s, all, done, mut waiters, k) { pick = waiters[k].at; break }
+            if !type_waits(t, s, all, done, mut waiters, k, resets, mut known) { pick = waiters[k].at; break }
         }
-        if pick == all.len() { pick = for w in waiters { if !w.done { break w.at } } else { break } }
+        if pick == all.len() { if waiting == waiters.len() { break }; pick = waiters[waiting].at }
         let edit = all[pick]
-        let subjects = type_subjects(t, s, edit)
+        let subjects = type_subjects(t, s, edit, mut known)
         for o in subjects {
             let before = s.seen(o)
             see_type_change(t, s, o, before, edited_type_look(before, edit))
         }
         if edit.key is .Some(key) { kept.insert(key, subjects) }
         done[pick] = true
-        for w in mut waiters { if w.at == pick { w.done = true } }
+        for k in waiting..waiters.len() { if waiters[k].at == pick { waiters[k].done = true; break } }
     }
     true
 }
@@ -131,12 +134,12 @@ priv fn collect_boost_type(t: cards.Book, s: state.State, b: state.Boost, mut al
     }
 }
 
-priv fn type_subjects(t: cards.Book, s: state.State, a: TypeEdit) -> Vec<state.Obj> {
+priv fn type_subjects(t: cards.Book, s: state.State, a: TypeEdit, mut known: Vec<SharedAnswer>) -> Vec<state.Obj> {
     if a.on != state.NOTHING { return [a.on] }
     let x = s.object(a.source)
     if x.zone is .Battlefield && s.seen(a.source).land_reset { return [] }
     let r = resolving_static(s, a.source, x)
-    if !holds(t, s, a.only, r) { return [] }
+    if !holds_in_layer(t, s, a.only, 4, r, mut known) { return [] }
     match a.whose {
         .Itself => [a.source],
         .Host => if x.host == state.NOTHING { [] } else { [x.host] },
@@ -146,41 +149,43 @@ priv fn type_subjects(t: cards.Book, s: state.State, a: TypeEdit) -> Vec<state.O
 }
 
 /// Whether applying `other` changes what `edit` applies to (CR 613.8a). It is tried, and taken back.
-priv fn type_depends(t: cards.Book, s: state.State, edit: TypeEdit, other: TypeEdit) -> bool {
-    let before = type_subjects(t, s, edit)
-    let subjects = type_subjects(t, s, other)
+priv fn type_depends(t: cards.Book, s: state.State, edit: TypeEdit, other: TypeEdit, mut known: Vec<SharedAnswer>) -> bool {
+    let before = type_subjects(t, s, edit, mut known)
+    let subjects = type_subjects(t, s, other, mut known)
     let looks = [s.seen(o) for o in subjects]
     for i in 0..looks.len() { s.see(subjects[i], edited_type_look(looks[i], other)) }
-    let after = type_subjects(t, s, edit)
+    let after = type_subjects(t, s, edit, mut known)
     for i in 0..looks.len() { s.see(subjects[i], looks[i]) }
     before != after
 }
 /// Whether waiter `k` has to wait. Those that wait for each other in a circle don't: they go by age (CR 613.8b).
 ///
 /// shortcut: once it waits for an effect, it does so until that is applied, also when another one has made it independent (CR 613.8c).
-priv fn type_waits(t: cards.Book, s: state.State, all: [TypeEdit], done: [bool], mut waiters: Vec<Waiter>, k: u64) -> bool {
+priv fn type_waits(t: cards.Book, s: state.State, all: [TypeEdit], done: [bool], mut waiters: Vec<Waiter>, k: u64, resets: bool, mut known: Vec<SharedAnswer>) -> bool {
     if waiters[k].by is .Some(j) && !done[j] { return true }
     let me = all[waiters[k].at]
+    // It changes itself, or what it is on. Only a change of its condition or the loss of its own text could make a difference.
+    if !resets && (me.whose is .Itself || me.whose is .Host) && (me.only == cards.ALWAYS || is_shared_condition(t, me.only, 4)) { return false }
     // The same change of the same permanent again does nothing new, so one of them is enough.
     let tried: Vec<TypeEdit> = []
     for j in 0..all.len() {
         if done[j] || all[j].on == state.NOTHING || tried.contains(all[j]) { continue }
         tried.push(all[j])
-        if type_depends(t, s, me, all[j]) { waiters[k].by = .Some(j); return true }
+        if type_depends(t, s, me, all[j], mut known) { waiters[k].by = .Some(j); return true }
     }
     for v in 0..waiters.len() {
-        if v == k || waiters[v].done || !type_depends(t, s, me, all[waiters[v].at]) { continue }
-        if !type_leads_back(t, s, all, waiters, v, k) { waiters[k].by = .Some(waiters[v].at); return true }
+        if v == k || waiters[v].done || !type_depends(t, s, me, all[waiters[v].at], mut known) { continue }
+        if !type_leads_back(t, s, all, waiters, v, k, mut known) { waiters[k].by = .Some(waiters[v].at); return true }
     }
     false
 }
 /// Whether waiter `from` depends on `to`, or on another one that does.
-priv fn type_leads_back(t: cards.Book, s: state.State, all: [TypeEdit], waiters: [Waiter], from: u64, to: u64) -> bool {
+priv fn type_leads_back(t: cards.Book, s: state.State, all: [TypeEdit], waiters: [Waiter], from: u64, to: u64, mut known: Vec<SharedAnswer>) -> bool {
     let seen: Vec<u64> = [from]
     let at: u64 = 0
     while at < seen.len() {
         for v in 0..waiters.len() {
-            if waiters[v].done || seen.contains(v) || !type_depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at]) { continue }
+            if waiters[v].done || seen.contains(v) || !type_depends(t, s, all[waiters[seen[at]].at], all[waiters[v].at], mut known) { continue }
             if v == to { return true }
             seen.push(v)
         }
