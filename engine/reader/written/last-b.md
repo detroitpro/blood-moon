@@ -38,3 +38,10 @@ The third group and the last card. The second reader agreed with all of it, and 
 | Sokrates, Athenian Teacher | CR 615.1, 615.12 | The creature has the text, so "this creature's controller" is who controls it as it deals the damage. Both draw also when the damage can't be prevented. |
 | Nihiloor | CR 603.12, 608.2h, 611.2b | All creatures are chosen before any is tapped. Each new ability is about its own creature and its own opponent. No creature is tapped for two opponents. The life goes from the owner of each creature that attacks. |
 | Miss Highwater | CR 122.1, 603.7, 608.2h, 707.2, 800.4a | An empty hand can be discarded too (the ruling on Amber Gristle O'Maul). Whether the player has such a counter is asked as the damage is dealt, and not again. The promise ends with the last such counter, and another one later doesn't bring it back. The counter is one like every other: proliferate finds it, and everybody sees it. What the player controlled is written down right before they leave the game, with what it was a copy of, and also what they had taken from others. The tokens go to whoever controlled the ability. |
+
+Found while reading the last cards of part A, without a change to any record:
+
+| Card | Rules | Decided |
+| --- | --- | --- |
+| The five Defilers | CR 601.2b, 601.2f | A hybrid symbol like {U/B} or {2/U} can be announced as the color, so the 2 life pays for it too. With several different ones the player says which. The life can also be paid when nothing gets cheaper for it, because other cards care about lost life. |
+| Concerted Effort | CR 702.14a | It shares snow swampwalk, snow forestwalk and artifact landwalk too, which it left out before. |
