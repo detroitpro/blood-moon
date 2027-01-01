@@ -9,7 +9,7 @@ Two people play our rules engine from two browsers. It has accounts, saved decks
 First build the page and its card files, as in [`apps/table`](../table/README.md#start-it). Then, from the root of this repository:
 
 ```sh
-blood build server.main -o dist/server --release
+blood build server.main -o dist/server --release --lto thin
 blood run table_dev.main -- build
 prlimit --core=0:0 dist/server dist/data.db dist/cards.json dist/table letters=keep
 ```

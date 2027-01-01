@@ -12,6 +12,7 @@
 | A small function (how coins are flipped) | 19 s |
 | A new kind of `Effect`, next to five other builds | 504 s |
 | The same, with less going on besides | 219 to 251 s |
+| A new kind of `Effect` on 2027-01-01, with points 2, 3 and 6 below and Blood 0.0.30 | 22 s to check everything, then 54 s for two test files |
 
 Of those 219 seconds 187 are analysis, before any code is made. For most of it one of twelve threads is busy.
 
@@ -37,7 +38,8 @@ What doesn't help: calling the giant through a function value (Blood sees throug
    - `one_trigger` (930 lines) takes 15 seconds on its own. It has to be split.
 4. **The book stops naming the types of rules.** That needs care, because reading an effect must not get slower. It is tried with one list first, after the cards are in, and it stays only when a new kind reruns few tests and the games are as fast as before.
 5. **Few folders, and warm ones.** `BLOOD_CACHE_MAX_GB=60` on the workstation. A new folder starts with a copy of a full store: `cp -a` it, and give it with `--db`. At most three builds at a time.
-6. **Before a landing every test runs once.** During work only what a change reaches.
+6. **Release builds look at the whole program** (`--lto thin`, 2027-01-01). Without it Blood compiles in parts, and a small function in another part isn't inlined. Which one that hits changes with every larger change: 1 % slower, without a change there. With it ordinary games take 13 % less time, and a build from cold takes no longer. `--lto full` was not done after nine minutes.
+7. **Before a landing every test runs once.** During work only what a change reaches.
 
 ## When a build is slow again
 
