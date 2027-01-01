@@ -154,7 +154,7 @@ The base reads the written records of the commit it was built from, which `bench
 
 ### When the instruction count rises
 
-Run `bench base` on your starting revision once, then `bench build` on your change. Set `MOON_CALLGRIND` to the path of `valgrind`, and run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
+Run `bench base` on your starting revision once, then `bench build` on your change. Set `MOON_CALLGRIND` to the path of `valgrind` (and `VALGRIND_LIB` to its `libexec/valgrind` folder, when Valgrind is only unpacked and not installed), and run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
 
 - If a new rule does work on every priority pass or state-based check, use the card book's existing capability flags to skip it when no card in the game can use it. Add a flag when compiling the rule if there is no suitable one already.
 - If a new check scans the same zone for each candidate, collect the relevant sources once per question and pass them to the check. Keep the list in rule order so choices and answers stay the same.
@@ -162,7 +162,7 @@ Run `bench base` on your starting revision once, then `bench build` on your chan
 
 Run `bench cost` again after the fix. If the compiler moved work between functions, compare the attributed rows and the total. Confirm the change with `bench old` and the full tests.
 
-The count is only the early alarm, and the clock decides. `bench clock` plays the same games on both builds in turns, seven times each, and compares the fastest runs by the processor time that the lab itself used. It ends with 0 when your build is at least 1 % faster, and then more instructions may land. The commit says both times. Without a word it plays the random games of the second limit, and with `play` the ordinary ones. Don't trust a single yes: on 2027-01-01, with other jobs on the machine, one build against itself came out 15 % faster in one of eight runs. Run it again, and ask `bench pair` as well.
+The count is only the early alarm, and the clock decides. `bench clock` plays the same games on both builds in 21 pairs, in changing order, and compares each pair by the processor time that the lab itself used. It ends with 0 when the pair in the middle needs at most 99 % of the time and three pairs of four need less than all of it, and then more instructions may land. The commit says the line it printed. Without a word it plays the random games of the second limit, and with `play` the ordinary ones. Until 2027-01-01 the fastest run of seven decided. With other jobs on the machine that called one build 15 % faster than itself, in one of eight tries.
 
 `bench large` does the same with the three large boards. It ends with 1 when one of them takes more than half as much again and more than 5 ms longer, also when it is measured again. `bench pair BUILD BUILD...` plays for 55 seconds on any number of builds in shuffled turns and compares them with the first one. Use it to find the landing that made something slower.
 
@@ -221,6 +221,7 @@ knows one printing of each, and `Book.with_lights` makes another one. Add
 
 ## Before you report
 
+- **Run the four size tests before you send a round:** `blood test engine/cards/layout_tests.blood engine/state/state_tests.blood engine/rules/ask_size_tests.blood engine/rules/way_ranges_tests.blood`. A record that grew over its limit cost every answer, and was found only after ten rounds were joined.
 - **Every recorded game that disagrees has one of three names:** our mistake, phase's mistake (with the rule it breaks), or the replay's (the two engines were asked in another order, or paid with other mana). "Unresolved" isn't one of them. Fix ours, or refuse the card again. Phase's go into `oracle/recorder/phase-is-wrong.txt`, one line per card.
 - **An older mistake of ours that you meet is yours to fix,** also when the card isn't one of yours. If it is too big, say so on top of the report.
 - **Look for an idea before you add it.** Two parts once built "enters with counters" at the same time. `git log origin/main` and a search in `engine/cards` show what came in.
