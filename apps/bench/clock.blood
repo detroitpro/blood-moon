@@ -1,0 +1,121 @@
+/// Which of two builds is faster, by the processor time of the same games: `bench clock`, and `bench pair` for more than two.
+///
+/// This decides (ADR 0010). The count of instructions is only the early alarm: more of them may land when this says that the same games take less time.
+namespace bench
+
+const CLOCK_ROUNDS: u64 = 7
+/// How long `bench pair` plays.
+const PAIR_SECONDS: u64 = 55
+
+/// What a program said, and how much processor time it had for itself. The time that it waited for others isn't in there.
+struct Timed { said: str, seconds: f64 }
+fn timed(c: std.sys.Command, file: str) -> Timed needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Stop } {
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: file.clone() }, stderr: .File { path: file.clone() }, own_group: false, reset_sigpipe: false })?
+    // The system says the processor time of a program to the one who waits for it, and only once. So nobody else may wait.
+    let pid = match std.sys.IoChild.detach(move child) { .Ok(n) => n, .Err(e) => { let std.sys.IoDetachError { child, error } = move e; std.sys.IoChild.abort(move child); fail error } }
+    let (end, used) = std.perf.wait4_rusage(pid.to_i32()) catch { std.os.Errno { code } => fail Stop { why: "can't wait for ${c.program}, error $code of the system" } }
+    let said = text_of(file)?
+    if code_of(end) != 0 { fail Stop { why: "${c.program} ended with ${code_of(end)}: ${std.text.join(tail(said, 3, 200), "\n")}", status: 2 } }
+    Timed { said, seconds: used.user_ns.to_f64() / 1_000_000_000.0 }
+}
+
+/// `bench clock [storm|play]`: gives 0 when the new build is at least 1 % faster.
+fn clock(p: Place, kind: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Stop } {
+    let folder = "${p.work}/clock"
+    let pool = "$folder/cards.json"
+    std.sys.Fs.make_dir_all("$folder/engine/reader/written")?
+    if kind == "storm" {
+        // The games that the limit in ratchet.txt was measured with: always the same cards, and the records of that day.
+        let made = program("blood", ["run", "house_rules.main", "--", "storm-pool", CARDS, pool.clone()])
+        made.stdout = .Inherit
+        made.stderr = .Inherit
+        if status_of(made)? != 0 { fail Stop { why: "The fixed cards for these games weren't written", status: 2 } }
+        write("$folder/$ACCEPTED", text_of("apps/house_rules/storm-records.json")?)?
+        write("$folder/$CHECKED", "{\"*\":\"The measured games always have the same cards.\"}\n")?
+    }
+    let args: Vec<str> = if kind == "storm" { ["storm", pool, "1000", "1600", "known", "2"] } else { ["play", "4000"] }
+    let runs: [Vec<f64>; 2] = [[], []]
+    let answers: [u64; 2] = [0, 0]
+    let log = ""
+    for _ in 0..CLOCK_ROUNDS {
+        for (k, lab) in [(0u64, p.base()), (1u64, p.lab())] {
+            let c = program(lab, args)
+            c.cwd = folder.clone()
+            let t = timed(c, "$folder/said")?
+            runs[k].push(t.seconds)
+            answers[k] = answers_of(t.said)
+            log.push("$k ${t.seconds} ${answers[k]}\n")
+        }
+    }
+    write("$folder/runs.txt", log)?
+    let (line, faster) = clock_line(kind, runs[0], runs[1], answers[0], answers[1])
+    say(line)?
+    if faster { 0 } else { 1 }
+}
+/// How many answers the games had, from the line that the lab ends with.
+fn answers_of(said: str) -> u64 {
+    let n: u64 = 0
+    for l in said.lines() { if l.contains(" games, ") && l.contains(" answers, ") { n = number_before(l, " answers, ") } }
+    n
+}
+
+/// The fastest run of each build counts: whatever else the machine does only makes a run slower.
+fn clock_line(kind: str, was: [f64], now: [f64], was_answers: u64, now_answers: u64) -> (str, bool) {
+    let (a, b) = (smallest(was), smallest(now))
+    let same = if was_answers == now_answers { "the same answers" } else { "$was_answers and $now_answers answers" }
+    let runs = std.text.join([std.text.join([fixed(x, 2) for x in was], " "), std.text.join([fixed(x, 2) for x in now], " ")], " | ")
+    ("the clock, $kind: ${fixed(a, 2)} s → ${fixed(b, 2)} s (${percent(ratio_of(b, a))}%), $same. Single runs: $runs", b <= a * 0.99 && a > 0.0)
+}
+fn smallest(all: [f64]) -> f64 {
+    if all.is_empty() { return 0.0 }
+    let least = all[0]
+    for x in all { if x < least { least = x } }
+    least
+}
+fn ratio_of(a: f64, b: f64) -> f64 { if b == 0.0 { 0.0 } else { a / b } }
+/// `-3.4` for 0.966
+fn percent(ratio: f64) -> str {
+    let n = fixed(100.0 * (ratio - 1.0), 1)
+    if n.starts_with("-") { n } else { "+$n" }
+}
+
+/// `bench pair BUILD...`: the same games on each build in shuffled turns, to find the one from which on it was slower.
+fn pair(p: Place, builds: [str]) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Stop } {
+    for b in builds { if !std.sys.Fs.exists(b)? { fail Stop { why: "There is no build $b", status: 2 } } }
+    let end = std.sys.Clock.now() + PAIR_SECONDS * 1_000_000_000
+    let random = std.rand.seeded(4)
+    let order = [k for k in 0..builds.len()]
+    let walls: Vec<Vec<f64>> = [[] for _b in builds]
+    let times: Vec<Vec<f64>> = [[] for _b in builds]
+    let log = ""
+    while walls[0].is_empty() || std.sys.Clock.now() < end {
+        random.shuffle(mut order)
+        for k in order {
+            let t = timed(program(builds[k], ["play", "200"]), "${p.work}/pair.said")?
+            let (_, ns) = played(t.said) ?? fail Stop { why: "Could not compare play results from ${builds[k]}: ${t.said}", status: 2 }
+            walls[k].push(ns.to_f64())
+            times[k].push(t.seconds)
+            log.push("$k $ns ${t.seconds}\n")
+        }
+    }
+    write("${p.work}/pair.txt", log)?
+    for l in pair_lines(builds, walls, times) { say(l)? }
+}
+/// The ratios to the first build in each round. The one in the middle counts.
+fn pair_lines(builds: [str], walls: [Vec<f64>], times: [Vec<f64>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 0..builds.len() {
+        let wall = sorted([ratio_of(walls[k][i], walls[0][i]) for i in 0..walls[k].len()])
+        let time = sorted([ratio_of(times[k][i], times[0][i]) for i in 0..times[k].len()])
+        let n = time.len()
+        let at = builds[k].split("/")
+        let name = if at.len() > 1 { "${at[at.len() - 2]}/${at[at.len() - 1]}" } else { builds[k].clone() }
+        out.push("$name: clock x${fixed(median(wall), 3)}, processor x${fixed(median(time), 3)} (middle half ${fixed(time[n / 4], 3)} to ${fixed(time[3 * n / 4], 3)}), fastest ${fixed(smallest(walls[k]), 0)} ns, $n rounds")
+    }
+    out
+}
+fn sorted(all: [f64]) -> Vec<f64> {
+    let out = [x for x in all]
+    out.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    out
+}

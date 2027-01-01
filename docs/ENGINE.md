@@ -127,6 +127,9 @@ blood run bench.main -- storm known             # crashes, stuck questions, slow
 blood run bench.main -- speed                   # one answer before and now, and what takes more time
 blood run bench.main -- cost [known]            # instructions per answer by function, compared with your base
 blood run bench.main -- same                    # random games that go another way than on your base
+blood run bench.main -- clock [storm|play]      # is it faster on the clock? This decides
+blood run bench.main -- large                   # thousands of tokens, attackers and abilities, before and now
+blood run bench.main -- pair BUILD BUILD...     # which of several builds made it slower
 blood run bench.main -- done                    # everything, before you report
 ```
 
@@ -155,6 +158,10 @@ Run `bench base` on your starting revision once, then `bench build` on your chan
 - If a checkpoint copies new fields on every answer, group rarely used lists under the existing state-copy hint. Set it when a list becomes live and restore it when loading a save. Copy in both directions so taking back a partial announcement also clears those lists.
 
 Run `bench cost` again after the fix. If the compiler moved work between functions, compare the attributed rows and the total. Confirm the change with `bench old` and the full tests.
+
+The count is only the early alarm, and the clock decides. `bench clock` plays the same games on both builds in turns, seven times each, and compares the fastest runs by the processor time that the lab itself used. It ends with 0 when your build is at least 1 % faster, and then more instructions may land. The commit says both times. Without a word it plays the random games of the second limit, and with `play` the ordinary ones.
+
+`bench large` does the same with the three large boards. It ends with 1 when one of them takes more than half as much again and more than 5 ms longer, also when it is measured again. `bench pair BUILD BUILD...` plays for 55 seconds on any number of builds in shuffled turns and compares them with the first one. Use it to find the landing that made something slower.
 
 `bench cost known` compares the known-card workload used by the second ratchet. It plays the same seeded 16 games with two players and 16 with four. The catalogue key list fixes the pool sampled from known cards so teaching the importer a new card cannot reshuffle these decks. Callgrind counts the lab's instructions while answering questions. The ratchet divides by the number of answers and rounds down to 100 instructions per answer, with the same half-percent tolerance. [Catalogue key list](../apps/house_rules/storm-card-keys.txt)
 
