@@ -2028,3 +2028,13 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+
+## Part R's four, settled with part X
+
+Part X had written its own version of each at 16:29, before it opened part R's.
+
+| Card | Result |
+| --- | --- |
+| Grist, the Hunger Tide | Both records compile to the same form, line by line. |
+| Valki, God of Lies | The same form, after `generic: 0` was added to the price of {X}: without it the importer refuses the record. |
+| Hawkeye, Master Marksman; Tranquil Frillback | The records say the same. My own words for "up to three times" are refused, so here only part R's form was read against the text. It was compiled without `most`, because `shape.blood` didn't know that word yet; with it the two still have to be compiled once. |
