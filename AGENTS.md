@@ -25,7 +25,7 @@ blood run work.main -- replay    # 40 of phase's games on our engine. The first 
 blood run work.main -- table     # the page to play on, in dist/table. `blood run table_dev.main` serves it and builds again
 ```
 
-**`main` stays up to date.** When `blood check`, `blood test` and `count` pass, and for a change to the engine also a replay of recorded games, commit and push to `main`. [CI](.github/workflows/check.yml) runs the same on GitHub, but nobody waits for it. A number in `ratchet.txt` can only get better. To let a file break a rule, add a waiver with a reason in [`apps/house_rules`](apps/house_rules/house_rules.blood).
+**`main` stays up to date.** When `blood check`, `blood test` and `count` pass, and for a change to the engine also a replay of recorded games, commit and push to `main`. [CI](.github/workflows/check.yml) runs the same on GitHub, and nobody waits for it. But look at the last run before the next landing (`gh run list -b main -L 3`): a red one gets fixed first. A number in `ratchet.txt` can only get better. To let a file break a rule, add a waiver with a reason in [`apps/house_rules`](apps/house_rules/house_rules.blood).
 
 **Working on the rules?** [docs/ENGINE.md](docs/ENGINE.md) says how the engine fits together, how a group of cards gets in, and which tools help.
 
