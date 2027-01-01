@@ -43,6 +43,7 @@ It reads and writes the shapes Rust's serde makes:
 | `[a, b]` | `Pair<A, B>` or `(A, B)` |
 | `[a, b, c]` | `List<T>`, or `Vec<T>` when the node holds the values itself |
 | An enum too big for one type | several enums, held by one with `@node_table.Node(group: true)` |
+| Never JSON, only numbers | `@node_table.Node(numbers: true)`. Such a type gives the compiler a third less to do |
 
 A field the types don't know is an error with its name, unless it is null, false or an empty list. Nothing is dropped silently.
 
