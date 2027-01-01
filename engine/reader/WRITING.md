@@ -391,6 +391,14 @@ More words for the last open cards:
 - `CantAttackOrBlock` in a `GrantStaticAbility`, with an `UnlessPay` that counts permanents: each use adds its own toll.
 - `ChangeControllerToDesignation` `Monarch`, `CopyChosen` with `ChoosePermanent` on entering, `CopyTokenBlockingAttacker`, `AlternativeKeywordCost` for `Crew`, `GainControl` as a cumulative upkeep, and `UntilEndOfGrantedTurn` for a ban on power-up abilities are read as phase has them.
 - A mana ability can have an X in its cost when it makes that much mana.
+- An ability with the kind `Mulligan` exiles the hand and draws as many cards instead of a mulligan. `BeginGame` also works on an instant and a sorcery.
+- `ExileCastPermission` with the `pool` `ThisTurn` is about cards exiled this turn. `cost_reduction` with the `mode` `Raise` makes an ability cost more.
+- `PutCounter` with a `repeat_for` of `PreventionDamageAmount` with the `basis` `Offered`, after a shield for all damage: the counters come also when the damage can't be prevented.
+- `SpentShield` with `of` is how much of a shield of that size is used up, for the spell that made it. It works in a later trigger of that spell too.
+- `SharedCardTypes` with the source `ExiledBySource` counts the types that the spell being paid for shares with the exiled cards.
+- `SearchLibrary` with the `source_zones` `Hand` and `Library` leaves the graveyard out.
+- `AddType` for `And` of `StackSpell` and one kind of spell that you control gives those spells a type. The same for permanents is a record of its own.
+- These `Deed` names are for one card each, in `import/lone_deeds.blood`: `ShuffleOwn`, `SlowFastest`, `TakeDread`, `PassAura` with a `filter`, `GambleOnSource` with a `filter`, `HeistAndCast` with a `filter`, and `LendInExile` with a `target` and a `definition` whose `activation_zone` is `Exile`.
 
 ## Words for ordinary cards
 
@@ -537,6 +545,7 @@ Part R's words for the open list:
 - An `optional` `PayCost` with a `Composite` of `Mana` and a `Sacrifice` of `SelfRef` is one price: "you may pay {3} and sacrifice it".
 - A row of a `RollDie` table can use `source: "prior_look"` for cards that a `SearchLibrary` with `reveal` found, or that were looked at, before the roll. As a permanent enters, a `RollDie` without a table and then `PutCounter` with `EventContextAmount` puts that many counters on it.
 - `Deed` names for exiled and revealed cards: `BottomOthers` puts the cards that an `ExileFromTopUntil` with `keep_all` exiled on the way on the bottom in a random order. The cards that were looked for stay in exile when nobody takes them. `TokensForPairs` with a `filter`, a `count` and a `token` shows up to that many cards from your hand and makes a token for each that has the mana value of another one.
+- `CopySpellForOtherTargets` with `"picks": "One"` copies for one of the other targets, and the trigger condition `SpellCouldTarget` with a `filter` says that there is one. An `AbilityActivated` trigger with `ability_targets` `{"type": "Targets", "filter": {"type": "SelfRef"}}` hears an ability that targets only this, and `"limit_leader_offset": 1` gives it the limit of the trigger before it. `"chooser": "YouAndOpponent"` on the card name that something chooses as it enters asks both.
 - `Choose` an `Opponent` with `highest_number: true`, after secret numbers, is "an opponent with the highest number". `optional_player` with `ChosenPlayer` on a `CastFromZone` lets that player cast it.
 - `CastFromZone` with the target `LastRevealed` is the card that was revealed before, also when an instruction in between moved something else.
 - After `Bolster` the chosen creature is `TrackedSet` 0. After a `Discard` of one card, that card is `TrackedSet` 0.
@@ -580,6 +589,10 @@ Costs and mana:
 - What mana may be spent on: `AbilityActivationOf` a card type, `SpellFilterOrClassLevel`. `when_spent` on `Mana` is the trigger for the spell it is spent on.
 - `SpendManaAsAnyColor.input_type` limits it to mana of one color, and `only_granted: true` to abilities that this permanent got from something else.
 - `GrantReplacement` with a `replacement` and a `duration` is a replacement for a while: for mana with `ProduceMana` as its event, where `only` limits it to `Colored` mana, or for a draw. As a modification it is an ability of what is affected. `RemoveReplacement` with the same record takes one away. `CreateDrawReplacement` is for the next draw only.
+- `CollectEvidence` with the `amount` `ManaValueOfTargets` is a cost as high as the total mana value of the targets, and each step that aims has the `target_constraints` `WorthTheEvidence`.
+- `GrantPlayerAction` with the `timing` `ManaAbility` lets a player pay 1 life for {C} for a while. `activation_mana_payment_restriction: "ConvokeAnyMana"` lets creatures be tapped for the mana of an ability, as long as that is all generic.
+- `FirstSpellHasAssist` as a modification gives assist to the first spell of each turn. `AssistUsed` asks whether another player paid for the spell that a trigger is about.
+- `mana_spend_concession` on `GainActivatedAbilitiesOfTarget`, with `input_type: "Blue"` and `permission: "AnyColor"`, is for the abilities it gives.
 
 Facts that have to be remembered:
 
@@ -597,6 +610,8 @@ Moving cards:
 - `RemainingTracked` is what the last choice left of a group.
 - `ChangeZonesTogether` with `moves` moves cards from several places at once.
 - `keep_count_expr` on `Dig` is a number from the game. `choice_count` on `RevealHand` is how many cards are chosen.
+- `chosen_stays: true` on `RevealHand` leaves the chosen card in the hand. `ChosenObject` is that card for the steps after it: its toughness, or `DiscardCard`.
+- `ParentTargets` as the filter of a `BecomeCopy` `recipient` is every target of the text, also when another creature was chosen after them.
 - `TopmostInGraveyard` and `BottommostInGraveyard` are properties.
 - Whose spell or ability makes the event happen is the `constraint` `EventSourceControlledBy` with a `controller`: `Opponent`, `You`, or `TriggeringPlayer` when it causes something for its own controller. It works for discards, for permanents put into a graveyard, for what is put into exile, and for a shuffle.
 - `ChangesZone` and `ChangesZoneAll` with the `destination` `Exile` hear what is exiled from the `origin`, or from anywhere. Without an `origin`, or from a hand or a library, that is only cards. `EventObjects` in a batched one are all of them.
@@ -643,6 +658,8 @@ Moving cards:
 - `WithKeywordKind` and `WithoutKeywordKind` know `CumulativeUpkeep`.
 - `SubstituteTextWord` after a `Choose` of `Labeled` changes: the list has each color word with the four others, then each basic land type with the four others.
 - `triggering_player: "Actor"` on a trigger for a move is the player who caused it. `ZoneChangeCausedBySacrifice` asks whether it was a sacrifice.
+- `BecomeCopy` as an entry replacement takes a card from a graveyard when its `target` has `InZone`. With `two_from_graveyards: true` two cards are exiled, and it enters as one of them with counters for the power of the other.
+- `ExileUpToX` as an entry replacement exiles up to X cards that fit its `filter`, for `counters` +1/+1 counters each.
 
 Changes and durations:
 
@@ -652,6 +669,9 @@ Changes and durations:
 - An exception to a copy can have a `condition`: `CopiedObjectMatchesFilter` or `WasEmbalmed`. `KeepColor` and `SetStartingLoyalty` are exceptions too.
 - `chosen_color` and `chosen_creature_type` on `Token` give the token what was chosen before.
 - `only_during_next_turn` on `ProhibitActivity` starts the ban with that turn.
+- `and_triggered: true` on `GrantAllActivatedAbilitiesOf` gives the triggered abilities too.
+- For one card each there is a `Deed`: `JoinBlock`, `PeaceTalks`, `PlayFromTheirHand`, `CounterAndStrip`, `DrawWithHelper`, `TwinWithGear`, and `ChangeWords`, where `to` is the new creature type and `never` one that can't be chosen.
+- More of them: `AttachOneOfThem` with a `filter` attaches one of the permanents that a `TriggerKeeping` before it kept. `HuntSomebodyElse` attacks an opponent at random whom this creature didn't attack in the last combat, or taps it. `ShowBeforeDraw` with `life` is what happens instead of a draw: the card is shown, and any other player may pay. `AssimilateOne` with a `filter`, `modifications` and `counters` takes one creature from what the opponents reveal. `ExileByColours` with a `filter` reveals as many cards as you have colors and exiles one for each. `CastOthersFree` with a `count`, right after a choice from exiled cards, casts from among the others.
 
 Combat and damage:
 
@@ -659,6 +679,8 @@ Combat and damage:
 - `Attacking` with the `defender` `SameAsSource` attacks what this creature attacks. `ProtectorMatches` with a `controller` is about the protector of a battle.
 - `amount_filter` on a damage replacement is for damage of that amount only. `DamagePreventedOnce` with `prevented_this_way` hears each time that this shield prevents something.
 - `LifeReduced` as the event of a replacement, with `to_at_most: 0`, is for a life total that would become 0 or less. `TransformedThisWay` asks whether it then transformed.
+- As modifications: `DivideCombatDamage` (divided as its controller chooses among the defending player and their creatures), `AssignUnblockedDamageToCreature`, `OneSourceKills` (only damage from one source in one turn destroys it), and `StaysForOwnTriggers` (triggered abilities can't make their controller sacrifice or exile it).
+- `AttackYou` and `ActivateAbilities` are activities of `ProhibitActivity`. `redirection: true` with the `recipient` `Creature` on a ban of prevention also stops damage from being dealt to something else.
 
 Triggers and conditions:
 
@@ -670,7 +692,15 @@ Triggers and conditions:
 - `NoRepeatThisTurn` with `shared: true` keeps one list for several triggers of a card.
 - Static modes that forbid something: `CantHaveCounters`, `CantPhaseIn`, `CantPhaseOut`, `CantBePlayed`, and `CantCauseSacrificeOrExile` with a `cause` and an `ability_kind`.
 - `OriginallyPrintedIn` with `sets` finds names that were first printed there. `HasNoName` and `DoubleFaced` are properties. For an activated ability other than one for mana, use `HasActivatedAbility` with `except_mana`.
-- `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `GameBegins` as an event and `IsYourCommander` as a condition are for a choice before the game. The static mode `ChosenBeforeGame` with `CommanderColor` or `CircledColors` is a color or two that are chosen before the game and then count as printed. Mana of the circled ones is `produced` `CircledColors`. `basic_lands` and `cards` belong to `Rulebreaker`.
+- `Deed` with the name `TakeFromPile`: a card of the face-down pile that this exiled goes to the hand.
+- `Deed` with one of these names is a rule that one card has: `ReturnFlipped` (the source comes back flipped), `ShuffleAwayBlocked` (it and what it blocks go into the libraries), `DiscardOrBury` and `GuardFromTarget` (each after a player as the only target), `HoldCardOrCreature` (after a player and a creature as targets), `DrainDefender` (in an attack trigger), `DestroyAndDisarm` with `filter` (after a creature as the only target).
+- `CantBecomeUntapped` in `AddStaticMode` is more than `CantUntap`, which is only about the untap step.
+- `SourceWasBlockedThisTurn` as a condition also works for a creature that has died.
+- `DamageAll` with `player_filter` `ControlsMatching` and a `filter` hits each player who controls something like that.
+- `LandForLand` as the mode of a static ability: an opponent with as many lands sacrifices one for each that comes.
+- `XFromOpponent` with `filter` in `casting_restrictions` of the `fields`: X is how many such cards are in an opponent's graveyard.
+- `AddKeyword` takes `Bushido` with a number in an effect that lasts, and `Cascade` in a static ability with a `condition` about the spell itself.
 - `RandomEvent` with a player as `valid_target` hears whatever that player leaves to chance: random discards, random targets and modes, coins and dice. What goes together is one event. `CaseSolved` hears who solves a Case.
 - `RevealDraws` with `who` is a static mode: these players reveal each card they draw. Then `Drawn` for the `SourceChosenPlayer` can have a `valid_card`.
 - `AddCounter` as the event of a replacement can have an `execute` when it is about a player. `ProhibitActivity` with the activity `GetCounters` of the type `Poison` is for the rest of the turn.
@@ -682,6 +712,14 @@ Triggers and conditions:
 - `ChooseFromZone` takes `ChosenPlayer` as `zone_owner` and `chooser`: a player who was chosen before picks from their own graveyard.
 - `SharesQuality` also compares `ManaValue`. With an artifact filter as the `reference`, it is "each mana value among artifacts".
 - `Dig` with `keep_count_expr` in place of `keep_count` takes an amount of cards, such as {X}.
+- `LeavesBattlefield` with a `destination_constraint` `OneOf` hears only moves to these zones. `Command` is one of them.
+- `dynamic_min_choices` and `dynamic_max_choices` on `modal`, both `CostXPaid`, with `allow_repeat_modes: true`, are "choose X". `chooser: Opponent` on `modal` lets an opponent choose the mode.
+- `HasAnotherActivatedAbility` is a property. `SharesQuality` `Color` with the `reference` `LastSpellCastThisTurn` compares with the last spell of the turn.
+- `AttackedYouThisTurn`, in the condition of a `PlayBan`, is true for each player who attacked you or a planeswalker you control this turn.
+- `CastCountOfSpecificCommander` with the `source` `Recipient`, as the `dynamic_count` of a `ModifyCost`, counts the casts of the commander that is cast now.
+- `type_choice: "CreatureType"` on a `Behold` cost with a `count` of two or more: all of them share one creature type, which the spell remembers (`IsChosenCreatureType`).
+- `AsThoughHadFlash` with a `QuantityCheck` of `CostXPaid` that is at most a number: flash only for that X or less.
+- `CollectEvidence` with the amount `ManaValueOfTargets` goes with `WorthTheEvidence` among the `target_constraints` of each target.
 - {X} can be in a cost of morph or disguise. In a `TurnFaceUp` trigger of the same card, `Variable` X is the number that was paid.
 - `HexproofFrom` a `CardType` takes "activated and triggered abilities" too.
 - In a lasting effect about a creature, `AddStaticMode` `Goaded`, the `attack_defended` `PlayerOrPermanents`, and a `BlockRestriction` of `Not` creatures with the controller `You` are about the player who made the effect.
@@ -730,6 +768,24 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one. With the `retention` `Accumulate` it keeps every permanent, and the `Deed` `ReturnTaken` exiles all of them and returns them to their owners, also when the permanent that took them is gone.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
+
+Part V's words of the last evening:
+
+- `AddKeyword` for cards in a hand or a graveyard works for cycling, ninjutsu, encore, miracle and dredge. The price can be `SelfManaCost`, or the mana value as generic mana.
+- `Outside` in a `PlayFromZone` permission is for cards from outside the game.
+- `ReduceActionCost` with the action `Buyback` makes buyback cost less generic mana.
+- `CountersForUntapping` with a `counter_type`: a permanent that would untap in the untap step gets such a counter instead.
+- `SharedCover` with an `amount` and a `filter`: that much of the combat damage each of these creatures deals is prevented, shared between everything it hits.
+- `NoteColors` as a part of a cost keeps the colors of the mana spent on the ability, and `SharesColorWithManaSpent` compares with them.
+- `HandOfTwo` with a `filter` searches for exactly two cards with different names. An opponent picks the one that goes to the hand.
+- `PayLifeEntering` takes a `most`: a number that the payment can't go over.
+- `SameNameAsSpellCastThisTurn` is a property of a card that has the name of a spell you cast this turn. `Modal` is a property of a spell with modes, and `EventContextSourceModesChosen` counts the modes that were chosen for it.
+- A `TapCreatures` cost with `SharesQuality` `CreatureType` is paid with creatures that all have one type in common.
+- `RemoveCounter` with `AmongObjects` and `loyalty` counters can be a part of a flashback cost: the count for "X" is 4294967295, and 4294967293 when X can't be 0.
+- `locked_until_owners_turn: true` on the `ChangeZone` to the `Hand` that takes the place of a death: everybody sees the card there, and its owner can't play it until their next turn.
+- `from_permanent: true` on a `StackAbility` of the `kind` `Activated`: "from an artifact" without the word source means a permanent, so an ability of a card in a hand doesn't count (CR 109.2).
+- `ExileWithAttached` with `note_counters`, and later `ReturnWithAttached` with `enter_tapped` and `noted_counters`: what was exiled with its Auras comes back tapped, with the counters it had. In a delayed trigger its target is `OriginalParentTarget`.
+- `play_origin_qualifier: "ExiledWithSource"` on a `PlayCard` or `SpellCast` trigger: only a card that this object exiled.
 - Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
@@ -747,3 +803,38 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `life_amount: ["EQ", 1]` on a `LifeLost` trigger: exactly so much, in one event. With the constraint `EventSourceControlledBy` it is only what a spell or ability takes, and no damage.
+- `same_ability: true` on a trigger: it is the second event of the ability right before it, with the same `execute`. `AbilityUseCountThisTurn` counts both together.
+- `Deed` with the name `TakeFromPile` belongs in a `CreateDrawReplacement`.
+
+Words of part W's evening:
+
+- The trigger `Foretell`. `zone_change_occurrence` `FirstEachTurn` also works for land cards that you own and that go to the graveyard.
+- `counted_targets` with a filter, on a trigger for `SpellCast`: `TargetCountOfSpell` is then the number of its different targets like that.
+- A `valid_source` of `StackSpell` with `DamageReceived` is damage from a spell, and `TriggeringSourceController` is its controller.
+- `Owner` as the player of `RevealUntil` is the owner of the source. `AddAllLandTypes` gives every land type.
+- `AddRestriction` of `DamagePreventionDisabled` with the `scope` `ParentTarget`: damage to that target can't be prevented or go elsewhere.
+- After `PreventDamage`, a `CreateDelayedTrigger` for the next end step puts counters on the target for what was prevented.
+- `CountersPersistAcrossZones` without a hand and a library. `GrantingObjectCaster` is the player whose spell gave the ability.
+- `GrantAbility` works in a static ability with the `active_zones` `Graveyard`.
+- Deeds in `rules/last_deeds.blood`: `OnlyOneBlocks`, `RideAway` and `TheyRevealToCast` with a `filter`, and in `rules/card_deeds.blood` `DrawAttacks` and `ExiledForIt`.
+- `ProhibitActivity` of `AttackYou` takes `only_the_player: true`, which leaves out planeswalkers, and `attackers`, a filter of the only creatures it is about. It can last `UntilYourTurn`.
+- `AddTargetReplacement` of `None` with the event `GameLoss` and `single_use: true` is for the next time that player would lose. A `Mandatory` replacement for the entry of others can have `once: true`.
+- Static modes about the permanent itself: `ManaAbilitiesCostMore` with a `PayLife` of 1, and `DrawsBeforeConnive`. `IdlePlayersCantBeAttacked` is about every player who neither cast a spell nor put a nontoken permanent onto the battlefield in their last turn.
+- `KeepUnspentMana` with `colors` is an effect for the turn. `SkipNextStep` with the duration `UntilEndOfTurn` skips only a step of this turn.
+- `LifeGained` can have a `valid_source`, the spell that made that player gain life. `DamageDone` can have an `Or` as its source.
+- A `Moved` replacement can put cards on the `Bottom` of a library with `reveal: true`. With the condition `Not` `WasCycled` it leaves out a card that is discarded for cycling.
+- `DungeonsCompleted` is a number. `SnowOfSpellColorSpent` is a condition in a trigger for a spell that is cast. `RemoveKeyword` of `Soulbond` among the `additional_modifications` of a `CopyTokenOf` is a copy that loses soulbond.
+- `HoldWithPaid` after a target, and later `ReturnHeld` with `TrackedSet`: that card and the one given up as a cost come back together.
+- `SpareTheHighest` with `sides`: each player rolls such a die, and the source cannot attack the opponents with the highest result or their planeswalkers this combat.
+- `HealDamage` with a `target` takes all damage off it, also in the place of a destruction. The static mode `EntersOnlyIfPaidFor` is for a permanent that is exiled unless mana was spent to cast it.
+- `declined` on a step with `WhenYouDo` is what happens when nothing was done. It belongs to the instruction before, and not to the new ability.
+- `EachPledges` with two `options` is what each player chooses as a permanent enters, and the property `ControllerPledged` with `which` 0 or 1 asks for it.
+- Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
+- `Landwalk` takes `ChosenType`, after a choice of a land type. `Saddle` and `Unearth` can be given: `Unearth` and `Embalm` until end of turn, to the cards in a graveyard now or to one target there. `JumpStart` can be given as flashback is.
+- A cost `Sacrifice` with `half: "Up"` is half of those, rounded up. `CantBeAttacked` is a static mode for a planeswalker.
+- `AttachToPlayerAsTurned` is a static mode of an Aura with enchant player: as a permanent turns into it, its controller chooses a player for it.
+- `ManaSpentToCast` with the scope `ResolvingActivation` takes `DistinctColors`: how many colors were spent on this activated ability.
+- `TriggerEventManaType` takes a `count`. `PropertyAggregate` with `ManaSymbolCount` also takes cards in a graveyard, with the function `Sum`. A mana restriction can be `FaceDownSpell`.
+- `Deed` with the name `DestroyForLife` (`filter`), `FindNamesakes` with `creatures: true`, and `WearFromGrave`, whose Auras the next steps name `TrackedSet`.
+- `TriggeringSpellMatchesFilter` is also a condition in a delayed trigger for the next spell. With `DifferentTargetPlayers`, `optional` on a trigger means all of the modes or none.

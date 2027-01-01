@@ -55,7 +55,7 @@ priv fn copying_effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Re
             let what = about(at(e, "target")?, group, mut r, mut b)?
             let only = if has_field(e, "filter") { on_board(at(e, "filter")?, r, mut b)? } else { cards.NO_FILTER }
             let picks: cards.CopyPicks = match text_in(e, "picks") {
-                "" => .Every, "OneOfAnotherOpponent" => .OneOfAnother, "OneForEachOpponent" => .OneForEachOpponent, "Paid" => .Paid { price: b.add_cost(cost(at(e, "price")?)? ?? cards.FREE) },
+                "" => .Every, "One" => .One, "OneOfAnotherOpponent" => .OneOfAnother, "OneForEachOpponent" => .OneForEachOpponent, "Paid" => .Paid { price: b.add_cost(cost(at(e, "price")?)? ?? cards.FREE) },
                 other => fail Unsupported { what: "copies for $other of the other targets" },
             }
             add_step(mut r, .CopySpellForOtherTargets { what, copier, only, picks })
@@ -227,13 +227,17 @@ priv fn cast_copy_effect(e: std.json.DocNode, group: u64, mut r: Reading, mut b:
             add_step(mut r, .NameExiled { what: chosen_zone_filter(target, Place.Exile, r, mut b)? })
             .Moved
         }
+        // "Whenever you reveal an instant card this way, copy that card and you may cast the copy."
+        "TriggeringSource" if r.is_trigger && r.event == "object" && r.effects.is_empty() => about(target, group, mut r, mut b)?,
         other => fail Unsupported { what: "CastCopyOfCard of $other" },
     }
     // "Copy that card. You may cast the copy", for its own cost. "You may cast the copies" and nothing about their cost: each is paid for.
-    let printed = tag(at(e, "cost")?) == "SelfManaCost"
-    let mana = if printed { cards.FREE } else { cost(at(e, "cost")?)? ?? cards.FREE }
-    let free = mana == cards.FREE && !printed
-    let alternative: cards.OfferCost = if free || printed { .Printed } else { .Mana(b.add_cost(mana)) }
+    let price = at(e, "cost")?
+    let printed = tag(price) == "SelfManaCost"
+    let less: u32 = if tag(price) == "SelfManaCostReduced" { only(price, "a copy that costs less", "|type|reduction|")?; number_in(price, "reduction")?.to_u32() } else { 0 }
+    let mana = if printed || less > 0 { cards.FREE } else { cost(price)? ?? cards.FREE }
+    let free = less == 0 && mana == cards.FREE && !printed
+    let alternative: cards.OfferCost = if less > 0 { .Less(less) } else if free || printed { .Printed } else { .Mana(b.add_cost(mana)) }
     let count: u32 = if e.get("count") is .Some(c) && !c.is_null() {
         if tag(c) != "Fixed" { fail Unsupported { what: "CastCopyOfCard with variable count" } }
         let n = small_number(c, "value")?
@@ -274,7 +278,13 @@ priv fn become_copy_effect(e: std.json.DocNode, how_long: str, group: u64, mut r
             "Source" => {}
             "Target" => {
                 only(rec, "BecomeCopy recipient", "|type|filter|")?
-                onto = about(at(rec, "filter")?, 0, mut r, mut b)?
+                let named = at(rec, "filter")?
+                onto = if tag(named) == "ParentTargets" {
+                    // All that were aimed at, also after another creature was chosen on the way.
+                    only(named, "the targets that become a copy", "|type|")?
+                    let .Some((first, count)) = r.last else { fail Unsupported { what: "targets that become a copy, without a target" } }
+                    if count == 1 { .Target(first) } else { .Targets { first, count } }
+                } else { about(named, 0, mut r, mut b)? }
             }
             "Untargeted" => {
                 only(rec, "BecomeCopy recipient", "|type|filter|")?
@@ -336,11 +346,9 @@ priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fa
         only(sub, "entering as a copy", "|kind|effect|description|")?
         e = at(sub, "effect")?
         tapped = true
-    } else if has_field(n, "sub_ability") {
-        fail Unsupported { what: "entering as a copy with sub_ability" }
     }
     if tag(e) != "BecomeCopy" { fail Unsupported { what: "optional entering with ${tag(e)}" } }
-    only(e, "BecomeCopy", "|type|target|duration|additional_modifications|with_its_counters|")?
+    only(e, "BecomeCopy", "|type|target|duration|additional_modifications|with_its_counters|two_from_graveyards|when_you_do|")?
     let embalmed = cards.Loan {}
     let until: cards.Until = match duration_of(e) {
         "" | "Permanent" => .Always,
@@ -349,9 +357,12 @@ priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fa
         other => fail Unsupported { what: "entering as a copy with duration $other" },
     }
     let r = Reading { on_permanent: true }
+    // "You may exile two creature cards from graveyards. If you do, it enters as a copy of one with counters for the power of the other."
+    let graves = yes(e, "two_from_graveyards")
     let (what, from) = copy_source(at(e, "target")?, r, mut b)?
+    if graves && !(from is .Graveyard) { fail Unsupported { what: "two cards from another zone to copy" } }
     let x = cards.Loan {}
-    let out = cards.EnterCopy { what, from, until, tapped }
+    let out = cards.EnterCopy { what, from, until, tapped, two_from_graves: graves }
     if e.get("additional_modifications") is .Some(all) && !all.is_null() {
         for i in 0..all.len() {
             let m = item(all, i)
@@ -424,7 +435,42 @@ priv fn enter_copy(n: std.json.DocNode, mut b: cards.Book) -> cards.EnterCopy fa
         out.embalmed_loan = b.add_loan(embalmed)
     }
     out.with_its_counters = yes(e, "with_its_counters")
+    if !tapped && has_field(n, "sub_ability") { after_copying(at(n, "sub_ability")?, mut out, mut b)? }
+    if has_field(e, "when_you_do") {
+        // "When you do, tap the copied creature": an ability of its own, about what was copied (CR 603.12).
+        let does = text_of(at(e, "when_you_do")?, false, false, 0, false, mut b, "object")?
+        if b.spell(does).targets.count != 0 || !(from is .Field) { fail Unsupported { what: "a target after entering as a copy" } }
+        out.then = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does }]).first + 1
+    }
     out
+}
+/// "If you do, it gains haste until end of turn", and "when you do, exile that card" for a card in a graveyard.
+priv fn after_copying(next: std.json.DocNode, mut out: cards.EnterCopy, mut b: cards.Book) fails { Unsupported } {
+    let e = at(next, "effect")?
+    if tag(e) == "GenericEffect" {
+        only(next, "something for the new copy", "|kind|effect|description|duration|sub_link|")?
+        only(e, "something for the new copy", "|type|static_abilities|duration|")?
+        let all = at(e, "static_abilities")?
+        if all.len() != 1 || duration_of(e) != "UntilEndOfTurn" { fail Unsupported { what: "something else for the new copy" } }
+        let rule = item(all, 0)
+        only(rule, "something for the new copy", "|mode|affected|modifications|description|")?
+        if text_in(rule, "mode") != "Continuous" || tag(at(rule, "affected")?) != "SelfRef" { fail Unsupported { what: "something for another permanent than the new copy" } }
+        let mods = at(rule, "modifications")?
+        let gains: u64 = 0
+        for i in 0..mods.len() {
+            if tag(item(mods, i)) != "AddKeyword" { fail Unsupported { what: "the new copy with ${tag(item(mods, i))}" } }
+            only(item(mods, i), "a word for the new copy", "|type|keyword|")?
+            gains |= lent_word(item(mods, i))?
+        }
+        out.then_loan = b.add_loan(cards.Loan { gains })
+        return
+    }
+    only(next, "what happens to the copied card", "|kind|effect|description|condition|")?
+    only(e, "what happens to the copied card", "|type|destination|target|")?
+    if tag(e) != "ChangeZone" || text_in(e, "destination") != "Exile" || tag(at(e, "target")?) != "ParentTarget" || !has_field(next, "condition") ||
+        tag(at(next, "condition")?) != "WhenYouDo" || !(out.from is .Graveyard) { fail Unsupported { what: "entering as a copy with sub_ability" } }
+    let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(.Exile { what: .It })]) })
+    out.then_trigger = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does }]).first + 1
 }
 /// The exceptions that a copy has only under a condition, which the caller has read.
 priv fn conditional_modification(m: std.json.DocNode, mut x: cards.Loan, r: Reading, mut b: cards.Book) fails { Unsupported } {
@@ -477,13 +523,18 @@ priv fn one_copy_modification(m: std.json.DocNode, mut x: cards.Loan, r: Reading
         }
         "SetStartingLoyalty" => {
             only(m, "a copy with its own loyalty", "|type|value|")?
-            let n = fixed(m, "value")?
+            let n: i64 = if at(m, "value")?.as_u64() is .Some(plain) { plain.to_i64() } else { fixed(m, "value")?.to_i64() }
             if n < 1 || n > 255 { fail Unsupported { what: "a copy with a strange loyalty" } }
             x.starting_loyalty = n.to_u32()
         }
         "RemoveSupertype" => { if text_in(m, "supertype") != "Legendary" { fail Unsupported { what: "a copy without ${text_in(m, "supertype")}" } }; x.common = true }
         "AddSupertype" => { if text_in(m, "supertype") != "Legendary" { fail Unsupported { what: "a copy with supertype ${text_in(m, "supertype")}" } }; x.flags = x.flags | cards.LOAN_LEGENDARY }
         "RemoveManaCost" => { x.no_cost = true }
+        "RemoveKeyword" => {
+            only(m, kind, "|type|keyword|")?
+            if text_in(m, "keyword") != "Soulbond" { fail Unsupported { what: "a copy without a keyword" } }
+            x.flags = x.flags | cards.LOAN_NO_SOULBOND
+        }
         // "Except it doesn't copy that creature's color": it keeps the color that is printed on it (CR 707.9c).
         "KeepColor" => {
             only(m, kind, "|type|")?

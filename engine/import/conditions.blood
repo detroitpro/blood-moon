@@ -169,6 +169,12 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "PlaneswalkedToSourceThisTurn" => { only(x, kind, "|type|")?; .PlaneswalkedToSourceThisTurn }
         "OpponentDamagedThisTurn" => { only(x, kind, "|type|")?; .OpponentDamagedThisTurn }
         "YouAttackedThisTurn" => { only(x, kind, "|type|")?; .YouAttackedThisTurn }
+        // "Each opponent who attacked you or a planeswalker you control this turn."
+        "AttackedYouThisTurn" => {
+            only(x, kind, "|type|")?
+            if r.scope != .Some(cards.Ref.Their) { fail Unsupported { what: "an attack on you by nobody in particular" } }
+            .AttackedYouOrYours
+        }
         // "If they were attacked this turn by an Assassin you controlled."
         "AttackedThemWith" => {
             only(x, kind, "|type|filter|")?
@@ -196,7 +202,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "DealtDamageBySourceThisTurn" | "DealtDamageThisTurnBySource" => {
             only(x, kind, "|type|source|")?
             if !r.departing { fail Unsupported { what: "damage by the source to an object that isn't dying" } }
-            .DamagedThisTurn { by: if has_field(x, "source") { dealt_by(at(x, "source")?, r)? } else { .Itself } }
+            .DamagedThisTurn { by: if has_field(x, "source") { dealt_by(at(x, "source")?, r, mut b)? } else { .Itself } }
         }
         "CastDuringPhase" => {
             only(x, kind, "|type|phases|")?
@@ -399,6 +405,8 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
         "RevealedHasCardType" => {
             let what = revealed_type_filter(x, r, mut b)?
             let n = r.effects.len()
+            // "Create a token that's a copy of that card. If the exiled card is a land card": the copy moves no card.
+            if n >= 3 && r.effects[n - 1].what is .Copy { .. } { n -= 1 }
             if n >= 2 && r.effects[n - 1].what is .Exile { what: .Picked, more: false } &&
                 r.effects[n - 2].what is .Pick { plan } && b.pick_plan(plan).most == 1 {
                 return b.add_condition(.MovedIs(what))
@@ -422,6 +430,8 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             fail Unsupported { what: "$kind ${text_in(x, "label")}" }
         }
         // A permanent keeps what was paid for its spell, so "as long as" asks the same.
+        // Of a card that enters: whether it was cast for its escape cost (CR 702.138d).
+        "CastViaEscape" => { only(x, kind, "|type|")?; .CastAs(.Escape) }
         "CastVariantPaid" | "CastVariantPaidPersistent" => {
             only(x, kind, "|type|variant|subject|")?
             let way = cast_variant(text_in(x, "variant"))?
@@ -502,6 +512,9 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             .HadCounters(if name == "" { .None } else { .Some(counter_kind(name, mut b)?) })
         }
         "EchoDue" => { only(x, kind, "|type|")?; .EchoDue }
+        // "If it exploited that creature."
+        "TriggerEventTargetExploitedBySource" if r.is_trigger && r.event == "object" => { only(x, kind, "|type|")?; .ExploitedIt }
+        "AssistUsed" => { only(x, kind, "|type|")?; if r.event != "spell" { fail Unsupported { what: "help to pay for no spell" } }; .WasAssisted }
         "AttackersDeclaredCount" => {
             only(x, kind, "|type|subject|comparator|count|")?
             let who = at(x, "subject")?
@@ -515,7 +528,16 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
                 }
                 .AttackDeclarationsThisCombat { than, count: cnt, exclude_source }
             } else if tag(who) == "AttackTarget" {
-                only(who, "condition $kind", "|type|attacked|controller|")?
+                only(who, "condition $kind", "|type|attacked|controller|filter|")?
+                // "If any of those creatures have power equal to the chosen number": of those that attack the player of this trigger.
+                // shortcut: one that is gone as the ability resolves isn't asked for what it was (CR 608.2h).
+                if who.get("filter") is .Some(f) && !f.is_null() {
+                    if text_in(who, "attacked") != "Player" || text_in(who, "controller") != "Opponent" || !r.is_trigger { fail Unsupported { what: "condition $kind with a filter, elsewhere" } }
+                    let place = Place.Board
+                    let like = b.add_filter(filter(f, mut place, r, mut b)?)
+                    let what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.AttackingSide { side: .Defender, direct: true }, .Fits(like)]) })
+                    return b.add_condition(.Compare { left: b.add_amount(.Count { what, times: 1 }), than, right: b.add_amount(.Fixed(cnt)) })
+                }
                 let direct = match text_in(who, "attacked") { "Player" => true, "PlayerOrPlaneswalker" => false, other => fail Unsupported { what: "condition $kind attacked $other" } }
                 let def_side: cards.Side = match text_in(who, "controller") { "You" => .You, "Opponent" => .Opponent, other => fail Unsupported { what: "condition $kind controller $other" } }
                 let what = b.add_filter(.Is { all_of: 0, none_of: 0, side: .Anyone, tests: b.tests([.AttackingSide { side: def_side, direct }]) })
@@ -556,9 +578,16 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             if k.1 != 1 { fail Unsupported { what: "condition $kind of several targets" } }
             .HasObjectTarget(k.0)
         }
+        // "If you control one or more other creatures that spell could target."
+        "SpellCouldTarget" => {
+            only(x, "another target for the spell", "|type|filter|")?
+            if !r.is_trigger || r.event != "spell" { fail Unsupported { what: "another target for a spell that nobody cast" } }
+            .SpellCouldTarget(on_board(at(x, "filter")?, r, mut b)?)
+        }
         "TargetMatchesFilter" => {
             only(x, kind, "|type|filter|use_lki|subject|subject_slot|")?
             if r.reflex || r.delayed { fail Unsupported { what: "condition $kind, later" } }
+            if r.heard is .Some(.Exploits) && tag(x.get("subject") ?? x) == "EventTarget" { return exploited_power(x, mut b)? }
             // "If that player is you."
             if tag(at(x, "filter")?) == "Controller" && r.last is .Some((n, 1u32)) && r.targets[n.to_u64()].what is .Player(_) {
                 only(x, kind, "|type|filter|")?
@@ -630,6 +659,14 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             // "Draw a card, then discard a card. If you discarded a nonland card": about the card of the step before, and no event.
             if kind == "DiscardedCardMatchesFilter" && !(r.event_kind is .Some(.Discards)) && r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].what is .Discard { .. } {
                 return b.add_condition(moved_this_way(x, r, mut b)?)
+            }
+            // In a delayed trigger for a spell: about that spell, as it resolves.
+            if kind == "TriggeringSpellMatchesFilter" && r.event_kind.is_none() && r.is_trigger && r.event == "spell" && r.effects.len() <= r.branch_start {
+                only(x, kind, "|type|filter|")?
+                let on_stack = Place.Stack
+                let like = b.add_filter(filter(at(x, "filter")?, mut on_stack, r, mut b, true)?)
+                if on_stack != Place.Stack && on_stack != Place.Board { fail Unsupported { what: "condition $kind for another zone" } }
+                return b.add_condition(.ItIs(like))
             }
             let event = r.event_kind ?? fail Unsupported { what: "condition $kind away from its event" }
             if kind == "ZoneChangeObjectIsTapped" {
@@ -752,6 +789,7 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             .AnyOf { a: b.add_condition(.SourceAttackedThisCombat), b: b.add_condition(.SourceBlockedThisCombat) }
         }
         "SourceIsBlocking" => { only(x, kind, "|type|")?; .SourceIsBlocking }
+        "SourceWasBlockedThisTurn" => { only(x, kind, "|type|")?; if !r.on_permanent { fail Unsupported { what: "a spell that was blocked" } }; .SourceWasBlocked }
         "SourceIsBlocked" => { only(x, kind, "|type|")?; .SourceIsBlocked }
         "SourceBlockedThisCombat" => { only(x, kind, "|type|")?; .SourceBlockedThisCombat }
         "TopOfLibraryMatches" => { only(x, kind, "|type|filter|")?; .TopCardIs(chosen_zone_filter(at(x, "filter")?, .Library, Reading { ..r.clone() }, mut b)?) }
@@ -768,6 +806,12 @@ priv fn condition(x: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.C
             let f = filter(at(x, "filter")?, mut place, r, mut b, true)?
             if place != Place.Board { fail Unsupported { what: "condition $kind elsewhere" } }
             .RecipientIs(b.add_filter(f))
+        }
+        "SnowOfSpellColorSpent" => {
+            only(x, kind, "|type|")?
+            if !r.is_trigger || r.event != "spell" { fail Unsupported { what: "snow mana for something other than the spell that was cast" } }
+            let tag = b.snow_colour_tag()
+            .Compare { left: b.add_amount(.Spent { what: .It, of: .From { tag, ability: false } }), than: .AtLeast, right: b.add_amount(.Fixed(1)) }
         }
         "ManaColorSpentToCast" => {
             only(x, kind, "|type|color|")?
@@ -1158,11 +1202,17 @@ priv fn has_word(n: std.json.DocNode, key: str, word: str) -> bool {
 }
 
 /// Whose damage it was: "by this creature", "by enchanted creature", "by a source you controlled".
-priv fn dealt_by(by: std.json.DocNode, r: Reading) -> cards.Dealt fails { Unsupported } {
+priv fn dealt_by(by: std.json.DocNode, r: Reading, mut b: cards.Book) -> cards.Dealt fails { Unsupported } {
     match tag(by) {
         "SelfRef" => { only(by, "the source of earlier damage", "|type|")?; .Itself }
         "AttachedTo" if r.attaches != 0 => { only(by, "the source of earlier damage", "|type|")?; .Host }
         "Typed" if is_player(by) && text_in(by, "controller") == "You" => .Yours,
+        "Typed" if text_in(by, "controller") == "You" && size_in(by, "type_filters") == 1 && size_in(by, "properties") == 0 => {
+            only(by, "the source of earlier damage", "|type|type_filters|controller|properties|")?
+            let of = item(at(by, "type_filters")?, 0)
+            if of.get("Subtype").is_none() { fail Unsupported { what: "a recipient of earlier damage by something else of yours" } }
+            .YoursOfTribe(b.add_name(text_in(of, "Subtype")))
+        }
         other => fail Unsupported { what: "a recipient of earlier damage by $other" },
     }
 }
@@ -1211,4 +1261,20 @@ priv fn paid_can_answer(f: cards.Filter, b: cards.Book) -> bool {
             true
         }
     }
+}
+
+/// "If the exploited creature had power 3 or greater": its power just before it was sacrificed goes with the event (CR 603.10a, 608.2h).
+priv fn exploited_power(x: std.json.DocNode, mut b: cards.Book) -> cards.ConditionId fails { Unsupported } {
+    only(x, "the power of what was exploited", "|type|filter|use_lki|subject|")?
+    let f = at(x, "filter")?
+    only(f, "the power of what was exploited", "|type|properties|")?
+    let all = at(f, "properties")?
+    if !yes(x, "use_lki") || tag(f) != "Typed" || all.len() != 1 { fail Unsupported { what: "another question about what was exploited" } }
+    let p = item(all, 0)
+    only(p, "the power of what was exploited", "|type|stat|scope|comparator|value|")?
+    let n = fixed(p, "value")?
+    if tag(p) != "PtComparison" || text_in(p, "stat") != "Power" || text_in(p, "scope") != "Current" || text_in(p, "comparator") != "GE" || n == 0 {
+        fail Unsupported { what: "another question about what was exploited" }
+    }
+    b.add_condition(.Compare { left: b.add_amount(.Event), than: .AtLeast, right: b.add_amount(.Fixed(n.to_i32())) })
 }

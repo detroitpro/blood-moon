@@ -91,14 +91,28 @@ priv fn active_play_rules(t: cards.Book, s: state.State, seat: state.Seat) -> Ve
         let .PlaysBy(index) = g.keyword else { continue }
         let rule = t.play_rule(index)
         if g.on != state.Thing.Player(seat) || (rule.once && s.has_used(g.issuer, PLAY_RULE_USE + index)) { continue }
+        // An ability that one card in the graveyard was given: it is about that card, and gone when the card has moved.
+        if g.from is .Object { object, .. } { if s.thing(object) == g.from { live.push(ActivePlayRule { source: object, index, rule }) }; continue }
         live.push(ActivePlayRule { source: g.issuer, index, rule, of: if g.from is .Player(other) { .Some(other) } else { .None } })
     }
     live
 }
 
+/// A permission that works once a turn is used. One that a spell gave for this turn alone is gone: the same card can give another one.
+priv fn use_once(source: state.Obj, index: u32, seat: state.Seat, mut s: state.State) {
+    for i in 0..s.guards().len() {
+        let g = s.guards()[i]
+        if g.keyword == cards.PlayerKeyword.PlaysBy(index) && g.issuer == source && g.on == state.Thing.Player(seat) && g.until == cards.Until.EndOfTurn {
+            state.commit(mut s, .Guarded { place: i.to_u32(), by: 1 })
+            return
+        }
+    }
+    state.commit(mut s, .Use { used: state.Used { source, text: PLAY_RULE_USE + index } })
+}
+
 /// A keyword for cards in a graveyard or a hand can use the mana cost of the affected card, including its colors (CR 702.1a).
 priv fn granted_activation_cost(t: cards.Book, s: state.State, object: state.Obj, grant: ActivePlayRule) -> Option<cards.Cost> {
-    let from: state.Zone = if t.ability(grant.rule.activation - 1).from is .Hand { .Hand } else { .Graveyard }
+    let from: state.Zone = if t.ability(grant.rule.activation - 1).from.works_in_hand() { .Hand } else { .Graveyard }
     if s.object(object).zone != from || (grant.rule.itself && object != grant.source) || lost_from(t, s, grant.source, object) { return .None }
     let giver = s.object(grant.source)
     let eye = resolving_static(s, grant.source, giver).eye
@@ -199,7 +213,7 @@ priv fn granted_rebound(t: cards.Book, s: state.State, object: state.Obj, seat: 
     0
 }
 
-@inline priv fn needs_separate_play(g: PlayGrant) -> bool { g.price > 0 || g.once || g.per_type || g.limits_x || g.lands_only || g.sneak > 0 || g.permit.use_group > 0 || g.exiles_after || g.rider > 0 || g.permit.tax > 0 || g.permit.less > 0 || g.permit.enters_tapped || (g.source == state.NOTHING && (g.then > 0 || g.what != cards.NO_FILTER)) }
+@inline priv fn needs_separate_play(g: PlayGrant) -> bool { g.price > 0 || g.once || g.per_type || g.limits_x || g.lands_only || g.sneak > 0 || g.permit.use_group > 0 || g.exiles_after || g.rider > 0 || g.permit.tax > 0 || g.permit.less > 0 || g.permit.enters_tapped || g.permit.land_tapped || (g.source == state.NOTHING && (g.then > 0 || g.what != cards.NO_FILTER)) }
 
 priv fn has_paid_permit(grants: [PlayGrant], object: state.Obj) -> bool {
     grants.any({ g => g.front && !needs_separate_play(g) && pays_as_usual(g.permit) && (!g.permit.flashback || g.source != state.NOTHING) && g.permit.card is .Object { object: at, .. } && at == object })
@@ -242,7 +256,7 @@ priv fn permit_raise(s: state.State, seat: state.Seat, object: state.Obj) -> u8 
 
 priv fn permit_available(t: cards.Book, s: state.State, p: state.Permit, object: state.Obj) -> bool {
     let turn = s.turn()
-    if p.while_source && !(p.source is .Object { object: source, .. } && s.object(source).zone is .Battlefield && s.thing(source) == p.source) { return false }
+    if p.while_source && !(p.source is .Object { object: source, .. } && s.object(source).zone is .Battlefield && s.thing(source) == p.source && (!p.while_yours || s.object(source).controller == p.seat)) { return false }
     if p.later_turn && (turn.number <= p.since || (p.until is .NextTurnEnd && !s.is_active(p.seat))) { return false }
     p.only == cards.ALWAYS || permit_condition(t, s, p, object)
 }
@@ -326,8 +340,10 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
                 let all: Vec<state.Obj> = []
                 for n in 0..s.seats() { for o in s.own(state.Seat { n }, .Graveyard) { all.push(o) } }
                 all
-            } else if a.outside() && s.commanders().is_empty() {
-                let all = usable_grave(s, seat)
+            } else if a.outside() && (s.commanders().is_empty() || a.from == cards.FROM_OUTSIDE) {
+                let all = if a.from == cards.FROM_OUTSIDE { [] } else { usable_grave(s, seat) }
+                // In a Commander game nothing comes from outside (CR 903.11).
+                if !s.commanders().is_empty() { continue }
                 for o in s.outside_game(seat) { all.push(o) }
                 all
             } else { usable_grave(s, seat) },
@@ -338,6 +354,11 @@ priv fn available_grants(t: cards.Book, s: state.State, seat: state.Seat, slow: 
             }
             .Top if sees_top => top_of(s, seat, 1),
             .Exile => s.exile().to_vec(),
+            .OpenHands => {
+                let shown: Vec<state.Obj> = []
+                for g in s.guards() { if g.keyword is .OpenHand && g.issuer == x.source && g.on is .Player(whose) && whose != seat { for o in s.own(whose, .Hand) { shown.push(o) } } }
+                shown
+            }
             _ => continue,
         }
         let eye = Eye { you: if a.everyone { s.object(x.source).controller } else { seat }, their: seat, source: x.source, spell: x.source }
@@ -576,7 +597,7 @@ priv fn use_free_cast_rule(t: cards.Book, object: state.Obj, seat: state.Seat, m
         let answer = Ask.next() ?? fail Paused { question: .Pick { seat, spell: object, able, least: 1, most: 1 } }
         if answer is .Things(chosen) && chosen[0] is .Object { object: selected, .. } { source = selected }
     }
-    for a in matches { if a.source == source { state.commit(mut s, .Use { used: state.Used { source, text: PLAY_RULE_USE + a.index } }); return } }
+    for a in matches { if a.source == source { use_once(source, a.index, seat, mut s); return } }
 }
 
 priv fn casting_keywords(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, origin: state.Zone, way: u32, keywords: cards.Keywords) -> cards.Keywords {

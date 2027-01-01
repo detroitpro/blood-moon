@@ -1,0 +1,99 @@
+/// Illusionary Mask: a creature card cast face down for what its ability was paid with, and turned up by what would happen to it.
+namespace rules
+
+/// The mana that was spent on the {X} of the ability, five bits for each colour.
+/// shortcut: more than 31 mana of one colour count as 31, and no creature card asks for more.
+priv fn packed_mana(mana: cards.Mana) -> u32 {
+    let out: u32 = 0
+    for c in 0..cards.COLOURS { out |= std.num.min(mana.of[c].to_u32(), 31u32) << (c * 5).to_u32() }
+    out
+}
+priv fn unpacked_mana(bits: u32) -> cards.Mana {
+    let out = cards.NO_MANA
+    for c in 0..cards.COLOURS { out.of[c] = ((bits >> (c * 5).to_u32()) & 31).to_u8() }
+    out
+}
+/// Whether this mana, or a part of it, could pay that cost. An {X} in it can be 0 (its rulings, CR 118.3).
+priv fn payable_from(cost: cards.Cost, mana: cards.Mana) -> bool {
+    let (left, _) = use_pool(cost_at_x(cost, 0), mana)
+    can_pay_concrete(left, [], 0)
+}
+
+/// "You may choose a creature card in your hand whose mana cost could be paid by the mana you spent on {X}. If you do, you may cast that card face
+/// down as a 2/2 creature spell without paying its mana cost." Nobody else sees which card it is (CR 708.4).
+priv fn cast_masked(t: cards.Book, way: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let mana = unpacked_mana(r.chosen.noted)
+    let price = CastPrice { mana: cards.FREE, extra: cards.NO_EXTRA, way }
+    let sources = mana_sources(t, s, you)
+    let restricted = sources.any({ x => x.is_restricted() || x.is_grants() })
+    let pool = s.player(you).mana
+    let able: Vec<state.Thing> = []
+    for o in s.own(you, .Hand) {
+        let p = printed(t, s, o)
+        if p.is(.Creature) && p.cost is .Some(cost) && payable_from(cost, mana) && can_announce(t, s, you, o, p, price, sources, pool, restricted, .Some(state.Zone.Hand), .Some(true)) { able.push(s.thing(o)) }
+    }
+    for x in choose_things(you, r.eye.spell, able, 0, 1, [])? {
+        let .Object { object, .. } = x else { continue }
+        announce(t, object, you, printed(t, s, object), price, mut s, true)?
+        if s.object(object).zone is .Stack && s.is_face_down(object) {
+            state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: cards.MASKED_LOAN, until: .Always, seat: you, source: r.eye.source } })
+        }
+    }
+}
+
+/// Whether this creature was cast like that and hasn't been turned face up since.
+priv fn is_masked(s: state.State, o: state.Obj) -> bool { s.is_face_down(o) && s.boosts().any({ b => b.on == o && b.loan == cards.MASKED_LOAN }) }
+
+/// "Instead it's turned face up and ...": what would have happened then happens to the card as it is (CR 614.1a, 708.8). What the card does "as it is
+/// turned face up" comes in `finish_unmasking`.
+@cold priv fn unmask(t: cards.Book, o: state.Obj, mut s: state.State) {
+    let card = s.card_for_turning_up(o) ?? return
+    if !(s.object(o).zone is .Battlefield) || !t.card(card).is_permanent() || !components_can_turn_up(t, s, o) || (look(t, s, o).extra_flags & state.LOOK_CANT_TURN_UP) != 0 { return }
+    let seat = s.object(o).controller
+    state.commit(mut s, .TurnUp { object: o })
+    state.commit(mut s, .Boost { boost: state.Boost { on: o, loan: cards.UNMASKED_LOAN, until: .Always, seat, source: o } })
+    let p = printed(t, s, o)
+    if p.marks.has(.Daybound) { if s.day_night() == 0 { set_day_night(t, 1, mut s) } else { let _ = sync_day_night(t, mut s) } }
+    note_face(t, .TurnedFaceUp, o, seat, mut s)
+    tell(t, News { on: .TurnedFaceUp, object: o, who: seat }, mut s)
+}
+/// Before anybody gets priority, and before damage is worked out.
+@cold priv fn finish_unmasking(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    for b in s.boosts().to_vec() {
+        if b.loan != cards.UNMASKED_LOAN { continue }
+        state.commit(mut s, .ExpireBoost { on: b.on, stamp: b.stamp })
+        if s.object(b.on).zone is .Battlefield { apply_turned_up(t, b.on, mut s)? }
+    }
+}
+
+/// Everything that is about to deal or to be dealt this damage. The events come back with the sources as they are now.
+@cold priv fn unmask_for_damage(t: cards.Book, all: [DamageEvent], mut s: state.State) -> Option<Vec<DamageEvent>> needs { Ask } fails { Paused } {
+    let any = false
+    for hit in all {
+        if hit.amount == 0 { continue }
+        for o in [hit.source.object, if hit.on is .Object { object, .. } && s.thing(object) == hit.on { object } else { state.NOTHING }] {
+            if o != state.NOTHING && is_masked(s, o) { unmask(t, o, mut s); any = any || !s.is_face_down(o) }
+        }
+    }
+    if !any { return .None }
+    finish_unmasking(t, mut s)?
+    .Some([if hit.source.object != state.NOTHING && s.object(hit.source.object).zone is .Battlefield && s.object(hit.source.object).incarnation == hit.source.incarnation {
+        DamageEvent { source: as_dealer(t, s, hit.source.object), ..hit }
+    } else { hit } for hit in all])
+}
+/// What would assign combat damage now: it deals damage in this step and has somebody to deal it to (CR 510.1).
+@cold priv fn unmask_for_combat(t: cards.Book, first: bool, mut s: state.State) needs { Ask } fails { Paused } {
+    let rules = assignment_rules(t, s)
+    let going: Vec<state.Obj> = []
+    for a in s.attackers() {
+        if is_masked(s, a.object) && strikes(t, s, a.object, first) && assignment_size(t, s, a.object, assignment_flags(t, s, a.object, rules)) > 0 &&
+            (!a.blocked || s.blocks().any({ b => b.attacker == a.object })) { going.push(a.object) }
+    }
+    for b in s.blocks() {
+        if is_masked(s, b.blocker) && !going.contains(b.blocker) && attacks(s, b.attacker) && strikes(t, s, b.blocker, first) &&
+            assignment_size(t, s, b.blocker, assignment_flags(t, s, b.blocker, rules)) > 0 { going.push(b.blocker) }
+    }
+    for o in going { unmask(t, o, mut s) }
+    if !going.is_empty() { finish_unmasking(t, mut s)? }
+}
