@@ -2,6 +2,10 @@
 
 A research project: rewrite [phase-rs/phase](https://github.com/phase-rs/phase) (Magic rules engine and game client) in Blood, and find and build what the Blood ecosystem is missing. Start with [docs/PLAN.md](docs/PLAN.md). The evidence behind it is in [docs/audit/](docs/audit/).
 
+## The core requirement
+
+**Performance is a feature, and it is why this is written in Blood.** That goes for the games, and just as much for our own builds and tests. Cards keep coming for years, so both may grow in step with the code and never faster than it. An edit makes Blood compile and test only what it reaches, and our structure has to keep that true. The numbers are in `ratchet.txt` and on [docs/performance.html](docs/performance.html). When one gets worse, find the cause before the landing, and never loosen the number ([ADR 0010](docs/adr/0010-fast-builds.md)).
+
 ## Before writing Blood
 
 - Read `~/.blood/default/share/skill/SKILL.md`. It ships with the installed toolchain. `blood guide list` shows the topics, and `blood guide traps` the current gaps.
@@ -28,6 +32,7 @@ blood run work.main -- table     # the page to play on, in dist/table. `blood ru
 ## Rules
 
 - **Blood only.** No JavaScript, Python or shell. Three exceptions: the Rust recorder in `oracle/`; small host files in `packages/browser` (one per browser feature, under 10 kB together) and `packages/card_stage`; and the host files of code we vendor, in `vendor/`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first.
+- **No long functions in the engine.** A new case is a function of its own and one line in the `match`. Giants made every build wait for minutes ([why](docs/adr/0010-fast-builds.md)), and `house_rules` refuses a longer one.
 - **No `Vec<Self>` directly in an enum variant.** Wrap it in a small struct, or `@derive(Eq)` makes checks take seconds to minutes ([why](docs/upstream/derive-eq-vec-self.md)). Split large enums that derive JSON.
 - **The engine is pure.** Its packages declare `caps: []`. Time and randomness come in as arguments or services.
 - **Hidden cards never leave the engine unfiltered.** Every new action has a test that an opponent's view does not contain the hidden card.

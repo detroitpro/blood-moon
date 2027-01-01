@@ -52,15 +52,16 @@ Browser page                                  Server (two players)
 | 7 | **We fix what blocks us** instead of waiting for a maintainer | See the next section |
 | 8 | **Rules ask the player and re-run**, instead of storing what is left to do | It worked in a small test engine, with less code than phase's way ([ADR 0001](adr/0001-rules-engine-shape.md)) |
 | 9 | **No computer opponent** | Eric's decision, 2026-12-29. A random mover stays as a test tool |
-| 10 | **Performance is a feature** | Eric's decision, 2026-12-29. See [Performance](#performance) |
+| 10 | **Performance is a feature**, of the games and of our own builds and tests | Eric's decision, 2026-12-29, and again on 2026-12-31: it is the core requirement, and the reason for Blood. See [Performance](#performance) |
 | 11 | **All cards, soon** | Eric's decision, 2026-12-29. Every card record loads from the start; rules coverage then grows block by block |
 
 ## Performance
 
-Performance is a feature, so it is measured from the first engine code, not tuned at the end.
+Performance is a feature, so it is measured from the first engine code, not tuned at the end. It may not get worse over time, and that includes our own builds and tests: they grow in step with the code, never faster.
 
 - **Every hot path has a benchmark** (`bench_*`) and a budget. The budgets are set from the Phase 0 numbers. `blood bench --compare` runs in CI, and a slower result needs a written reason.
 - **The numbers we track:** one answer on a 400-card board, the player's view of it, copying the board, recalculating all cards, loading every card in Magic, memory for that card table, WASM size, and compile time after a one-line edit.
+- **What we missed:** "compile time after a one-line edit" was in this list from the first day, and nobody measured it for three days. In that time a new kind of effect went to nine minutes. Since then a number in this list has a check that refuses a worse one, or it isn't in the list ([ADR 0010](adr/0010-fast-builds.md)).
 - **All cards live in one file, mapped into memory.** It opens in 22 µs, and the server's worker processes share one 24 MB copy. A browser gets only the cards in the game's decks.
 - **The board holds numbers, not text** ([ADR 0001](adr/0001-rules-engine-shape.md), rule 8).
 - **The rules never loop over every card in Magic**, only over cards in the game. Triggers and replacement effects are found by the kind of event, not by asking every card.
