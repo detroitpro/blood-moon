@@ -28,6 +28,7 @@ priv fn read_graveyard_static(n: std.json.DocNode, mut out: Text, mut b: cards.B
     let bits: u64 = 0
     for i in 0..mods.len() {
         let m = item(mods, i)
+        if tag(m) == "GrantAbility" && mods.len() == 1 { return gives_from_graveyard(n, mut out, mut b)? }
         if tag(m) != "AddKeyword" { return false }
         only(m, "a keyword granted from a graveyard", "|type|keyword|")?
         let k = at(m, "keyword")?
@@ -45,6 +46,18 @@ priv fn read_graveyard_static(n: std.json.DocNode, mut out: Text, mut b: cards.B
     if tag(affected) == "SelfRef" || tag(affected) == "AttachedTo" { return false }
     let what = on_board(affected, r, mut b)?
     out.grave_statics.push(cards.Static { whose: .Fits(what), change: .Gain(cards.Keywords { bits }), only: gate })
+    true
+}
+
+/// "As long as this card is in your graveyard, lands you control have ...": the same ability as from the battlefield, read as such.
+priv fn gives_from_graveyard(n: std.json.DocNode, mut out: Text, mut b: cards.Book) -> bool fails { Unsupported } {
+    let here = std.text.from_utf8_lossy(n.raw_bytes()).replace("\"active_zones\":[\"Graveyard\"]", "\"active_zones\":[]").replace("\"active_zones\": [\"Graveyard\"]", "\"active_zones\":[]")
+    let doc = std.json.Doc.parse(here) catch { _ => return false }
+    if size_in(doc.root(), "active_zones") != 0 { return false }
+    let inner = Text { abilities: [], triggers: [], statics: [], keywords: 0 }
+    static_ability(doc.root(), mut inner, mut b)?
+    if inner.statics.len() != 1 || !inner.triggers.is_empty() || !inner.abilities.is_empty() || !(inner.statics[0].whose is .Fits(_)) || !(inner.statics[0].change is .Be(_)) { return false }
+    out.grave_statics.push(inner.statics[0])
     true
 }
 
@@ -149,6 +162,30 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "Retrace" {
             only(mod_, "granted retrace", "|type|keyword|")?
             granted_casting_way(n, mod_, .Retrace, in_command, mut out, mut b)?
+            return true
+        }
+        // "This spell has cascade as long as ...": it is asked as the spell is cast, and not again as the trigger resolves (CR 702.85a).
+        if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "Cascade" && tag(at(n, "affected")?) == "SelfRef" && n.get("condition") is .Some(asked) && !asked.is_null() {
+            only(mod_, "cascade under a condition", "|type|keyword|")?
+            let trigger = cascade_trigger(mut b)
+            trigger.only = condition(asked, Reading { on_permanent: true, about_itself: true, attaches: out.attaches }, mut b)?
+            trigger.only_once = true
+            out.triggers.push(trigger)
+            return true
+        }
+        // Jump-start: from the graveyard for a card of the hand besides, and then to exile (CR 702.133a).
+        if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "JumpStart" && tag(at(n, "affected")?) != "SelfRef" {
+            only(mod_, "granted jump-start", "|type|keyword|")?
+            let affected = at(n, "affected")?
+            if mentions(affected, "Opponent") || !mentions(affected, "You") || in_command { fail Unsupported { what: "jump-start for the cards of another player" } }
+            let place = Place.Graveyard
+            let what = filter(affected, mut place, Reading { on_permanent: true, attaches: out.attaches }, mut b, true)?
+            if place != Place.Graveyard { fail Unsupported { what: "jump-start outside the graveyard" } }
+            let extra = cards.NO_EXTRA
+            let _ = extra.add(cards.Give { how: .Discard, what: cards.NO_FILTER, count: 1 })
+            let rule = cards.PlayRule { access: .Graveyard, source_zones: zone_bit("Battlefield")?, what: b.add_filter(what), price: b.add_price(cards.Price { mana: cards.FREE, extra }) + 1, adds_price: true, exiles_after: true }
+            if n.get("condition") is .Some(c) && !c.is_null() { rule.only = condition(c, Reading { on_permanent: true, attaches: out.attaches }, mut b)? }
+            out.play_rules.push(rule)
             return true
         }
         if tag(mod_) == "AddKeyword" && mod_.get("keyword") is .Some(word) && word.get("Foretell") is .Some(price) {
@@ -471,13 +508,15 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
             let name = if access is .Top { "TopOfLibraryCastPermission" } else { "GraveyardCastPermission" }
             let how = at(mode, name)?
             if access is .Graveyard && has_field(how, "extra_cost") && tag(affected) == "SelfRef" { play_for_more(n, how, in_command, mut out, mut b)?; return true }
-            only(how, name, if access is .Top { "|frequency|play_mode|library|alt_cost|when_used|extra_cost|timing_permission|grants_permanent|enters_modifications|enters_with|" } else { "|frequency|play_mode|enter_tapped|cost|pool|only_cost|cast_limit|graveyard_destination_replacement|grants_permanent|enters_with_counters|cost_increase|alt_cost|extra_cost|enters_with_counter|enters_modifications|" })?
+            only(how, name, if access is .Top { "|frequency|play_mode|library|alt_cost|when_used|extra_cost|timing_permission|grants_permanent|enters_modifications|enters_with|" } else { "|frequency|play_mode|enter_tapped|cost|pool|only_cost|cast_limit|graveyard_destination_replacement|grants_permanent|enters_with_counters|cost_increase|alt_cost|extra_cost|enters_with_counter|enters_modifications|mana_spend_permission|" })?
+            // "And you may spend mana as though it were mana of any color to cast that spell."
+            if access is .Graveyard { rule.any_mana = match text_in(how, "mana_spend_permission") { "" => 0, "AnyColor" => 1, "AnyTypeOrColor" => 2, other => fail Unsupported { what: "$name with mana as $other" } } }
             if has_field(how, "extra_cost") && !(access is .Top) {
                 // "By paying 3 life in addition to paying their other costs."
                 let more = at(how, "extra_cost")?
                 only(more, "cards cast for more", "|cost|mode|")?
                 if text_in(more, "mode") != "Additional" || has_field(how, "cost") || has_field(how, "alt_cost") { fail Unsupported { what: "cards cast with two other prices" } }
-                let paid = price_of(at(more, "cost")?, mut b)?
+                let paid = price_to_play(at(more, "cost")?, mut b)?
                 if paid.mana != cards.FREE { fail Unsupported { what: "cards cast for more, in mana" } }
                 rule.price = b.add_price(paid) + 1
                 rule.adds_price = true
@@ -615,13 +654,15 @@ priv fn play_for_more(n: std.json.DocNode, how: std.json.DocNode, in_command: bo
     only(more, what_, "|cost|mode|")?
     if in_command || text_in(more, "mode") != "Additional" || text_in(how, "frequency") != "Unlimited" || text_in(how, "play_mode") != "Cast" || tag(at(n, "affected")?) != "SelfRef" ||
         has_field(n, "condition") || size_in(n, "active_zones") != 1 || !has_word(n, "active_zones", "Graveyard") { fail Unsupported { what: what_ } }
-    let paid = price_of(at(more, "cost")?, mut b)?
+    let paid = price_to_play(at(more, "cost")?, mut b)?
     if paid.mana != cards.FREE { fail Unsupported { what: "$what_, in mana" } }
     let span = b.ways([cards.Way { kind: .Retrace, from: .Graveyard, cost: cards.FREE, extra: paid.extra }])
     out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(state.Zone.Graveyard).to_u8(), itself: true, way: span.first + 1 })
 }
 
 priv fn is_free_mana(price: std.json.DocNode) -> bool fails { Unsupported } {
+    // "You may pay {X}, where X is that spell's mana value" is no price that `cost` knows, and it isn't free.
+    if tag(price) == "Mana" && tag(at(price, "cost")?) == "SelfManaValue" { return false }
     tag(price) == "Mana" && (cost(at(price, "cost")?)? ?? cards.FREE) == cards.FREE
 }
 
@@ -652,10 +693,13 @@ priv fn alternative_price_for_spells(n: std.json.DocNode, how: std.json.DocNode,
     let said = at(how, "cost")?
     // "By paying life equal to its mana value rather than paying its mana cost."
     let life_cost = tag(said) == "PayLife" && tag(said.get("amount") ?? said) == "Ref" && read_life_cast_cost(said)?
-    let paid = if life_cost { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { price_of(said, mut b)? }
+    // "You may pay {X} rather than pay the mana cost for Samurai spells you cast, where X is that spell's mana value."
+    let value_cost = tag(said) == "Mana" && tag(at(said, "cost")?) == "SelfManaValue"
+    if value_cost { only(said, what_, "|type|cost|")?; only(at(said, "cost")?, what_, "|type|")? }
+    let paid = if life_cost || value_cost { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { price_of(said, mut b)? }
     let span = b.ways([cards.Way { kind: .Instead, cost: paid.mana, extra: paid.extra, quick }])
-    out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(active).to_u8(), what, only: gate, everyone, once, life_cost, from: if from_hand { 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8() } else { 0 },
-        cost: b.add_cost(paid.mana) + 1, way: span.first + 1 })
+    out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(active).to_u8(), what, only: gate, everyone, once, life_cost, value_cost, from: if from_hand { 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8() } else { 0 },
+        cost: if value_cost { 0 } else { b.add_cost(paid.mana) + 1 }, way: span.first + 1 })
 }
 
 priv fn granted_casting_way(n: std.json.DocNode, price: std.json.DocNode, kind: cards.WayKind, in_command: bool, mut out: Text, mut b: cards.Book) fails { Unsupported } {
@@ -780,7 +824,7 @@ priv fn own_graveyard_way(n: std.json.DocNode, usual: Option<cards.Cost>, mut b:
     let more = at(how, "extra_cost")?
     only(more, "another price from the graveyard", "|cost|mode|")?
     if text_in(how, "frequency") != "Unlimited" || text_in(how, "play_mode") != "Cast" || text_in(more, "mode") != "Additional" { fail Unsupported { what: "casting this card from the graveyard on other terms" } }
-    let paid = cast_price_of(at(more, "cost")?, mut b)?
+    let paid = if text_in(at(more, "cost")?, "selection") == "AmongObjects" { price_to_play(at(more, "cost")?, mut b)? } else { cast_price_of(at(more, "cost")?, mut b)? }
     let cost = usual ?? fail Unsupported { what: "casting a card without a mana cost from the graveyard" }
     cards.Way { kind: .Retrace, from: .Graveyard, cost: cost.plus(paid.mana), extra: paid.extra }
 }
