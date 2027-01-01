@@ -1922,6 +1922,9 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the las
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
 
+## Part M: 27 cards that play from phase's own record
+
+They began to play with the rules of part M's third round, without a record of ours, so nobody had read them. Part R read all 27 with the lab of 4d7c0b72 and found 26 right. Twilight Diviner copied the first creature that fitted, although you choose one of them. It was repaired in the importer in 4d7c0b72, and part R read it again. One gap stays: a creature of the group that has died since can't be chosen (row 152 of the fault list).
 ## Part R: 27 cards of part M's round that play from phase's record
 
 Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twilight Diviner is since part M's repair.
@@ -2050,4 +2053,42 @@ Part R read the forms in the lab of landing 2 (3f661b7e4) against text and rulin
 - **Mirror-Shield Hoplite** was wrong, found by part R: it tried to copy the creature and not the ability that targets it. `CopySpell` in a trigger for being targeted means the ability now (CR 702.165a, 707.10).
 - **Master Chef** was wrong although its form is right: the number of the second rule asked for "its controller" before the game knew what enters, so it was always 0. Part X's own test showed it, after both of us had read the form (CR 614.12).
 - **Call for Aid** was refused since the join, because another rule for bans on attacks came first. It plays again.
+- **Gideon Jura** says the same in part Q's words since the join (`ForceAttack` for all creatures of `TargetOpponent`), because part Q had written that rule as well. The new form still has to be looked at once.
 - Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic.
+
+## Part L: 60 records of its next round, read by part R
+
+Part R read the text, the rulings, the compiled forms and the new rules in the lab of f6c73355. 58 were right as they were, and two were changed.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Reyhan, Last of the Abzan | Changed as part R asked. My trigger heard the graveyard too, next to the one of phase's record, so a creature that died triggered it twice. Now it names only the command zone. | CR 603.2c |
+| Tazri, Stalwart Survivor | Changed as part R asked. The ability that is given is a mana ability, and without saying so it went over the stack. | CR 605.1a |
+| Aetherplasm, Doomsday Confluence, Idris, Profaner of the Dead, Spy Kit, Stangg | They were settled before in words that the importer doesn't know, or not all of them. These say the same and compile. | |
+| Stangg, Echo Warrior | Right, with a simplification: when he has left before the ability resolves, the Twin gets no copies of what he wore last. It is in the list of faults. | CR 608.2h |
+| Channel | Right, with a simplification: life for mana isn't offered in the middle of a payment. It is in the list of faults. | CR 605.3a |
+| Unstable Glyphbridge | Right, with a simplification: a planeswalker that was attacked and is gone by now counts for its owner. | CR 506.2 |
+| the other 50 | Right as written. | |
+
+## Part L: eleven records of the last evening, read by part R
+
+Read in the lab of 981a4c3c, with the rulings.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Leyline of Combustion | Changed as part R asked. The damage went to the player who was targeted, so it hit you when the spell aimed at you. Now it goes to the controller of the spell or ability. | CR 603.2 |
+| Phyrexian Devourer | The card file adds up every card that was ever exiled with it. The record counts the card that was paid this time. | CR 602.2b |
+| Journey to the Lost City | Right, with a simplification: the die is rolled before the four cards are exiled, so whoever can change the roll doesn't see them first. It is in the list of faults. | CR 706.2 |
+| Urabrask, Can't Stay Away, Eater of Virtue, Syrix, Ms. Marvel, Cairn Wanderer, Evercoat Ursine, Peace in Our Time | Right as written. | |
+## Part M: eight of the last ten cards of its list
+
+Part R wrote its own versions first (521388e6, second-r-m3.json), and then read the compiled forms with the lab of f20b8ed3. All eight stayed as part M wrote them.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of New Phyrexia | Both the same. The last ability of the back also triggers when no creature was tapped, and X is 0 then. | ruling, CR 603.12 |
+| The Book of Vile Darkness | Both the same. Vecna has four triggered abilities, one of them the Book's own, because the Book is exiled too. They stand in the token's own text, so they are copied with it. When the Eye or the Hand that was exiled is really another card or a token, Vecna still has the printed abilities. | text, rulings |
+| Fblthp, Lost on the Range | Mine. A card with a plot cost of its own can use either cost. | ruling, CR 702.170a |
+| Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
+
+Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.

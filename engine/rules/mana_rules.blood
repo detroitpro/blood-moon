@@ -25,6 +25,7 @@ priv fn allows_mana(t: cards.Book, s: state.State, seat: state.Seat, limit: card
 priv fn allows_limit(t: cards.Book, s: state.State, seat: state.Seat, limit: cards.ManaLimit, chosen: u32, ctx: PayFor) -> bool {
     match limit {
         .SpellOnly => ctx is .Spell { .. },
+        .LastExiled => ctx is .Spell { object, .. } && is_last_exiled(s, object, chosen),
         .Spell(what) => ctx is .Spell { object, .. } && fits_filter(t, s, what, object, Eye { you: seat, source: object, spell: object }),
         .ChosenCreatureType => {
             if chosen == cards.NOT_CHOSEN { return false }
@@ -116,6 +117,7 @@ priv fn chosen_for_limit(t: cards.Book, s: state.State, source: state.Obj, limit
     match limit {
         .ChosenCreatureType | .ChosenTypeOrAbility(_) => s.remembered(source, .Tribe),
         .ChosenColour => s.remembered(source, .Colour),
+        .LastExiled => last_exiled(s, source),
         .All(of) | .Any(of) => {
             for i in 0..of.count {
                 let c = chosen_for_limit(t, s, source, t.mana_limit_item(of, i))
@@ -138,8 +140,31 @@ priv fn tap_allows(t: cards.Book, s: state.State, seat: state.Seat, tap: Tap, ct
 
 /// Filters `sources` to those eligible for `ctx`. Fast when no source is restricted.
 priv fn sources_for(t: cards.Book, s: state.State, seat: state.Seat, sources: [Tap], has_restricted: bool, ctx: PayFor) -> Vec<Tap> {
-    if !has_restricted { return [x for x in sources] }
-    [usable for x in sources if payment_output(t, s, seat, x, ctx) is .Some(usable)]
+    let out: Vec<Tap> = if !has_restricted { [x for x in sources] } else { [usable for x in sources if payment_output(t, s, seat, x, ctx) is .Some(usable)] }
+    if ctx is .CumulativeUpkeep { add_upkeep_mana(t, s, seat, mut out) }
+    out
+}
+/// "Its controller may add an additional {U}. Spend this mana only to pay cumulative upkeep costs": it is counted for that payment only.
+@cold priv fn add_upkeep_mana(t: cards.Book, s: state.State, seat: state.Seat, mut taps: Vec<Tap>) {
+    if traits(t, s).hears & cards.When.TapsForMana.bit() == 0 { return }
+    for x in mut taps {
+        if !taps_for_mana(t, x) || !x.produces_mana() { continue }
+        for (source, trigger, controller, _) in matching_taps_for_mana(t, s, x.source, seat, 1u8 << std.EnumTag.tag(x.colour).to_u8()) {
+            let .Some((to, adds, bonus)) = trigger_mana_bonus(t, s, source, trigger, controller, x.source, seat, 1u8 << std.EnumTag.tag(x.colour).to_u8(), 20) else { continue }
+            if to != seat || !only_for_upkeep(t, adds) || !(bonus is .Fixed(_)) { continue }
+            for c in 0..cards.COLOURS { x.also.of[c] = std.num.min(x.also.of[c].to_u32() + adds.fixed.of[c].to_u32(), 255u32).to_u8() }
+        }
+    }
+}
+priv fn only_for_upkeep(t: cards.Book, adds: cards.Adds) -> bool { adds.limit != cards.NO_LIMIT && t.mana_limit(adds.limit) is .CumulativeUpkeep }
+/// "May add": only where unspent mana costs life would anybody leave it. Nobody is asked while they pay the upkeep that it is for.
+@cold priv fn wants_upkeep_mana(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj) -> bool needs { Ask } fails { Paused } {
+    if !t.burns_mana() || !s.battlefield().any({ o => burns_mana(t, s, o) }) { return true }
+    if !s.stack().is_empty() && s.ability(top_of_stack(s)) is .Some(a) && a.triggered && !is_builtin_trigger(a.text) {
+        let steps = t.spell(t.trigger(a.text).does).effects
+        for i in 0..steps.count { if t.effect(steps, i).what is .PayPerCounter { .. } { return true } }
+    }
+    (Ask.next() ?? fail Paused { question: .May { seat, spell: source } }) is .Yes
 }
 
 /// A restricted mana ability may still cause another permanent to produce usable mana (CR 106.6, 605.3b).
@@ -327,7 +352,7 @@ pub fn relax_cost(cost: cards.Cost, any_mana: u8) -> cards.Cost {
             let .AnyMana { side, spells, abilities, uses, types, swap } = a.change else { continue }
             if !on_side(s, seat, side, e) { continue }
             let here = match ctx {
-                .Spell { object, .. } => uses & 1 != 0 && (spells == cards.NO_FILTER || fits_filter(t, s, spells, object, Eye { on: object, ..e })),
+                .Spell { object, .. } => uses & 1 != 0 && (uses & cards.FOR_ONE_SPELL == 0 || is_for_spell(s, o, object)) && (spells == cards.NO_FILTER || fits_filter(t, s, spells, object, Eye { on: object, ..e })),
                 .Ability { source, .. } => uses & 2 != 0 && (abilities == cards.NO_FILTER || fits_filter(t, s, abilities, source, Eye { on: source, ..e })),
                 _ => uses & 4 != 0,
             }
@@ -705,7 +730,7 @@ priv fn apply_mana_grant(t: cards.Book, seat: state.Seat, spell: state.Obj, sour
                 apply_mana_grant(t, seat, spell, source, incarnation, t.mana_grant_item(of, i), times, mut s)
             }
         }
-        .From(_) => {},
+        .From(_) | .SnowOfItsColour => {},
         .CantBeCountered(what) => {
             if (what == cards.NO_FILTER || fits_filter(t, s, what, spell, e)) && !s.chosen(spell).uncounterable {
                 state.commit(mut s, .Choose { chosen: state.Chosen { uncounterable: true, ..s.chosen(spell) } })
@@ -870,13 +895,14 @@ priv fn trigger_mana_bonus(t: cards.Book, s: state.State, trig_obj: state.Obj, k
     let x = s.object(trig_obj)
     let to_seat = match adds.recipient { 1 => s.object(tapped_obj).controller, 2 => seat, _ => controller }
     if adds.event_type {
-        if produced_bits.popcount() > 1 {
-            return .Some((to_seat, adds, .Choice { colours: produced_bits, count: 1, mixed: false }))
+        let many = if adds.count == cards.NO_AMOUNT { 1u32 } else { std.num.min(count_of(t, s, adds.count, Resolving { about: s.thing(tapped_obj), who: seat, ..resolving_static(s, trig_obj, x) }), max_cnt) }
+        if produced_bits.popcount() > 1 && many > 0 {
+            return .Some((to_seat, adds, .Choice { colours: produced_bits, count: many.to_u8(), mixed: many > 1 }))
         }
         let m = adds.fixed
         if produced_bits != 0 {
             let c = produced_bits.trailing_zeros().to_u64()
-            m.of[c] = std.num.min(m.of[c].to_u32() + 1, 255u32).to_u8()
+            m.of[c] = std.num.min(m.of[c].to_u32() + many, 255u32).to_u8()
         }
         return .Some((to_seat, adds, .Fixed(m)))
     }
@@ -910,7 +936,7 @@ priv fn apply_taps_for_mana_bonus(t: cards.Book, s: state.State, seat: state.Sea
         let variants: Vec<Tap> = [tap_]
         for (trig_obj, k, controller, _) in matched {
             let .Some((rec_seat, adds, bonus)) = trigger_mana_bonus(t, s, trig_obj, k, controller, tap_.source, seat, prod_bits, 20) else { continue }
-            if rec_seat != seat { continue }
+            if rec_seat != seat || only_for_upkeep(t, adds) { continue }
             let fixed = if bonus is .Fixed(m) { m } else { adds.fixed }
             if fixed != cards.NO_MANA {
                 for v in mut variants {
@@ -1000,6 +1026,7 @@ priv fn fire_taps_for_mana(t: cards.Book, tapped_obj: state.Obj, seat: state.Sea
             wait_for(t, ab, mut s, snapshot, giver)
             continue
         }
+        if only_for_upkeep(t, adds) && !wants_upkeep_mana(t, s, to_seat, trig_obj)? { continue }
         if g.once { state.commit(mut s, .Use { used: state.Used { source: trig_obj, text: TRIGGER_USE + once_trigger_key(t, k), giver: given_from(s, giver) } }) }
         let mana = match bonus {
             .Fixed(m) => m,

@@ -52,7 +52,9 @@ priv fn tracked_ref(n: std.json.DocNode, r: Reading, chose: bool = false) -> car
 /// neither the damage nor a token changes which card was exiled (CR 608.2c).
 priv fn cards_in_view(r: Reading) -> bool {
     let said = std.text.ascii_lower_str(r.instruction)
-    if r.only is .NotDone || !(said.contains("that card") || said.contains("those cards") || said.contains(" it this turn")) { return false }
+    // "You may have it deal damage. If you don't, you may play that card."
+    let declined = r.only is .NotDone && !(r.effects.len() > r.branch_start && r.effects[r.effects.len() - 1].may && r.effects[r.effects.len() - 1].what is .Damage { .. })
+    if declined || !(said.contains("that card") || said.contains("those cards") || said.contains(" it this turn")) { return false }
     for i in 0..r.effects.len() - r.branch_start {
         match r.effects[r.effects.len() - 1 - i].what {
             .Damage { .. } | .Token { .. } | .GainLife { .. } | .LoseLife { .. } | .Pump { what: .Itself, .. } | .PutCounters { what: .Itself, .. } => {}
@@ -603,6 +605,7 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
                 "ScopedPlayer" => .Their,
                 other => fail Unsupported { what: "who chooses from each battlefield: $other" },
             }
+            r.tracked_pick = .Some(r.effects.len())
             return choose_from_seats(e, who, chooser, true, r, mut b)?
         }
         if text_in(e, "zone_owner") == "AllOwners" && e.get("chooser") is .Some(each) && (text_in(each, "Each") == "Players" || text_in(each, "Each") == "AllPlayers") {
@@ -612,6 +615,15 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
     }
     if text_in(e, "zone") == "Hand" && text_in(e, "candidate_source") == "Direct" && e.get("zone_owner") is .Some(each) && has_field(each, "Each") {
         return choose_from_own_hands(e, each, r, mut b)?
+    }
+    // "Each opponent exiles the top cards of their library. For each opponent, choose a land card that player owns exiled this way."
+    if text_in(e, "zone") == "Exile" && text_in(e, "candidate_source") == "Tracked" && e.get("zone_owner") is .Some(each) && text_in(each, "Each") == "Opponents" {
+        only(each, "each owner of an exiled card", "|Each|")?
+        let last = r.effects.len()
+        if text_in(e, "chooser") != "Controller" || number_in(e, "count")? != 1 || yes(e, "random") || yes(e, "up_to") || r.scope.is_some() || r.may || r.later || r.delayed ||
+            last <= r.branch_start || !(r.effects[last - 1].what is .ExileTop { who: .EachOpponent, face_down: false, .. }) { fail Unsupported { what: "one exiled card of each player, on other terms" } }
+        let what = chosen_zone_filter(e.get("filter") ?? e, Place.Exile, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?
+        return b.pick(cards.PickPlan { what: .InExile(what), least: 1, most: 1, each: .Some(.EachOpponent), own_only: true, from_group: .Some(.Moved), show_prior: true })
     }
     let chooser = text_in(e, "chooser")
     let owner = text_in(e, "zone_owner")
@@ -635,6 +647,8 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
         "DefendingPlayer" if r.is_trigger && r.other == "attack_target" && text_in(e, "candidate_source") == "Direct" => .Defending,
         "ChosenPlayer" if chose_player(r) && text_in(e, "candidate_source") == "Direct" => .PickedOpponent,
         "ParentTarget" if text_in(e, "candidate_source") == "Direct" => target_player(r)?,
+        // "They shuffle another creature they own into their library", and "each player returns any number of cards from their graveyard".
+        "ScopedPlayer" if text_in(e, "candidate_source") == "Direct" && (r.scope == .Some(cards.Ref.Their) || r.facing) && !yes(e, "random") => .Their,
         // "An opponent chooses one of the exiled cards."
         "Opponent" | "AnOpponent" if !r.may && !yes(e, "random") => .PickedOpponent,
         _ => fail Unsupported { what: "a choice from a zone with different terms" },
@@ -642,7 +656,7 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
     let by_opponent = direct_chooser is .PickedOpponent && chooser != "ChosenPlayer"
     // "That player returns a card from their graveyard": from the chosen player's own.
     let of_chooser = owner == "ChosenPlayer" && chooser == "ChosenPlayer"
-    if (owner != "" && owner != "AllOwners" && owner != "Controller" && !of_chooser) || r.scope.is_some() || r.later {
+    if (owner != "" && owner != "AllOwners" && owner != "Controller" && !of_chooser) || (r.scope.is_some() && !(direct_chooser is .Their && owner != "Controller")) || r.later {
         fail Unsupported { what: "a choice from a zone with different terms" }
     }
     let wanted_count = at(e, "count")?
@@ -656,10 +670,18 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
     let last = if r.effects.len() > r.branch_start { r.effects[r.effects.len() - 1].what } else { cards.Effect.Decide }
     let tracked = provenance == "Tracked" || (provenance == "" && (last is .ExileTop { face_down: false, .. } || r.instruction.contains("exiled this way")))
     if by_opponent { add_step(mut r, .ChooseAnOpponent {}) }
+    if provenance == "EventObjects" {
+        // "Choose a creature card from among them", about the cards that the trigger heard of. They have to be where it says.
+        if !r.keeps_attackers || zone != "Exile" || bound != cards.NO_AMOUNT || yes(e, "random") { fail Unsupported { what: "a choice among the objects of an event" } }
+        return b.pick(cards.PickPlan { what: .InExile(chosen_zone_filter(e.get("filter") ?? e, Place.Exile, r, mut b)?), least, most, from_group: .Some(.Kept), chooser: direct_chooser })
+    }
     if zone == "Graveyard" && provenance == "ParentTargets" {
         let .Some((first, count)) = r.last else { fail Unsupported { what: "a choice without earlier targets" } }
-        if bound != cards.NO_AMOUNT || has_field(e, "filter") || yes(e, "random") || !r.targets[first.to_u64()..(first + count).to_u64()].all({ slot => slot.what is .InGraveyard(_) }) { fail Unsupported { what: "a choice from targets in a graveyard with other terms" } }
-        return b.pick(cards.PickPlan { what: .InGraveyard(b.add_filter(nothing_special(mut b))), least, most, from_group: .Some(if count == 1 { .Target(first) } else { .Targets { first, count } }), chooser: direct_chooser })
+        if bound != cards.NO_AMOUNT || yes(e, "random") || !r.targets[first.to_u64()..(first + count).to_u64()].all({ slot => slot.what is .InGraveyard(_) }) { fail Unsupported { what: "a choice from targets in a graveyard with other terms" } }
+        // "One of those cards with mana value 4 or less": the next instructions speak of the chosen one, and of the others.
+        if has_field(e, "filter") { r.tracked_pick = .Some(r.effects.len()); r.picked_from = .InGraveyard(cards.NO_FILTER) }
+        let like = if has_field(e, "filter") { chosen_zone_filter(at(e, "filter")?, Place.Graveyard, r, mut b)? } else { b.add_filter(nothing_special(mut b)) }
+        return b.pick(cards.PickPlan { what: .InGraveyard(like), least, most, from_group: .Some(if count == 1 { .Target(first) } else { .Targets { first, count } }), chooser: direct_chooser })
     }
     if bound != cards.NO_AMOUNT && !(zone == "Battlefield" && provenance != "Direct") && !(zone == "Hand" && provenance == "Direct" && yes(e, "up_to")) && !(zone == "Graveyard" && provenance == "Direct") { fail Unsupported { what: "a counted choice from another group" } }
     // "Whenever one or more creature cards are put into your graveyard, put one of them onto the battlefield."
@@ -698,13 +720,13 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
         // Permission to play the exiled cards can come in between.
         for i in 0..r.effects.len() - r.branch_start {
             last = r.effects[r.effects.len() - 1 - i].what
-            if !(last is .MayPlay { what: .Moved, .. } || last is .PermitTerms { what: .Moved, .. }) { break }
+            if !(last is .MayPlay { what: .Moved, .. } || last is .PermitTerms { what: .Moved, .. } || last is .ChooseAnOpponent { .. }) { break }
         }
         // "You may cast one of those two cards. Put one of them into your hand": what was cast isn't there any more.
         let before = r.effects.len()
         if before > r.branch_start && last is .CastNow { .. } { before -= 1 }
         let stops = before > r.branch_start && r.effects[before - 1].what is .ExileThrough { .. } || last is .CastNow { .. } && known_batch(r) == .Some(cards.Ref.Moved)
-        if !stops && !(last is .ExileTop { face_down: false, .. } || last is .Exile { .. } || last is .Search { to: .Exile, .. } || last is .MoveAll { to: .Exile, face_down: false, .. }) {
+        if !stops && !(last is .ExileTop { face_down: false, .. } || last is .Exile { .. } || last is .Search { to: .Exile, .. } || last is .MoveAll { to: .Exile, face_down: false, .. } || last is .ExileThrough { .. }) {
             fail Unsupported { what: "a choice without a preceding face-up exile" }
         }
         let wanted = if has_field(e, "filter") { at(e, "filter")? } else { e }
@@ -746,7 +768,8 @@ priv fn choose_from_group_plainly(e: std.json.DocNode, mut r: Reading, mut b: ca
             let at = r.effects.len()
             while at > r.branch_start && (r.effects[at - 1].what is .PutCounters { .. } || r.effects[at - 1].what is .PayPositiveEnergy ||
                     (r.effects[at - 1].what is .Pick { plan } && b.pick_plan(plan).from_group == .Some(cards.Ref.Moved))) { at -= 1 }
-            if at <= r.branch_start && r.effects.is_empty() && r.keeps_attackers && r.event == "source" {
+            // A look at the library before it changes nothing about "those creatures".
+            if r.keeps_attackers && r.event == "source" && r.effects.all({ x => x.what is .Take { .. } }) {
                 let what = chosen_zone_filter(e.get("filter") ?? e, Place.Board, r, mut b)?
                 return b.pick(cards.PickPlan { what: .Permanent(what), least, most, bound, from_group: .Some(.Kept), at_random: yes(e, "random"), explicit_choice: true })
             }
@@ -816,7 +839,7 @@ priv fn drawn_among_targets(r: Reading, b: cards.Book) -> Option<(u32, u32)> {
     if n < r.branch_start + 2 || r.delayed || r.reflex { return .None }
     let .Pick { plan } = r.effects[n - 2].what else { return .None }
     let choice = b.pick_plan(plan)
-    if choice.at_random && r.effects[n - 1].what is .PutOntoField { what: .Picked, .. } && choice.from_group is .Some(.Targets { first, count }) { .Some((first, count)) } else { .None }
+    if (choice.at_random || choice.what is .InGraveyard(_)) && r.effects[n - 1].what is .PutOntoField { what: .Picked, .. } && choice.from_group is .Some(.Targets { first, count }) { .Some((first, count)) } else { .None }
 }
 priv fn picked_by_target_controller(r: Reading, b: cards.Book, sacrifice_follows: bool) -> Option<cards.Ref> {
     let floor = r.branch_start

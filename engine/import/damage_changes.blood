@@ -187,7 +187,7 @@ priv fn set_each_damage_amount(rule: std.json.DocNode, e: std.json.DocNode) -> c
 
 /// A resolved restriction can affect all damage or damage from this source (CR 615.12).
 priv fn forbid_prevention(n: std.json.DocNode, duration: str, r: Reading) -> cards.Effect fails { Unsupported } {
-    only(n, "prevention restriction", "|type|source|expiry|scope|starts|")?
+    only(n, "prevention restriction", "|type|source|expiry|scope|starts|recipient|redirection|")?
     let expiry = at(n, "expiry")?
     if has_field(n, "starts") {
         // "Take an extra turn after this one. During that turn, damage can't be prevented."
@@ -203,15 +203,23 @@ priv fn forbid_prevention(n: std.json.DocNode, duration: str, r: Reading) -> car
     if tag(expiry) != "EndOfTurn" || (duration != "" && duration != "UntilEndOfTurn") {
         fail Unsupported { what: "prevention restriction with another duration" }
     }
+    if has_field(n, "scope") && tag(at(n, "scope")?) == "ParentTarget" {
+        // "Damage that would be dealt to that creature this turn can't be prevented or dealt instead to another permanent or player."
+        only(at(n, "scope")?, "damage that stays", "|type|")?
+        if r.last != .Some((0u32, 1u32)) || !(r.targets[0].what is .Permanent(_)) { fail Unsupported { what: "damage that stays on no target" } }
+        return .ForbidPrevention { from_source: false, on_target: true }
+    }
     if has_field(n, "scope") {
         let scope = at(n, "scope")?
         only(scope, "unpreventable damage source", "|type|data|")?
         if tag(scope) != "SpecificSource" || (at(scope, "data")?.as_u64() ?? 1) != 0 {
             fail Unsupported { what: "prevention restriction with another source" }
         }
-        return .ForbidPrevention { from_source: true }
+        let on_creatures = has_field(n, "recipient")
+        if on_creatures != yes(n, "redirection") || (on_creatures && text_in(n, "recipient") != "Creature") { fail Unsupported { what: "prevention restriction with recipient ${text_in(n, "recipient")}" } }
+        return .ForbidPrevention { from_source: true, on_creatures }
     }
-    if r.on_permanent && !r.targets.is_empty() { fail Unsupported { what: "prevention restriction missing its affected target" } }
+    if has_field(n, "recipient") || (r.on_permanent && !r.targets.is_empty()) { fail Unsupported { what: "prevention restriction missing its affected target" } }
     .ForbidPrevention { from_source: false }
 }
 
@@ -510,6 +518,30 @@ priv fn report_by_source(then: std.json.DocNode, mut b: cards.Book) -> Option<ca
     .Some(.EachSource(b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects(now.effects) }).at))
 }
 
+/// "At the beginning of the next end step, put a +0/+1 counter on that creature for each 1 damage prevented this way."
+/// shortcut: each time that the shield prevents damage makes a trigger of its own, and the text has one for all of them.
+priv fn counters_for_prevented(x: std.json.DocNode, creature: Option<std.json.DocNode>, mut b: cards.Book) -> cards.SpellId fails { Unsupported } {
+    only(x, "what the prevented damage does later", "|type|condition|effect|")?
+    let when = at(x, "condition")?
+    let step = at(x, "effect")?
+    only(when, "what the prevented damage does later", "|type|phase|")?
+    only(step, "what the prevented damage does later", "|kind|effect|description|")?
+    let put = at(step, "effect")?
+    only(put, "what the prevented damage does later", "|type|counter_type|count|target|")?
+    if tag(when) != "AtNextPhase" || text_in(when, "phase") != "End" || tag(put) != "PutCounter" || !prevented_amount(at(put, "count")?) || tag(at(put, "target")?) != "ParentTarget" {
+        fail Unsupported { what: "something else later for prevented damage" }
+    }
+    let does = about_source(.PutCounters { what: .Kept, count: b.add_amount(.Event), kind: counter_kind(text_in(put, "counter_type"), mut b)? }, mut b)
+    let trigger = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does }]).first
+    let later = cards.always(b.delay(cards.Delay { trigger, at: .Step { step: std.EnumTag.tag(state.Step.End).to_u32(), yours: false }, keep: .Moved, capture: b.add_amount(.Event) }))
+    if creature is .Some(asked) {
+        // "If it's a creature": as the damage is prevented.
+        only(asked, "what the shield was for", "|type|filter|use_lki|")?
+        later.only = .When(b.add_condition(.RefIs { what: .Moved, fits: on_board(at(asked, "filter")?, Reading {}, mut b)? }))
+    }
+    b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([later]) })
+}
+
 /// The sibling describes the prevention effect's result, not another step of the spell (CR 615.5).
 priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Reading, mut b: cards.Book) -> bool fails { Unsupported } {
     if report_by_source(then, mut b)? is .Some(report) {
@@ -518,6 +550,7 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         r.effects[i].what = b.prevent_damage(cards.Prevention { report, ..b.prevention(id) })
         return false
     }
+    if tag(at(then, "effect")?) == "CreateDelayedTrigger" { counters_at_the_end(then, mut r, mut b)?; return false }
     only(then, "what follows damage prevention", "|kind|effect|description|sub_link|sub_ability|condition|optional|optional_targeting|forward_result|repeat_for|repeat_timing|")?
     if yes(then, "optional") && deals_to_target(then)? {
         // "You may have it deal that much damage to target creature": the target is chosen now, and the player decides each time (CR 601.2c, 615.5).
@@ -545,7 +578,8 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
         r.effects[i].what = b.prevent_damage(cards.Prevention { report: .EachSource(report), ..b.prevention(id) })
         return true
     }
-    if has_field(then, "condition") {
+    let creature = has_field(then, "condition") && tag(at(then, "condition")?) == "TargetMatchesFilter"
+    if has_field(then, "condition") && !creature {
         let x = at(then, "condition")?
         only(x, "whether damage was prevented", "|type|comparator|lhs|rhs|")?
         let zero = at(x, "rhs")?
@@ -559,7 +593,7 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
     let repeated = has_field(then, "repeat_for") || has_field(then, "repeat_timing")
     let report: cards.PreventionReport = if repeated {
         if text_in(then, "kind") != "Spell" || text_in(then, "repeat_timing") != "SimultaneousInstances" ||
-            !prevented_amount(at(then, "repeat_for")?) || !(tag(x) == "Token" && fixed(x, "count")? == 1 || tag(x) == "PutCounter" && fixed(x, "count")? == 1) {
+            !(prevented_amount(at(then, "repeat_for")?) || (tag(x) == "PutCounter" && offered_amount(at(then, "repeat_for")?))) || !(tag(x) == "Token" && fixed(x, "count")? == 1 || tag(x) == "PutCounter" && fixed(x, "count")? == 1) {
             fail Unsupported { what: "a different effect repeated for prevented damage" }
         }
         let count = b.add_amount(.Event)
@@ -574,9 +608,14 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
             one
         }
         let steps = b.effects([cards.always(make)])
-        .Steps(b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }).at)
-    } else if tag(x) == "Token" {
-        // "Create that many tokens", all at once.
+        let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }).at
+        if offered_amount(at(then, "repeat_for")?) { .StepsForAll(does) } else { .Steps(does) }
+    } else if tag(x) == "CreateDelayedTrigger" {
+        .Steps(counters_for_prevented(x, if creature { .Some(at(then, "condition")?) } else { .None }, mut b)?.at)
+    } else if creature {
+        fail Unsupported { what: "a condition on the prevention result" }
+    } else if tag(x) == "Token" || tag(x) == "ExileTop" {
+        // "Create that many tokens", all at once. "Exile that many cards from the top of your library."
         let now = Reading { prevented: true, instruction: text_in(then, "description") }
         effect(x, "", 0, mut now, mut b)?
         if !now.targets.is_empty() || now.effects.is_empty() || now.by_x { fail Unsupported { what: "tokens for prevented damage" } }
@@ -588,8 +627,9 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
             "DealDamage" => {
                 only(x, "damage dealt for damage prevented", "|type|amount|target|")?
                 let to = at(x, "target")?
-                only(to, "whom prevented damage goes to", "|type|")?
-                if tag(to) == "Any" && !r.may && !r.in_modes {
+                // "Target player or planeswalker" says both kinds.
+                if tag(to) != "Or" { only(to, "whom prevented damage goes to", "|type|")? }
+                if (tag(to) == "Any" || tag(to) == "Or") && !r.may && !r.in_modes {
                     // A target of the spell itself, chosen as it is cast (CR 601.2c).
                     aim = .Some(about(to, 0, mut r, mut b, true)?)
                     .ToAim
@@ -619,6 +659,36 @@ priv fn prevention_report(e: std.json.DocNode, then: std.json.DocNode, mut r: Re
 }
 
 /// "If damage is prevented this way, you may have it deal that much damage to target creature."
+/// "If it's a creature, put a +0/+1 counter on it for each 1 damage prevented this way at the beginning of the next end step" (CR 603.7, 615.5).
+///
+/// shortcut: each time that damage is prevented there is a trigger of its own, for its part of the counters. Damage that is prevented after the
+/// end step has begun gives them in the end step after that one.
+priv fn counters_at_the_end(then: std.json.DocNode, mut r: Reading, mut b: cards.Book) fails { Unsupported } {
+    only(then, "counters for prevented damage", "|kind|effect|description|sub_link|condition|")?
+    let gate = at(then, "condition")?
+    only(gate, "counters for prevented damage", "|type|filter|use_lki|")?
+    let e = at(then, "effect")?
+    only(e, "counters for prevented damage", "|type|condition|effect|")?
+    let when = at(e, "condition")?
+    only(when, "counters for prevented damage", "|type|phase|")?
+    let step = at(e, "effect")?
+    only(step, "counters for prevented damage", "|kind|effect|description|")?
+    let x = at(step, "effect")?
+    only(x, "counters for prevented damage", "|type|counter_type|count|target|")?
+    if tag(gate) != "TargetMatchesFilter" || tag(when) != "AtNextPhase" || text_in(when, "phase") != "End" || tag(x) != "PutCounter" || tag(at(x, "target")?) != "ParentTarget" || !prevented_amount(at(x, "count")?) {
+        fail Unsupported { what: "something else at a later time for prevented damage" }
+    }
+    let i = r.effects.len() - 1
+    let .Prevent(id) = r.effects[i].what else { fail Unsupported { what: "a prevention result without a shield" } }
+    let kind = counter_kind(text_in(x, "counter_type"), mut b)?
+    let fits = on_board(at(gate, "filter")?, Reading {}, mut b)?
+    let put = cards.Do { what: .PutCounters { what: .Kept, count: b.add_amount(.Event), kind }, only: .When(b.add_condition(.RefIs { what: .Kept, fits })), may: false }
+    let place = b.triggers([cards.Trigger { on: .Enters, whose: .Anything, place: 99, does: b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([put]) }) }])
+    let later = b.delay(cards.Delay { trigger: place.first, at: .Step { step: std.EnumTag.tag(state.Step.End).to_u32(), yours: false }, keep: .It })
+    let does = b.add_spell(cards.Spell { targets: b.targets([]), effects: b.effects([cards.always(later)]) })
+    r.effects[i].what = b.prevent_damage(cards.Prevention { report: .Steps(does.at), ..b.prevention(id) })
+}
+
 priv fn deals_to_target(then: std.json.DocNode) -> bool fails { Unsupported } {
     let e = at(then, "effect")?
     if tag(e) != "DealDamage" || tag(e.get("target") ?? e) != "Typed" || !prevented_amount(at(e, "amount")?) { return false }
@@ -633,6 +703,11 @@ priv fn deals_to_target(then: std.json.DocNode) -> bool fails { Unsupported } {
 
 priv fn prevented_amount(n: std.json.DocNode) -> bool {
     tag(n) == "Ref" && tag(n.get("qty") ?? n) == "EventContextAmount"
+}
+/// "Prevent that damage and put that many counters on it": as much as would be dealt, also when it can't be prevented.
+priv fn offered_amount(n: std.json.DocNode) -> bool {
+    let of = n.get("qty") ?? n
+    tag(n) == "Ref" && tag(of) == "PreventionDamageAmount" && text_in(of, "basis") == "Offered"
 }
 
 /// "When damage is prevented this way, it deals that much damage to any other target": a new ability, with its own targets,
@@ -670,6 +745,13 @@ priv fn damage_replacement_effects(step: std.json.DocNode, prevention: bool, r: 
         if link != "" && link != "SequentialSibling" { fail Unsupported { what: "a damage replacement with a dependent instruction" } }
         let x = at(a, "effect")?
         let kind = tag(x)
+        if kind == "Deed" && text_in(x, "name") == "ExileOrLose" && !prevention {
+            // "Exile that many cards from your graveyard instead. If you can't, you lose the game."
+            only(x, "cards in place of damage", "|type|name|count|")?
+            if has_field(a, "sub_ability") || has_field(a, "player_scope") { fail Unsupported { what: "cards in place of damage, and more" } }
+            effects.push(cards.always(.OneCard(.ExileOrLose { count: damage_replacement_amount(at(x, "count")?, prevention, mut b, false)? })))
+            break
+        }
         if kind == "GiveControl" {
             // "Prevent that damage and an opponent of your choice gains control of it": both happen at once (CR 614.6).
             only(x, "control in a damage replacement", "|type|target|recipient|")?

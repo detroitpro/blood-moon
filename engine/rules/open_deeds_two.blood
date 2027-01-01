@@ -1,0 +1,235 @@
+/// More instructions that one of the open cards has: searches, choices over two zones, and cards in exile. See `rules/card_deeds.blood`.
+namespace rules
+
+/// "Target opponent reveals their hand. You choose a nonland card from it or a card from their graveyard. Exile that card."
+priv fn exile_from_both(t: cards.Book, from_hand: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let them = players(.Target(0), r, s)
+    if them.is_empty() { return }
+    let able: Vec<state.Obj> = []
+    for o in s.own(them[0], .Hand).to_vec() {
+        state.commit(mut s, .RevealCard { card: s.card_of(o) })
+        if fits_filter(t, s, from_hand, o, r.eye) { able.push(o) }
+    }
+    for o in s.own(them[0], .Graveyard) { if !s.object(o).token { able.push(o) } }
+    let .Some(one) = one_of(r.eye.you, able, s, r)? else { return }
+    move_all(t, [one], .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+}
+
+/// "Return two cards exiled with this Saga to the battlefield under their owners' control and put the rest on the bottom of their owners' libraries."
+priv fn return_some_exiled(t: cards.Book, back: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all = exiled_by_this(s, r)
+    let able = [o for o in all if printed(t, s, o).is_permanent()]
+    let n = std.num.min(back, able.len().to_u32())
+    let chosen = [object for x in choose_things(r.eye.you, r.eye.spell, [s.thing(o) for o in able], n, n, [])? if x is .Object { object, .. }]
+    if !chosen.is_empty() { enter(t, chosen, state.NOTHING, false, mut s)? }
+    let rest = [o for o in all if !chosen.contains(o)]
+    for seat in apnap(s) {
+        // Each owner says in what order their own cards go there (CR 401.4).
+        for o in same_player_order(s, seat, [o for o in rest if s.object(o).owner == seat], r.eye.spell)? { to_bottom(o, mut s)? }
+    }
+}
+
+/// "Reveal the top X cards of your library. For each card type, you may exile a card of that type from among them. Put the rest into your graveyard. You
+/// may cast a spell from among the exiled cards without paying its mana cost if you exiled four or more. Then put the rest of the exiled cards into
+/// your hand." A card with two types can be the one of either.
+priv fn one_of_each_type(t: cards.Book, count: cards.AmountId, least: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let left = top_of(s, you, count_of(t, s, count, r))
+    for o in left { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let chosen: Vec<state.Obj> = []
+    for kind in [cards.Kind.Artifact, .Battle, .Creature, .Enchantment, .Instant, .Kindred, .Land, .Planeswalker, .Sorcery] {
+        let able = [o for o in left if printed(t, s, o).is(kind)]
+        if able.is_empty() { continue }
+        for o in choose_up_to(s, you, r.eye.spell, able, 1)? { chosen.push(o); left = [x for x in left if x != o] }
+    }
+    move_all(t, chosen, .Exile, mut s, false, 1, [], .Some(you))?
+    move_all(t, left, .Graveyard, mut s)?
+    let there = [s.thing(o) for o in chosen if s.object(o).zone is .Exile]
+    if there.len() >= least.to_u64() { let _ = play_offered(t, cards.CastOffer { free: true }, true, you, there.clone(), r.eye, mut s)? }
+    let rest: Vec<state.Obj> = []
+    for x in there { if still_there(s, x) is .Some(o) && s.object(o).zone is .Exile { rest.push(o) } }
+    move_all(t, rest, .Hand, mut s)?
+}
+
+/// "Return any number of Aura cards from your graveyard to the battlefield attached to creatures you control." What `then` says is about them. With
+/// `every`, each of them that can returns, to any creature on the battlefield.
+/// shortcut: those of one creature enter together, and those of the next one after them.
+priv fn auras_from_grave(t: cards.Book, then: cards.SpellId, every_one: bool, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let hosts = if every_one { [o for o in s.battlefield() if is(t, s, o, .Creature)] } else { own_creatures(t, s, you) }
+    let able = [o for o in s.own(you, .Graveyard) if !s.object(o).token && is_aura_card(t, s, o) && hosts.any({ h => could_enter_on(t, s, o, h, you) })]
+    let most = able.len().to_u32()
+    let pairs: Vec<(state.Obj, state.Obj)> = []
+    for o in if every_one { able } else { choose_up_to(s, you, r.eye.spell, able, most)? } {
+        if one_of(you, [h for h in hosts if could_enter_on(t, s, o, h, you)], s, r)? is .Some(host) { pairs.push((o, host)) }
+    }
+    r.moved = []
+    for h in hosts {
+        let mine = [o for (o, host) in pairs if host == h]
+        if !mine.is_empty() { enter(t, mine, h, false, mut s, .Some(you))? }
+        for o in mine { if s.object(o).zone is .Battlefield { r.moved.push(s.thing(o)) } }
+    }
+    if !r.moved.is_empty() && then.at != 0 { run_branch(t, then, mut r, mut s)? }
+}
+
+/// "Search your hand and/or library for one of these cards and put it onto the battlefield. If you search your library this way, shuffle." Your hand
+/// comes first: only somebody who takes nothing there has to search the library.
+priv fn search_hand_too(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let found = choose_up_to(s, you, r.eye.spell, [o for o in s.own(you, .Hand) if fits_filter(t, s, what, o, r.eye)], 1)?
+    let looks = found.is_empty() && !search_forbidden(t, s, you, you)
+    if looks { found = find_and_show(t, what, 1, [], false, mut r, mut s)? }
+    if !found.is_empty() { enter(t, found, state.NOTHING, false, mut s, .Some(you))? }
+    if looks { shuffled_library(t, you, mut r, mut s) }
+}
+
+/// "For each creature you control, you may search your library for a creature card with the same name as that creature. Put those cards onto the
+/// battlefield, then shuffle." Two creatures with the same name find two cards.
+priv fn search_namesakes(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    if search_forbidden(t, s, you, you) { shuffled_library(t, you, mut r, mut s); return }
+    let mine = own_creatures(t, s, you)
+    let (control, grants) = control_library_search(t, you, you, mut s)
+    searching_library(t, you, you, mut r, mut s)?
+    let limit = search_limit(t, s, you)
+    let able = library_matches(t, s, you, limit, what, r.eye, r)
+    let search_view: Option<SearchView> = if s.decision_maker(you) != you { .Some(SearchView { library: you, limit }) } else { .None }
+    let found: Vec<state.Obj> = []
+    for i in 0..mine.len() {
+        // One question for all creatures with the same name.
+        if mine[0..i].any({ o => same_name(t, s, o, mine[i]) }) { continue }
+        let alike = [o for o in able if !found.contains(o) && same_name(t, s, o, mine[i])]
+        let most = std.num.min([o for o in mine if o == mine[i] || same_name(t, s, o, mine[i])].len(), alike.len()).to_u32()
+        if most == 0 { continue }
+        let .Cards(all) = Ask.next() ?? fail Paused { question: .Search { seat: you, cards: alike, most, least: 0, sharing: .None, search_view } } else { return }
+        for o in all { found.push(o) }
+    }
+    if !grants.is_empty() { exile_search_finds(t, found, grants, mut s)?; found = [] }
+    end_library_control(control, mut s)
+    if !found.is_empty() { enter(t, found, state.NOTHING, false, mut s, .Some(you))? }
+    shuffled_library(t, you, mut r, mut s)
+}
+
+/// A player looks for cards in their own library, for something that you caused. It doesn't shuffle, and nobody sees what they found.
+priv fn search_own(t: cards.Book, seat: state.Seat, what: cards.FilterId, most: u32, mut r: Resolving, mut s: state.State) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    if search_forbidden(t, s, seat, r.eye.you) { return [] }
+    let (control, grants) = control_library_search(t, seat, seat, mut s)
+    searching_library(t, seat, seat, mut r, mut s)?
+    let limit = search_limit(t, s, seat)
+    let able = library_matches(t, s, seat, limit, what, r.eye, r)
+    let search_view: Option<SearchView> = if s.decision_maker(seat) != seat { .Some(SearchView { library: seat, limit }) } else { .None }
+    let count = std.num.min(most, able.len().to_u32())
+    if count == 0 && search_view.is_none() { end_library_control(control, mut s); return [] }
+    let .Cards(found) = Ask.next() ?? fail Paused { question: .Search { seat, cards: able, most: count, least: 0, sharing: .None, search_view } } else { return [] }
+    if !grants.is_empty() { exile_search_finds(t, found, grants, mut s)?; end_library_control(control, mut s); return [] }
+    end_library_control(control, mut s)
+    found
+}
+
+/// "Each player who controls six or more lands chooses five lands they control and sacrifices the rest. Each player who controls four or fewer may search
+/// their library for up to X basic land cards and put them onto the battlefield, where X is five minus the number of lands they control. Then each player
+/// who searched their library this way shuffles." Who has fewer is counted after the sacrifice, and nobody is among both.
+priv fn level_lands(t: cards.Book, basics: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let going: Vec<state.Obj> = []
+    for seat in apnap(s) {
+        let lands = [o for o in s.battlefield() if s.object(o).controller == seat && is(t, s, o, .Land)]
+        if lands.len() < 6 || (seat != r.eye.you && cant_force_sacrifice(t, s, seat, r.eye.you)) { continue }
+        let kept = [object for x in choose_things(seat, r.eye.spell, [s.thing(o) for o in lands], 5, 5, [])? if x is .Object { object, .. }]
+        for o in lands { if !kept.contains(o) && can_be_sacrificed(t, s, o) { going.push(o) } }
+    }
+    move_all(t, going, .Graveyard, mut s, true)?
+    let looked: Vec<state.Seat> = []
+    let found: Vec<state.Obj> = []
+    for seat in apnap(s) {
+        let n = [o for o in s.battlefield() if s.object(o).controller == seat && is(t, s, o, .Land)].len().to_u32()
+        if n > 4 || !may(seat, r)? { continue }
+        looked.push(seat)
+        for o in search_own(t, seat, basics, 5 - n, mut r, mut s)? { found.push(o) }
+    }
+    if !found.is_empty() { enter(t, found, state.NOTHING, false, mut s)? }
+    for seat in looked { shuffled_library(t, seat, mut r, mut s) }
+}
+
+/// "Its controller searches their library for a basic land card, puts it onto the battlefield tapped with a stun counter on it, then shuffles." `gift` is
+/// that counter, and it enters with it.
+priv fn stunned_land(t: cards.Book, basics: cards.FilterId, gift: cards.ManaGrantId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let them = players(.TargetController(0), r, s)
+    if them.is_empty() { return }
+    let found = search_own(t, them[0], basics, 1, mut r, mut s)?
+    for o in found { state.commit(mut s, .AddRider { rider: state.Rider { on: o, grant: gift, seat: .Some(them[0]) } }) }
+    if !found.is_empty() { enter(t, found, state.NOTHING, true, mut s, .Some(them[0]))? }
+    shuffled_library(t, them[0], mut r, mut s)
+}
+
+/// "Target opponent exiles cards from the top of their library until they exile an instant, sorcery, or creature card. You may cast that card without
+/// paying its mana cost. If you cast a creature spell this way, it gains haste and" is sacrificed at the end step. `gift` is for that creature.
+priv fn sketch_and_lore(t: cards.Book, gift: cards.ManaGrantId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let them = players(.Target(0), r, s)
+    if them.is_empty() { return }
+    while true {
+        let top = top_of(s, them[0], 1)
+        if top.is_empty() { return }
+        let o = top[0]
+        let p = printed(t, s, o)
+        let fits = p.is(.Instant) || p.is(.Sorcery) || p.is(.Creature)
+        move_all(t, [o], .Exile, mut s, false, 1, [], .Some(them[0]))?
+        if !fits { continue }
+        if !(s.object(o).zone is .Exile) { return }
+        let cast = play_offered(t, cards.CastOffer { free: true }, true, r.eye.you, [s.thing(o)], r.eye, mut s)?
+        if cast && s.object(o).zone is .Stack && printed(t, s, o).is(.Creature) { state.commit(mut s, .AddRider { rider: state.Rider { on: o, grant: gift, seat: .Some(r.eye.you) } }) }
+        return
+    }
+}
+
+/// "That player may pay {1} for each artifact they control. If they don't, creatures can't attack this combat." It is their combat, so only their
+/// creatures could attack.
+priv fn pay_or_no_attacks(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = r.who
+    let n = [o for o in s.battlefield() if s.object(o).controller == seat && is(t, s, o, .Artifact)].len()
+    let price = cards.Cost { generic: std.num.min(n, 255u64).to_u8(), ..cards.FREE }
+    if n <= 255 && can_pay_now(t, s, seat, price) && may(seat, r)? { let _ = pay(t, seat, price, state.NOTHING, mut s)?; return }
+    for n_ in 0..s.seats() {
+        let who = state.Seat { n: n_ }
+        if s.is_active(who) { state.commit(mut s, .ForbidCast { ban: state.Ban { seat: who, what: cards.NO_FILTER, since: s.turn().number, attack: true, end_of_combat: true } }) }
+    }
+}
+
+/// "Each player exiles the top card of their library. You may play the card you own exiled this way and each other card exiled this way with lesser mana
+/// value than it without paying their mana costs." `then` is that permission.
+priv fn triple_triad(t: cards.Book, then: cards.SpellId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all: Vec<state.Obj> = []
+    for seat in apnap(s) { for o in top_of(s, seat, 1) { all.push(o) } }
+    move_all(t, all, .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+    all = [o for o in all if s.object(o).zone is .Exile]
+    let mine = [o for o in all if s.object(o).owner == r.eye.you]
+    if mine.is_empty() { return }
+    let worth = value_of(t, s, mine[0])
+    r.moved = [s.thing(o) for o in all if o == mine[0] || value_of(t, s, o) < worth]
+    run_branch(t, then, mut r, mut s)?
+}
+
+/// "Sacrifice X lands. For each land sacrificed this way, draw a card. You may play X additional lands this turn. Lands you control enter tapped this
+/// turn." With fewer lands you sacrifice all of them, and X stays the same for the land plays (official rulings).
+priv fn lands_for_cards(t: cards.Book, count: cards.AmountId, lands: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let x = count_of(t, s, count, r)
+    let able = [s.thing(o) for o in s.battlefield() if s.object(o).controller == you && is(t, s, o, .Land) && can_be_sacrificed(t, s, o)]
+    let n = std.num.min(x, able.len().to_u32())
+    let going = [object for y in choose_things(you, r.eye.spell, able, n, n, [])? if y is .Object { object, .. }]
+    move_all(t, going, .Graveyard, mut s, true)?
+    let gone = [o for o in going if !(s.object(o).zone is .Battlefield)].len().to_u32()
+    if gone > 0 { draw(t, you, gone, mut s)? }
+    if x > 0 { state.commit(mut s, .AdditionalLandPlays { seat: you, count: x }) }
+    do_effect(t, cards.always(.TapEntering { what: lands, until: .EndOfTurn }), mut r, mut s)?
+}
+
+/// "Reveal the top card of your library. If it's a permanent card, you may put it onto the battlefield. Otherwise, you may put it on the bottom of your
+/// library." Who doesn't want a permanent card on the battlefield may put it on the bottom too (official rulings).
+priv fn top_to_field_or_bottom(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    for o in top_of(s, you, 1) {
+        state.commit(mut s, .RevealCard { card: s.card_of(o) })
+        if printed(t, s, o).is_permanent() && may(you, r)? { enter(t, [o], state.NOTHING, false, mut s, .Some(you))?; return }
+        if may(you, r)? { to_bottom(o, mut s)? }
+    }
+}
