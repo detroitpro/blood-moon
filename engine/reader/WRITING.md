@@ -400,6 +400,16 @@ More words for the last open cards:
 - `AddType` for `And` of `StackSpell` and one kind of spell that you control gives those spells a type. The same for permanents is a record of its own.
 - These `Deed` names are for one card each, in `import/lone_deeds.blood`: `ShuffleOwn`, `SlowFastest`, `TakeDread`, `PassAura` with a `filter`, `GambleOnSource` with a `filter`, `HeistAndCast` with a `filter`, and `LendInExile` with a `target` and a `definition` whose `activation_zone` is `Exile`.
 
+The last cards, part B:
+
+- `DoubleTriggers` with the cause `Any` in a `GenericEffect` about the `ParentTarget`, with the duration `ForAsLongAs` `SourceIsTapped` or until end of turn: triggered abilities of that permanent trigger an additional time. It is a rule beside the permanent and no ability of it.
+- `PhaseIn` with `OriginalParentTarget` in a later ability is what this ability phased out.
+- `AddTargetReplacement` with the event `DamageDone`, `damage_source_filter` `SelfRef`, a `damage_modification` such as `Double` and the `expiry` `EndOfTurn` changes all damage that the target deals this turn.
+- `Landwalk` takes `Snow ChosenType` in an effect of an ability that chose a `LandType` before. Every land type is offered, and each effect keeps its own.
+- The event `Attached` takes a single `Choose` of a `Color` with `persist`, which is asked again each time. `Protection` from `ChosenColor` is from the last one.
+- `Choose` takes `CardType` without `options`: any card type. `Protection` and `PlayerProtection` take `ChosenCardType`.
+- `bound_actor: "You"` with `CantBeSacrificed` is "you can't sacrifice those creatures this turn".
+
 ## Words for ordinary cards
 
 Part Q's words for the cards that were on nobody's list.
