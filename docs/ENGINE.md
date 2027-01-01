@@ -8,7 +8,7 @@ For anyone, person or agent, who adds rules. First read [AGENTS.md](../AGENTS.md
 | --- | --- |
 | [`engine/cards`](../engine/cards) | What cards can say, as data: `Effect`, `Amount` (how many), `Condition` (if), `Filter` and `Test` (which ones), `Ref` (who or what), `Trigger`, `Static`, `Ability`. The book holds all of them |
 | [`engine/import`](../engine/import) | Reads phase's JSON record of a card into that. What it doesn't know is refused with a name: `fail Unsupported { what: "..." }` |
-| [`engine/records`](../engine/records) | One card record as a flat list of numbers. The importer asks a record a thousand small questions, and half of a whole random game was spent on them. `n.says("Word")` answers at once whether a word is anywhere inside: ask it before anything that walks through a card |
+| [`engine/records`](../engine/records) | One card record as a flat list of numbers. The importer asks a record a thousand small questions, and half of a whole random game was spent on them. `n.says("Word")` answers at once whether a word is anywhere inside: ask it before anything that walks through a card. A node is a number, and the record comes from `needs { records.Page }` |
 | [`engine/reader`](../engine/reader) | Reads a card's own text where phase couldn't, and writes phase's kind of record. It has to understand the whole line, or it leaves it. `lab read CARDS.json` compares it with every part that phase did read |
 | [`engine/state`](../engine/state) | The game, and `commit(mut s, change)`: the only way to change it. Which card an object is stays private in `identity.blood`, because of face-down cards: ask it, and never keep a card's number yourself |
 | [`engine/rules`](../engine/rules) | What it all means. The only package that decides anything |

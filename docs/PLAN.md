@@ -429,7 +429,7 @@ Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://githu
 **Then**, in this order (2026-12-31):
 
 1. **The last cards.** 51 that Commander or another paper format allows. Conspiracies, cards for ante, cards that are thrown and the subgame stay out.
-2. **Builds that stay short, for good** ([ADR 0010](adr/0010-fast-builds.md)): the importer holds plain numbers instead of borrowed pieces, the book stops naming the types of rules, and the functions above 300 lines are split. Each one is tried on one file or one list first, and stays only with a measurement.
+2. **Builds that stay short, for good** ([ADR 0010](adr/0010-fast-builds.md)): the book stops naming the types of rules, and the functions above 300 lines are split. The importer is done. Each one is tried on one file or one list first, and stays only with a measurement.
 3. **Cards in a format of our own** ([ADR 0009](adr/0009-what-we-check-against.md)). Half of a whole random game was reading its cards from JSON. Read once and kept, they cost next to nothing.
 4. **Tests for rules, not for cards**, so that the test run grows with the rules.
 5. **What the table misses:** touch, phones and Safari, spectators, more than two players.
