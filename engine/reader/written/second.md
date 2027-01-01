@@ -2073,7 +2073,8 @@ Part R read the forms in the lab of landing 2 (3f661b7e4) against text and rulin
 - The second group, read by part R in the lab of 4d8556002: Karplusan Minotaur, Gideon Jura, Silver Surfer, Haunting Echoes and Guardian Angel with a record, and Quilled Greatwurm, Jötun Grunt, Varchild's War-Riders and Songcrafter Mage from phase's record, are right.
 - **Mirror-Shield Hoplite** was wrong, found by part R: it tried to copy the creature and not the ability that targets it. `CopySpell` in a trigger for being targeted means the ability now (CR 702.165a, 707.10).
 - **Master Chef** was wrong although its form is right: the number of the second rule asked for "its controller" before the game knew what enters, so it was always 0. Part X's own test showed it, after both of us had read the form (CR 614.12).
-- **Call for Aid** was refused since the join, because another rule for bans on attacks came first. It plays again.
+- **Call for Aid** stays refused, and it has never played in any lab; the sentence here that said otherwise was wrong. Two things are missing: `ForbidAttack.spared` has no role in `lost_references.blood`, and `CantBeSacrificed` with `bound_actor` for cards that were just taken is read by a rule that doesn't know it ("granting static mode").
+- **Hawkeye, Master Marksman** and **Tranquil Frillback** are compiled with the full record now, in the lab of 57d9eee24: up to three payments, and up to that many modes. Both are right.
 - **Gideon Jura** says the same in part Q's words since the join (`ForceAttack` for all creatures of `TargetOpponent`), because part Q had written that rule as well. The new form still has to be looked at once.
 - Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic.
 
