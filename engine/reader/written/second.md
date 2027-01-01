@@ -2004,6 +2004,15 @@ How: from the printed texts I wrote down what I expect before I saw the records,
 - **Eunuchs' Intrigues** and **Goblin War Cry**: "can't block" changes no characteristics, so it is also for creatures that come later (CR 611.2c). Both of us had it that way, each on their own.
 - **Aid from the Cowl**: a permanent card that isn't put onto the battlefield can go to the bottom too (official ruling).
 - A card that gets jump-start, embalm or unearth, leaves the graveyard and comes back in the same turn keeps it. That is wrong by CR 400.7, rare, and marked in the code.
+- **32 of its cards that play from phase's records** (Access Maze to Xira, and Providence): 31 are right. **Maralen, Fae Ascendant** could cast cards exiled in an earlier turn; part Q had repaired it after that lab was built. For Bone Mask, Sacred Boon and Scars of the Veteran the lab doesn't print the step that follows prevented damage, so that step was read in the importer.
+
+### Part Q's evening group, records and rules read by part X
+
+Expectations were written first, at 18:08 and 19:08.
+
+- **Spellweaver Helix** would have heard the copy that it casts itself, without end: "casts a card" needs `RepresentedByCard` (CR 112.1a and 112.1b: a copy is a spell without a card). Repaired by part Q.
+- **Ertai's Meddling**: the waiting trigger doesn't ask whether the card is still exiled (CR 603.4), so an empty trigger can stay for the rest of the game. No result changes.
+- The other records are right as records and rules. Their forms are still to be read.
 
 ## Part R: seven of part Q's cards again, after their repair
 
