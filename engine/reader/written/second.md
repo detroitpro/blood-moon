@@ -2113,3 +2113,11 @@ Part R wrote its own versions first (521388e6, second-r-m3.json), and then read 
 | Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
 
 Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.
+
+### Part Q's last ten cards (`round-last`, e7cbd82a9), read by part X
+
+All ten are right, form against text and rulings: Maralen, Kentaro, Land Grant, Spellweaver Helix, Urianger Augurelt, Blood Sun, Takklemaggot, Ice Cauldron, Soul Burn and Ertai's Meddling. Right again after a change: Niko, Binding Negotiation, Cloak and Dagger (Entwined), Wall of Stolen Identity and Storage Matrix.
+
+- **Urianger Augurelt**: a card that he exiles later in the same turn isn't in the permission (CR 611.2c). Rare, marked in the code, number 174 in the list of engine faults.
+- **Kuroki**: part T's record gives the counters also when the opponent draws and nothing is cast from the hand, because a declined cast answers "if they don't". The accepted record is part Q's.
+- **Wernog, Rider's Chaplain** isn't settled: its rule changed after the first reading, and part X's notes don't name it.
