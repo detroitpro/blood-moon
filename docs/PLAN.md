@@ -346,6 +346,7 @@ apps/
   table_stage/         paints it in 3D, in a WebAssembly module of its own
   server/              HTTP, WebSocket, accounts, decks, games
   lab/                 command line: replay recorded games, compare, benchmark
+  bench/               the workbench for the rules: missing cards, recorded games, random games, speed
   work/                the jobs around the code: card file, recorder, replay, pages
   house_rules/         the rules of AGENTS.md that a program can check
   pages/               the page about speed, and the count of cards in the documents

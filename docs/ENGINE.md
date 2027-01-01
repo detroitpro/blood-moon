@@ -108,35 +108,40 @@ The page's text and look are in [`performance.template.html`](../apps/pages/perf
 
 ## The workbench
 
-On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
+`blood run bench.main` in [`apps/bench`](../apps/bench). Run it from the top of your own checkout. Without arguments it lists everything.
+
+It needs a folder that can't be in the repository, because it holds card texts: `games/`, `work/`, `legal.txt`, `ranks.json`, `rulings.jsonl`, `unread-legal.txt` and phase's recorder as `recorder.bin`. The environment variable `MOON_BENCH` names it. Each checkout has a folder of its own in there, `work/NAME`.
 
 ```sh
-B=~/projects/reference/blood-moon-bench/bench
-$B setup NAME              # once
-$B map mana                # what the cards of a part still need, and the most played ones
-$B reasons -p mana 40      # why the importer refuses them: the most common reasons, with cards
-$B top 40                  # how many of the most played cards work, and the most played ones that don't
-$B card "Cavern of Souls"  # text, rulings, and phase's record
-$B why "Cavern of Souls"   # why we refuse it
-$B build                   # after each change
-$B new                     # the cards you have won
-$B record                  # games with them on phase's engine, replayed on ours
-$B look GAME STEP          # what happened there
-$B storm known             # crashes, stuck questions, slow answers
-$B speed                   # one answer before and now, and what takes more time
-$B cost [known]            # instructions per answer by function, compared with your base
-$B done                    # everything, before you report
+blood run bench.main -- setup NAME              # once
+blood run bench.main -- map mana                # what the cards of a part still need, and the most played ones
+blood run bench.main -- reasons -p mana 40      # why the importer refuses them: the most common reasons, with cards
+blood run bench.main -- top 40                  # how many of the most played cards work, and the most played ones that don't
+blood run bench.main -- card "Cavern of Souls"  # text, rulings, and phase's record
+blood run bench.main -- why "Cavern of Souls"   # why we refuse it
+blood run bench.main -- build                   # after each change
+blood run bench.main -- new                     # the cards you have won
+blood run bench.main -- record                  # games with them on phase's engine, replayed on ours
+blood run bench.main -- look GAME STEP          # what happened there
+blood run bench.main -- storm known             # crashes, stuck questions, slow answers
+blood run bench.main -- speed                   # one answer before and now, and what takes more time
+blood run bench.main -- cost [known]            # instructions per answer by function, compared with your base
+blood run bench.main -- done                    # everything, before you report
 ```
 
-After `bench build`, `bench speed point NAME` gives a tab-separated row for the speed chart. The fields are the name, fastest nanoseconds per answer, ratio to the fixed `ba3b098` build, allocations per answer, and three times in milliseconds. The last three fields are the time to double to 8,192 Squirrels, the whole combat for 1,000 attackers and 1,000 blockers, and the time to resolve 1,000 abilities already on the stack.
+Below, `bench build` stands for `blood run bench.main -- build`, and so on.
 
-The command alternates the order of 150 pairs of 200-game runs on the same CPU and takes the median of their ratios. It uses `lab play-work` for allocations and the fastest of three stress runs for each large case. The fixed executable lives in the workbench at `work/p/lab.ba3b098`.
+`bench speed` samples both builds with `blood profile`. Where the kernel doesn't allow `perf`, set `PROF_DIR` to a folder with `libprof.so`, which `sh tools/prof/build.sh` makes in a checkout of Blood. Without either it prints the times and says what is missing.
+
+After `bench build`, `bench speed point NAME` prints a tab-separated row for the speed chart and changes no file of the repository. The fields are the name, fastest nanoseconds per answer, ratio to the fixed `ba3b098` build, allocations per answer, and three times in milliseconds: until 8,192 Squirrels are there, for the whole combat of 1,000 attackers and 1,000 blockers, and to resolve 1,000 abilities on the stack.
+
+It plays 200 pairs of 200 games in changing order and takes the median of their ratios. Allocations come from `blood profile`. The large boards run three times on both builds. Each of the three times is the ratio of the fastest runs, times what the row `ba3b098` in [performance.tsv](performance.tsv) says, so a slow machine doesn't move the chart. The fixed build is `work/p/lab.ba3b098` in the folder of the workbench.
 
 On Linux x86-64, a nightly run on GitHub ([`speed.yml`](../.github/workflows/speed.yml)) also uses Callgrind to count instructions in the lab executable during the 60 fixed games. The count excludes shared-library instructions and rounds down to 100,000 instructions to absorb small differences in process startup. Up to half a percent above the best value still passes, because the compiler folds other functions together after each change. The best value stays, so that small steps don't add up. It does not need kernel performance counters. To run the same check locally, set `MOON_CALLGRIND` to the path to `valgrind` and run `blood run work.main -- count`. The limits belong to LLVM 21: with `--lto thin` the linker does the last part of compiling, and the code of LLVM 18 needed up to 2 % more instructions for the same games. The check refuses a build of another version, and the nightly run brings 21 along.
 
 ### When the instruction count rises
 
-Run `bench base` on your starting revision once, then `bench build` on your change. Run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
+Run `bench base` on your starting revision once, then `bench build` on your change. Set `MOON_CALLGRIND` to the path of `valgrind`, and run `bench cost` to see the change in instructions per answer for each function. It uses the debug information in both release builds to attribute inlined instructions to their source functions, and also shows the totals for the functions the compiler emitted. Start with the largest positive rows in the source report. If the answer count differs, check whether the two builds are playing the same games before interpreting the figures.
 
 - If a new rule does work on every priority pass or state-based check, use the card book's existing capability flags to skip it when no card in the game can use it. Add a flag when compiling the rule if there is no suitable one already.
 - If a new check scans the same zone for each candidate, collect the relevant sources once per question and pass them to the check. Keep the list in rule order so choices and answers stay the same.
@@ -146,7 +151,7 @@ Run `bench cost` again after the fix. If the compiler moved work between functio
 
 `bench cost known` compares the known-card workload used by the second ratchet. It plays the same seeded 16 games with two players and 16 with four. The catalogue key list fixes the pool sampled from known cards so teaching the importer a new card cannot reshuffle these decks. Callgrind counts the lab's instructions while answering questions. The ratchet divides by the number of answers and rounds down to 100 instructions per answer, with the same half-percent tolerance. [Catalogue key list](../apps/house_rules/storm-card-keys.txt)
 
-The official rules are in `~/projects/reference/blood-moon-bench/rules.txt`, and phase's source is in `~/projects/reference/phase`.
+The official rules are in `rules.txt` in the folder of the workbench, and phase's source is in `~/projects/reference/phase`.
 
 The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
 ### Invariant checks in storm
