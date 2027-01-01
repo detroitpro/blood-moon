@@ -2046,4 +2046,8 @@ Part R read the forms in the lab of landing 2 (3f661b7e4) against text and rulin
 - **Basalt Golem** was wrong: nobody sacrificed the creature that blocked. The record needed `player: EventTargetController`. Part X had described that repair here before, but the file didn't have it.
 - **Triumph of Saint Katherine**: the record is right. The rule exiled the six cards also when the card itself was gone, or when the library had fewer than six (official ruling). Part R repaired it in ae1db24db on `t3/part-r-next`.
 - The five settled records in other words (Master Chef, Cloudsteel Kirin, Idris, Spirit of Resilience, Pure Intentions) are right, and so are the 16 cards that play from phase's record with part X's rules.
-- Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic, Gideon Jura, Silver Surfer, Galactus's Herald, Haunting Echoes, Karplusan Minotaur, Guardian Angel.
+- The second group, read by part R in the lab of 4d8556002: Karplusan Minotaur, Gideon Jura, Silver Surfer, Haunting Echoes and Guardian Angel with a record, and Quilled Greatwurm, Jötun Grunt, Varchild's War-Riders and Songcrafter Mage from phase's record, are right.
+- **Mirror-Shield Hoplite** was wrong, found by part R: it tried to copy the creature and not the ability that targets it. `CopySpell` in a trigger for being targeted means the ability now (CR 702.165a, 707.10).
+- **Master Chef** was wrong although its form is right: the number of the second rule asked for "its controller" before the game knew what enters, so it was always 0. Part X's own test showed it, after both of us had read the form (CR 614.12).
+- **Call for Aid** was refused since the join, because another rule for bans on attacks came first. It plays again.
+- Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic.
