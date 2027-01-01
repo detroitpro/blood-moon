@@ -1,6 +1,6 @@
 # Blood Moon: the plan
 
-Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.27. A page for reading and review is in [plan.html](plan.html); this file is the one to work from. How fast the engine is, and how that changed, is in [performance.html](performance.html).
+Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.30. A page for reading and review is in [plan.html](plan.html); this file is the one to work from. How fast the engine is, and how that changed, is in [performance.html](performance.html).
 
 | Phase | State |
 | --- | --- |
@@ -83,7 +83,7 @@ Every fix is offered upstream, and we never wait for the answer. **The exception
 
 | Code | Step now | What we expect to change |
 | --- | --- | --- |
-| Blood 0.0.27 | Pin | Nothing. Upgrade about once a week, in its own commit |
+| Blood 0.0.30 | Pin | Nothing. Upgrade about once a week, in its own commit |
 | `blood-web` | Pin | One line so features can plug in: `js/blood-dom.js:1642` |
 | `blood-realtime` | Only in `spikes/` | Nothing |
 | `hyper-blood` | Pin | Plan B for server sockets |
@@ -421,7 +421,7 @@ Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://githu
 
 **Set up**
 
-1. Work in `~/projects/active/blood-moon` on the workstation. `blood --version` should print 0.0.27. If the command isn't found, use `~/.blood/bin/blood`.
+1. Work in `~/projects/active/blood-moon` on the workstation. `blood --version` should print 0.0.30. If the command isn't found, use `~/.blood/bin/blood`.
 2. Reference clones are in `~/projects/reference/`, now including `threeblood` (`23c7011`), `bloodstream` (`59bf845`), `hyper-blood` (`69b1644`) and `bloodshot`. `blood-realtime` is there too.
 3. Working test programs from audit 07 are in `~/projects/reference/blood-moon-spikes/`: the `browser` services and their tests, the linker program, the card scene, and the ThreeBlood patches. `rules-architecture/` there is the test engine of ADR 0001. Start from these instead of rewriting them.
 4. phase pins its own Rust nightly (`2026-11-19`), which is not installed. `rustup` should download it on the first build in that clone.

@@ -16,7 +16,7 @@ A research project: rewrite [phase-rs/phase](https://github.com/phase-rs/phase) 
 
 ```sh
 blood test            # inner loop; reruns only what your edit reaches
-blood check           # before a commit, with blood lint
+blood check           # before a commit, with blood lint. Always everything, never a folder: Blood only keeps the result of a check of everything
 blood lint
 blood run house_rules.main       # the rules below that a program can check, against ratchet.txt
 blood run work.main              # lists the other jobs. Three of them:

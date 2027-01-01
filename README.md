@@ -8,7 +8,7 @@ Status: the engine plays more than 29,000 of 36,409 cards ([`ratchet.txt`](ratch
 
 ## Start
 
-You need [Blood 0.0.27](https://github.com/anomalyco/blood), Clang 16 or newer, `curl` and `git`. We only test on Linux.
+You need [Blood 0.0.30](https://github.com/anomalyco/blood), Clang 16 or newer, `curl` and `git`. We only test on Linux.
 
 ```sh
 blood test

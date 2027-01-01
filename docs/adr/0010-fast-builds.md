@@ -43,4 +43,10 @@ What doesn't help: calling the giant through a function value (Blood sees throug
 
 Run it with `BLOOD_QUERY_PROFILE=1`. `frontier_top ... kind=stall ms=74613 max_ring=130` means that everything waited 75 seconds for one circle of 130 functions. Look for its longest function with the most branches.
 
-**First look whether Blood uses its store at all.** Run the same check twice with `BLOOD_QUERY_PROFILE=1`. The second one has to say `path=checkout_edit edits=0`. When it says `path=overlay` and the same number of edits again, Blood has stopped writing its store for this folder and starts from nothing each time, without a word: two minutes for what takes six seconds. That happened to two folders in the night of 2027-01-01. We don't know why. The cure: move `k2` and `k2-cache` in `~/.cache/blood/v1/ws/<the folder's store>/f47/` aside. The next check fills a new one.
+**First look whether Blood uses what it knows.** Run the same check twice with `BLOOD_QUERY_PROFILE=1`. The second one has to say `edits=0`.
+
+**Only a check of everything is kept** (`blood check`, `blood lint` and `blood load .`, without a folder). After `blood check FOLDER` Blood writes nothing, so the next check repeats all work since the last one of everything, and the one after that again. After a merge that was 55 to 92 seconds each time, and 0.1 seconds after `blood load .`. Measured on 0.0.27 and 0.0.30, in this repository and in a program with 60 files. Until 2027-01-01 our own instructions said to check only the packages one had touched, and that made the builds of every agent slow. `house_rules` refuses such an instruction now, and `blood run work.main -- builds` checks that Blood keeps its results.
+
+A check that finds an error keeps nothing either. So after a merge the first error goes before anything else.
+
+Tests and builds have stores of their own, so a folder is fine there.
