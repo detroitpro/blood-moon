@@ -738,6 +738,22 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one. With the `retention` `Accumulate` it keeps every permanent, and the `Deed` `ReturnTaken` exiles all of them and returns them to their owners, also when the permanent that took them is gone.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
+
+Part V's words of the last evening:
+
+- `AddKeyword` for cards in a hand or a graveyard works for cycling, ninjutsu, encore, miracle and dredge. The price can be `SelfManaCost`, or the mana value as generic mana.
+- `Outside` in a `PlayFromZone` permission is for cards from outside the game.
+- `ReduceActionCost` with the action `Buyback` makes buyback cost less generic mana.
+- `CountersForUntapping` with a `counter_type`: a permanent that would untap in the untap step gets such a counter instead.
+- `SharedCover` with an `amount` and a `filter`: that much of the combat damage each of these creatures deals is prevented, shared between everything it hits.
+- `NoteColors` as a part of a cost keeps the colors of the mana spent on the ability, and `SharesColorWithManaSpent` compares with them.
+- `HandOfTwo` with a `filter` searches for exactly two cards with different names. An opponent picks the one that goes to the hand.
+- `PayLifeEntering` takes a `most`: a number that the payment can't go over.
+- `SameNameAsSpellCastThisTurn` is a property of a card that has the name of a spell you cast this turn. `Modal` is a property of a spell with modes, and `EventContextSourceModesChosen` counts the modes that were chosen for it.
+- A `TapCreatures` cost with `SharesQuality` `CreatureType` is paid with creatures that all have one type in common.
+- `RemoveCounter` with `AmongObjects` and `loyalty` counters can be a part of a flashback cost: the count for "X" is 4294967295, and 4294967293 when X can't be 0.
+- `locked_until_owners_turn: true` on the `ChangeZone` to the `Hand` that takes the place of a death: everybody sees the card there, and its owner can't play it until their next turn.
+- `from_permanent: true` on a `StackAbility` of the `kind` `Activated`: "from an artifact" without the word source means a permanent, so an ability of a card in a hand doesn't count (CR 109.2).
 - Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
