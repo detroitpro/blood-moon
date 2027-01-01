@@ -1,0 +1,149 @@
+/// Recorded games: making them on phase's engine, playing them again on ours, and looking into one.
+namespace bench
+
+/// `bench record`: three recorders at a time, for 70 seconds or a multiple of it. Then our engine plays the same games.
+fn record(p: Place, minutes: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let catalog = std.sys.Fs.read(CARDS)?
+    let c = change(card_names(catalog)?, text_of(p.why())?, text_of(p.why_base())?)
+    let drawn = pool(c, by_hand(catalog)?, named_in(text_of("oracle/recorder/phase-is-wrong.txt")?))
+    if !drawn.left_out.is_empty() {
+        std.sys.Stdio.eprintln("${drawn.left_out.len()} new cards can't be recorded (phase needs mana paid by hand, or plays them wrongly): ${std.text.join(first(drawn.left_out, 20), ", ")}")
+    }
+    let names = "${p.work}/pool.txt"
+    write(names, "${std.text.join(drawn.names, "\n")}\n")?
+    say("${drawn.names.len()} cards in the pool")?
+    std.sys.Fs.make_dir_all(p.games())?
+    let from = seconds_now() % 1_000_000 * 10
+    let jobs: Vec<std.sys.Command> = []
+    for i in 0u64..3 {
+        jobs.push(silent(program("timeout", ["${minutes * 70}", "${p.bench}/recorder.bin", CARDS, p.games(), "${from + i * 3000}", "3000", names.clone()])))
+    }
+    let _ = std.sys.run_batch(jobs, 3)?
+    // The time was over before it wrote anything.
+    for f in std.sys.Fs.list(p.games())? {
+        let file = "${p.games()}/${f.name}"
+        if f.name.ends_with(".jsonl") && std.sys.Fs.read(file)?.is_empty() { std.sys.Fs.remove(file)? }
+    }
+    replay(p)?
+}
+fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+fn silent(c: std.sys.Command) -> std.sys.Command {
+    let out = command([c.program.clone()])
+    out.args = c.args.clone()
+    out.stdout = .Null
+    out.stderr = .Null
+    out
+}
+
+/// `bench replay`: the games you recorded, on our engine as it is now.
+fn replay(p: Place) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let file = "${p.work}/replay.txt"
+    let _ = status_of(into(program(p.lab(), ["replay", CARDS, p.games()]), file))?
+    for l in tail(text_of(file)?, 30, 220) { say(l)? }
+}
+
+/// `bench at`: our own board after each of the last steps up to that one.
+fn at_step(p: Place, game: str, step: str, n: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let file = "${p.work}/at.txt"
+    let _ = status_of(into(program(p.lab(), ["at", CARDS, p.games(), "$game.jsonl", step.clone()]), file))?
+    for l in tail(text_of(file)?, n, 300) { say(l)? }
+}
+
+/// `bench look`: what was done around a step of a recorded game, and what the players have when it is asked.
+fn look_lines(recorded: str, step: u64, around: u64) -> Vec<str> fails { std.json.Bad } {
+    let lines = recorded.lines()
+    if lines.is_empty() { return [] }
+    let head = std.json.Doc.parse(lines[0])?
+    let names = names_by_number(head.root())
+    let out: Vec<str> = []
+    for i in std.num.max(step, around + 1) - around..std.num.min(step + 2, lines.len()) { out.push(cut(step_line(i, std.json.Doc.parse(lines[i])?.root(), names), 360)) }
+    if step < lines.len() {
+        for l in hands(std.json.Doc.parse(lines[step])?.root(), names) { out.push(cut(l, 900)) }
+        // The next three actions, whole.
+        if step > 0 && step + 2 < lines.len() {
+            let next: Vec<str> = []
+            for k in 0u64..3 { if std.json.Doc.parse(lines[step + k])?.root().get("do") is .Some(d) { next.push(cut(json_text(d), 160)) } }
+            out.push(cut(list_text(next), 900))
+        }
+    }
+    out
+}
+
+/// The cards of a recorded game: each has a number, and the first line says the names.
+fn names_by_number(head: std.json.DocNode) -> Map<u64, str> {
+    let out: Map<u64, str> = Map.new()
+    if head.get("cards") is .Some(all) {
+        let it = all.elems()
+        while it.next(all) is .Some(pair) {
+            if pair.at(0) is .Some(n) && pair.at(1) is .Some(name) { out.insert(n.as_u64() ?? 0, name.as_str() ?? "") }
+        }
+    }
+    out
+}
+
+fn step_line(i: u64, x: std.json.DocNode, names: Map<u64, str>) -> str {
+    let did = x.get("do")
+    let data = if did is .Some(d) && d.get("data") is .Some(v) { json_text(v) } else { "{}" }
+    let kind = if did is .Some(d) { plain_text(d.get("type")) } else { "None" }
+    let asks = if x.get("asks") is .Some(a) { plain_text(a.get("type")) } else { "None" }
+    let stack = if x.get("view") is .Some(v) && v.get("stack") is .Some(s) { json_text(s) } else { "null" }
+    "$i P${plain_text(x.get("who"))} ${cut(with_card_names(data, names), 230)} $kind | asks $asks stack ${cut(with_card_names(stack, names), 120)}"
+}
+
+/// Puts the name behind each number that stands alone and is a card: `[12, 7]` becomes `[12=Forest, 7]`.
+fn with_card_names(text: str, names: Map<u64, str>) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let end = i
+        while end < text.len() && is_digit(text.byte(end)) { end += 1 }
+        if end == i { out.push_byte(text.byte(i)); i += 1; continue }
+        out.push_str(text[i..end])
+        let alone = i > 0 && is_one_of(text.byte(i - 1), " [:") && end < text.len() && is_one_of(text.byte(end), "],}")
+        if alone && end - i <= 3 && names.get_view(std.num.parse_u64(text[i..end]) ?? 0) is .Some(name) { out.push_str("=$name") }
+        i = end
+    }
+    std.text.from_utf8_lossy(out)
+}
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn is_one_of(b: u8, all: str) -> bool { for x in std.bytes.of_str(all) { if x == b { return true } }; false }
+
+/// What both players have. First the one who is asked.
+fn hands(x: std.json.DocNode, names: Map<u64, str>) -> Vec<str> {
+    let .Some(view) = x.get("view") else { return [] }
+    let .Some(players) = view.get("players") else { return [] }
+    let .Some(asks) = x.get("asks") else { return [] }
+    let .Some(data) = asks.get("data") else { return [] }
+    let me = if data.get("player") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let out: Vec<str> = []
+    let seats: Vec<u64> = [me]
+    for i in 0..players.len() { if i != me { seats.push(i) } }
+    for seat in seats {
+        let .Some(p) = players.at(seat) else { continue }
+        out.push("${if seat == me { "ME" } else { "other" }} hand ${list_text(cards_in(p.get("hand"), names))} ")
+        out.push("   gy ${list_text(cards_in(p.get("gy"), names))} ")
+        out.push("   board ${list_text(board_of(view, seat, names))}")
+    }
+    out.push("exile ${list_text(cards_in(view.get("exile"), names))} stack ${plain_text(view.get("stack"))} turn ${plain_text(view.get("turn"))} ${plain_text(view.get("phase"))}")
+    out
+}
+fn named(n: std.json.DocNode, names: Map<u64, str>) -> str {
+    let at = n.as_u64() ?? 0
+    "${names.lookup(at) ?? "?"}#$at"
+}
+fn cards_in(list: Option<std.json.DocNode>, names: Map<u64, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if list is .Some(all) { let it = all.elems(); while it.next(all) is .Some(n) { out.push(named(n, names)) } }
+    out
+}
+fn board_of(view: std.json.DocNode, seat: u64, names: Map<u64, str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(board) = view.get("board") else { return [] }
+    let it = board.elems()
+    while it.next(board) is .Some(b) {
+        if !(b.get("c") is .Some(c) && c.as_u64() == .Some(seat)) { continue }
+        let tapped = (b.get("t") is .Some(t) && !is_nothing(t)) || (b.get("tapped") is .Some(u) && !is_nothing(u))
+        if b.get("id") is .Some(id) { out.push("${named(id, names)}${if tapped { "T" } else { "" }}") }
+    }
+    out
+}

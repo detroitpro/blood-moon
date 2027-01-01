@@ -1,0 +1,190 @@
+/// `bench cost`: how many instructions of the processor each function needs for an answer, with the base and now.
+namespace bench
+
+/// What Valgrind counted in the same games, by function.
+struct Cost {
+    answers: u64
+    /// By the function that a piece of code was written in, also where the compiler put it into another one.
+    source: Map<str, u64>
+    /// By the function that the compiler made.
+    made: Map<str, u64>
+    /// How many were in code that was put into another function.
+    moved: u64
+}
+fn Cost.new() -> Cost { Cost { answers: 0, source: Map.new(), made: Map.new(), moved: 0 } }
+
+fn cost(p: Place, known: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, Stop } {
+    let valgrind = std.sys.Env.var_non_empty("MOON_CALLGRIND") ?? fail Stop { why: "Set MOON_CALLGRIND to the path of valgrind" }
+    let pool = "${p.work}/cost-storm-cards.json"
+    let plays: Vec<Vec<str>> = [["play", "60"]]
+    if known {
+        let made = program("blood", ["run", "house_rules.main", "--", "storm-pool", CARDS, pool.clone()])
+        made.stdout = .Inherit
+        made.stderr = .Inherit
+        let status = status_of(made)?
+        if status != 0 { fail Stop { why: "The fixed cards for these games weren't written", status } }
+        plays = [["storm", pool.clone(), "608", "624", "known", "2"], ["storm", pool.clone(), "608", "624", "known", "4"]]
+    }
+    let jobs: Vec<std.sys.Command> = []
+    for i in 0..plays.len() {
+        for (lab, side) in [(p.base(), "before"), (p.lab(), "after")] {
+            let args: Vec<str> = ["--tool=callgrind", "--collect-atstart=no", "--toggle-collect=*lab_lab.${if known { "storm_answer" } else { "play_games" }}*", "--compress-strings=no", "--compress-pos=no", "--dump-instr=yes", "--callgrind-out-file=${p.work}/cost.$side.$i", lab.clone()]
+            for a in plays[i] { args.push(a.clone()) }
+            jobs.push(program(valgrind, args))
+        }
+    }
+    let ends = std.sys.run_batch(jobs, 2)?
+    let before = Cost.new()
+    let after = Cost.new()
+    for i in 0..plays.len() {
+        read_cost(p, p.base(), "${p.work}/cost.before.$i", ends[i * 2], known, mut before)?
+        read_cost(p, p.lab(), "${p.work}/cost.after.$i", ends[i * 2 + 1], known, mut after)?
+    }
+    for l in cost_lines(before, after) { say(l)? }
+}
+
+fn read_cost(p: Place, lab: str, file: str, end: std.sys.Output, known: bool, mut into_: Cost) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Stop } {
+    let answers = answers_in(end.stderr, known)
+    if code_of(end.status) != 0 || answers == 0 || end.stderr.contains("  WRONG") { fail Stop { why: "$lab did not complete the benchmark\n${std.text.join(tail(end.stderr, 30, 300), "\n")}" } }
+    if known && !end.stderr.contains("128 can be in decks.") { fail Stop { why: "$lab could not use all 128 benchmark spells" } }
+    let counted = count_in(text_of(file)?, std.path.normalize(lab))
+    std.sys.Fs.remove(file)?
+    if counted.problem != "" { fail Stop { why: "$lab: ${counted.problem}" } }
+    // addr2line says which function the code at an address was written in. Its arguments can be in a file.
+    let asked = "${p.work}/cost.addresses"
+    let places: Set<str> = Set.new()
+    for c in counted.costs { let _ = places.insert(c.at.clone()) }
+    write(asked, std.text.join([x.clone() for x in places.items_view()], "\n"))?
+    let said = "${p.work}/cost.names"
+    let ask = program("addr2line", ["-a", "-f", "-i", "-e", lab.clone(), "@$asked"])
+    ask.stdout = .File { path: said.clone() }
+    if status_of(ask)? != 0 { fail Stop { why: "addr2line can't read $lab. It's part of binutils" } }
+    add_cost(mut into_, answers, counted.costs, written_in(text_of(said)?))
+    std.sys.Fs.remove(asked)?
+    std.sys.Fs.remove(said)?
+}
+/// How many answers the games had, from what the lab said about them.
+fn answers_in(said: str, known: bool) -> u64 {
+    for l in said.lines() { if l.starts_with(if known { "16 games, " } else { "60 games, " }) { return number_before(l, " answers, ") } }
+    0
+}
+
+/// The instructions of one place in the program.
+struct Spent { at: str, fn_: str, count: u64 }
+struct Counted { costs: Vec<Spent>, problem: str = "" }
+
+/// Reads what callgrind wrote. Only the program's own instructions, and no call twice: the cost of a call is also in the function that is called.
+fn count_in(written: str, lab: str) -> Counted {
+    let at: Map<(str, str), u64> = Map.new()
+    let own = false
+    let call = false
+    let all: u64 = 0
+    let total: u64 = 0
+    let fn_ = ""
+    for l in written.lines() {
+        if l.starts_with("ob=") { own = l[3..l.len()] == lab }
+        else if l.starts_with("fn=") { fn_ = l[3..l.len()].clone() }
+        else if l.starts_with("calls=") { call = true }
+        else if l.starts_with("totals: ") { total = number_at(l, 8) ?? 0 }
+        else if l.starts_with("events: ") && l != "events: Ir" { return Counted { costs: [], problem: "these measurements are other than instructions" } }
+        else if cost_in(l) is .Some((place, n)) {
+            if !call {
+                all += n
+                if own { let key = (place, fn_.clone()); let before = at.lookup(key) ?? 0; at.insert(key, before + n) }
+            }
+            call = false
+        }
+    }
+    let costs: Vec<Spent> = []
+    for i in 0..at.len() { let key = at.keys_view()[i]; costs.push(Spent { at: key.0.clone(), fn_: key.1.clone(), count: at.values_view()[i] }) }
+    let problem = if all != total || costs.is_empty() { "counted ${grouped(all)} of ${grouped(total)} instructions, and ${costs.len()} places in the executable" } else { "" }
+    Counted { costs, problem }
+}
+/// `0x4012a0 17 5`: a place, a line of the source, and a count.
+fn cost_in(l: str) -> Option<(str, u64)> {
+    if !l.starts_with("0") { return .None }
+    let f = l.split(" ")
+    if f.len() != 3 || (f[0] != "0" && !f[0].starts_with("0x")) { return .None }
+    let _ = (try std.num.parse_u64(f[1])).ok()?
+    .Some((f[0].clone(), (try std.num.parse_u64(f[2])).ok()?))
+}
+
+/// The function that each address was written in, where the compiler put it into another one: then addr2line names more than one.
+fn written_in(said: str) -> Map<u64, str> {
+    let out: Map<u64, str> = Map.new()
+    let at: Option<u64> = .None
+    let names: Vec<str> = []
+    for l in said.lines() {
+        if address_in(l) is .Some(a) {
+            if at is .Some(before) && names.len() > 2 && names[0] != "??" { out.insert(before, names[0].clone()) }
+            at = .Some(a)
+            names.clear()
+        } else { names.push(l.clone()) }
+    }
+    if at is .Some(before) && names.len() > 2 && names[0] != "??" { out.insert(before, names[0].clone()) }
+    out
+}
+/// `0x00000000004012a0`, and nothing else on the line.
+fn address_in(l: str) -> Option<u64> {
+    if !l.starts_with("0x") || l.len() < 3 || l.len() > 18 { return .None }
+    let n: u64 = 0
+    for i in 2..l.len() {
+        let b = l.byte(i)
+        if !is_hex(b) { return .None }
+        n = n * 16 + (if is_digit(b) { b - '0' } else { b - 'a' + 10 }).to_u64()
+    }
+    .Some(n)
+}
+
+fn add_cost(mut c: Cost, answers: u64, costs: [Spent], written: Map<u64, str>) {
+    c.answers += answers
+    for s in costs {
+        let made = plain_name(s.fn_)
+        let source = if written.lookup(address_in(s.at) ?? 0) is .Some(w) { plain_name(w) } else { made.clone() }
+        if source != made { c.moved += s.count }
+        add(mut c.source, source, s.count)
+        add(mut c.made, made, s.count)
+    }
+}
+
+fn cost_lines(before: Cost, after: Cost) -> Vec<str> {
+    let (old, new) = (sum(before.made), sum(after.made))
+    let out: Vec<str> = [
+        "${grouped(before.answers)} → ${grouped(after.answers)} answers, ${grouped(old)} → ${grouped(new)} executable instructions"
+        "Before ${fixed(ratio(old, before.answers), 1)}, after ${fixed(ratio(new, after.answers), 1)} instructions per answer"
+        "Attributed to an inlined function: ${fixed(ratio(before.moved, old) * 100.0, 1)}% → ${fixed(ratio(after.moved, new) * 100.0, 1)}%"
+    ]
+    for l in cost_rows("By source function, including its inlined instructions", before.source, after.source, before.answers, after.answers, 24) { out.push(l.clone()) }
+    for l in cost_rows("By emitted function, before inlining attribution", before.made, after.made, before.answers, after.answers, 12) { out.push(l.clone()) }
+    out
+}
+struct CostRow { name: str, old: f64, new: f64 }
+fn cost_rows(title: str, before: Map<str, u64>, after: Map<str, u64>, old_answers: u64, new_answers: u64, most: u64) -> Vec<str> {
+    let rows: Vec<CostRow> = []
+    for n in before.keys_view() { rows.push(CostRow { name: n.clone(), old: ratio(before.lookup(n) ?? 0, old_answers), new: ratio(after.lookup(n) ?? 0, new_answers) }) }
+    for n in after.keys_view() { if !before.contains(n) { rows.push(CostRow { name: n.clone(), old: 0.0, new: ratio(after.lookup(n) ?? 0, new_answers) }) } }
+    let moved = [r.clone() for r in rows if size(r.new - r.old) >= 0.05]
+    moved.sort_by({ a, b =>
+        let (x, y) = (size(a.new - a.old), size(b.new - b.old))
+        if x > y { .Less } else if x < y { .Greater } else { a.name.cmp(b.name) }
+    })
+    let out: Vec<str> = ["", title.clone(), "   before     after    change  function"]
+    for r in first(moved, most) {
+        let change = r.new - r.old
+        out.push("${pad_left(fixed(r.old, 1), 9)} ${pad_left(fixed(r.new, 1), 9)} ${pad_left("${if change >= 0.0 { "+" } else { "" }}${fixed(change, 1)}", 9)}  ${r.name}")
+    }
+    out
+}
+fn size(x: f64) -> f64 { if x < 0.0 { -x } else { x } }
+fn ratio(a: u64, b: u64) -> f64 { if b == 0 { 0.0 } else { a.to_f64() / b.to_f64() } }
+fn sum(m: Map<str, u64>) -> u64 { let n: u64 = 0; for v in m.values_view() { n += v }; n }
+/// 1,234,567
+fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
