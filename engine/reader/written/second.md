@@ -2041,6 +2041,22 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | Parts K, L, P and T, part S's joined lab 315266b9 | the 77 open records that it can read and nobody had read, and 22 cards that play from phase's record | 95 settled with those of the lab before. Risky Move and The Black Gate wait for a repair, and Cmdr. Troi for a test. Call for Aid and Uba Mask are refused. |
 | Part R, up-lab-3f661b7e | Garth One-Eye | The form says what I wrote. |
 
+The records that the joined lab refused, compiled again after a repair:
+
+| Cards | What was missing |
+| --- | --- |
+| Aegar, Synthesis Pod, Baba Lysaga, The Borg Queen, Vizier of the Anointed, Mangara's Tome, Opal Titan, Omnath, Moment of Silence | Another word in the record |
+| The Tale of Tamiyo, Murderous Spoils, Mirage Phalanx | The flag for a card that phase has misread, or for a part that replaces phase's |
+| Valgavoth's Onslaught | Nothing: it plays since part S's repairs of the importer |
+| Primeval Spawn, Thran Portal, Leader | The importer skipped rules that name the card itself |
+| Hellkite Courser, Pygmy Hippo | A deed that may be declined |
+| Chronomantic Escape, Island Sanctuary, The Last Agni Kai, Phyrexian Purge, Jabari's Influence, Henry Wu, The Black Gate | One more word in the importer |
+| Cmdr. Troi | The test about the hidden hand, which part S wrote and which passes |
+
+Vizier of the Anointed shuffled the library also when its controller didn't want to search. Its record says so now.
+
+Still open, and refused: Whispersteel Dagger (a permission for the graveyard of the player who was hit), Kotose, Rock Hydra, Tawnos's Coffin, Unexpected Request, Vazi (Treasure mana that was spent on an ability), Wheel of Sun and Moon, Genesis of the Daleks (the power of what died this turn), Serra's Emissary (a card type that is chosen), Call for Aid, Uba Mask, and 20 older drafts of part L in words that the importer never had: Duplicant, Sokrates, Sunken Palace, Scion of Halaster, Lucy MacLean, Mavinda, Grip of Chaos, Leori, Draugr Necromancer, Falkenrath Gorger, Guile, Concerted Effort, Lwaxana Troi, The Brothers' War, Martyrdom, Cruel Entertainment, C.A.M.P., Long List of the Ents, Nihiloor and Unpredictable Cyclone.
+
 What was wrong, and is repaired:
 
 - **Triumph of Saint Katherine** exiled the top cards also when it had left the graveyard, or when there were fewer than six. Its ruling says that nothing is exiled then.
@@ -2050,6 +2066,7 @@ What was wrong, and is repaired:
 - **Xira**: her delayed trigger ended with the turn. It has no such limit.
 - **Veiled Apparition** and **Opal Guardian** stayed enchantments when they became creatures, so they triggered again with every spell. Their rulings say that they are no enchantments any more (CR 205.1a). Veiled Apparition's record is changed in `accepted.json`, and Opal Guardian's is in `open-R.json` until somebody else has read it. The other 19 cards of this family that play are right.
 - **Spark of Creativity**: the damage went to the exiled card. **Rescue from the Underworld** returned the cards in anybody's next upkeep. **Undiscovered Paradise**'s mana went over the stack. **Firesong and Sunspeaker** heard abilities of white cards too, and its ruling says only spells. **Necromancy**'s delayed sacrifice kept nothing, because the Aura was attached first. Their records are repaired.
+- **Fyndhorn Druid** never gave its life. Its form was right, but the rule asked about the card in the graveyard as the ability resolved. One of part T's tests showed it, and I had settled the card before I ran that file.
 - **Risky Move** gave itself away, and **The Black Gate** forgot the player who was chosen. Both were the importer.
 - **Mirror-Shield Hoplite** (part X, second group) copied the creature and not the backup ability. Part X repairs the importer.
 
