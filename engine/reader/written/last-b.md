@@ -27,7 +27,7 @@ The second group. The second reader agreed with all of it too, and its records a
 | Unexpected Request | CR 603.7c, 701.3b | An Equipment that is on that creature already isn't attached again, so it stays there at the end step. |
 | C.A.M.P. | CR 105.2, 106.12a | The colors are those of the mana ability of that land, and not of what other permanents add. Colorless is no color. |
 
-The third group waits in `open-last-b.json` for the second reader:
+The third group and the last card. The second reader agreed with all of it, and its records are in `accepted.json`:
 
 | Card | Rules | Decided |
 | --- | --- | --- |
