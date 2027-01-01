@@ -2038,6 +2038,7 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | Parts L, P, T and X, up-lab-3f661b7e | the 50 of their open records that this lab can read | 47 right as written. Triumph of Saint Katherine, Kuroki and Basalt Golem were wrong, see below. |
 | Part K, k-lab-joined-97586f42 | Chandra, North Star, Symbiote Spider-Man, Wakanda Forever!, Xira | Right, Xira since her repair. The Black Gate once more in the joined lab. |
 | Part X, lab._j3 of 4d855600 | its second group of ten | Nine right, and Mirror-Shield Hoplite wrong, see below. |
+| Parts K, L, P and T, part S's joined lab 315266b9 | the 77 open records that it can read and nobody had read, and 22 cards that play from phase's record | 95 settled with those of the lab before. Risky Move and The Black Gate wait for a repair, and Cmdr. Troi for a test. Call for Aid and Uba Mask are refused. |
 | Part R, up-lab-3f661b7e | Garth One-Eye | The form says what I wrote. |
 
 What was wrong, and is repaired:
@@ -2048,6 +2049,8 @@ What was wrong, and is repaired:
 - **Basalt Golem**: nobody sacrificed the blocker, because the record didn't say that its controller does it.
 - **Xira**: her delayed trigger ended with the turn. It has no such limit.
 - **Veiled Apparition** and **Opal Guardian** stayed enchantments when they became creatures, so they triggered again with every spell. Their rulings say that they are no enchantments any more (CR 205.1a). Veiled Apparition's record is changed in `accepted.json`, and Opal Guardian's is in `open-R.json` until somebody else has read it. The other 19 cards of this family that play are right.
+- **Spark of Creativity**: the damage went to the exiled card. **Rescue from the Underworld** returned the cards in anybody's next upkeep. **Undiscovered Paradise**'s mana went over the stack. **Firesong and Sunspeaker** heard abilities of white cards too, and its ruling says only spells. **Necromancy**'s delayed sacrifice kept nothing, because the Aura was attached first. Their records are repaired.
+- **Risky Move** gave itself away, and **The Black Gate** forgot the player who was chosen. Both were the importer.
 - **Mirror-Shield Hoplite** (part X, second group) copied the creature and not the backup ability. Part X repairs the importer.
 
 Infinite Reflection copies the creature that it is attached to as the ability resolves, and its ruling says the one that it entered on. That only matters when it moves in between. It is in the list of faults.
