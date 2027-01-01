@@ -2038,3 +2038,12 @@ Part X had written its own version of each at 16:29, before it opened part R's.
 | Grist, the Hunger Tide | Both records compile to the same form, line by line. |
 | Valki, God of Lies | The same form, after `generic: 0` was added to the price of {X}: without it the importer refuses the record. |
 | Hawkeye, Master Marksman; Tranquil Frillback | The records say the same. My own words for "up to three times" are refused, so here only part R's form was read against the text. It was compiled without `most`, because `shape.blood` didn't know that word yet; with it the two still have to be compiled once. |
+
+## Part X's evening cards, read by part R
+
+Part R read the forms in the lab of landing 2 (3f661b7e4) against text and rulings. 28 records are settled: Captain Benjamin Sisko, The Caretaker, Ultron, Artificial Malevolence, Expel the Unworthy, Evelyn, the Covetous, Courageous Resolve, Lamplight Phoenix, Ghastly Conscription, Jeskai Infiltrator, Triumph of Saint Katherine, Clear the Land, Basalt Golem, Faramir, Prince of Ithilien, Boneyard Parley, Dire Flail, Deep Gnome Terramancer, Glimpse of Tomorrow, Clay Golem, Angelic Arbiter, Noctis, Heir Apparent, Wizard's Spellbook, A Killer Among Us, Immard, the Stormcleaver, Kethis, the Hidden Hand, Case of the Uneaten Feast, Koh, the Face Stealer, The Best of Both Worlds, Behemoth of Vault 0.
+
+- **Basalt Golem** was wrong: nobody sacrificed the creature that blocked. The record needed `player: EventTargetController`. Part X had described that repair here before, but the file didn't have it.
+- **Triumph of Saint Katherine**: the record is right. The rule exiled the six cards also when the card itself was gone, or when the library had fewer than six (official ruling). Part R repaired it in ae1db24db on `t3/part-r-next`.
+- The five settled records in other words (Master Chef, Cloudsteel Kirin, Idris, Spirit of Resilience, Pure Intentions) are right, and so are the 16 cards that play from phase's record with part X's rules.
+- Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic, Gideon Jura, Silver Surfer, Galactus's Herald, Haunting Echoes, Karplusan Minotaur, Guardian Angel.
