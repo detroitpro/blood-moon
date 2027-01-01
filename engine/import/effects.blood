@@ -546,7 +546,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         add_step(mut r, .ReplaceEntries { rule: b.replacements([rule]).first, until: .EndOfTurn })
         return
     }
-    if kind == "AddTargetReplacement" && text_in(e.get("replacement") ?? e, "event") == "CreateToken" {
+    if kind == "AddTargetReplacement" && text_in(e.get("replacement") ?? e, "event") == "CreateToken" && has_field(e.get("replacement") ?? e, "token_owner_redirect") {
         // "Each token that would be created under an opponent's control this turn is created under your control instead."
         only(e, kind, "|type|target|replacement|")?
         let x = at(e, "replacement")?
@@ -554,6 +554,25 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
         if tag(e.get("target") ?? e) != "None" || tag(at(x, "mode")?) != "Mandatory" || text_in(x, "token_owner_scope") != "Opponent" || text_in(x, "token_owner_redirect") != "You" ||
             tag(at(x, "expiry")?) != "EndOfTurn" || duration != "" || r.scope.is_some() || r.may { fail Unsupported { what: "tokens created for somebody else, in another way" } }
         add_step(mut r, .OneCard(.TakeTokens))
+        return
+    }
+    if kind == "AddTargetReplacement" && text_in(e.get("replacement") ?? e, "event") == "Untap" {
+        // "That creature can't become untapped for as long as you control this."
+        only(e, kind, "|type|target|replacement|duration|description|")?
+        let rule = at(e, "replacement")?
+        only(rule, "a rule against untapping", "|event|mode|valid_card|description|")?
+        if tag(at(rule, "mode")?) != "Mandatory" || tag(at(rule, "valid_card")?) != "SelfRef" || r.scope.is_some() || r.may { fail Unsupported { what: "another rule against untapping" } }
+        let what = about(at(e, "target")?, group, mut r, mut b)?
+        add_step(mut r, .Lend { what, loan: b.add_loan(cards.Loan { flags: cards.LOAN_CANT_UNTAP }), until: until_when(duration)? })
+        return
+    }
+    if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) == "None" && text_in(e.get("replacement") ?? e, "event") == "CreateToken" {
+        // "Until end of turn, if one or more tokens would be created under your control, twice that many are created instead."
+        only(e, kind, "|type|target|replacement|duration|description|")?
+        let rule = at(e, "replacement")?
+        if tag(at(rule, "expiry")?) != "EndOfTurn" || (duration != "" && duration != "UntilEndOfTurn") || r.scope.is_some() || r.may { fail Unsupported { what: "tokens replaced for another time" } }
+        let instead = amount_replacement(rule, 0, mut b, 0, true)? ?? fail Unsupported { what: "tokens replaced by something else" }
+        add_step(mut r, .Emblem { who: .You, card: lasting_rule(instead, mut b), until: .EndOfTurn })
         return
     }
     if kind == "AddTargetReplacement" && tag(e.get("target") ?? e) == "None" &&
@@ -1458,6 +1477,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             .KeepOnTop { count: amount(at(e, "count")?, r, mut b)? }
         }
         // "Put the same number and kind of counters on this creature", "one of each of those kinds".
+        // "Whenever you cast a permanent spell with a mana cost that contains {X}, double the value of X."
+        "ModifyAnnouncedX" if r.is_trigger && r.event == "spell" && !r.reflex && !r.delayed => {
+            only(e, kind, "|type|modification|")?
+            let how = at(e, "modification")?
+            only(how, "a change of X", "|type|factor|")?
+            if tag(how) != "Times" || number_in(how, "factor")? != 2 { fail Unsupported { what: "another change of X" } }
+            .OneCard(.DoubleX)
+        }
+        // "Note the type of mana spent to pay this activation cost."
+        "NoteManaSpent" if r.on_permanent && !r.is_trigger => { only(e, kind, "|type|all|")?; b.notes_spent(); .OneCard(if yes(e, "all") { .NoteAllMana } else { .NoteSpentMana }) }
         "ReproduceEventCounters" if r.is_trigger && r.heard is .Some(.GetsCounters) => {
             only(e, kind, "|type|target|per_kind_count|")?
             let how = at(e, "per_kind_count")?
@@ -1729,6 +1758,8 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                     fail Unsupported { what: "a counter record missing its recipient choice" }
                 }
             }
+            // The player who was chosen, and who chose the creature, is also the one who puts them there.
+            if what is .Picked && !r.may && kept_pick(r) is .Some(id) && b.pick_plan(id).chooser is .PickedOpponent && std.text.ascii_lower_str(r.instruction).contains("they put ") { r.by = .Picked }
             let (count, up_to) = count_limit(at(e, "count")?, r, mut b)?
             if up_to && what != cards.Ref.Itself { fail Unsupported { what: "a variable number of counters on a different recipient" } }
             if up_to { .PutCountersUpToSelf { count, kind } } else { .PutCounters { what, count, kind } }
@@ -1862,6 +1893,16 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
                 else { only(sel, "Attach selection", "|")? }
             }
             let tgt = at(e, "target")?
+            // "Create a token. You may attach an Equipment you control to it": which one is chosen as this resolves.
+            if r.later && tag(tgt) == "LastCreated" && e.get("attachment") is .Some(x) && tag(x) == "Typed" {
+                only(tgt, "attaching to what was just made", "|type|")?
+                require_local_created(r)?
+                if r.delayed || r.several.is_some() { fail Unsupported { what: "attaching several to a token, or later" } }
+                let chosen = about(x, group, mut r, mut b)?
+                if !(chosen is .Picked) { fail Unsupported { what: "attaching something to a token that wasn't chosen" } }
+                add_step(mut r, .Attach { what: .Picked, to: .Created })
+                return
+            }
             // The attachment's newly announced target must not replace the existing host (CR 701.3a).
             let host: Option<cards.Ref> = if !r.later && tag(tgt) == "ParentTarget" { .Some(about(tgt, group, mut r, mut b)?) } else { .None }
             let what: cards.Ref = if e.get("attachment") is .Some(x) && !x.is_null() {
@@ -2502,7 +2543,7 @@ priv fn effect(e: std.json.DocNode, how_long: str, group: u64, mut r: Reading, m
             // "Equal to the number of creatures that player controls": of the one who is hit.
             .Damage { amount: amount(at(e, "amount")?, Reading { scope: .Some(.Their), ..r.clone() }, mut b)?, to, from: read_damage_source(e, r)? }
         }
-        "CollectEvidence" => .CollectEvidence(evidence_amount(e)?.to_u32()),
+        "CollectEvidence" => .CollectEvidence(if evidence_x(e) { 0 } else { evidence_amount(e)?.to_u32() }),
         "GainEnergy" => { only(e, kind, "|type|amount|")?; .GainEnergy { who: you(r), amount: amount(at(e, "amount")?, r, mut b)? } }
         "PayEnergy" => {
             only(e, kind, "|type|amount|")?

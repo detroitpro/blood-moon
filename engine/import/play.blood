@@ -28,6 +28,7 @@ priv fn read_graveyard_static(n: std.json.DocNode, mut out: Text, mut b: cards.B
     let bits: u64 = 0
     for i in 0..mods.len() {
         let m = item(mods, i)
+        if tag(m) == "GrantAbility" && mods.len() == 1 { return gives_from_graveyard(n, mut out, mut b)? }
         if tag(m) != "AddKeyword" { return false }
         only(m, "a keyword granted from a graveyard", "|type|keyword|")?
         let k = at(m, "keyword")?
@@ -45,6 +46,18 @@ priv fn read_graveyard_static(n: std.json.DocNode, mut out: Text, mut b: cards.B
     if tag(affected) == "SelfRef" || tag(affected) == "AttachedTo" { return false }
     let what = on_board(affected, r, mut b)?
     out.grave_statics.push(cards.Static { whose: .Fits(what), change: .Gain(cards.Keywords { bits }), only: gate })
+    true
+}
+
+/// "As long as this card is in your graveyard, lands you control have ...": the same ability as from the battlefield, read as such.
+priv fn gives_from_graveyard(n: std.json.DocNode, mut out: Text, mut b: cards.Book) -> bool fails { Unsupported } {
+    let here = std.text.from_utf8_lossy(n.raw_bytes()).replace("\"active_zones\":[\"Graveyard\"]", "\"active_zones\":[]").replace("\"active_zones\": [\"Graveyard\"]", "\"active_zones\":[]")
+    let doc = std.json.Doc.parse(here) catch { _ => return false }
+    if size_in(doc.root(), "active_zones") != 0 { return false }
+    let inner = Text { abilities: [], triggers: [], statics: [], keywords: 0 }
+    static_ability(doc.root(), mut inner, mut b)?
+    if inner.statics.len() != 1 || !inner.triggers.is_empty() || !inner.abilities.is_empty() || !(inner.statics[0].whose is .Fits(_)) || !(inner.statics[0].change is .Be(_)) { return false }
+    out.grave_statics.push(inner.statics[0])
     true
 }
 
@@ -149,6 +162,30 @@ priv fn read_play_rule(n: std.json.DocNode, mut out: Text, mut b: cards.Book, in
         if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "Retrace" {
             only(mod_, "granted retrace", "|type|keyword|")?
             granted_casting_way(n, mod_, .Retrace, in_command, mut out, mut b)?
+            return true
+        }
+        // "This spell has cascade as long as ...": it is asked as the spell is cast, and not again as the trigger resolves (CR 702.85a).
+        if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "Cascade" && tag(at(n, "affected")?) == "SelfRef" && n.get("condition") is .Some(asked) && !asked.is_null() {
+            only(mod_, "cascade under a condition", "|type|keyword|")?
+            let trigger = cascade_trigger(mut b)
+            trigger.only = condition(asked, Reading { on_permanent: true, about_itself: true, attaches: out.attaches }, mut b)?
+            trigger.only_once = true
+            out.triggers.push(trigger)
+            return true
+        }
+        // Jump-start: from the graveyard for a card of the hand besides, and then to exile (CR 702.133a).
+        if tag(mod_) == "AddKeyword" && text_in(mod_, "keyword") == "JumpStart" && tag(at(n, "affected")?) != "SelfRef" {
+            only(mod_, "granted jump-start", "|type|keyword|")?
+            let affected = at(n, "affected")?
+            if mentions(affected, "Opponent") || !mentions(affected, "You") || in_command { fail Unsupported { what: "jump-start for the cards of another player" } }
+            let place = Place.Graveyard
+            let what = filter(affected, mut place, Reading { on_permanent: true, attaches: out.attaches }, mut b, true)?
+            if place != Place.Graveyard { fail Unsupported { what: "jump-start outside the graveyard" } }
+            let extra = cards.NO_EXTRA
+            let _ = extra.add(cards.Give { how: .Discard, what: cards.NO_FILTER, count: 1 })
+            let rule = cards.PlayRule { access: .Graveyard, source_zones: zone_bit("Battlefield")?, what: b.add_filter(what), price: b.add_price(cards.Price { mana: cards.FREE, extra }) + 1, adds_price: true, exiles_after: true }
+            if n.get("condition") is .Some(c) && !c.is_null() { rule.only = condition(c, Reading { on_permanent: true, attaches: out.attaches }, mut b)? }
+            out.play_rules.push(rule)
             return true
         }
         if tag(mod_) == "AddKeyword" && mod_.get("keyword") is .Some(word) && word.get("Foretell") is .Some(price) {
@@ -624,6 +661,8 @@ priv fn play_for_more(n: std.json.DocNode, how: std.json.DocNode, in_command: bo
 }
 
 priv fn is_free_mana(price: std.json.DocNode) -> bool fails { Unsupported } {
+    // "You may pay {X}, where X is that spell's mana value" is no price that `cost` knows, and it isn't free.
+    if tag(price) == "Mana" && tag(at(price, "cost")?) == "SelfManaValue" { return false }
     tag(price) == "Mana" && (cost(at(price, "cost")?)? ?? cards.FREE) == cards.FREE
 }
 
@@ -654,10 +693,13 @@ priv fn alternative_price_for_spells(n: std.json.DocNode, how: std.json.DocNode,
     let said = at(how, "cost")?
     // "By paying life equal to its mana value rather than paying its mana cost."
     let life_cost = tag(said) == "PayLife" && tag(said.get("amount") ?? said) == "Ref" && read_life_cast_cost(said)?
-    let paid = if life_cost { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { price_of(said, mut b)? }
+    // "You may pay {X} rather than pay the mana cost for Samurai spells you cast, where X is that spell's mana value."
+    let value_cost = tag(said) == "Mana" && tag(at(said, "cost")?) == "SelfManaValue"
+    if value_cost { only(said, what_, "|type|cost|")?; only(at(said, "cost")?, what_, "|type|")? }
+    let paid = if life_cost || value_cost { cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA } } else { price_of(said, mut b)? }
     let span = b.ways([cards.Way { kind: .Instead, cost: paid.mana, extra: paid.extra, quick }])
-    out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(active).to_u8(), what, only: gate, everyone, once, life_cost, from: if from_hand { 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8() } else { 0 },
-        cost: b.add_cost(paid.mana) + 1, way: span.first + 1 })
+    out.play_rules.push(cards.PlayRule { access: .Alternative, source_zones: 1u8 << std.EnumTag.tag(active).to_u8(), what, only: gate, everyone, once, life_cost, value_cost, from: if from_hand { 1u8 << std.EnumTag.tag(state.Zone.Hand).to_u8() } else { 0 },
+        cost: if value_cost { 0 } else { b.add_cost(paid.mana) + 1 }, way: span.first + 1 })
 }
 
 priv fn granted_casting_way(n: std.json.DocNode, price: std.json.DocNode, kind: cards.WayKind, in_command: bool, mut out: Text, mut b: cards.Book) fails { Unsupported } {

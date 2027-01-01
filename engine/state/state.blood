@@ -941,6 +941,9 @@ pub struct State {
     priv tracks_moves: bool = false
     priv tracks_control: bool = false
     priv hears_handovers: bool = false
+    /// Whether something waits for cards that are put into a library from another zone, and whether one was and nobody was told yet.
+    priv hears_tucks: bool = false
+    priv tucked: bool = false
     priv handovers: Vec<Handover> = []
     priv replacing: Vec<Replacing> = []
     /// Cards in exile that wait for the first turn of a restarted game.
@@ -948,6 +951,9 @@ pub struct State {
     /// Who gets a permanent that is about to enter under somebody else's control.
     priv entry_takes: Vec<EntryControl> = []
     priv tracks_hosts: bool = false
+    /// Counters stay on these cards as they change zones. Only two cards say so.
+    priv keeps_counters: u16 = cards.NO_CARD
+    priv keeps_counters_too: u16 = cards.NO_CARD
     /// Some card of this game has the activated abilities of other cards.
     priv borrows: bool = false
     /// The book of this game gives permanents the texts of nameless cards.
@@ -1122,6 +1128,9 @@ pub enum Change {
     Delay { delayed: Delayed, snapshot: AbilitySnapshot = AbilitySnapshot {} }
     /// Everything that waits for a change of control has heard of these.
     ForgetHandovers
+    ForgetTucks
+    /// What was spent on this activated ability, for a card that notes it.
+    SpentOn { object: Obj, mana: cards.Mana }
     Replacing { source: Obj, text: u32 }
     StopReplacing { left: u64 }
     ForgetLeftOut
@@ -1613,6 +1622,8 @@ pub fn noted_power(note: u32, combat: u32) -> Option<i32> { if note >> 16 == std
 pub fn track_moves(mut s: State) { s.tracks_moves = true }
 pub fn track_control(mut s: State) { s.tracks_control = true }
 pub fn hear_handovers(mut s: State) { s.hears_handovers = true }
+pub fn hear_tucks(mut s: State) { s.hears_tucks = true }
+@inline pub fn State.was_tucked(s: State) -> bool { s.tucked }
 @inline pub fn State.is_replacing(s: State, source: Obj, text: u32) -> bool { !s.replacing.is_empty() && s.replacing.any({ x => x.source == source && x.text == text }) }
 /// The newest one counts: somebody can take what was just given to another player.
 pub fn State.entry_taker(s: State, object: Obj) -> Option<Seat> { for i in 0..s.entry_takes.len() { let e = s.entry_takes[s.entry_takes.len() - 1 - i]; if e.on == object && e.seat != STILL_OUTSIDE { return .Some(e.seat) } }; .None }
@@ -1622,6 +1633,21 @@ pub fn State.replacing(s: State) -> [Replacing] { s.replacing }
 pub fn track_casts(mut s: State) { s.counts_casts = true }
 pub fn State.game_casts(s: State) -> [(Seat, u16)] { s.game_casts }
 pub fn track_hosts(mut s: State) { s.tracks_hosts = true }
+pub fn keep_counters(mut s: State, all: [u16]) {
+    if all.len() > 0 { s.keeps_counters = all[0] }
+    if all.len() > 1 { s.keeps_counters_too = all[1] }
+}
+/// Whether its counters go with it. A copy of such a card has the ability too, until it has left.
+///
+/// shortcut: they also stay when it has lost its abilities where it was, and they don't change its size outside the battlefield.
+@cold priv fn counters_stay(s: State, object: Obj, to: Zone) -> bool {
+    if to is .Hand || to is .Library || to is .Nowhere { return false }
+    let (a, b) = (s.keeps_counters, s.keeps_counters_too)
+    let card = s.objects[object.n.to_u64()].card
+    let is_copy = s.copies.any({ c => c.on == object })
+    if !is_copy { return card == a || card == b }
+    s.copies.any({ c => c.on == object && c.card != cards.NO_CARD && (c.card == a || c.card == b) })
+}
 pub fn track_borrowers(mut s: State) { s.borrows = true; s.looks.activation_grants = true; make_room(mut s) }
 pub fn State.delayed(s: State) -> [Delayed] { s.delayed }
 pub fn State.tied(s: State, group: u32) -> Vec<Thing> { [t.thing for t in s.tied if t.group == group] }
@@ -1875,6 +1901,8 @@ pub fn commit(mut s: State, change: Change) {
             s.delayed.push(Delayed { ability: Ability { group: s.groups, ..a }, ..delayed })
         }
         .ForgetHandovers => s.handovers.clear(),
+        .ForgetTucks => { s.tucked = false }
+        .SpentOn { object, mana } => { s.objects[object.n.to_u64()].spent = mana }
         .Replacing { source, text } => { s.looks.rare_lists = true; s.replacing.push(Replacing { source, text }) }
         .TakeEntry { object, seat } => { s.looks.rare_lists = true; s.entry_takes.push(EntryControl { on: object, seat }) }
         .ForgetEntries => s.entry_takes.clear(),
@@ -1995,7 +2023,7 @@ pub fn commit(mut s: State, change: Change) {
             s.turn.block_chooser_combat_only = false
             s.turn.keep_cards_exiled = false
             if s.attack_orders.len() > 0 {
-                let kept: Vec<AttackOrder> = [a for a in s.attack_orders if a.until != cards.Until.EndOfTurn && a.until != cards.Until.EndOfCombat && !(a.until == cards.Until.NextTurnEnd && same_team(format, s.objects[a.object.n.to_u64()].controller, active) && a.since < now)]
+                let kept: Vec<AttackOrder> = [a for a in s.attack_orders if a.until != cards.Until.EndOfTurn && a.until != cards.Until.EndOfCombat && !(a.until == cards.Until.NextTurnEnd && same_team(format, if a.whose.n != 255 { a.whose } else if a.at_once { a.by } else { s.objects[a.object.n.to_u64()].controller }, active) && a.since < now)]
                 s.attack_orders = kept
             }
             if !s.combat_taxes.is_empty() { s.combat_taxes.retain { c => c.until != cards.Until.EndOfTurn } }
@@ -2740,7 +2768,7 @@ priv fn unhurt(mut s: State, object: Obj) {
             | .Shuffle { .. } | .ShuffleThenTop { .. } | .UseEver { .. } => .UnstableBoard,
         .AddRider { .. }
             | .ClearRiders { .. } | .CastWith { .. } | .PlayedLand { .. } | .Mulligan { .. }
-            | .CheckedCommander { .. } | .Tie { .. } | .KeepPower { .. } | .Delay { .. } | .Undelay { .. } | .ForgetHandovers | .Replacing { .. } | .StopReplacing { .. } | .ForgetLeftOut | .TakeEntry { .. } | .ForgetEntries | .Aim { .. }
+            | .CheckedCommander { .. } | .Tie { .. } | .KeepPower { .. } | .Delay { .. } | .Undelay { .. } | .ForgetHandovers | .ForgetTucks | .SpentOn { .. } | .Replacing { .. } | .StopReplacing { .. } | .ForgetLeftOut | .TakeEntry { .. } | .ForgetEntries | .Aim { .. }
             | .Retarget { .. } | .MakeSpell { .. } | .Encode { .. } | .RevealFaceDown { .. } | .RevealCard { .. }
             | .NoteCrew { .. } | .Haunt { .. } | .ShowFor { .. } | .SpliceText { .. } | .Announcing { .. } | .DrewWhileAnnouncing { .. }
             | .ClearDrawsDuringAnnouncement | .Struck { .. } | .Checked | .Use { .. } | .ForbidCast { .. }
@@ -2798,7 +2826,7 @@ pub fn State.has_something_until(s: State, until: cards.Until) -> bool {
 }
 priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<Vec<Obj>> = .None) {
     if until is .RollOfOne { s.boosts.retain { b => b.until != cards.Until.RollOfOne }; return }
-    let global = until is .Planeswalk
+    let global = until is .Planeswalk || until is .NextEndStep
     if s.guards.len() > 0 { s.guards.retain { g => g.until != until || (g.seat != seat && until != cards.Until.EndOfCombat && !global) } }
     if until is .EndOfCombat && !s.attack_orders.is_empty() { s.attack_orders.retain { a => !(a.until is .EndOfCombat) } }
     if until is .EndOfCombat && !s.control_effects.is_empty() {
@@ -2843,7 +2871,7 @@ priv fn expire(mut s: State, until: cards.Until, seat: Seat, untapping: Option<V
         if s.attack_orders.len() > 0 { s.attack_orders.retain { a => a.until != cards.Until.YourTurn || a.by != seat } }
     }
     if until == cards.Until.NextTurnEnd && s.bans.len() > 0 { s.bans.retain { b => b.until != .Some(seat) } }
-    if global {
+    if until is .Planeswalk {
         s.planar_restrictions = 0
         if s.bans.len() > 0 { s.bans.retain { b => !b.until_planeswalk } }
     }
@@ -2981,6 +3009,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
     }
     if was.zone == .Battlefield || was.zone == .Phased { clear_preparation(mut s, object, false) }
     let stays = (was.zone == Zone.Stack || was.zone == Zone.Entering) && to == Zone.Battlefield
+    let keeps_counters = s.keeps_counters != cards.NO_CARD && counters_stay(s, object, to)
     let is_ability = finished || (was.token && was.zone == Zone.Stack && s.ability(object).is_some())
     if s.rings.len() > 0 { remove_bearer(mut s, object) }
     if s.commanders.len() > 0 { commander_moved(mut s, object, if meld_part { .Battlefield } else { to }) }
@@ -3054,6 +3083,8 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         flags: if stays { was.flags & (FACE_DOWN | CLOAKED | HAS_COPY) } else { 0 },
         cast_main: if stays { was.cast_main } else { 0 },
     }
+    if keeps_counters { s.objects[i].plus = was.plus }
+    if s.hears_tucks && to is .Library && !was.token && !(was.zone is .Library || was.zone is .Nowhere) { s.tucked = true }
     if s.has_stickers() { stickers_follow(mut s, object, to) }
     if s.has_attraction_cards() { sort_junkyard(mut s, object, to) }
     if was.zone == Zone.Stack && to == Zone.Battlefield && !s.guards.is_empty() {
@@ -3066,7 +3097,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         s.happened.push(Happened { did: .ChangedZone, object, card: was.card, seat: was.owner, kinds: cards.Kinds { bits: 0 }, incarnation: was.incarnation + 1, token: was.token, from: was.zone, to,
             detail: if within_combat(s.turn.step) { .CombatNumber(s.turn.combats) } else { .None } })
     }
-    if s.counters.len() > 0 { s.counters.retain { c => c.on != object } }
+    if s.counters.len() > 0 && !keeps_counters { s.counters.retain { c => c.on != object } }
     if was.zone == Zone.Exile && s.boosts.len() > 0 { s.boosts.retain { b => b.on != object || (b.loan != cards.SUSPEND_LOAN && b.loan != cards.LAST_COUNTER_LOAN) } }
     if was.zone == Zone.Exile && to != Zone.Exile && s.haunts.len() > 0 { s.haunts.retain { h => h.card != object } }
     if was.zone == Zone.Phased { s.phased.retain { p => p.on != object } }
@@ -3090,7 +3121,7 @@ priv fn move_one(mut s: State, object: Obj, to: Zone, tapped: bool, finished: bo
         s.forced.retain { f => f.blocker != object }
         if s.goaded.len() > 0 { s.goaded.retain { g => g.object != object && g.host != object } }
         if s.player_hosts.len() > 0 { s.player_hosts.retain { h => h.aura != object } }
-        if s.attack_orders.len() > 0 { s.attack_orders.retain { a => a.object != object } }
+        if s.attack_orders.len() > 0 { s.attack_orders.retain { a => a.object != object && a.at != object } }
         if s.class_levels.len() > 0 { s.class_levels.retain { c => c.on != object } }
         if s.stored_rolls.len() > 0 { s.stored_rolls.retain { x => x.on != object } }
         if s.texts.len() > 0 { forget_texts(mut s, object) }
@@ -3442,7 +3473,7 @@ pub fn State.twin(s: State) -> State {
         counter_durations: s.counter_durations.clone(),
         objects: s.objects.clone(), players: s.players.clone(), zones: s.zones.clone(), attackers: s.attackers.clone(), bands: s.bands.clone(), attacked: s.attacked, blocks: s.blocks.clone(), blocked_combat: s.blocked_combat.clone(), blocked_turn: s.blocked_turn.clone(), struck: s.struck.clone(),
         aims: s.aims.clone(), aims_with_control: s.aims_with_control, boosts: s.boosts.clone(), copies: s.copies.clone(), departed: s.departed.clone(), gone_aims: s.gone_aims.clone(), gone_copies: s.gone_copies.clone(), encoded: s.encoded.clone(), chosen: s.chosen.clone(), counters: s.counters.clone(), class_levels: s.class_levels.clone(), used: s.used.clone(), mode_history: s.mode_history.clone(), used_ever: s.used_ever.clone(), bans: s.bans.clone(), control_effects: s.control_effects.clone(), host_controls: s.host_controls.clone(), pairs: s.pairs.clone(), prepared: s.prepared.clone(), held: s.held.clone(), shown_for: s.shown_for.clone(), linked_exile: s.linked_exile.clone(), spliced: s.spliced.clone(), announcing: s.announcing, draws_during_announcement: s.draws_during_announcement.clone(), taken: s.taken.clone(), control_times: s.control_times.clone(), faces: s.faces.clone(), revealed: s.revealed.clone(), name_choices: s.name_choices.clone(), permits: s.permits.clone(), remembered: s.remembered.clone(), standing: s.standing.clone(), forced: s.forced.clone(), guards: s.guards.clone(), shields: s.shields.clone(), happened: s.happened.clone(), delayed: s.delayed.clone(), tied: s.tied.clone(), special_mana: s.special_mana.clone(), riders: s.riders.clone(), groups: s.groups, abilities: s.abilities.clone(), waiting: s.waiting.clone(), restamped: s.restamped, strays: s.strays, day_night: s.day_night, turn: s.turn, extra_turns: s.extra_turns.clone(), player_controls: s.player_controls.clone(), skips: s.skips.clone(), phases: s.phases.clone(),
-        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, tracks_control: s.tracks_control, tracks_hosts: s.tracks_hosts, borrows: s.borrows, lends_texts: s.lends_texts, counts_casts: s.counts_casts, game_casts: s.game_casts.clone(), hears_handovers: s.hears_handovers, handovers: s.handovers.clone(), replacing: s.replacing.clone(), left_out: s.left_out.clone(), entry_takes: s.entry_takes.clone(), phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), mutations: s.mutations.clone(), split_mutations: s.split_mutations.clone(), merged_abilities: s.merged_abilities, first_previous_life_loss: s.first_previous_life_loss, second_previous_life_loss: s.second_previous_life_loss, turn_counts: s.turn_counts.clone(), last_arrivals: s.last_arrivals.clone(), past: s.past.clone(), worlds: s.worlds.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(), combat_taxes: s.combat_taxes.clone(), next_discounts: s.next_discounts.clone(),
+        version: s.version, board: s.board, touched: s.touched, checked: s.checked, looks, seed: s.seed, drawn: s.drawn, tracks_moves: s.tracks_moves, tracks_control: s.tracks_control, tracks_hosts: s.tracks_hosts, keeps_counters: s.keeps_counters, keeps_counters_too: s.keeps_counters_too, borrows: s.borrows, lends_texts: s.lends_texts, counts_casts: s.counts_casts, game_casts: s.game_casts.clone(), hears_handovers: s.hears_handovers, hears_tucks: s.hears_tucks, tucked: s.tucked, handovers: s.handovers.clone(), replacing: s.replacing.clone(), left_out: s.left_out.clone(), entry_takes: s.entry_takes.clone(), phased: s.phased.clone(), melds: s.melds.clone(), separated: s.separated.clone(), mutations: s.mutations.clone(), split_mutations: s.split_mutations.clone(), merged_abilities: s.merged_abilities, first_previous_life_loss: s.first_previous_life_loss, second_previous_life_loss: s.second_previous_life_loss, turn_counts: s.turn_counts.clone(), last_arrivals: s.last_arrivals.clone(), past: s.past.clone(), worlds: s.worlds.clone(), entry_control: s.entry_control.clone(), spell_costs: s.spell_costs.clone(), combat_taxes: s.combat_taxes.clone(), next_discounts: s.next_discounts.clone(),
     }
     make_room(mut out)
     make_quiet_room(mut out)
@@ -3500,7 +3531,11 @@ pub fn copy_into(from: State, mut to: State) {
     to.tracks_moves = from.tracks_moves
     to.tracks_control = from.tracks_control
     to.hears_handovers = from.hears_handovers
+    to.hears_tucks = from.hears_tucks
+    to.tucked = from.tucked
     to.tracks_hosts = from.tracks_hosts
+    to.keeps_counters = from.keeps_counters
+    to.keeps_counters_too = from.keeps_counters_too
     to.borrows = from.borrows
     to.lends_texts = from.lends_texts
     to.counts_casts = from.counts_casts

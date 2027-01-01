@@ -467,6 +467,28 @@ Part Q's words for the cards that were on nobody's list.
 - `ChooseFromZone` with `selection: "Random"` and the `candidate_source` `ParentTargets` also draws from target cards in a graveyard, with a `count`. After the move of those, `OtherLegalParentTargets` are the others.
 - "If it's a permanent card, you may put it onto the battlefield. Otherwise, you may ...": whoever refuses the first offer gets the second one too. Write that offer twice, as the `else_ability` and as a `sub_ability` with `Not` `EffectOutcome`.
 - "The same name as another permanent you control" is `SharesQuality` with a `reference` that has `Another`: another than the permanent that is asked about.
+- `BecomeCopy` on entry can have a `sub_ability`. With `WhenYouDo` it is a trigger about what was copied, and `TriggeringSource` is that. Without a condition it is what the permanent gains until end of turn, which isn't a part of the copy.
+- `target_constraints` with `NoGreaterThanFirst` and the `property` `ManaValue`: no later target is worth more than the first one.
+- `PlayerMatching` with `AllExcept` the `TriggeringPlayer` as a target is "another target player".
+- A `replacement` on entry with the `active_zones` `Graveyard` works for counters: "as long as this card is in your graveyard, each Human you control enters with a counter".
+- `CollectEvidence` with an `amount` of `Variable` X: the player says how much it is, and X is that number in a `WhenYouDo` step. Evidence 0 counts too.
+- `cast_cost_modifier` on a lasting `CastFromZone` makes the permitted spells cheaper by generic mana. `CastFromHandFree` can be lent for a turn with `GrantStaticAbility`.
+- `AddTargetReplacement` without a target and with an `expiry` of `EndOfTurn` can double tokens, or change damage by a counted number (`Plus` a `Ref`), also with `combat_scope: "NoncombatOnly"`. With the `event` `Untap` its target can't become untapped for the `duration`.
+- `PreventDamage` before a `CreateDelayedTrigger` for the end step can put as many counters on its target as were prevented, and an `ExileTop` can exile as many cards.
+- `ForceAttack` with the scope `All` and the duration `UntilEndOfNextTurnOf` a target is for each creature that this player controls then. With `UntilEndOfNextTurnOf` you it begins at once.
+- `TapCreatures` as a cost takes a `filter` with `SharesQuality` `CreatureType`: creatures with a type in common.
+- `BecomesTarget` takes a `valid_source` of `StackAbility` with `kind: "Activated"`. The trigger mode `Foretell` hears that you foretell a card.
+- `JumpStart` can be given to cards in your graveyard by a static ability. `SharedCardTypes` with `ExiledBySource` is a `dynamic_count` for the cost of spells.
+- `OpponentOfTriggeringPlayerNotAttacked` counts the opponents of an attacking player, other than you, whom nothing attacks.
+- `ReturnAsAura` after a `ChangeZone` of the card itself from its graveyard gives the card a second text, the Aura. Its `grants` can be `RemoveAllAbilities`, `GrantAbility` and `GrantStaticAbility`.
+- `CountersPersistAcrossZones` keeps the counters of a card as it changes zones, except in a hand or a library.
+- A static ability with the `active_zones` `Graveyard` can give one ability with `GrantAbility`: "as long as this card is in your graveyard, lands you control have ...".
+- A mana ability can start with a `PutCounter` on its source, and its mana then counts that counter.
+- `RevealHand` with `SelfRef` in an `EffectCost` is "reveal your hand" as a cost.
+- `CounterAdded` with the words "on a permanent or player" in its description is one trigger for permanents and one for players. `ChangesZoneAll` to the `Library` with the filter `Card` hears cards that go into a library from another zone.
+- `ModifyAnnouncedX` with `Times` 2 doubles the X of the spell that was cast. `HasXInActivationCost` as the `valid_card` of an activation trigger asks for {X} in the cost of the ability.
+- An `ExileCastPermission` with the `pool` `ThisTurn` is for cards exiled with the permanent this turn. `AddAllLandTypes` gives every land type, and `CantBeAttacked` in an `AddStaticMode` protects the planeswalker itself.
+- `Attach` with a described `attachment` and the target `LastCreated`, with `target_choice_timing: "Resolution"`, attaches something you choose to the token just made.
 
 ## Words for Unfinity
 
@@ -791,6 +813,11 @@ Part V's words of the last evening:
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
 - `Deed` of `RiseFromEvidence` with a `count`: exile this card and collect evidence, and it returns tapped. `Deed` of `EachSortsTop` with a `count` and a `filter`, and `Deed` of `DealAgain`, are one card each.
+- `Deed` of `SearingLight`, `CloakOwn` (creatures with disguise become one shuffled pile and are cloaked) and `CastTheOther` (of two linked exiled cards, in a `SpellCast` trigger) are one card each. `ExileOrLose` with a `count` stands in a `DamageDone` replacement, and `OpenDraw` with a `life` in a `Draw` replacement: the card is shown, and a creature is discarded unless the player pays.
+- The cost `UnattachFrom` with a `filter` and a `count` takes an Equipment off the source. `NoteManaSpent` keeps which mana was spent on this ability, and mana of `NotedType` is of that type. The player action `Forage` in a `PlayerPerformedAction` trigger hears both ways to forage. An `exalted` counter gives its ability once for each of them.
+- A `DamageDone` replacement that is `Optional` can have the `choice_authority` `SourceController`. `CastFromZone` of `ExiledBySource` with a `duration` and a `cast_cost_modifier` is about all cards exiled with the permanent.
+- `RemoveAllAbilities` with `except` `ManaAbilities` leaves the mana abilities. The `Deed` `ReturnToAnother` has the trigger `otherwise`: an Aura looks for another creature when its own one dies, and without one it returns as an enchantment that has only this trigger, about the player whose creature died (`SourceChosenPlayer`).
+- `NoteManaSpent` with `all` keeps the amount too, and which card the ability exiled. Mana of `NotedMana` is that mana, and the restriction `LastExiledCard` lets it pay only for that card.
 - `PlayerActionsThisTurn` takes `FaceDilemma`. `Riot` can be the keyword of `AddKeywordUntilEndOfTurn` for spent mana, with the duration `Permanent`.
 - Costs: `Sacrifice` with the `requirement` `all`, or `aggregate` with a `TotalPower`. `EffectCost` with a `RollDie`, and the result is X. `RemoveCounter` with the selection `AmongObjects` in the `extra_cost` of `ExileCastPermission` with the mode `Additional`.
 - `GrantCastingPermission` of `PlayFromExile` takes the `grantee` `TriggeringSourceController`. `ExiledThisWay` is a pile source, and a pile can go to the `Battlefield` with `enters_under: "You"`.
