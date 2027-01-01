@@ -126,6 +126,7 @@ blood run bench.main -- look GAME STEP          # what happened there
 blood run bench.main -- storm known             # crashes, stuck questions, slow answers
 blood run bench.main -- speed                   # one answer before and now, and what takes more time
 blood run bench.main -- cost [known]            # instructions per answer by function, compared with your base
+blood run bench.main -- same                    # random games that go another way than on your base
 blood run bench.main -- done                    # everything, before you report
 ```
 
@@ -138,6 +139,12 @@ After `bench build`, `bench speed point NAME` prints a tab-separated row for the
 It plays 200 pairs of 200 games in changing order and takes the median of their ratios. Allocations come from `blood profile`. The large boards run three times on both builds. Each of the three times is the ratio of the fastest runs, times what the row `ba3b098` in [performance.tsv](performance.tsv) says, so a slow machine doesn't move the chart. The fixed build is `work/p/lab.ba3b098` in the folder of the workbench.
 
 On Linux x86-64, a nightly run on GitHub ([`speed.yml`](../.github/workflows/speed.yml)) also uses Callgrind to count instructions in the lab executable during the 60 fixed games. The count excludes shared-library instructions and rounds down to 100,000 instructions to absorb small differences in process startup. Up to half a percent above the best value still passes, because the compiler folds other functions together after each change. The best value stays, so that small steps don't add up. It does not need kernel performance counters. To run the same check locally, set `MOON_CALLGRIND` to the path to `valgrind` and run `blood run work.main -- count`. The limits belong to LLVM 21: with `--lto thin` the linker does the last part of compiling, and the code of LLVM 18 needed up to 2 % more instructions for the same games. The check refuses a build of another version, and the nightly run brings 21 along.
+
+### Does every rule still work as before?
+
+`bench same [GAMES [FROM]]` plays the same random games on your base and on your build, 2,000 without a number, with cards that both play and whose written record is the same. Each game has a fingerprint. Where it differs, a rule works differently now, and the command says at which step, what both builds did there, and which card it is about. Look at each card. When the new way is right, write a line `CARD | why` into `same-ok.txt` in your folder of the workbench. The command ends with 1 as long as a card has no reason, and when a build crashed.
+
+The base reads the written records of the commit it was built from, which `bench setup` and `bench base` write down. So do `bench base` right after you merged `main`, and not in the middle of your work.
 
 ### When the instruction count rises
 

@@ -1,0 +1,237 @@
+/// `bench same`: the same random games on the base build and on this one, with cards that both play and whose record is the same. A game that goes
+/// another way is a rule that works differently now.
+namespace bench
+
+/// A build of the lab, and the folder it is started in: it reads our written records from there.
+struct Side { lab: str, folder: str }
+/// Many parts, so that a game that never ends on one of the builds only costs its own part. The last quarter has four players.
+const PARTS_OF_GAMES: u64 = 32
+/// How many games are played at the same time.
+const AT_ONCE: u64 = 5
+/// One game can take for ever on one of the builds. After these seconds the games that are finished have to do.
+const PATIENCE: str = "400"
+const CHECKED: str = "engine/reader/written/checked.json"
+
+/// Gives 1 when a game goes another way for a card without a reason, or when a build crashed.
+fn same(p: Place, games: u64, from: u64) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, Stop } {
+    let here = checkout()?
+    let scratch = "${p.work}/same"
+    let sides = [Side { lab: p.base(), folder: "$scratch/base" }, Side { lab: p.lab(), folder: here.clone() }]
+    records_of_base(p, sides[0].folder)?
+    let pool = "$scratch/pool.json"
+    let n = make_same_pool(sides, "$here/$CARDS", pool, scratch)?
+    say("$n cards that both play with the same record")?
+    // The first run of a build compiles its cards and keeps them (ADR 0011). Without this each of the parts does it again.
+    let _ = std.sys.run_batch([storm_of(s, pool, from, from, 2, "$scratch/first") for s in sides], 1)?
+    let parts = parts_of(from, games)
+    let jobs: Vec<std.sys.Command> = []
+    for i in 0..parts.len() { for k in 0..2u64 { jobs.push(storm_of(sides[k], pool, parts[i].from, parts[i].to, parts[i].seats, "$scratch/part.$i.$k")) } }
+    let ends = std.sys.run_batch(jobs, AT_ONCE)?
+    let crashed = false
+    let played: Vec<(str, str)> = []
+    for i in 0..parts.len() {
+        played.push((text_of("$scratch/part.$i.0")?, text_of("$scratch/part.$i.1")?))
+        for k in 0..2u64 {
+            let name = if k == 0 { "lab.base" } else { "lab" }
+            let code = code_of(ends[i * 2 + k].status)
+            if code == TIME_OVER { say("$name did not finish the games from ${parts[i].from}")? }
+            // 1 is a game with something wrong in it, which is the business of `storm`.
+            else if code > 1 { crashed = true; say("$name CRASHED in the games from ${parts[i].from}: ${cut(stopped(if k == 0 { played[i].0 } else { played[i].1 }) ?? "", 200)}")? }
+        }
+    }
+    let found = compare_parts(parts, played)
+    for l in found_lines(found) { say(l)? }
+    let firsts: Vec<First> = []
+    let at: u64 = 0
+    // A single game tells every question and every answer, and that is much text. So it's a few games at a time.
+    while at < found.other.len() {
+        let some = first(found.other[at..found.other.len()].to_vec(), 2 * AT_ONCE)
+        let single: Vec<std.sys.Command> = []
+        for g in some { for k in 0..2u64 { single.push(storm_of(sides[k], pool, g.game, g.game + 1, g.seats, "$scratch/game.${g.game}.$k")) } }
+        let _ = std.sys.run_batch(single, AT_ONCE)?
+        for g in some {
+            let told = [text_of("$scratch/game.${g.game}.0")?, text_of("$scratch/game.${g.game}.1")?]
+            firsts.push(first_difference(g, told[0], told[1]))
+            for k in 0..2u64 { std.sys.Fs.remove("$scratch/game.${g.game}.$k")? }
+        }
+        at += some.len()
+    }
+    let reasons = "${p.work}/same-ok.txt"
+    let known = reasons_in(if std.sys.Fs.exists(reasons)? { text_of(reasons)? } else { "" })
+    let (lines, without) = group_lines(firsts, known)
+    for l in lines { say(l)? }
+    if found.total == 0 { fail Stop { why: "No game was played on both builds. ${p.work}/same/part.0.0 and part.0.1 say why" } }
+    if without > 0 || crashed { 1 } else { 0 }
+}
+
+/// The records that the base build was made with. Git knows them, because `setup` and `base` write down the commit.
+fn records_of_base(p: Place, folder: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Stop } {
+    let commit = if std.sys.Fs.exists(p.base_commit())? { text_of(p.base_commit())?.trim().clone() } else { "origin/main" }
+    std.sys.Fs.make_dir_all("$folder/engine/reader/written")?
+    for file in [ACCEPTED, CHECKED] { write("$folder/$file", git(["show", "$commit:$file"])?)? }
+}
+
+/// Writes a card file with the cards that both builds play and whose record is the same, and gives their number.
+fn make_same_pool(sides: [Side], cards: str, pool: str, scratch: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, Stop } {
+    let catalog = std.sys.Fs.read(cards)?
+    let out = changed_records(std.sys.Fs.read("${sides[0].folder}/$ACCEPTED")?, std.sys.Fs.read("${sides[1].folder}/$ACCEPTED")?)?
+    let refused = refused_by(sides, cards, scratch)?
+    let entries = entries_of(catalog, out, refused)?
+    while true {
+        std.sys.Fs.write_atomic(pool, pool_text(catalog, entries)?)?
+        // A card can need another one that isn't in this smaller pool. When only one of the builds accepts it, every deck after it is another one.
+        let more = refused_by(sides, pool, scratch)?
+        if more.is_empty() { break }
+        let names = more.keys()
+        names.sort()
+        say("${names.len()} cards left out, they need others: ${list_text(first(names, 6))}")?
+        leave_out(mut entries, more)
+    }
+    let n: u64 = 0
+    for e in entries { if e.in_pool { n += 1 } }
+    n
+}
+/// Everything that one of the builds refuses.
+fn refused_by(sides: [Side], cards: str, scratch: str) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Stop } {
+    let jobs: Vec<std.sys.Command> = []
+    for k in 0..sides.len() {
+        let ask = program(sides[k].lab, ["why", cards.clone()])
+        ask.cwd = sides[k].folder.clone()
+        ask.stdout = .File { path: "$scratch/why.$k" }
+        ask.stderr = .Null
+        jobs.push(ask)
+    }
+    let ends = std.sys.run_batch(jobs, 2)?
+    // Without an answer every card would count as played.
+    for k in 0..sides.len() { if code_of(ends[k].status) != 0 { fail Stop { why: "${sides[k].lab} ended with ${code_of(ends[k].status)} when it was asked which cards it refuses", status: 2 } } }
+    let all: Map<str, str> = Map.new()
+    for k in 0..sides.len() { for name in reasons_in(text_of("$scratch/why.$k")?).keys_view() { all.insert(name.clone(), "") } }
+    all
+}
+
+/// The cards whose written record isn't the same in both files, or is only in one.
+fn changed_records(before: [u8], after: [u8]) -> Set<str> fails { std.json.Bad } {
+    let (a, b) = (records_in(before)?, records_in(after)?)
+    let out: Set<str> = Set.new()
+    for n in a.keys_view() { if a.get_view(n) is .Some(x) && !(b.get_view(n) is .Some(y) && x == y) { let _ = out.insert(n.clone()) } }
+    for n in b.keys_view() { if !a.contains(n) { let _ = out.insert(n.clone()) } }
+    out
+}
+/// Each record as text. The order of its fields doesn't count.
+fn records_in(file: [u8]) -> Map<str, str> fails { std.json.Bad } {
+    let out: Map<str, str> = Map.new()
+    let doc = std.json.Doc.new()
+    let all = std.json.Cursor.new(file)
+    while all.next_field()? is .Some(f) {
+        doc.parse_bytes_into(f.value.raw()?)?
+        out.insert(f.key_str()?, json_text(doc.root(), JsonStyle { sorted: true }))
+    }
+    out
+}
+
+/// A record of the card file, and whether it's in the smaller one.
+struct Entry { name: str, in_pool: bool }
+fn entries_of(catalog: [u8], changed: Set<str>, refused: Map<str, str>) -> Vec<Entry> fails { std.json.Bad } {
+    let out: Vec<Entry> = []
+    let all = std.json.Cursor.new(catalog)
+    while all.next_field()? is .Some(f) {
+        let name = f.value.field("name")?.as_str()?
+        let other = if f.value.opt_field("other_face")? is .Some(o) && o.kind()? == .Object { o.opt_str("name")? ?? "" } else { "" }
+        out.push(Entry { in_pool: !refused.contains(name) && !changed.contains(name) && !changed.contains(other), name })
+    }
+    out
+}
+fn leave_out(mut entries: Vec<Entry>, names: Map<str, str>) { for i in 0..entries.len() { if names.contains(entries[i].name) { entries[i].in_pool = false } } }
+/// The records as they are in the card file, byte for byte. The importer looks at the text of some: written again with a space behind each comma,
+/// 15 cards were refused that play.
+fn pool_text(catalog: [u8], entries: [Entry]) -> Vec<u8> fails { std.json.Bad } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    let all = std.json.Cursor.new(catalog)
+    let i: u64 = 0
+    while all.next_field()? is .Some(f) {
+        i += 1
+        if !entries[i - 1].in_pool { continue }
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('"')
+        out.push_bytes(f.key_raw)
+        out.push_str("\":")
+        out.push_bytes(f.value.raw()?)
+    }
+    out.push_byte('}')
+    out.into_vec()
+}
+
+/// Some games in a row.
+@derive(Copy, Eq, Show) struct GamePart { from: u64, to: u64, seats: u64 }
+fn parts_of(from: u64, games: u64) -> Vec<GamePart> {
+    [GamePart { from: from + i * games / PARTS_OF_GAMES, to: from + (i + 1) * games / PARTS_OF_GAMES, seats: if i < PARTS_OF_GAMES * 3 / 4 { 2 } else { 4 } } for i in 0..PARTS_OF_GAMES]
+}
+fn storm_of(s: Side, pool: str, from: u64, to: u64, seats: u64, file: str) -> std.sys.Command {
+    let c = into(program("timeout", [PATIENCE, s.lab.clone(), "storm", pool.clone(), "$from", "$to", "known", "digest", "$seats"]), file)
+    c.cwd = s.folder.clone()
+    c
+}
+
+/// A game that goes another way.
+@derive(Copy, Eq, Show) struct OtherGame { game: u64, seats: u64 }
+struct Compared { total: u64, other: Vec<OtherGame>, decks: Map<u64, Vec<str>> }
+fn compare_parts(parts: [GamePart], played: [(str, str)]) -> Compared {
+    let out = Compared { total: 0, other: [], decks: Map.new() }
+    for i in 0..parts.len() {
+        for text in [played[i].0.clone(), played[i].1.clone()] { decks_in(text, mut out.decks) }
+        let (before, now) = (digests(played[i].0), digests(played[i].1))
+        for g in before.keys_view() {
+            let .Some(b) = now.get_view(g) else { continue }
+            out.total += 1
+            if before.get_view(g) is .Some(a) && a != b { out.other.push(OtherGame { game: g, seats: parts[i].seats }) }
+        }
+    }
+    out.other.sort_by({ a, b => a.game.cmp(b.game) })
+    out
+}
+/// `digest 12 340 99`: a game, how many answers it had, and its fingerprint.
+fn digests(said: str) -> Map<u64, str> {
+    let out: Map<u64, str> = Map.new()
+    for l in said.lines() {
+        if !l.starts_with("digest ") { continue }
+        let f = l.split(" ")
+        if f.len() == 4 && number_at(f[1], 0) is .Some(g) { out.insert(g, "${f[2]} ${f[3]}") }
+    }
+    out
+}
+/// `game 12: Made Bear, Made Hill`
+fn decks_in(said: str, mut decks: Map<u64, Vec<str>>) {
+    for l in said.lines() {
+        if !l.starts_with("game ") { continue }
+        let .Some(g) = number_at(l, 5) else { continue }
+        let at = l.find(": ") ?? continue
+        let names = l[at + 2..l.len()].clone()
+        let deck: Vec<str> = []
+        for c in names.split(", ") { deck.push(c.clone()) }
+        decks.insert(g, deck)
+    }
+}
+
+fn found_lines(f: Compared) -> Vec<str> {
+    let used = decks_with([f.decks.lookup(o.game) ?? [] for o in f.other])
+    let every = decks_with(f.decks.values())
+    let often: Vec<str> = []
+    let most = used.entries()
+    most.sort_by({ a, b => b.1.cmp(a.1) })
+    for (card, n) in first(most, 40) {
+        let all = every.lookup(card) ?? n
+        // A card that is in most of the other games, and not in many that are the same.
+        if n > 1 && n * 10 > all * 6 && often.len() < 20 { often.push("(${quoted(card)}, $n, $all)") }
+    }
+    ["${f.total} games on both, ${f.other.len()} go another way", "cards in several of them: [${std.text.join(often, ", ")}]"]
+}
+/// In how many decks each card is.
+fn decks_with(decks: [Vec<str>]) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for d in decks {
+        let seen: Set<str> = Set.new()
+        for c in d { if seen.insert(c.clone()) { add(mut out, c, 1) } }
+    }
+    out
+}
