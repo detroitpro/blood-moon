@@ -1,6 +1,6 @@
 # How fast Blood Moon is
 
-Measured on 2027-01-01 with the engine of [`83ebcd851`](https://github.com/detroitpro/blood-moon/commit/83ebcd851), on one desktop computer (Intel i5-11600K, 6 cores, 61 GB). How the speed changed over time stands elsewhere: [performance.html](../performance.html).
+Measured on 2027-01-01 with the engine of [`83ebcd851`](https://github.com/detroitpro/blood-moon/commit/83ebcd851), and the million games with the one after it, on one desktop computer (Intel i5-11600K, 6 cores, 61 GB). How the speed changed over time stands elsewhere: [performance.html](../performance.html).
 
 A **decision** is one answer of a player: play this, block with that, pass. A **random game** is two players with decks drawn from 31,247 cards, who pick among the legal plays at random.
 
@@ -14,6 +14,7 @@ A **decision** is one answer of a player: play this, block with that, pass. A **
 | A Commander game: four players, real decks | **22 ms** |
 | A copy of a whole game | **79 ns** |
 | 1,000 games at once on the server, 2,000 players | **half a core** |
+| Crashes in a million random games | **0** |
 
 ## The numbers in the film
 
@@ -38,7 +39,7 @@ They were measured while other programs kept the computer busy. So the film's bu
 
 ### Hardly a decision that anybody could notice
 
-An average hides the bad moments, and [a million games](#a-million-games-find-what-20000-dont) have worse ones than these. This is every decision of a batch, sorted by time. A picture on a 60 Hz screen stays for 16.7 ms.
+An average hides the bad moments, and [a million games](#a-million-games) have worse ones than these. This is every decision of a batch, sorted by time. A picture on a 60 Hz screen stays for 16.7 ms.
 
 | | Decisions | Half take less than | 99 % | 99.99 % | Longer than 1 ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -98,21 +99,19 @@ One server process with 4 workers, and robots as players with decks from all car
 
 The whole rules engine with the table is one file of 10.1 MB, **3.6 MB compressed**. The records of the cards come on their own, in 256 files.
 
-## A million games find what 20,000 don't
+## A million games
 
-The batch was 1,000,000 random games in 8 processes. It was stopped after 866,571 had begun. Six of the eight processes finished: 750,000 games, **497 million decisions, none refused**, and 717,040 saves that came back the same. The batch also found:
+**1,000,000 random games, 663 million decisions: no crash, no game that stood still, and no answer refused.** 956,056 saves came back the same. 998,771 games ended and 1,220 reached the limit of decisions. The lab stopped the other 9 itself, because one decision took more than 2 seconds. Counted with the engine of [`484229a94`](https://github.com/detroitpro/blood-moon/commit/484229a94), on a busy computer, in 25 minutes.
+
+The first try, on the same day, got to 866,571 games and found what 20,000 games don't. All of it is fixed, and each has a test:
 
 | | How often | Cause |
 | --- | ---: | --- |
-| The program crashed | 1 | Karn Liberated restarts the game. [`restart.blood`](../../engine/state/restart.blood) doesn't carry over that this game lends abilities, so there is no room for them. Game 1784909 |
-| A game never went on | 1 | A Saga has told its last chapter, and another card forbids to sacrifice it. [`check.blood`](../../engine/rules/check.blood) then finds the same thing to do for ever. Game 1206660 |
-| One decision took more than 2 s | 8 | Boards of 256 to 2 million permanents. The worst took 410 s with 202,196 of them, in game 1647852 |
+| The program crashed | 1 | Karn Liberated restarts the game, and the new game had forgotten that its cards give abilities. Game 1784909 |
+| A game never went on | 1 | A Saga had told its last chapter, and another card forbids to sacrifice it. The engine tried again for ever. Game 1206660 |
+| The server refused a good answer | 165, in four runs of 400 games | An ability that no card made, such as more speed or a room of a dungeon, went on the stack. The server looked up a card for it. Since the fix: none in 279,008 answers |
 
-`lab storm CARDS.json 1784909 1784910 known` shows the first one again, in 0.03 s.
-
-The server test found one more: 165 times in four runs of 400 games, a game broke where a player learns which cards they see (`Eyes.learn` in [`duel.blood`](../../apps/duel/duel.blood)). The server goes back one answer then, and keeps the game.
-
-**Until these are fixed, "no crash" is true for 20,000 games and not for a million.**
+**Not fixed: the slowest decisions.** They need boards of 185 to 2 million permanents. The worst took 410 s with 202,196 permanents, in game 1647852 (almost 14 minutes on the busy computer): when many tokens enter and something changes how they enter, the engine copies the whole game once for each of them.
 
 ## Slower than before
 
