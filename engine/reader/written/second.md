@@ -2052,11 +2052,12 @@ The records that the joined lab refused, compiled again after a repair:
 | Hellkite Courser, Pygmy Hippo | A deed that may be declined |
 | Chronomantic Escape, Island Sanctuary, The Last Agni Kai, Phyrexian Purge, Jabari's Influence, Henry Wu, The Black Gate | One more word in the importer |
 | Wandering Archaic, Rock Hydra, Whispersteel Dagger | A small rule each: cards that a player "looks at" and partly reveals, damage that is prevented only in part, and a permission for the graveyard of the player who was hit |
+| Araumi of the Dead Tide | Encore that is given until the turn ends, and a test that pays one card for each opponent |
 | Cmdr. Troi | The test about the hidden hand, which part S wrote and which passes |
 
 Vizier of the Anointed shuffled the library also when its controller didn't want to search. Its record says so now.
 
-Still open, and refused: Araumi of the Dead Tide (until the test of her cost has run), Kotose, Tawnos's Coffin, Unexpected Request, Vazi (Treasure mana that was spent on an ability), Wheel of Sun and Moon, Genesis of the Daleks (the power of what died this turn), Serra's Emissary (a card type that is chosen), Call for Aid, Uba Mask, and 20 older drafts of part L in words that the importer never had: Duplicant, Sokrates, Sunken Palace, Scion of Halaster, Lucy MacLean, Mavinda, Grip of Chaos, Leori, Draugr Necromancer, Falkenrath Gorger, Guile, Concerted Effort, Lwaxana Troi, The Brothers' War, Martyrdom, Cruel Entertainment, C.A.M.P., Long List of the Ents, Nihiloor and Unpredictable Cyclone.
+Still open, and refused: Kotose, Tawnos's Coffin, Unexpected Request, Vazi (Treasure mana that was spent on an ability), Wheel of Sun and Moon, Genesis of the Daleks (the power of what died this turn), Serra's Emissary (a card type that is chosen), Call for Aid, Uba Mask, and 20 older drafts of part L in words that the importer never had: Duplicant, Sokrates, Sunken Palace, Scion of Halaster, Lucy MacLean, Mavinda, Grip of Chaos, Leori, Draugr Necromancer, Falkenrath Gorger, Guile, Concerted Effort, Lwaxana Troi, The Brothers' War, Martyrdom, Cruel Entertainment, C.A.M.P., Long List of the Ents, Nihiloor and Unpredictable Cyclone.
 
 What was wrong, and is repaired:
 
