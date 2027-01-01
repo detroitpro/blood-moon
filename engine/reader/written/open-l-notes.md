@@ -10,7 +10,9 @@ Everything of part L is on the branch `t3/part-l-more`. It contains `t3/part-l-n
 
 Nothing of the engine code behind them was ever compiled. Only the syntax and the names were looked at with `blood map`.
 
-- Compile already in the lab of 981a4c3c, without a new rule, and were cast once: Glyph of Delusion, Ashiok. Necromancy compiled and was cast before its last change, which lets the controller of the creature sacrifice it.
+- Glyph of Delusion compiles in the lab of 981a4c3c, without a new rule, and was cast once.
+- Ashiok compiles there too. It was cast before I repaired its +1, which took the exiled card to the hand.
+- Necromancy compiled and was cast before its last change, which lets the controller of the creature sacrifice it.
 - The Tale of Tamiyo is right only when the copy can cost what the card costs (`SelfManaCost`), and that lab didn't have it. It may also need a `gone` for the replacement in the card file.
 - Aegar needs "a choice between places" from part P.
 - Mistbind Clique uses the new word `declined`. Look at the sacrifice: it has to stay out of the second ability.
