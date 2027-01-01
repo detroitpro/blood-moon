@@ -2031,6 +2031,25 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+| Part M, lab of f20b8ed3 | 8 records, and Sanity Grinding again | All right. |
+| Part L, l-lab-e1 | 11 records | All right. Leyline of Combustion (it hurt its own controller when that player was the target) is since its repair. |
+| Part X, up-lab-3f661b7e | its first group: five records in other words, and 16 cards that play from phase's record | All right. |
+| Parts L, P, T and X, up-lab-3f661b7e | the 50 of their open records that this lab can read | 47 right as written. Triumph of Saint Katherine, Kuroki and Basalt Golem were wrong, see below. |
+| Part K, k-lab-joined-97586f42 | Chandra, North Star, Symbiote Spider-Man, Wakanda Forever!, Xira | Right, Xira since her repair. The Black Gate once more in the joined lab. |
+| Part X, lab._j3 of 4d855600 | its second group of ten | Nine right, and Mirror-Shield Hoplite wrong, see below. |
+| Part R, up-lab-3f661b7e | Garth One-Eye | The form says what I wrote. |
+
+What was wrong, and is repaired:
+
+- **Triumph of Saint Katherine** exiled the top cards also when it had left the graveyard, or when there were fewer than six. Its ruling says that nothing is exiled then.
+- **Homura** came back under its owner's control. Whoever returns it gets it (CR 110.2a).
+- **Kuroki** asked its own controller about the four cards, and a cast that was declined gave the counters too. Now the opponent is chosen first, and "if they don't" is the other branch.
+- **Basalt Golem**: nobody sacrificed the blocker, because the record didn't say that its controller does it.
+- **Xira**: her delayed trigger ended with the turn. It has no such limit.
+- **Veiled Apparition** and **Opal Guardian** stayed enchantments when they became creatures, so they triggered again with every spell. Their rulings say that they are no enchantments any more (CR 205.1a). Veiled Apparition's record is changed in `accepted.json`, and Opal Guardian's is in `open-R.json` until somebody else has read it. The other 19 cards of this family that play are right.
+- **Mirror-Shield Hoplite** (part X, second group) copied the creature and not the backup ability. Part X repairs the importer.
+
+Infinite Reflection copies the creature that it is attached to as the ability resolves, and its ruling says the one that it entered on. That only matters when it moves in between. It is in the list of faults.
 
 ## Part R's four, settled with part X
 
@@ -2080,6 +2099,7 @@ Read in the lab of 981a4c3c, with the rulings.
 | Phyrexian Devourer | The card file adds up every card that was ever exiled with it. The record counts the card that was paid this time. | CR 602.2b |
 | Journey to the Lost City | Right, with a simplification: the die is rolled before the four cards are exiled, so whoever can change the roll doesn't see them first. It is in the list of faults. | CR 706.2 |
 | Urabrask, Can't Stay Away, Eater of Virtue, Syrix, Ms. Marvel, Cairn Wanderer, Evercoat Ursine, Peace in Our Time | Right as written. | |
+
 ## Part M: eight of the last ten cards of its list
 
 Part R wrote its own versions first (521388e6, second-r-m3.json), and then read the compiled forms with the lab of f20b8ed3. All eight stayed as part M wrote them.
