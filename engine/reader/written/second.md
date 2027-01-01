@@ -2017,7 +2017,8 @@ Expectations were written first, at 18:08 and 19:08.
 - **Ertai's Meddling**: the waiting trigger doesn't ask whether the card is still exiled (CR 603.4), so an empty trigger can stay for the rest of the game. No result changes.
 - **Niko, Light of Hope**: the Shards copied the card in exile and not the creature as it last was, which differs for a creature that was a copy or had its back face up (official ruling, CR 608.2h). Told to part Q; the copy has to come before the exile.
 - The other 22 of that lab (`round-tonight`) are right, form against text: Dutiful Knowledge Seeker, Wan Shi Tong, Olórin's Searing Light, Nefarious Lich, Atalya, Bargaining Table, Phyrexian Splicer, Tetzin, Summoner's Egg, Breathstealer's Crypt, Corpseberry Cultivator, Expose the Culprit, Golgari Brownscale, Sheltering Ancient, Niv-Mizzet, Nahiri, Lost Hours, Case of the Pilfered Proof, Jeweled Amulet, Captain America, Battletide Alchemist, Emissary of Soulfire.
-- Ten more come with a third lab.
+- The last ten, read in `round-last` (e7cbd82a9), are right: Maralen, Kentaro, Land Grant, Spellweaver Helix, Urianger Augurelt, Blood Sun, Takklemaggot, Ice Cauldron, Soul Burn, Ertai's Meddling. So are Niko after its repair, and Binding Negotiation, Cloak and Dagger, Wall of Stolen Identity and Storage Matrix with the rules of parts T, L and P.
+- Open, small: cards that **Urianger Augurelt** exiles after his last ability has resolved can't be played in that turn (CR 611.2c). He would have to untap in between.
 
 ## Part R: seven of part Q's cards again, after their repair
 
