@@ -1922,6 +1922,9 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the las
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
 
+## Part M: 27 cards that play from phase's own record
+
+They began to play with the rules of part M's third round, without a record of ours, so nobody had read them. Part R read all 27 with the lab of 4d7c0b72 and found 26 right. Twilight Diviner copied the first creature that fitted, although you choose one of them. It was repaired in the importer in 4d7c0b72, and part R read it again. One gap stays: a creature of the group that has died since can't be chosen (row 152 of the fault list).
 ## Part R: 27 cards of part M's round that play from phase's record
 
 Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twilight Diviner is since part M's repair.
@@ -2010,3 +2013,15 @@ Read in the lab of 981a4c3c, with the rulings.
 | Phyrexian Devourer | The card file adds up every card that was ever exiled with it. The record counts the card that was paid this time. | CR 602.2b |
 | Journey to the Lost City | Right, with a simplification: the die is rolled before the four cards are exiled, so whoever can change the roll doesn't see them first. It is in the list of faults. | CR 706.2 |
 | Urabrask, Can't Stay Away, Eater of Virtue, Syrix, Ms. Marvel, Cairn Wanderer, Evercoat Ursine, Peace in Our Time | Right as written. | |
+## Part M: eight of the last ten cards of its list
+
+Part R wrote its own versions first (521388e6, second-r-m3.json), and then read the compiled forms with the lab of f20b8ed3. All eight stayed as part M wrote them.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of New Phyrexia | Both the same. The last ability of the back also triggers when no creature was tapped, and X is 0 then. | ruling, CR 603.12 |
+| The Book of Vile Darkness | Both the same. Vecna has four triggered abilities, one of them the Book's own, because the Book is exiled too. They stand in the token's own text, so they are copied with it. When the Eye or the Hand that was exiled is really another card or a token, Vecna still has the printed abilities. | text, rulings |
+| Fblthp, Lost on the Range | Mine. A card with a plot cost of its own can use either cost. | ruling, CR 702.170a |
+| Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
+
+Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.
