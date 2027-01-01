@@ -1,6 +1,6 @@
 # The last cards, part B: what was decided
 
-The records wait in `open-last-b.json` until a second reader has read them. A card without a record plays from the card file, with words that the importer has learned.
+New records wait in `open-last-b.json` until a second reader has read them. The second reader agreed with everything in the table below, and its records are in `accepted.json`. A card without a record plays from the card file, with words that the importer has learned.
 
 | Card | Rules | Decided |
 | --- | --- | --- |
@@ -12,3 +12,4 @@ The records wait in `open-last-b.json` until a second reader has read them. A ca
 | Barbarian Guides | CR 702.14a, 702.14c | Every land type can be chosen. Each effect keeps its own type. |
 | The Pandorica | CR 603.7, 702.26 | The permanent comes back with a trigger that can be answered. In its controller's untap step it phases in by itself once the box is untapped. |
 | Tawnos's Coffin | CR 603.7, 303.4g, 400.7 | The draft of part U, with the words that came in since. |
+| The Necrobloom | CR 702.52a | No record. It was refused by mistake: a check read the number of its dredge as that of a trigger, so it depended on the order of the cards. |
