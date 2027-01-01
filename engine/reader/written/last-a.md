@@ -41,9 +41,9 @@ Two more that came over from part B:
 | Card | Rules | Decided |
 | --- | --- | --- |
 | Spectral Shift | CR 612.1, 613.7, 613.8, 702.42a | It needs no record. Each mode asks for its two words as it is carried out, and both can change the same object. Changes of words add up in the order of their timestamps, except that one waits for another that gives it more or fewer words to change. |
-| Swirl the Mists | CR 601.2a, 612.1, 613.1c, 613.8, 707.2 | A spell has the changed words as soon as it is on the stack, so it is offered and aimed with them. A card in a hand or a graveyard, and an ability that is on the stack already, keep theirs. A copy gets the printed text, which then changes too. An older change from the chosen color to another one applies after it. It changes texts also when it has lost its abilities, because that comes in a later layer. |
+| Swirl the Mists | CR 113.6e, 601.2a, 601.2e, 612.1, 612.10, 613.1c, 613.8, 707.2 | A spell has the changed words as soon as it is on the stack, so it is offered and aimed with them. Text that is spliced onto it has them too. A card in a hand or a graveyard, and an ability that is on the stack already, keep theirs. "Cast this spell only if" works in the hand and on the stack, so the printed text and the changed one both have to allow it. A copy gets the printed text, which then changes too. An older change from the chosen color to another one applies after it. It changes texts also when it has lost its abilities, because that comes in a later layer. |
 
-The record of Swirl the Mists waits in `open-last-a.json` for the second reader.
+A second reader has read them too, and the record of Swirl the Mists is in `accepted.json`.
 
 A game with one of the ten cards that change words has every other card once for each text that it can come to have. Two kinds of cards are refused by
 their name in such a game:
