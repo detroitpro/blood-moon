@@ -1976,6 +1976,49 @@ Part Q repaired them in 7e84a50a, and part X read them again with the lab of tha
 Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
 
 Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
+
+## Settled records that the importer refused: five in other words
+
+Part X wrote the rules for 36 settled cards that no lab compiled. Five of those records say the same in other words now, because the importer reads them in that form. Each needs a second reader for the new words, not for what the card does.
+
+| Card | Before | Now |
+| --- | --- | --- |
+| Master Chef | two abilities given to the commander | two replacements for what enters. The second counts the commanders of its own player among "other creatures", for the player whose creature enters |
+| Cloudsteel Kirin | the creature gets two abilities about players | two rules of the Equipment itself, `said_by` the creature, so that "you" is its controller |
+| Idris, Soul of the TARDIS | one ability with abilities and size | two, for the same line |
+| Spirit of Resilience | a choice among the cards that left, then a copy | one instruction. What was printed on the card counts, wherever it is by then (rulings) |
+| Pure Intentions | `ChangeZoneAll` | `ChangeZone` with the same `EventObjects` |
+
+## Part X's second batch and its cards for the last evening
+
+The records are in [open-x-tonight.json](open-x-tonight.json), and nobody else has read them yet. While part X compared the compiled forms with the texts, it found mistakes of its own that no refusal showed:
+
+- Basalt Golem: the creature that blocked wouldn't have been sacrificed, because the ability's controller doesn't control it (CR 701.21a).
+- Wizard's Spellbook: with a 20 no card would have been found, because the exile wasn't linked to the artifact inside a die roll (CR 607.2a).
+- Triumph of Saint Katherine: "put into your graveyard from the battlefield" never triggered. Zodiac Dragon, Enigma Sphinx, Brood of Cockroaches and Unquenchable Fury had the same fault on `main`.
+
+### Part Q's 57 cards of `round-next` (233cb66a), read by part X
+
+How: from the printed texts I wrote down what I expect before I saw the records, then read the compiled forms and the engine's rules behind each new word. For Sakashima the Impostor and The Aetherspark there was no expectation, only the text. No full second record was written, so this is one reading of the forms and not two records that agree.
+
+- 55 are right as they are.
+- **Temporal Extortion** was wrong in that lab: every player is asked, in turn order. Repaired by part Q with a test. I read the repair, not its new form.
+- **Voltaic Visionary**: the version of part Q turned the card back when a second exiled card is played in the same turn. The back face doesn't have the ability (CR 712.8e). Part U's rule stays instead.
+- **Eunuchs' Intrigues** and **Goblin War Cry**: "can't block" changes no characteristics, so it is also for creatures that come later (CR 611.2c). Both of us had it that way, each on their own.
+- **Aid from the Cowl**: a permanent card that isn't put onto the battlefield can go to the bottom too (official ruling).
+- A card that gets jump-start, embalm or unearth, leaves the graveyard and comes back in the same turn keeps it. That is wrong by CR 400.7, rare, and marked in the code.
+- **32 of its cards that play from phase's records** (Access Maze to Xira, and Providence): 31 are right. **Maralen, Fae Ascendant** could cast cards exiled in an earlier turn; part Q had repaired it after that lab was built. For Bone Mask, Sacred Boon and Scars of the Veteran the lab doesn't print the step that follows prevented damage, so that step was read in the importer.
+
+### Part Q's evening group, records and rules read by part X
+
+Expectations were written first, at 18:08 and 19:08.
+
+- **Spellweaver Helix** would have heard the copy that it casts itself, without end: "casts a card" needs `RepresentedByCard` (CR 112.1a and 112.1b: a copy is a spell without a card). Repaired by part Q.
+- **Ertai's Meddling**: the waiting trigger doesn't ask whether the card is still exiled (CR 603.4), so an empty trigger can stay for the rest of the game. No result changes.
+- **Niko, Light of Hope**: the Shards copied the card in exile and not the creature as it last was, which differs for a creature that was a copy or had its back face up (official ruling, CR 608.2h). Told to part Q; the copy has to come before the exile.
+- The other 22 of that lab (`round-tonight`) are right, form against text: Dutiful Knowledge Seeker, Wan Shi Tong, Olórin's Searing Light, Nefarious Lich, Atalya, Bargaining Table, Phyrexian Splicer, Tetzin, Summoner's Egg, Breathstealer's Crypt, Corpseberry Cultivator, Expose the Culprit, Golgari Brownscale, Sheltering Ancient, Niv-Mizzet, Nahiri, Lost Hours, Case of the Pilfered Proof, Jeweled Amulet, Captain America, Battletide Alchemist, Emissary of Soulfire.
+- Ten more come with a third lab.
+
 ## Part R: seven of part Q's cards again, after their repair
 
 Read in part Q's lab of 7e84a50a, with their rulings. Colossal Grave-Reaver, Deadly Cover-Up, Myrkul's Edict, Gluntch, Bold Plagiarist, Hordewing Skaab and Fiery Annihilation are right now. Fork in the Road and Jarad's Orders show what they find. Orvar isn't in that lab.
@@ -1988,6 +2031,30 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+
+## Part R's four, settled with part X
+
+Part X had written its own version of each at 16:29, before it opened part R's.
+
+| Card | Result |
+| --- | --- |
+| Grist, the Hunger Tide | Both records compile to the same form, line by line. |
+| Valki, God of Lies | The same form, after `generic: 0` was added to the price of {X}: without it the importer refuses the record. |
+| Hawkeye, Master Marksman; Tranquil Frillback | The records say the same. My own words for "up to three times" are refused, so here only part R's form was read against the text. It was compiled without `most`, because `shape.blood` didn't know that word yet; with it the two still have to be compiled once. |
+
+## Part X's evening cards, read by part R
+
+Part R read the forms in the lab of landing 2 (3f661b7e4) against text and rulings. 28 records are settled: Captain Benjamin Sisko, The Caretaker, Ultron, Artificial Malevolence, Expel the Unworthy, Evelyn, the Covetous, Courageous Resolve, Lamplight Phoenix, Ghastly Conscription, Jeskai Infiltrator, Triumph of Saint Katherine, Clear the Land, Basalt Golem, Faramir, Prince of Ithilien, Boneyard Parley, Dire Flail, Deep Gnome Terramancer, Glimpse of Tomorrow, Clay Golem, Angelic Arbiter, Noctis, Heir Apparent, Wizard's Spellbook, A Killer Among Us, Immard, the Stormcleaver, Kethis, the Hidden Hand, Case of the Uneaten Feast, Koh, the Face Stealer, The Best of Both Worlds, Behemoth of Vault 0.
+
+- **Basalt Golem** was wrong: nobody sacrificed the creature that blocked. The record needed `player: EventTargetController`. Part X had described that repair here before, but the file didn't have it.
+- **Triumph of Saint Katherine**: the record is right. The rule exiled the six cards also when the card itself was gone, or when the library had fewer than six (official ruling). Part R repaired it in ae1db24db on `t3/part-r-next`.
+- The five settled records in other words (Master Chef, Cloudsteel Kirin, Idris, Spirit of Resilience, Pure Intentions) are right, and so are the 16 cards that play from phase's record with part X's rules.
+- The second group, read by part R in the lab of 4d8556002: Karplusan Minotaur, Gideon Jura, Silver Surfer, Haunting Echoes and Guardian Angel with a record, and Quilled Greatwurm, Jötun Grunt, Varchild's War-Riders and Songcrafter Mage from phase's record, are right.
+- **Mirror-Shield Hoplite** was wrong, found by part R: it tried to copy the creature and not the ability that targets it. `CopySpell` in a trigger for being targeted means the ability now (CR 702.165a, 707.10).
+- **Master Chef** was wrong although its form is right: the number of the second rule asked for "its controller" before the game knew what enters, so it was always 0. Part X's own test showed it, after both of us had read the form (CR 614.12).
+- **Call for Aid** was refused since the join, because another rule for bans on attacks came first. It plays again.
+- **Gideon Jura** says the same in part Q's words since the join (`ForceAttack` for all creatures of `TargetOpponent`), because part Q had written that rule as well. The new form still has to be looked at once.
+- Not read yet: Unexpected Request, Valgavoth's Onslaught, Wandering Archaic.
 
 ## Part L: 60 records of its next round, read by part R
 
@@ -2025,3 +2092,11 @@ Part R wrote its own versions first (521388e6, second-r-m3.json), and then read 
 | Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
 
 Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.
+
+### Part Q's last ten cards (`round-last`, e7cbd82a9), read by part X
+
+All ten are right, form against text and rulings: Maralen, Kentaro, Land Grant, Spellweaver Helix, Urianger Augurelt, Blood Sun, Takklemaggot, Ice Cauldron, Soul Burn and Ertai's Meddling. Right again after a change: Niko, Binding Negotiation, Cloak and Dagger (Entwined), Wall of Stolen Identity and Storage Matrix.
+
+- **Urianger Augurelt**: a card that he exiles later in the same turn isn't in the permission (CR 611.2c). Rare, marked in the code, number 174 in the list of engine faults.
+- **Kuroki**: part T's record gives the counters also when the opponent draws and nothing is cast from the hand, because a declined cast answers "if they don't". The accepted record is part Q's.
+- **Wernog, Rider's Chaplain** isn't settled: its rule changed after the first reading, and part X's notes don't name it.

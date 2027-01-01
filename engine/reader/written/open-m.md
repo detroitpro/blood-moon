@@ -8,6 +8,7 @@ The records of the last evening are in `open-m-tonight.json`, those of the ten c
 | --- | --- |
 | Sword of the Ages | "Exile this artifact and those creature cards": the game doesn't know any more which cards were sacrificed for a cost when the ability resolves, only what they were together (`Chosen.paid`, `paid_power`). The cost itself reads like that of Emrakul's Evangel, and the damage is `TotalPowerOfSacrificed`. |
 | The Pandorica | A delayed trigger that waits for one of two events of its own source ("becomes untapped or leaves the battlefield") and is about a permanent that is phased out. `when_next_event` in `import/steps.blood` refuses it as "a delayed event about another target". `LOAN_STAYS_PHASED` is there for "can't phase in". |
+| Next of Kin | Its record is in `open-m-tonight.json`, and the choice from the hand or the command zone is there (`Target.InHandOrCommand`). Refused as "something else that enters attached": the delayed part has to keep the creature and return the Aura itself, which is `.EnterAttached { what: .Itself, to: .Kept }` in a `Delay` with `keep: .Moved`. |
 
 ## Limits that are known
 

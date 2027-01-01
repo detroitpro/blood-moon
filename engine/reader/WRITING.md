@@ -775,6 +775,7 @@ Triggers and conditions:
 - `SpendManaAsAnyColor` with `input_type` and `output_type` is one color as one other. The `mana_spend_permission` `ColorlessAsAnyColor` of a permission is for that card.
 - `Behold` as a cost with the `action` `ChooseOrWarped`: "choose a creature you control or a warped creature card you own in exile".
 - `SpendManaAsAnyColor` with the `input_type` `White` and `"other_mana":"Colorless"`: all other mana counts only as colorless. The `affected` `OwnNonlandCardsElsewhere` with `SetColor` white is "spells you control and nonland cards you own that aren't on the battlefield".
+- `SpendManaAsAnyColor` with `"one_spell": true` in the statics of a `CreateEmblem` with a duration is "for one spell this turn, you may spend mana as though it were mana of any type". The player says for which spell.
 
 Words for a few cards each:
 
@@ -808,7 +809,7 @@ Part V's words of the last evening:
 - `from_permanent: true` on a `StackAbility` of the `kind` `Activated`: "from an artifact" without the word source means a permanent, so an ability of a card in a hand doesn't count (CR 109.2).
 - `ExileWithAttached` with `note_counters`, and later `ReturnWithAttached` with `enter_tapped` and `noted_counters`: what was exiled with its Auras comes back tapped, with the counters it had. In a delayed trigger its target is `OriginalParentTarget`.
 - `play_origin_qualifier: "ExiledWithSource"` on a `PlayCard` or `SpellCast` trigger: only a card that this object exiled.
-- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
+- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback`, `Escape` or `Harmonize`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
 - `Deed` of `RiseFromEvidence` with a `count`: exile this card and collect evidence, and it returns tapped. `Deed` of `EachSortsTop` with a `count` and a `filter`, and `Deed` of `DealAgain`, are one card each.
@@ -830,6 +831,23 @@ Part V's words of the last evening:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `Deed` `ExileNamesakes` after a `TargetOnly` of a player: their graveyard but basic lands is exiled, and any cards with those names from their library too.
+- `Deed` `BecomeOneThatLeft` with `from: "EventObjects"`, `kinds` and `until: "EndOfTurn"`: this creature may become a copy of one of the cards that the trigger is about.
+- `ShieldForPay` with `cost` and `amount` after an effect with one target: "until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage to it".
+- `Sacrifice` with `player: EventTargetController` in a delayed trigger: the controller of that creature sacrifices it, and not the controller of the ability.
+- `CantBeBlockedBy` with a `filter` of creatures whose `controller` is `{"ChosenPlayer":{"index":0}}` is "can't be blocked by creatures that player controls", after a `Choose` of a player.
+- `BecomeCopy` with the duration `WhileTargetTapped` ends when the creature that was copied untaps or leaves.
+- `GainControl` with the duration `WhileTargetEnchanted` is "for as long as that creature is enchanted".
+- `CounterAdded` with `"or_player": true`, `batched`, the `valid_card` `Permanent` and the `valid_target` `Controller` is "whenever you put one or more counters on a permanent or player".
+- `AdditionalLandDrop` with a `count` of X is for a spell or ability that says "you may play X additional lands this turn".
+- `CastFromZone` with `"caster":{"type":"OwnersOfCardsExiledBySource"}` is "the exiled card's owner may cast that card".
+- `CastFromZone` with the `target` `Typed` `Card`, `Owned` by `ParentTarget` and in the zone `Hand`, and the `optional_player` `ParentTarget`, is "target opponent may cast a spell from their hand". The spell is then `LastCreated`.
+- `AttackedThisTurn` with `"defender":"You"` in a filter is "that attacked you this turn".
+- `AddKeyword` with `{"Protection":"EachColorOfTriggeringSpell"}` is "protection from each of that spell's colors".
+- `ExchangeControl` with a `target_b` whose `Cmc` is `LE` the `ObjectManaValue` of `Target` compares it with `target_a`. The same with `PtComparison` and `Power` is for the power.
+- `GraveyardCastPermission` takes `mana_spend_permission`, like a permission for exile.
+- `ChangeZoneAll` of Auras from your graveyard with a `host_restriction`: only these can be enchanted this way.
+- `Mana` with `AnyCombinationOfObjectColors`, a `count` and the `scope` `Demonstrative` is mana of the colors of the card that was just revealed.
 - `life_amount: ["EQ", 1]` on a `LifeLost` trigger: exactly so much, in one event. With the constraint `EventSourceControlledBy` it is only what a spell or ability takes, and no damage.
 - `same_ability: true` on a trigger: it is the second event of the ability right before it, with the same `execute`. `AbilityUseCountThisTurn` counts both together.
 - `Deed` with the name `TakeFromPile` belongs in a `CreateDrawReplacement`.
