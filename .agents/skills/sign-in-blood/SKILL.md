@@ -20,12 +20,12 @@ Blood keeps what it worked out in a store, so an edit costs only what it reaches
 - **A type that everything names stays narrow and still.** A new variant in such an enum makes Blood look again at all code that can see it: 201 of 201 tests ran again in a small program, and 1 of 201 when that code didn't name the type. So say a new case with the kinds you have before you add a kind, and keep what changes often out of the types that everything imports.
 - **No `Vec<Self>` directly in an enum variant.** Wrap it in a small struct, or `@derive(Eq)` makes a check take seconds to minutes *(0.0.30)*. Split a large enum that derives JSON.
 - **Name a test as a sentence, and a test helper after its file.** A test and a function with the same name collide. Helpers in the test files of one package share their names, also when they are `priv`, and the compiler refuses the whole run with `duplicate_definition`. 27 of our agents ran into it.
-- **A chore is Blood too.** A job that keeps a rule of the project (a queue, a landing, a check for doubled names) is a package in the repository, started with `blood run`. Ours were 147 scripts in Python and shell outside of it, so a clone got the rules and not the tools.
+- **A chore is Blood too.** A job that keeps a rule of the project (a queue, a landing, a check for doubled names) is a package in the repository, started with `blood run`. Ours were 940 scripts in Python and shell outside of it, so a clone got the rules and not the tools. The ones that were still needed took four agents one afternoon to write again in Blood, each proven against the old script on the same input.
 
 ## What the compiler lets through
 
-- **Two flags with one bit.** When two branches each add a flag with the same bit, Git joins them without a conflict, and Blood says nothing. Write one test per set of flags: every bit is used once, and the set fits its mask. A mask that is full traps when the program runs (`shift_out_of_bounds`).
-- **An arm that never runs.** A `match` arm with a guard, below an arm with the same pattern and no guard, is dead. No warning says so. After a merge, read the arms of every `match` that both sides touched.
+- **Two flags with one bit.** When two branches each add a flag with the same bit, Git joins them without a conflict, and Blood says nothing. Write one test per set of flags: every bit is used once, and the set fits its mask. Blood refuses a constant `1 << n` that doesn't fit its type, but a shift by a number that is worked out while the program runs traps there (`shift_out_of_bounds`).
+- **An arm that never runs.** Blood refuses an arm below the same pattern without a condition. What it lets through is the same pattern with the same condition twice, and the second never runs *(0.0.30)*. We had five of those, left over by merges. After a merge, read the arms of every `match` that both sides touched.
 - **`blood check` is not `blood build`.** Twice the build refused what the check had accepted. Build before you say it is done.
 
 ## Commands and the store
@@ -33,18 +33,20 @@ Blood keeps what it worked out in a store, so an edit costs only what it reaches
 - **While you work: `blood test` for the test files you touched.** The whole suite runs once, on the joined state, before a landing. When every worker ran all of it before every report, 91,000 tests were picked in 42 runs and 7,900 came from the store.
 - **Before a commit: `blood check` and `blood lint`, always of everything** *(0.0.30)*. Blood only keeps the result of a check of everything. After a check of one folder it writes nothing, so each later check repeats all work since the last check of everything: 55 to 92 seconds each time instead of 0.1.
 - **The first error after a merge goes before anything else.** A check that finds an error keeps nothing either.
+- **While new code still has errors, compile only the new code.** `blood run NEW.main` or `blood test NEW_FILE` shows the next error in under a second. A check of everything that failed took two minutes each time, because it keeps nothing. Check everything when the new part is clean.
 - **In doubt, check before you test.** `blood test` on code with a type error stayed silent for 9 minutes once and for an hour once *(0.0.30)*. `blood check` says it in seconds, and `blood map FILE` finds a lost brace in 4.
-- **Where tests run, nothing else happens.** An edit or a second Blood command in that folder cancels the run. The tests that are left say "superseded before execution", and the last line still says `failed=0` *(0.0.30)*. 13 of our agents took that for a pass. Read `refused=0` as well, and give a long run a checkout of its own at a fixed commit.
+- **Where tests run, nothing else happens.** An edit, together with a Blood command in that folder that picks it up, cancels the run. The tests that are left say "superseded before execution", and the last line still says `failed=0` *(0.0.30)*. 13 of our agents took that for a pass. Read `refused=0` as well, or the exit status: it is 2, and a pipe such as `| tail` loses it. Give a long run a checkout of its own at a fixed commit.
 - **A time limit belongs to a test, not to the run.** `BLOOD_TEST_TIMEOUT_MS=60000` names the test that hangs. A limit around a whole run threw the run away at least eight times.
 - **Build with `--dev` while you work.** One tool ran after 26 seconds instead of 6 minutes. `blood test` is a dev build already.
 - **Read Blood's warnings, they name the cure.** One about the limit of the store was printed 155 times, and the limit was raised 51 hours after the first.
 
 ## A new checkout or machine
 
-- **Give the store room: `BLOOD_CACHE_MAX_GB`.** Blood's limit is 10 GB for all checkouts of a machine together. With 55 checkouts of 2 GB each they kept throwing each other's results away. We set 60.
+- **Give the store room: `BLOOD_CACHE_MAX_GB`.** Blood's limit is 10 GB for all checkouts of a machine together. With 55 checkouts of 2 GB each they kept throwing each other's results away. We set 60. The limit counts for the one store that all checkouts share, so a low value in a single shell throws away results for every checkout. `blood --json cache prune --dry-run` says the size and the limit, and deletes nothing.
 - **A new checkout starts cold, so give it a warm store.** Its first check and build took 7 to 15 minutes. Copy a full store with `cp -a` and pass the copy with `--db DIR` or `BLOOD_DB`.
 - **For CI, set `BLOOD_DB` from the very first run** *(0.0.30)*. Only a store that was made that way is used again in a fresh clone. Otherwise Blood starts over without a word. Then measure whether the kept store pays: after a push that changed a basic type, our tests took 545 seconds with it and 489 from nothing, so our CI starts from nothing, as ten jobs at the same time.
-- **Every heavy command goes through one queue that looks at the free memory.** One test run took 6 to 9 GB. With 18 jobs at once the load was 109, and the kernel killed three runs.
+- **Every heavy command goes through one queue that looks at the free memory.** One test run took 6 to 9 GB. With 18 jobs at once the load was 109, and the kernel killed three runs. Ours is 190 lines of Blood: [turn.blood](https://github.com/detroitpro/blood-moon/blob/main/apps/work/turn.blood). A place is a file with a lock that the system takes back when its holder dies.
+- **Let a program say whether a machine is ready.** The version that runs, room in the store, whether a second check has nothing to do, free memory. Ours prints one line for each, `ok` or `FIX` with what to set: [doctor.blood](https://github.com/detroitpro/blood-moon/blob/main/apps/work/doctor.blood).
 - **Fewer agents when their parts touch.** Going from 13 to 4 emptied the queue within two minutes. Join their work once, with one check, one build and one test run for all of it.
 
 ## A new version of Blood

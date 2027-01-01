@@ -1,6 +1,6 @@
 # Writing card records
 
-Run `bench card "CARD"` to see the current printed text, rulings, and phase record.
+Run `blood run bench.main -- card "CARD"` to see the current printed text, rulings, and phase record ([the workbench](../../docs/ENGINE.md#the-workbench)).
 Find a playable card with a similar interaction and inspect its record the same way.
 Check targets, choices, timing, durations, and references between instructions against the rulings.
 If the meaning or its representation is unclear, leave the card out and report the open question.

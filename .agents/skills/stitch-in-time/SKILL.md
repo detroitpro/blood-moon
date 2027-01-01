@@ -24,9 +24,9 @@ Do the steps in this order. The machine comes last.
    | What you see | Why | Cure |
    |---|---|---|
    | The check before this one was of a folder, or it found an error | Blood keeps only a check of everything that passes *(0.0.30)* | Fix the first error, then check everything once |
-   | `shared cache remains at .. (above .. cap)` | The store is full and throws results away. The limit is 10 GB for all checkouts together | `BLOOD_CACHE_MAX_GB=60`, or what your disk allows |
+   | `shared cache remains at .. (above .. cap)` | The store is full and throws results away. The limit is 10 GB for all checkouts together | `BLOOD_CACHE_MAX_GB=60`, or what your disk allows. `blood --json cache prune --dry-run` says the size and the limit, and deletes nothing |
    | A new checkout, or a fresh clone in CI | It has no store. The first check and build took 7 to 15 minutes | Copy a full store with `cp -a` and pass it with `--db DIR`. In CI, set `BLOOD_DB` from the very first run *(0.0.30)* |
-   | "superseded before execution", or `refused` above 0 | An edit or a second Blood command in the folder cancelled the run | Leave the folder alone, or give the run a checkout of its own |
+   | "superseded before execution", or `refused` above 0 | An edit, and a Blood command in the folder that picked it up, cancelled the run. Its exit status is 2 | Leave the folder alone, or give the run a checkout of its own |
    | Most tests run again with nothing changed | A test that reads a `std.cell.Cell` isn't taken from the store *(0.0.30)*, and Blood's issue 3015 names more such types. With us that was 3,701 of 5,037 | We have none yet. `blood test --json` says for each test whether it was `cached`, so you know it is this and not your edit |
 
 3. **If the second run was free, the time is in the shape of the code.** Make a small edit, run the profile again, and read the line `frontier_top`. `kind=stall ms=74613 max_ring=130` means that everything waited 75 seconds for one circle of 130 functions.
