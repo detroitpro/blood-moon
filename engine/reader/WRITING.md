@@ -831,3 +831,10 @@ Words of part W's evening:
 - `declined` on a step with `WhenYouDo` is what happens when nothing was done. It belongs to the instruction before, and not to the new ability.
 - `EachPledges` with two `options` is what each player chooses as a permanent enters, and the property `ControllerPledged` with `which` 0 or 1 asks for it.
 - Deeds: `DrainTarget` with an `amount`, `HitOpponentsHarder` with `times`, `ReturnAsYouUntap`, `CollectAnyEvidence`, and `BorrowCommander`, after which `GoHome` with a `target` sends that commander back.
+- `Landwalk` takes `ChosenType`, after a choice of a land type. `Saddle` and `Unearth` can be given: `Unearth` and `Embalm` until end of turn, to the cards in a graveyard now or to one target there. `JumpStart` can be given as flashback is.
+- A cost `Sacrifice` with `half: "Up"` is half of those, rounded up. `CantBeAttacked` is a static mode for a planeswalker.
+- `AttachToPlayerAsTurned` is a static mode of an Aura with enchant player: as a permanent turns into it, its controller chooses a player for it.
+- `ManaSpentToCast` with the scope `ResolvingActivation` takes `DistinctColors`: how many colors were spent on this activated ability.
+- `TriggerEventManaType` takes a `count`. `PropertyAggregate` with `ManaSymbolCount` also takes cards in a graveyard, with the function `Sum`. A mana restriction can be `FaceDownSpell`.
+- `Deed` with the name `DestroyForLife` (`filter`), `FindNamesakes` with `creatures: true`, and `WearFromGrave`, whose Auras the next steps name `TrackedSet`.
+- `TriggeringSpellMatchesFilter` is also a condition in a delayed trigger for the next spell. With `DifferentTargetPlayers`, `optional` on a trigger means all of the modes or none.
