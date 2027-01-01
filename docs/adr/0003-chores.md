@@ -37,4 +37,4 @@ Contents decide and not times, a chore that makes the same thing again doesn't w
 
 ## When to look again
 
-When CI spends more than a few minutes on work that another machine has already done, or when Blood gets a cache for that ([#6522](https://github.com/anomalyco/blood/issues/6522)).
+Looked at again on 2027-01-01: [ADR 0012](0012-fast-ci.md). Next time when Blood gets a cache for that ([#6522](https://github.com/anomalyco/blood/issues/6522)).

@@ -199,7 +199,7 @@ One person plays both seats on one screen. That tests the whole table without a 
 | Work that isn't Blood code | [`chores`](../packages/chores), a small runner of our own ([ADR 0003](adr/0003-chores.md)), and our jobs in [`apps/work`](../apps/work/work.blood). `systo` solves another problem |
 | Checks that only get better | [`ratchet`](../packages/ratchet) ([ADR 0004](adr/0004-ratchet.md)), our rules in [`apps/house_rules`](../apps/house_rules/rules.blood), and the numbers in [`ratchet.txt`](../ratchet.txt) |
 | The number of cards | `blood run work.main -- count`. It is in [`ratchet.txt`](../ratchet.txt) |
-| CI | [`check.yml`](../.github/workflows/check.yml): five commands. Each was run in a clean clone. It hasn't run on GitHub yet |
+| CI | [`check.yml`](../.github/workflows/check.yml): ten jobs at the same time, each under five minutes ([ADR 0012](adr/0012-fast-ci.md)). [`speed.yml`](../.github/workflows/speed.yml) counts instructions once a night |
 | Packages | A README for each, with examples that are compiled, and whole programs in [`examples/`](../examples) |
 
 **Exit:** a stranger can install `browser` and `rooms` from the README alone.
