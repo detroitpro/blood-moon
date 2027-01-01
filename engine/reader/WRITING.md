@@ -883,3 +883,17 @@ Words of part W's evening:
 - `TriggerEventManaType` takes a `count`. `PropertyAggregate` with `ManaSymbolCount` also takes cards in a graveyard, with the function `Sum`. A mana restriction can be `FaceDownSpell`.
 - `Deed` with the name `DestroyForLife` (`filter`), `FindNamesakes` with `creatures: true`, and `WearFromGrave`, whose Auras the next steps name `TrackedSet`.
 - `TriggeringSpellMatchesFilter` is also a condition in a delayed trigger for the next spell. With `DifferentTargetPlayers`, `optional` on a trigger means all of the modes or none.
+- Given `Madness` has the cost `SelfManaCost` and is for cards with the properties `Owned` and `OffBattlefield`.
+- A replacement with the `event` `Counter` is about a spell that a spell or ability of its player would counter: `ChangeZone` to exile, and then an `optional` `CastFromZone` in the mode `Play`.
+- A `Draw` replacement takes `draw_cause`: `CyclingOfAnotherNonland`. `TriggeringSource` in its text is the cycled card.
+- `ChangeZoneAll` of a `TrackedSet` to the bottom of a library in a `random_order`, after `ExileFromTopUntil` and an offer to cast the card: all the exiled cards that weren't cast, and not only the last one.
+- `mana_spend_permission` `SnowAsAnyColor` is for a static permission that isn't free. `TriggerOnSpend` with `abilities_too` copies an ability as well.
+- The trigger mode `PutOnStack` hears what comes onto the stack with its targets. `AbilityActivated` takes the condition `ManaFromSourceSpent` with a `source_filter`, also for mana abilities.
+- `SearchLibrary` for one card and then `CastFromZone` of `ParentTarget` `DuringResolution` casts it out of the library. Write the `Shuffle` after it.
+- `CastCopyOfCard` takes the `copier` `TriggeringPlayer`, and as its target an `And` of `ExiledBySource` and the kinds of cards that are copied.
+- `Ward` with `Discard` takes a `filter` for the card.
+- `PlayFromGraveyard` takes `graveyard_destination_replacement` and a `cast_cost_modifier` with `unless`: the spells that don't cost more. That can be asked of their targets.
+- `NoSpellCastWithMana` with a `source_filter`, next to the property `ManaSpentFrom`, is for the first spell each turn that such mana was spent on.
+- `ExileTop` with `exiler_may_play`: whoever exiled the cards looks at them and plays them. `actor` is another player who exiles your cards.
+- `Deed` with the name `CastEnchantedCopy` (`filter`) is for an Aura on a card in a graveyard: a copy of that card is cast, the card is exiled, and the Aura moves to another card like this.
+- The static mode `WearsTopOfGraveyard` of `SelfRef`: the full text of the creature card on top of its controller's graveyard, and its own first activated ability besides.
