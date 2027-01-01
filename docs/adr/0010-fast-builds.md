@@ -42,3 +42,5 @@ What doesn't help: calling the giant through a function value (Blood sees throug
 ## When a build is slow again
 
 Run it with `BLOOD_QUERY_PROFILE=1`. `frontier_top ... kind=stall ms=74613 max_ring=130` means that everything waited 75 seconds for one circle of 130 functions. Look for its longest function with the most branches.
+
+**First look whether Blood uses its store at all.** Run the same check twice with `BLOOD_QUERY_PROFILE=1`. The second one has to say `path=checkout_edit edits=0`. When it says `path=overlay` and the same number of edits again, Blood has stopped writing its store for this folder and starts from nothing each time, without a word: two minutes for what takes six seconds. That happened to two folders in the night of 2027-01-01. We don't know why. The cure: move `k2` and `k2-cache` in `~/.cache/blood/v1/ws/<the folder's store>/f47/` aside. The next check fills a new one.
