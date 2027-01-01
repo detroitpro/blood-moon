@@ -17,7 +17,7 @@ Of those 219 seconds 187 are analysis, before any code is made. For most of it o
 
 ## What we did wrong
 
-1. **Giant functions.** `do_effect` had 2,732 lines with a case for every effect, and the importer's `chain` 909 lines with 328 branches. Blood analyses a function as one piece, on one core. The time grows faster than the length: in a small test program 150 cases took 1.3 seconds and 300 took 8. The same 300 cases in functions of their own took 0.4. The two circles of functions around our giants took 41 and 75 seconds, and everything else waited.
+1. **Giant functions.** `do_effect` had 2,732 lines with a case for every effect. Blood analyses a function as one piece, on one core. The time grows faster than the length: in a small test program 150 cases took 1.3 seconds and 300 took 8. The same 300 cases in functions of their own took 0.4. The circle of functions around it took 41 seconds, and everything else waited. A second circle, in the importer, took 75.
 2. **Everybody knows every type.** The book of all cards holds the lists of effects, conditions and so on directly, and nearly nine tenths of the rules code takes the book. So a new kind of effect makes Blood look at nearly all of it again. In the small program a new kind reran 201 of 201 tests when the book names the type, and 1 of 201 when it doesn't.
 3. **Too much at once, and cold folders.** Up to seven builds shared twelve threads, which doubled the time. Each agent had a folder of its own, and Blood's store stayed at its limit of 10 GB for more than fifty of them, so old results were thrown away.
 
@@ -26,10 +26,11 @@ What doesn't help: calling the giant through a function value (Blood sees throug
 ## Decision
 
 1. **No function of the engine grows beyond 300 lines.** A new case is a function of its own, and one line in the `match`. `house_rules` counts the longest function and all lines beyond 300 and compares them with `ratchet.txt`. Both can only go down.
-2. **`do_effect` is split now**, by a script that moved its cases and changed none. Its part of the analysis went from 41 to 2.4 seconds. `chain`, `effect`, `condition`, `measure` and the others follow, the most expensive first.
-3. **The book stops naming the types of rules.** That needs care, because reading an effect must not get slower. It is tried with one list first, after the cards are in, and it stays only when a new kind reruns few tests and the games are as fast as before.
-4. **Few folders, and warm ones.** `BLOOD_CACHE_MAX_GB=60` on the workstation. A new folder starts with a copy of a full store: `cp -a` it, and give it with `--db`. At most three builds at a time.
-5. **Before a landing every test runs once.** During work only what a change reaches.
+2. **`do_effect` is split now**, by a script that moved its cases and changed none. Its part of the analysis went from 41 to 2.4 seconds.
+3. **The importer's circle is still open.** Splitting its two longest functions, `effect` and `chain`, was tried and changed nothing, so the length isn't the reason there. 145 functions change one record with 166 fields, `Reading`. Whether that is it has to be measured first.
+4. **The book stops naming the types of rules.** That needs care, because reading an effect must not get slower. It is tried with one list first, after the cards are in, and it stays only when a new kind reruns few tests and the games are as fast as before.
+5. **Few folders, and warm ones.** `BLOOD_CACHE_MAX_GB=60` on the workstation. A new folder starts with a copy of a full store: `cp -a` it, and give it with `--db`. At most three builds at a time.
+6. **Before a landing every test runs once.** During work only what a change reaches.
 
 ## When a build is slow again
 
