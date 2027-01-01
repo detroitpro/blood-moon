@@ -14,7 +14,7 @@ New records wait in `open-last-b.json` until a second reader has read them. The 
 | Tawnos's Coffin | CR 603.7, 303.4g, 400.7 | The draft of part U, with the words that came in since. |
 | The Necrobloom | CR 702.52a | No record. It was refused by mistake: a check read the number of its dredge as that of a trigger, so it depended on the order of the cards. |
 
-The second group, not read yet:
+The second group. The second reader agreed with all of it too, and its records are in `accepted.json`:
 
 | Card | Rules | Decided |
 | --- | --- | --- |
