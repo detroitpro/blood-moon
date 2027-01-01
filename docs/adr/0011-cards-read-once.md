@@ -1,6 +1,6 @@
 # 0011: A card is read once
 
-**Status: accepted**, 2027-01-01. 20,000 random games with two players take 9.7 seconds instead of 21.7, with eight processes at once. A single run of random games starts in 0.02 seconds instead of 3.
+**Status: accepted**, 2027-01-01. 20,000 random games with two players take 10.0 seconds instead of 21.7, with eight processes at once. A single run of random games starts in 0.02 seconds instead of 3.
 
 ## What we measured
 
@@ -32,7 +32,7 @@ A game needs about 60 different cards, and each of them is read from its record 
 
 ## What was asked of it
 
-- Random games take at least 20 % less time on the clock: 55 %. Ordinary games don't read cards and take as long as before.
+- Random games take at least 20 % less time on the clock: 54 %. Ordinary games don't read cards and take as long as before.
 - The importer doesn't know about it, and a new field in a card needs no work here.
 
 ## What this is not yet
