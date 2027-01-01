@@ -1,0 +1,128 @@
+/// The cards of the random games, compiled once and kept in a file (ADR 0011).
+///
+/// Reading the card data and compiling every card takes seconds, and each of the many runs of random games did it again. The first run with
+/// this program and this card data writes the file. Every other one opens it in a few milliseconds, and the system keeps one copy for all.
+namespace lab
+
+/// Where something is in the file.
+@derive(Copy) priv struct Part { from: u64, len: u64 }
+priv const NOWHERE: Part = Part { from: 0, len: 0 }
+priv fn part_of(p: Part, file: [u8]) -> [u8] from { file } { file[p.from..p.from + p.len] }
+
+/// Everything that random games with ordinary decks need.
+priv struct PoolFile { pool: Vec<Pooled>, names: Vec<cards.NameEntry>, whole: u64 }
+
+priv const POOL_FOLDER: str = "/tmp/blood-moon-lab"
+priv const POOL_MAGIC: u32 = 0x4c4f_4f50
+/// So many of these files are kept: each new build of this program makes another one.
+priv const POOLS_KEPT: u64 = 4
+
+/// The file for this program, this card data and these records, which is written when it isn't there.
+priv fn open_pool(cards_path: str) -> std.ReadMap needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let path = "$POOL_FOLDER/${pool_key(cards_path)?}.pool"
+    if !std.sys.Fs.exists(path)? {
+        let bytes = make_pool(cards_path)?
+        // Without the file everything works as well, only slower.
+        let kept: Option<()> = try { keep_pool(path, bytes)? }
+        if kept.is_none() { std.sys.Stdio.eprintln("the compiled cards can't be kept in $POOL_FOLDER"); return std.ReadMap.from_vec(bytes) }
+    }
+    std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+}
+priv fn close_pool(move file: std.ReadMap) { try { (move file).close()? } catch { _ => {} } }
+/// A number for the content of all that the file depends on. The program itself is one of them, because the places in a compiled card are its own.
+priv fn pool_key(cards_path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let key: u64 = 0
+    for path in ["/proc/self/exe", cards_path.clone(), reader.WRITTEN_PATH, reader.CHECKED_PATH] {
+        if !std.sys.Fs.exists(path)? { key = std.hash.xxh64([0u8], key); continue }
+        let file = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+        key = std.hash.xxh64(file.view_of(), key)
+        close_pool(move file)
+    }
+    "$key"
+}
+/// Several runs can write at once. Each has a name of its own until the file is whole.
+priv fn keep_pool(path: str, bytes: Vec<u8>) needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(POOL_FOLDER)? { std.sys.Fs.create_dir(POOL_FOLDER)? }
+    let own = "$path.${std.sys.Clock.now()}"
+    std.sys.Fs.write(own, bytes)?
+    std.sys.Fs.rename(own, path)?
+    let all: Vec<(i64, str)> = []
+    for x in std.sys.Fs.list(POOL_FOLDER)? {
+        if !x.name.ends_with(".pool") { continue }
+        all.push((std.sys.Fs.stat("$POOL_FOLDER/${x.name}")?.modified.ns, x.name.clone()))
+    }
+    all.sort_by { a, b => std.Ord.cmp(b.0, a.0) }
+    for i in POOLS_KEPT..all.len() { std.sys.Fs.remove("$POOL_FOLDER/${all[i].1}")? }
+}
+
+/// Reads and compiles every card that can be in a random deck.
+priv fn make_pool(cards_path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let written = accepted_written()?
+    let bytes = std.sys.Fs.read(cards_path)?
+    let backs = import.Backs.read(bytes)?
+    let names: buf<u8> = std.buf.new<u8>()
+    bind.Pack.pack(import.card_names(bytes, .Some(written))?, mut names)
+    let names = (Vec { items: names })
+    let empty = cards.Blank.new()
+    let (table, rest) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let (whole, count): (u32, u32) = (0, 0)
+    let lands: Vec<std.bytes.Bytes> = [std.bytes.Bytes.new() for _b in BASICS]
+    let all = std.json.Cursor.new(bytes)
+    let doc = std.json.Doc.new()
+    while all.next_field()? is .Some(f) {
+        if import.is_back(f.value)? { continue }
+        import.read_record(mut doc, backs.whole(f.value)?, .Some(written))?
+        let book = cards.Book.to_link(1)
+        let gaps: Vec<str> = []
+        let n = import.card_roughly(doc.root(), mut gaps, mut book) catch { import.Unsupported { .. } => continue }
+        if gaps.len() > 0 { continue }
+        whole += 1
+        let p = book.card(n)
+        let name = (doc.root().get("name") ?? continue).as_str() ?? continue
+        let land = for i in 0..BASICS.len() { if name == BASICS[i] { break i } } else { BASICS.len() }
+        if land == BASICS.len() && (p.is(.Land) || p.cost is .None || (p.cost ?? cards.FREE).value() > 7) { continue }
+        let json = std.text.from_utf8_lossy(doc.raw())
+        let made: Vec<u8> = match import.compile_again(doc.root(), book, n, empty) { .Ok(x) => x.bytes, .Err(_) => [] }
+        let row = std.bytes.Bytes.new()
+        row.push_u32_le(p.colours.to_u32() | (if import.changes_words(json) { 256 } else { 0 }))
+        for x in [name.len(), json.len(), made.len()] { row.push_u32_le(x.to_u32()) }
+        let own = std.bytes.Bytes.new()
+        own.push_str(name)
+        own.push_str(json)
+        own.push_bytes(made)
+        // The basic lands come after the cards that are drawn by lot, and each of them is there once.
+        if land < BASICS.len() { row.push_bytes(own.view_of()); lands[land] = row; continue }
+        count += 1
+        table.push_bytes(row.view_of())
+        rest.push_bytes(own.view_of())
+    }
+    for x in lands { table.push_bytes(x.view_of()[0..16]); rest.push_bytes(x.view_of()[16..]); count += 1 }
+    let out = std.bytes.Bytes.with_capacity(16 + names.len() + table.len() + rest.len())
+    for x in [POOL_MAGIC, count, names.len().to_u32(), whole] { out.push_u32_le(x) }
+    out.push_bytes(table.view_of())
+    out.push_bytes(names[..])
+    out.push_bytes(rest.view_of())
+    out.into_vec()
+}
+priv fn read_pool(file: [u8]) -> PoolFile fails { std.sys.IoError } {
+    let bad = std.sys.IoError { path: POOL_FOLDER, kind: .Invalid }
+    if file.len < 16 || std.bytes.load_u32_le(file, 0) != POOL_MAGIC { fail bad }
+    let count = std.bytes.load_u32_le(file, 4).to_u64()
+    let at = 16 + count * 16
+    let named = Part { from: at, len: std.bytes.load_u32_le(file, 8).to_u64() }
+    at += named.len
+    let pool: Vec<Pooled> = Vec.with_capacity(count)
+    for i in 0..count {
+        let row = 16 + i * 16
+        let kind = std.bytes.load_u32_le(file, row)
+        let parts: [Part; 3] = [NOWHERE; 3]
+        for k in 0..3u64 { let len = std.bytes.load_u32_le(file, row + 4 + k * 4).to_u64(); parts[k] = Part { from: at, len }; at += len }
+        pool.push(Pooled { name: std.text.from_utf8_lossy(part_of(parts[0], file)), colours: (kind & 255).to_u8(), hides: i + BASICS.len() < count, json: "", changes: kind & 256 != 0, record: parts[1], made: parts[2] })
+    }
+    if at != file.len { fail bad }
+    let names: Vec<cards.NameEntry> = try {
+        let r = bind.reader(part_of(named, file))?
+        bind.Pack.unpack(part_of(named, file), mut r)?
+    } catch { _ => fail bad }
+    PoolFile { pool, names, whole: std.bytes.load_u32_le(file, 12).to_u64() }
+}
