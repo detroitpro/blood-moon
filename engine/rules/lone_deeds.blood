@@ -1,0 +1,134 @@
+/// Instructions that one card has. See `rules/card_deeds.blood`.
+namespace rules
+
+/// "Shuffle your hand, your graveyard, and all permanents you own into your library", whoever controls them. Tokens leave the battlefield too.
+priv fn shuffle_own(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let all: Vec<state.Obj> = [o for o in s.battlefield() if s.object(o).owner == you]
+    for o in s.own(you, .Hand) { all.push(o) }
+    for o in s.own(you, .Graveyard) { all.push(o) }
+    all.sort()
+    shuffle_cards(t, all, [you], mut r, mut s)?
+}
+
+/// "If that opponent's speed is greater than each other player's speed, reduce that opponent's speed by 1. This effect can't reduce their
+/// speed below 1." That opponent controlled the target.
+priv fn slow_fastest(mut r: Resolving, mut s: state.State) {
+    r.done = false
+    let all = players(.TargetController(0), r, s)
+    if all.len() != 1 { return }
+    let seat = all[0]
+    let speed = s.player(seat).speed
+    if speed <= 1 { return }
+    for i in 0..s.seats() {
+        let other = state.Seat { n: i }
+        if other != seat && !s.player(other).out && s.player(other).speed >= speed { return }
+    }
+    state.commit(mut s, .Speed { seat, to: speed - 1, mark_sped: false })
+    r.done = true
+}
+
+/// "Put a card you put into your graveyard this way into your hand": the one that the trigger is about.
+priv fn take_dread(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.done = false
+    let .Object { object, .. } = r.about else { return }
+    if s.thing(object) != r.about || !(s.object(object).zone is .Graveyard) { return }
+    move_all(t, [object], .Hand, mut s)?
+    r.done = s.object(object).zone is .Hand
+}
+
+/// "You may attach a Curse attached to you to one of your opponents." Nothing is targeted (CR 303.4e, 701.3a).
+priv fn pass_aura(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.done = false
+    let you = r.eye.you
+    let foes = [seat for seat in others_of(s, you) if !s.teammates(you, seat) && !s.player(seat).out]
+    let able = [s.thing(o) for o in s.battlefield() if s.enchanted_player(o) == .Some(you) && fits_filter(t, s, what, o, r.eye) && foes.any({ seat => can_enchant_player(t, s, o, seat) })]
+    if able.is_empty() { return }
+    let picked = choose_things(you, r.eye.spell, able, 1, 1, [])?
+    let .Object { object, .. } = picked[0] else { return }
+    let open: Vec<state.Thing> = [.Player(seat) for seat in foes if can_enchant_player(t, s, object, seat)]
+    let whom = choose_things(you, r.eye.spell, open, 1, 1, [])?
+    let .Player(seat) = whom[0] else { return }
+    state.commit(mut s, .AttachToPlayer { object, seat })
+    r.done = true
+}
+
+/// How many planeswalker types there are among them (CR 205.3j).
+/// shortcut: types that an effect adds or takes away don't count.
+priv fn planeswalker_types_among(t: cards.Book, s: state.State, all: [state.Obj]) -> i32 {
+    let seen: Vec<node_table.Text> = []
+    for o in all {
+        let own = printed(t, s, o).subtypes
+        for i in 0..own.count {
+            let name = t.subtype(own, i)
+            if cards.subtype_kinds(t.text(name)) == cards.Kinds.of([.Planeswalker]).bits && !seen.contains(name) { seen.push(name) }
+        }
+    }
+    seen.len().to_i32()
+}
+
+/// How many card types something has in common with the cards that this permanent exiled.
+priv fn kinds_shared_with_exiled(t: cards.Book, s: state.State, on: state.Obj, e: Eye) -> i32 {
+    if on == state.NOTHING || e.source == state.NOTHING { return 0 }
+    let source = state.Thing.Object { object: e.source, incarnation: if e.source_inc != 65535 { e.source_inc.to_u32() } else { s.object(e.source).incarnation } }
+    let bits = 0u32
+    for o in s.exile() { if s.was_exiled_by(o, source) && !s.exile_face_down(o) { bits |= without_size(t, s, o).kinds.bits } }
+    (bits & without_size(t, s, on).kinds.bits).popcount().to_i32()
+}
+
+/// "Choose a source you control and flip a coin." The source comes first (CR 609.7).
+priv fn gamble_on_source(t: cards.Book, what: cards.FilterId, flip: cards.Effects, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.picked = damage_guard_sources(t, s, what, .Picked, false, true, r)?
+    if r.picked.is_empty() { r.done = false; return }
+    for i in 0..flip.count { do_step(t, t.effect(flip, i), mut r, mut s)? }
+}
+
+/// "Search target opponent's library for an instant or sorcery card. You may cast that card without paying its mana cost. Then that player
+/// shuffles." The card is cast from that library (rulings).
+priv fn heist_and_cast(t: cards.Book, what: cards.FilterId, cast: cards.Effects, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let whose = players(.Target(0), r, s)
+    if whose.len() != 1 { return }
+    let (you, library) = (r.eye.you, whose[0])
+    if !search_forbidden(t, s, you, you) {
+        let (control, grants) = control_library_search(t, you, library, mut s)
+        searching_library(t, you, library, mut r, mut s)
+        let limit = search_limit(t, s, you)
+        let fits = library_matches(t, s, library, limit, what, r.eye, r)
+        let search_view: Option<SearchView> = if s.decision_maker(you) != you { .Some(SearchView { library, limit }) } else { .None }
+        let found: Vec<state.Obj> = if fits.is_empty() && search_view.is_none() { [] } else {
+            let .Cards(chosen) = Ask.next() ?? fail Paused { question: .Search { seat: you, cards: fits, most: std.num.min(fits.len(), 1).to_u32(), least: 0, search_view } } else { return }
+            chosen
+        }
+        if grants.is_empty() { r.picked = [s.thing(o) for o in found] } else { r.picked = []; exile_search_finds(t, found, grants, mut s)? }
+        end_library_control(control, mut s)
+        if !r.picked.is_empty() { for i in 0..cast.count { do_step(t, t.effect(cast, i), mut r, mut s)? } }
+    }
+    shuffled_library(t, library, mut r, mut s)
+}
+
+/// "Any player may activate this ability but only if this spell is on the stack." A copy of the spell has the ability too (CR 707.10).
+@cold priv fn stack_plays(t: cards.Book, s: state.State, seat: state.Seat, slow: bool, sources: [Tap], has_restricted: bool, pool: cards.Mana, mut out: Vec<Play>) {
+    for source in s.stack() {
+        if s.ability(source).is_some() || s.is_face_down(source) { continue }
+        let all = t.abilities_of(s.card_of(source))
+        for ability in all.first..all.first + all.count {
+            if t.ability(ability).from is .Stack && can_activate(t, s, seat, source, ability, slow, sources, has_restricted, pool) { out.push(.Activate { source, ability }) }
+        }
+    }
+}
+
+/// "That card gains \"Exile a card from your hand: ...\"": it has the ability for as long as it stays in exile, whatever happens to the giver.
+priv fn lend_in_exile(what: cards.Ref, loan: cards.LoanId, r: Resolving, mut s: state.State) {
+    for on in objects(what, r, s) {
+        if s.object(on).zone is .Exile && !s.exile_face_down(on) { state.commit(mut s, .Boost { boost: state.Boost { on, loan, until: .Always, seat: r.eye.you, source: r.eye.source } }) }
+    }
+}
+/// What the owner of a card in exile can do because something gave that card an ability (CR 113.6m).
+@cold priv fn lent_exile_plays(t: cards.Book, s: state.State, seat: state.Seat, object: state.Obj, slow: bool, sources: [Tap], has_restricted: bool, pool: cards.Mana, mut out: Vec<Play>) {
+    for b in s.boosts() {
+        if b.on != object || b.loan == cards.NO_LOAN || t.loan(b.loan).ability == 0 { continue }
+        let ability = t.loan(b.loan).ability - 1
+        let play = Play.Activate { source: object, ability }
+        if t.ability(ability).from is .Exile && !out.contains(play) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(play) }
+    }
+}

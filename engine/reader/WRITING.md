@@ -391,6 +391,14 @@ More words for the last open cards:
 - `CantAttackOrBlock` in a `GrantStaticAbility`, with an `UnlessPay` that counts permanents: each use adds its own toll.
 - `ChangeControllerToDesignation` `Monarch`, `CopyChosen` with `ChoosePermanent` on entering, `CopyTokenBlockingAttacker`, `AlternativeKeywordCost` for `Crew`, `GainControl` as a cumulative upkeep, and `UntilEndOfGrantedTurn` for a ban on power-up abilities are read as phase has them.
 - A mana ability can have an X in its cost when it makes that much mana.
+- An ability with the kind `Mulligan` exiles the hand and draws as many cards instead of a mulligan. `BeginGame` also works on an instant and a sorcery.
+- `ExileCastPermission` with the `pool` `ThisTurn` is about cards exiled this turn. `cost_reduction` with the `mode` `Raise` makes an ability cost more.
+- `PutCounter` with a `repeat_for` of `PreventionDamageAmount` with the `basis` `Offered`, after a shield for all damage: the counters come also when the damage can't be prevented.
+- `SpentShield` with `of` is how much of a shield of that size is used up, for the spell that made it. It works in a later trigger of that spell too.
+- `SharedCardTypes` with the source `ExiledBySource` counts the types that the spell being paid for shares with the exiled cards.
+- `SearchLibrary` with the `source_zones` `Hand` and `Library` leaves the graveyard out.
+- `AddType` for `And` of `StackSpell` and one kind of spell that you control gives those spells a type. The same for permanents is a record of its own.
+- These `Deed` names are for one card each, in `import/lone_deeds.blood`: `ShuffleOwn`, `SlowFastest`, `TakeDread`, `PassAura` with a `filter`, `GambleOnSource` with a `filter`, `HeistAndCast` with a `filter`, and `LendInExile` with a `target` and a `definition` whose `activation_zone` is `Exile`.
 
 ## Words for ordinary cards
 
