@@ -162,7 +162,7 @@ Run `bench base` on your starting revision once, then `bench build` on your chan
 
 Run `bench cost` again after the fix. If the compiler moved work between functions, compare the attributed rows and the total. Confirm the change with `bench old` and the full tests.
 
-The count is only the early alarm, and the clock decides. `bench clock` plays the same games on both builds in turns, seven times each, and compares the fastest runs by the processor time that the lab itself used. It ends with 0 when your build is at least 1 % faster, and then more instructions may land. The commit says both times. Without a word it plays the random games of the second limit, and with `play` the ordinary ones.
+The count is only the early alarm, and the clock decides. `bench clock` plays the same games on both builds in turns, seven times each, and compares the fastest runs by the processor time that the lab itself used. It ends with 0 when your build is at least 1 % faster, and then more instructions may land. The commit says both times. Without a word it plays the random games of the second limit, and with `play` the ordinary ones. Don't trust a single yes: on 2027-01-01, with other jobs on the machine, one build against itself came out 15 % faster in one of eight runs. Run it again, and ask `bench pair` as well.
 
 `bench large` does the same with the three large boards. It ends with 1 when one of them takes more than half as much again and more than 5 ms longer, also when it is measured again. `bench pair BUILD BUILD...` plays for 55 seconds on any number of builds in shuffled turns and compares them with the first one. Use it to find the landing that made something slower.
 
