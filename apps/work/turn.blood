@@ -1,0 +1,189 @@
+/// `blood run work.main -- turn COMMAND ARGS...`: runs a heavy command when a place is free and there is memory for it. First come, first served.
+/// On 2026-12-31 18 Blood jobs at once used up all the memory of a machine, and the kernel killed three of them.
+///
+/// A place is a file with a lock. This program takes the lock and then becomes the command, so the command itself holds its place. The system
+/// takes the lock back when the command and all that it started are gone, however they ended. Nobody has to clean up, and no place can be lost.
+///
+/// The places are in the folder `MOON_PLACES`, or without it in `blood-moon/places` under the state folder of the user. All checkouts share them.
+/// The file `count` there says how many there are. The command finds `TURN=1` in its environment, and a turn inside a turn starts at once.
+namespace work
+
+/// How many places there are, when the file `count` doesn't say it.
+const PLACES: u64 = 3
+/// How long to wait before looking again.
+const PAUSE_MS: i64 = 500
+
+/// Gives a status only when the command couldn't be started. Otherwise this program is the command from then on.
+fn turn(args: [str]) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.ProcSys, std.sys.Stdio } {
+    if args.is_empty() || args[0].starts_with("-") { std.sys.Stdio.eprintln("turn COMMAND ARGS..., for example: turn blood test"); return 2 }
+    let whole = whole_check(args)
+    for d in whole.dropped { std.sys.Stdio.eprintln("turn: checking everything and not only $d, because Blood only keeps a check of everything") }
+    try {
+        // Who has a place already would wait for itself.
+        if std.sys.Env.var_non_empty("TURN").is_some() { become(whole.command)? } else { wait_for_place(whole.command)? }
+        0
+    } catch {
+        NoPlaces { why } => { std.sys.Stdio.eprintln("turn: $why"); 2 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("turn: can't read or write $path: ${std.text.show(kind)}"); 2 }
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("turn: a setting in the environment isn't text"); 2 }
+        std.os.Errno { code } => { std.sys.Stdio.eprintln("turn: can't start ${whole.command[0]}, error $code of the system"); 126 }
+    }
+}
+
+/// The places can't be used.
+struct NoPlaces { why: str }
+
+/// A command, and the folders that were taken out of it.
+@derive(Eq, Show)
+struct Whole { command: Vec<str>, dropped: Vec<str> }
+
+/// Flags of `blood` with a value behind them.
+const WITH_VALUE: [str; 6] = ["--color", "--db", "--entry", "--self-profile-trace", "--slot", "--store-branch"]
+
+fn takes_value(flag: str) -> bool { for f in WITH_VALUE { if f == flag { return true } }; false }
+
+/// Takes the folder out of `blood check FOLDER` and `blood lint FOLDER`. Blood only keeps a check of everything, so after one of a folder every
+/// later check repeats all the work since the last one of everything (docs/adr/0010-fast-builds.md).
+fn whole_check(args: [str]) -> Whole {
+    let out = Whole { command: [], dropped: [] }
+    let in_blood = false
+    let in_check = false
+    let value = false
+    for a in args {
+        let is_flag = a.starts_with("-")
+        if in_check && !is_flag && !value { out.dropped.push(a.clone()); continue }
+        out.command.push(a.clone())
+        // The first word behind `blood` that isn't a flag says what Blood does.
+        if in_blood && !in_check && !is_flag && !value { in_check = a == "check" || a == "lint"; in_blood = in_check }
+        else if a == "blood" || a.ends_with("/blood") { in_blood = true }
+        value = in_blood && !value && takes_value(a)
+    }
+    out
+}
+
+/// The folder with the places. All checkouts of a machine share it.
+fn places_folder() -> str needs { std.sys.Env } fails { NoPlaces } {
+    if std.sys.Env.var_non_empty("MOON_PLACES") is .Some(f) { return f }
+    let .Some(state) = std.sys.state_dir() else { fail NoPlaces { why: "I don't know where the places are. Set MOON_PLACES to a folder that all checkouts share" } }
+    std.path.join(state, "blood-moon/places")
+}
+/// The number in the file `count`, or nothing when it has something else.
+fn number_of_places(count: Option<str>) -> Option<u64> {
+    let .Some(text) = count else { return .Some(PLACES) }
+    let n = (try std.num.parse_u64(text.trim())).ok() ?? 0
+    if n > 0 { .Some(n) } else { .None }
+}
+
+/// A file with its lock, or nothing when somebody else has the lock. The lock ends when the file is closed, and the system closes the files of
+/// a program that dies.
+fn lock_file(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreate)?
+    try { std.sys.Fs.lock(file, .ExclusiveNonBlocking)? } catch {
+        std.sys.IoError { path: _, kind } => {
+            std.sys.Fs.close_quiet(move file)
+            if kind is .WouldBlock { return .None }
+            fail std.sys.io(kind, path)
+        }
+    }
+    .Some(move file)
+}
+
+/// Somebody in the line. Who waits keeps the lock of a file, and the name of the file is the number in the line.
+linear struct Ticket { number: u64, file: std.os.Fd }
+
+/// The numbers of those in the line, the first one first.
+fn in_order(names: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in names { if (try std.num.parse_u64(n)).ok() is .Some(i) { out.push(i) } }
+    out.sort()
+    out
+}
+fn waiting(line: str) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } { in_order([e.name.clone() for e in std.sys.Fs.list(line)?]) }
+
+/// Only one program at a time may look at the line or change it. Nobody keeps this door for longer than that.
+fn close_door(folder: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.lock_path("$folder/line")? }
+
+/// Goes to the end of the line.
+fn join_line(folder: str) -> Ticket needs { std.sys.Fs } fails { std.sys.IoError, NoPlaces } {
+    let door = close_door(folder)?
+    defer door.release()
+    let all = waiting("$folder/line")?
+    let number = if all.is_empty() { 1 } else { all[all.len() - 1] + 1 }
+    let .Some(file) = lock_file("$folder/line/$number")? else { fail NoPlaces { why: "somebody else has number $number in $folder/line" } }
+    Ticket { number, file: move file }
+}
+/// How many wait before this number. Who died in the line has lost the lock, and is taken out. The door has to be closed.
+fn before_me(folder: str, me: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for i in waiting("$folder/line")? {
+        if i >= me { break }
+        let .Some(file) = lock_file("$folder/line/$i")? else { n += 1; continue }
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.remove("$folder/line/$i")?
+    }
+    n
+}
+/// A free place, which is taken from now on.
+fn free_place(folder: str, places: u64) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 1..=places { if lock_file("$folder/$i")? is .Some(file) { return .Some(move file) } }
+    .None
+}
+
+/// Why a command doesn't start yet.
+fn reason_to_wait(before: u64, free: Option<u64>) -> Option<str> {
+    if before > 0 { return .Some("$before in the line before me") }
+    if free is .Some(f) && f < HEAVY_JOB { return .Some("only ${gib(f)} of memory are free, and a heavy job needs 9") }
+    .None
+}
+
+fn wait_for_place(command: [str])
+    needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.ProcSys, std.sys.Stdio }
+    fails { NoPlaces, std.Malformed, std.os.Errno, std.sys.IoError } {
+    let folder = places_folder()?
+    std.sys.Fs.make_dir_all("$folder/line")?
+    let Ticket { number, file } = join_line(folder)?
+    defer std.sys.Fs.close_quiet(move file)
+    let told = false
+    while true {
+        let why = start_if_free(folder, number, command)?
+        if !told { std.sys.Stdio.eprintln("turn: waiting, $why"); told = true }
+        std.sys.Clock.sleep(std.time.millis(PAUSE_MS))
+    }
+}
+/// Starts the command when it's its turn. Comes back only when it isn't, with the reason.
+fn start_if_free(folder: str, me: u64, command: [str]) -> str
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.ProcSys }
+    fails { NoPlaces, std.Malformed, std.os.Errno, std.sys.IoError } {
+    let places = number_of_places(text_of("$folder/count")) ?? fail NoPlaces { why: "$folder/count has to be a number from 1" }
+    let door = close_door(folder)?
+    defer door.release()
+    if reason_to_wait(before_me(folder, me)?, free_memory()) is .Some(why) { return why }
+    let .Some(place) = free_place(folder, places)? else { return if places == 1 { "the only place is taken" } else { "all $places places are taken" } }
+    defer std.sys.Fs.close_quiet(move place)
+    // Blood closes its files when a program becomes another one. This one stays open, and its lock with it.
+    let _ = std.os.Libc.fcntl(place.borrow().raw_fd(), std.os.F_SETFD, 0)?
+    std.sys.Fs.remove("$folder/line/$me")?
+    become(command)?
+    ""
+}
+
+/// This program ends here and goes on as the command, with the same number, the same input and the same output.
+fn become(command: [str]) needs { std.sys.Env, std.sys.ProcSys } fails { std.Malformed, std.os.Errno } {
+    let inside = std.sys.Env.var_non_empty("TURN").is_some()
+    std.sys.exec_replace("/usr/bin/env", command_line(command, inside), settings(std.sys.Env.snapshot())?)?
+}
+/// A heavy command gives way to others. One inside a turn does already.
+fn command_line(command: [str], inside: bool) -> Vec<str> {
+    let out: Vec<str> = ["env"]
+    if !inside { for w in ["nice", "-n", "12"] { out.push(w.clone()) } }
+    for w in command { out.push(w.clone()) }
+    out
+}
+fn settings(move env: std.sys.EnvMap) -> std.sys.EnvMap fails { std.Malformed } {
+    // What `blood run` starts would get the default version of Blood, and not the one that the project pins.
+    let out = env.unset("BLOOD_TOOLCHAIN_ACTIVE").set("TURN", "1")?
+    // Blood keeps 10 GiB for all checkouts together unless it is told otherwise, and uses every core.
+    if (out.get("BLOOD_CACHE_MAX_GB") ?? "").is_empty() { out = out.set("BLOOD_CACHE_MAX_GB", "60")? }
+    if (out.get("BLOOD_JOBS") ?? "").is_empty() { out = out.set("BLOOD_JOBS", "3")? }
+    out
+}
