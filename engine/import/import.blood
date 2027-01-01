@@ -10,7 +10,7 @@ namespace import
 priv const FOR_PEOPLE: str = "|reworded|name|oracle_text|scryfall_oracle_id|legalities|printings|metadata|settled|rarities|rulings|color_identity|is_commander|brawl_commander|is_oathbreaker|bracket_signals|non_ability_text|flavor_name|"
 // `parse_warnings` isn't one of them: then phase didn't understand all of the text, and what it says is wrong.
 /// Fields that `card` reads.
-priv const READ: str = "|mana_cost|card_type|power|toughness|keywords|abilities|color_override|triggers|static_abilities|replacements|additional_cost|modal|loyalty|defense|layout|face_index|other_face|casting_options|casting_restrictions|cleave_variant|named_token_cards|deck_copy_limit|no_maximum_deck_size|strive_cost|solve_condition|"
+priv const READ: str = "|mana_cost|card_type|power|toughness|keywords|abilities|color_override|triggers|static_abilities|replacements|additional_cost|modal|loyalty|defense|layout|face_index|other_face|casting_options|casting_restrictions|cleave_variant|named_token_cards|deck_copy_limit|no_maximum_deck_size|strive_cost|solve_condition|pregame_color_choice|"
 
 /// Adds a card to the book and says what its number is. `n` is its record, with its other face in it if it has one
 /// (`Backs.whole`). The number before a card's own are the tokens it makes and its other face. When it fails, parts of
@@ -250,6 +250,8 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
                     try { only(a, "day entry", "|kind|condition|effect|description|")?; only(e, "day entry effect", "|type|to|")?; enters_day = true } catch { Unsupported { what } => g.leave(what)? }
                     continue
                 }
+                let circled = try { is_circled_mana(a)? } catch { Unsupported { what } => { g.leave(what)?; false } }
+                if circled { does_more.circled_mana = true; continue }
                 if !yes(a, "is_mana_ability") || !starts_with_mana(a) { try { if !suspend_action_duplicate(a, words_on_it)? && !plot_duplicate(a, words_on_it, mut b)? && !unearth_ability(a, words_on_it, i, mut does_more, mut b)? && !protect_attacking_band(a, mut does_more, mut b)? { activated(a, i, mut does_more, mut b, format.is_some())? } } catch { Unsupported { what } => g.leave(what)? }; continue }
                 // The usual ones are part of the card, and several of them are one ability with more colours. Others
                 // are abilities like any other.
@@ -774,6 +776,11 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     if does_more.deck is .Some(deck) { commander.deck = deck } else if n.get("no_maximum_deck_size") is .Some(size) && tag(size) == "NoMaximum" { commander.deck.no_maximum = true }
     else if wording.contains("rulebreaker") { g.leave("a commander's deck rule")? }
+    commander.before = does_more.before
+    // The deck can have one more color: the one that is chosen before the game.
+    if does_more.before is .CommanderColour { commander.deck.one_more = .Some(b.add_filter(nothing_special(mut b))) }
+    if has_field(n, "pregame_color_choice") && !(does_more.before is .CommanderColour) { g.leave("a color chosen before the game, and nothing says for what")? }
+    if (does_more.before is .CircledColours) != does_more.circled_mana { g.leave("circled colors without their mana, or the mana without them")? }
     let bestow_subtypes = if bestows || licid { b.subtypes([b.aura()]) } else { cards.Subtypes { at: 0, count: 0 } }
     let unseen_top = for x in does_more.play_rules {
         if !(x.access is .Top) { continue }
@@ -828,6 +835,7 @@ priv fn face(n: std.json.DocNode, mut g: Gaps, mut b: cards.Book) -> u16 fails {
     }
     let printed = b.add(whole, commander)
     if does_more.elsewhere is .Some(form) { printed = b.add(form_elsewhere(printed, form, mut b), commander) }
+    add_chosen_printings(printed, commander, mut b)
     if does_more.mana_from is .Some(tag) { b.limit_mana(printed, tag); if does_more.mana_from_by_way { b.limit_other_price(printed) } }
     for what in [cards.KEEPS_DAMAGE, cards.SPLIT_SECOND_IF_KICKED, cards.KEEPS_COUNTERS] { if does_more.oddities & what != 0 { b.note_oddity(printed, what) } }
     if vanguard is .Some(modifiers) { b.set_vanguard(printed, modifiers) }
@@ -1043,6 +1051,15 @@ priv fn opponent_gains(x: std.json.DocNode) -> Option<u8> {
     if n == 0 || n > 255 { return .None }
     .Some(n.to_u8())
 }
+/// The n of "if X is n or less", or 0 when the condition says something else.
+priv fn x_limit(c: std.json.DocNode) -> u8 fails { Unsupported } {
+    let left = c.get("lhs") ?? c
+    if tag(c) != "QuantityCheck" || tag(left.get("qty") ?? left) != "CostXPaid" { return 0 }
+    only(c, "a limit of X", "|type|lhs|comparator|rhs|")?
+    let n = fixed(c, "rhs")?
+    if text_in(c, "comparator") != "LE" || n < 1 || n > 255 { fail Unsupported { what: "a condition about X for one way to cast" } }
+    n.to_u8()
+}
 /// "Crew 1. Activate only once each turn."
 priv fn crews_once(how: std.json.DocNode) -> bool fails { Unsupported } {
     let .Some(limit) = how.get("once_per_turn") else { return false }
@@ -1110,7 +1127,9 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
                 flash_for_targets(c, words, price, does, mut out, mut b)?
                 continue
             }
-            let gate = if x.get("condition") is .Some(c) && !c.is_null() { condition(c, Reading { on_permanent: true }, mut b)? } else { cards.ALWAYS }
+            // "You may cast this spell as though it had flash if X is 3 or less": the limit belongs to the choice of X, which comes later (CR 601.2b).
+            let most_x: u8 = if text_in(x, "kind") == "AsThoughHadFlash" && x.get("condition") is .Some(c) && !c.is_null() { x_limit(c)? } else { 0 }
+            let gate = if most_x == 0 && x.get("condition") is .Some(c) && !c.is_null() { condition(c, Reading { on_permanent: true }, mut b)? } else { cards.ALWAYS }
             if text_in(x, "kind") == "AlternativeCost" && opponent_gains(x) is .Some(life) {
                 // "You may have an opponent gain 3 life" in place of its mana cost (CR 118.9).
                 out.push(cards.Way { kind: .Instead, cost: cards.FREE, only: gate, opponent_gains: life })
@@ -1122,7 +1141,7 @@ priv fn other_ways(n: std.json.DocNode, words: std.json.DocNode, price: Option<c
             match kind {
                 "AlternativeCost" => out.push(cards.Way { kind: .Instead, cost: paid.mana, extra: paid.extra, only: gate }),
                 "CastWithoutManaCost" => out.push(cards.Way { kind: .Instead, cost: cards.FREE, only: gate, quick }),
-                "AsThoughHadFlash" => { if price is .Some(usual) { out.push(cards.Way { kind: .Sooner, cost: usual.plus(paid.mana), extra: paid.extra, only: gate, quick: true }) } }
+                "AsThoughHadFlash" => { if price is .Some(usual) { out.push(cards.Way { kind: .Sooner, cost: usual.plus(paid.mana), extra: paid.extra, only: gate, quick: true, most_x }) } }
                 other => fail Unsupported { what: "casting option $other" },
             }
         }
@@ -1395,6 +1414,15 @@ priv fn ward(cost: std.json.DocNode, place: u64, mut b: cards.Book) -> cards.Tri
         only(cost, "Ward for a number", "|type|amount|")?
         let n = amount(at(cost, "amount")?, Reading { on_permanent: true }, mut b)?
         let steps = b.effects([cards.Do { what: .PayDynamic { amount: n, who: .ThatPlayer }, may: true, only: .Always, by: .ThatPlayer }, cards.Do { what: .Counter(.Other), may: false, only: .NotDone }])
+        return cards.Trigger { on: .Targeted, whose: .Itself, others_side: .Opponent, place: place.to_u8(), does: b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }) }
+    }
+    if tag(cost) == "GetPlayerCounters" {
+        // "Ward: get five poison counters": the player does it, or the spell is countered (CR 702.21a).
+        let data = at(cost, "data")?
+        only(data, "Ward for counters", "|counter_kind|count|")?
+        let n = number_in(data, "count")?
+        if text_in(data, "counter_kind") != "Poison" || n == 0 || n > 100 { fail Unsupported { what: "Ward for other counters" } }
+        let steps = b.effects([cards.Do { what: .Poison { who: .ThatPlayer, count: b.add_amount(.Fixed(n.to_i32())) }, may: true, only: .Always, by: .ThatPlayer }, cards.Do { what: .Counter(.Other), may: false, only: .NotDone }])
         return cards.Trigger { on: .Targeted, whose: .Itself, others_side: .Opponent, place: place.to_u8(), does: b.add_spell(cards.Spell { targets: b.targets([]), effects: steps }) }
     }
     let p = cards.Price { mana: cards.FREE, extra: cards.NO_EXTRA }
@@ -1864,7 +1892,7 @@ priv fn mana_ability_in_book(n: std.json.DocNode, place: u64, plain: bool, mut o
         !(x.limit != cards.NO_LIMIT && b.mana_limit(x.limit) is .NeverGeneric)
     let counts_permanents = x.count != cards.NO_AMOUNT && b.amount(x.count) is .Count { zone: 0, .. }
     let can_convert = single_branch && (simple || counts_permanents) && !x.until_eot && !x.until_eoc && !x.event_type && !x.devotion_to_choice && !a.commander_life && a.tap && !a.slow && !a.untap && !a.sacrifice && !a.exiles && !a.returns && !a.to_bottom &&
-        !a.exerts && !a.waterbend && a.extra == cards.NO_EXTRA && a.counters is .None && a.put_counters == 0 &&
+        !a.exerts && a.waterbend == cards.Helpers.None && a.extra == cards.NO_EXTRA && a.counters is .None && a.put_counters == 0 &&
         a.mana.value() == 1 && !a.mana.has_flexible() && a.mana.either[0] == 0 && a.mana.snow == 0 &&
         x.colours != 0 && a.mana.colours() == x.colours && x.colours & (x.colours - 1) == 0 &&
         !more && x.fixed == cards.NO_MANA && x.limit == cards.NO_LIMIT && x.grant == cards.NO_GRANT && x.recipient == 0

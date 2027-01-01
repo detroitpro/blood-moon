@@ -132,3 +132,296 @@ priv fn lend_in_exile(what: cards.Ref, loan: cards.LoanId, r: Resolving, mut s: 
         if t.ability(ability).from is .Exile && !out.contains(play) && can_activate(t, s, seat, object, ability, slow, sources, has_restricted, pool) { out.push(play) }
     }
 }
+/// More instructions that one card has: a truce for two turns, and playing from the hand of another player. See `rules/card_deeds.blood`.
+namespace rules
+
+/// "This turn and next turn, creatures can't attack, and players and permanents can't be the targets of spells or activated abilities."
+priv fn peace_talks(mut r: Resolving, mut s: state.State) {
+    for n in 0..s.seats() {
+        state.commit(mut s, .ForbidCast { ban: state.Ban { seat: state.Seat { n }, what: cards.NO_FILTER, since: s.turn().number, attack: true, two_turns: true, no_aims: true } })
+    }
+    r.done = true
+}
+/// Whether this would be a spell or an activated ability during such a truce. A triggered ability can still have targets.
+priv fn aims_in_a_truce(s: state.State, e: Eye) -> bool {
+    s.bans().any({ b => b.no_aims }) && !(e.spell != state.NOTHING && s.ability(e.spell) is .Some(a) && a.triggered)
+}
+
+/// "That player plays with their hand revealed. You may play lands and cast spells from that player's hand this turn." The permission is about
+/// the hands that are open because of this source, so a card that comes later can be played too.
+priv fn play_from_their_hand(plays: u32, mut r: Resolving, mut s: state.State) {
+    let seat = r.eye.you
+    for who in hit_players(.Target(0), r, s) {
+        state.commit(mut s, .Guard { guard: state.Guard { on: .Player(who), from: .Nothing, left: 0, combat: false, until: .EndOfTurn, issuer: r.eye.source, keyword: .OpenHand, seat: who } })
+    }
+    state.commit(mut s, .Guard { guard: state.Guard { on: .Player(seat), from: .Nothing, left: 0, combat: false, until: .EndOfTurn, issuer: r.eye.source, keyword: .PlaysBy(plays), seat } })
+    r.done = true
+}
+
+/// Whether an effect stops this player from activating anything (CR 602.5, 605.3).
+@inline priv fn stopped_from_activating(s: state.State, seat: state.Seat) -> bool { !s.guards().is_empty() && player_has_rule(s, seat, .CantActivate) }
+
+/// "As this permanent transforms into" an Aura that enchants a player, "attach it to a player" (CR 614.1d). Its controller chooses, and it has no
+/// target. Only a permanent with daybound does that.
+priv fn attach_new_curses(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    for aura in s.battlefield().to_vec() {
+        let p = printed(t, s, aura)
+        if !p.kinds.has(.Enchantment) || !marked(t, s, aura, .Daybound) || s.enchanted_player(aura).is_some() { continue }
+        let .Some(id) = p.spell else { continue }
+        if !(t.target(t.spell(id).targets, 0).what is .Player(_)) { continue }
+        let able: Vec<state.Thing> = [.Player(state.Seat { n }) for n in 0..s.seats() if !s.player(state.Seat { n }).out && can_enchant_player(t, s, aura, state.Seat { n })]
+        if choose_player(s.object(aura).controller, aura, able)? is .Some(seat) { state.commit(mut s, .AttachToPlayer { object: aura, seat }) }
+    }
+}
+
+/// "Counter target spell. That spell's controller reveals their hand, then discards each card with the same name as a card spliced onto that
+/// spell" (CR 702.47). What was spliced is read before the spell leaves.
+priv fn counter_and_strip(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let there = objects(.Target(0), r, s)
+    if there.is_empty() { return }
+    let texts = [text.at for text in s.spliced_text(s.thing(there[0]))]
+    let seat = s.object(there[0]).controller
+    do_effect(t, cards.always(.Counter(.Target(0))), mut r, mut s)?
+    let hand = s.own(seat, .Hand).to_vec()
+    for o in hand { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let names: Vec<node_table.Text> = []
+    for n in 0..t.len() {
+        let p = t.card(n.to_u16())
+        if p.splice > 0 && p.spell is .Some(id) && texts.contains(id.at) { names.push(p.name) }
+    }
+    let going = [o for o in hand if names.contains(printed(t, s, o).name)]
+    if !going.is_empty() { discard(t, going, false, mut s, true, true, 0, r.eye.you)? }
+}
+
+/// "Create a legendary creature token that's tapped and attacking. For each Aura and Equipment attached to this creature, create a token that's a
+/// copy of it attached to that token." What comes next speaks of all of them.
+/// shortcut: when this creature is gone already, nothing was attached to it.
+priv fn twin_with_gear(t: cards.Book, card: u32, one: cards.AmountId, plan: cards.TokenCopyId, gear: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let worn: Vec<state.Obj> = []
+    if itself(r, s) is .Some(me) && s.object(me).zone is .Battlefield { for o in every(t, s, gear, r.eye) { if s.object(o).host == me { worn.push(o) } } }
+    do_effect(t, cards.always(.Token { who: .You, card, count: one, tapped: true, attacking: true }), mut r, mut s)?
+    let made = r.created.clone()
+    if !made.is_empty() {
+        let about = r.about
+        r.about = made[0]
+        for o in worn {
+            r.picked = [s.thing(o)]
+            do_effect(t, cards.always(.Copy { plan }), mut r, mut s)?
+            made.append_copy(r.created)
+        }
+        r.about = about
+    }
+    r.created = made
+    r.done = !r.created.is_empty()
+}
+
+/// "Until end of turn, any time you could activate a mana ability, you may pay 1 life. If you do, add {C}."
+/// shortcut: only while the player has priority. In the middle of a payment it isn't offered, so the mana has to be there before.
+priv fn life_mana_plays(t: cards.Book, s: state.State, seat: state.Seat, mut out: Vec<Play>) {
+    if s.player(seat).life < 1 || forbid_pay_life(t, s, seat) { return }
+    for g in s.guards() {
+        if !(g.keyword is .LifeForMana) || g.on != state.Thing.Player(seat) { continue }
+        let play = Play.Mana(Tap { ability: LIFE_MANA, source: g.issuer, colour: .Colourless, hurts: 1, flags: TAP_PAYS })
+        if !out.contains(play) { out.push(play) }
+    }
+}
+priv fn buy_mana(t: cards.Book, source: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = for g in s.guards() { if g.keyword is .LifeForMana && g.issuer == source && g.on is .Player(who) { break who } } else { return }
+    pay_life(t, seat, 1, mut s)?
+    state.commit(mut s, .AddMana { seat, colour: .Colourless })
+}
+
+/// "When you put one or more Equipment onto the battlefield this way": one ability, which knows all that came (CR 603.12).
+priv fn trigger_keeping(t: cards.Book, text: u32, r: Resolving, mut s: state.State) {
+    let came = [x for x in r.moved if still_there(s, x) is .Some(o) && s.object(o).zone is .Battlefield]
+    if came.is_empty() { return }
+    let group = s.next_group()
+    for thing in came { state.commit(mut s, .Tie { thing }) }
+    when_done(t, text, r.gone, r, mut s, group)
+}
+/// "You may attach one of them to a Samurai you control": both are chosen as it resolves (CR 608.2d), and only where it can be attached.
+priv fn attach_one_of_them(t: cards.Book, to: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.done = false
+    let hosts = every(t, s, to, r.eye)
+    let gear = [o for o in objects(.Kept, r, s) if s.object(o).zone is .Battlefield && hosts.any({ h => s.object(o).host != h && can_attach(t, s, o, h) })]
+    let one = choose_up_to(s, r.eye.you, r.eye.spell, gear, 1)?
+    if one.is_empty() { return }
+    let able = [s.thing(h) for h in hosts if s.object(one[0]).host != h && can_attach(t, s, one[0], h)]
+    let there = choose_things(r.eye.you, r.eye.spell, able, 1, 1, [])?
+    let .Object { object: host, .. } = there[0] else { return }
+    let before = hosts_now(s, one)
+    state.commit(mut s, .Attach { object: one[0], to: host })
+    became_unattached(t, before, mut s)
+    became_attached(t, one, mut s)
+    r.done = true
+}
+
+/// "Choose an opponent at random that this creature didn't attack during your last combat. It attacks that player this combat if able. If you
+/// can't choose an opponent this way, tap it" (CR 508.1d). A planeswalker or a battle isn't a player, and who attacked none may get anybody.
+/// shortcut: what it attacked is forgotten when this is followed, once in each of your combats. A creature that was away from you for one of
+/// them still spares the player from before.
+priv fn hunt_somebody_else(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Some(me) = itself(r, s) else { return }
+    let last = s.remembered(me, .AttackedLast)
+    let spared: Option<state.Seat> = if last != cards.NOT_CHOSEN && last / 256 == r.eye.you.n.to_u32() { .Some(state.Seat { n: (last % 256).to_u8() }) } else { .None }
+    if last != cards.NOT_CHOSEN { state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .AttackedLast, what: cards.NOT_CHOSEN }, by: r.eye.you }) }
+    let able = [seat for seat in players(.EachOpponent, r, s) if spared != .Some(seat)]
+    if able.is_empty() { do_effect(t, cards.always(.Tap(.Itself)), mut r, mut s)?; return }
+    r.picked_opponent = able[state.random_below(mut s, able.len().to_u32()).to_u64()]
+    do_effect(t, cards.always(.ForceAttack { what: .Itself, all: cards.NO_FILTER, defender: .PickedOpponent, until: .EndOfCombat, at_permanent: false, any_player: false }), mut r, mut s)?
+}
+priv fn note_hunted(chosen: [state.Obj], mut s: state.State) {
+    for a in s.attackers().to_vec() {
+        if !chosen.any({ o => o == a.object }) || a.at != state.NOTHING { continue }
+        let by = s.object(a.object).controller
+        state.commit(mut s, .Remember { remembered: state.Remembered { on: a.object, memo: .AttackedLast, what: by.n.to_u32() * 256 + a.defender.n.to_u32() }, by })
+    }
+}
+
+/// "If a player would draw a card, they reveal it instead. Then any other player may pay 2 life. If a player does, put that card into its
+/// owner's graveyard. Otherwise, that player draws a card" (CR 614.6). They are asked in turn order. The draw at the end is a new one: other
+/// effects can still replace it, and this one can't (CR 614.5).
+priv fn show_before_draw(t: cards.Book, price: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = r.who
+    let top = top_of(s, seat, 1)
+    if !top.is_empty() {
+        let card = s.thing(top[0])
+        state.commit(mut s, .RevealCard { card: s.card_of(top[0]) })
+        for other in apnap(s) {
+            if other == seat || s.player(other).out || s.player(other).life < price.to_i32() || forbid_pay_life(t, s, other) { continue }
+            if (Ask.next() ?? fail Paused { question: .May { seat: other, spell: top[0], life_to_keep: price } }) is .Yes {
+                pay_life(t, other, price, mut s)?
+                if s.thing(top[0]) == card { move_all(t, top, .Graveyard, mut s)? }
+                return
+            }
+        }
+    }
+    draw(t, seat, 1, mut s)?
+}
+
+/// "Each opponent reveals cards from the top of their library until they reveal a creature card. Assimilate one of the creature cards revealed
+/// this way. Then each opponent puts the other cards they revealed this way on the bottom of their library in a random order."
+priv fn assimilate_one(t: cards.Book, what: cards.FilterId, loan: cards.LoanId, counters: cards.EntryCounts, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let shown: Vec<state.Obj> = []
+    let kept: Vec<state.Obj> = []
+    let starts: Vec<u64> = []
+    for seat in players(.EachOpponent, r, s) {
+        starts.push(shown.len())
+        let _ = reveal_matches(t, s, what, seat, 1, r, mut shown, mut kept)
+    }
+    for o in shown { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    r.moved = []
+    if !kept.is_empty() {
+        let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat: r.eye.you, cards: shown.clone(), able: kept, least: 1, most: 1, to: .Field, others: .None } } else { return }
+        r.picked = [s.thing(o) for o in top]
+        do_effect(t, cards.always(.PutOntoField { what: .Picked, counters, with_loan: loan, tapped: false, yours: true }), mut r, mut s)?
+    }
+    starts.push(shown.len())
+    for i in 0..starts.len() - 1 {
+        let rest = [o for o in shown[starts[i]..starts[i + 1]] if s.object(o).zone is .Library]
+        if rest.len() > 1 { state.mix(mut s, mut rest) }
+        for object in rest { state.commit(mut s, .ToLibrary { object, from_top: 0 }) }
+    }
+}
+
+/// "Reveal cards from the top of your library until you reveal X nonland cards, where X is the number of colors among permanents you control.
+/// For each of those colors, you may exile a card of that color from among the revealed cards" (CR 105.2). One card is exiled only once.
+priv fn exile_by_colours(t: cards.Book, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let colours: u8 = 0
+    for o in s.battlefield() { if s.object(o).controller == you { colours |= look(t, s, o).colours } }
+    let left: Vec<state.Obj> = []
+    let kept: Vec<state.Obj> = []
+    if colours != 0 { let _ = reveal_matches(t, s, what, you, colours.popcount().to_u32(), r, mut left, mut kept) }
+    for o in left { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
+    let taken: Vec<state.Obj> = []
+    for c in 0..5u8 {
+        if (colours >> c) & 1 == 0 { continue }
+        let able = [o for o in left if (without_size(t, s, o).colours >> c) & 1 == 1]
+        if able.is_empty() { continue }
+        let .Piles { top, .. } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: left.clone(), able, least: 0, most: 1, to: .Exile, others: .None } } else { return }
+        for o in top { taken.push(o); left.retain { x => x != o } }
+    }
+    put_into(t, taken, .Exile, mut s, .Some(you))?
+    record_exiled_by(r, taken, mut s)
+    r.moved = moved_cards(s, taken, .Some(.Exile))
+    r.done = !r.moved.is_empty()
+}
+
+/// "It deals X damage to any target. You gain life equal to the damage dealt, but not more life than the player's life total before the damage
+/// was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness." Damage from before doesn't lower the
+/// toughness (ruling). For a permanent that is both, the greater one counts.
+priv fn drain_target(t: cards.Book, much: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.done = false
+    if !r.aimed[0].legal { return }
+    let most: i32 = match r.aimed[0].at {
+        .Player(seat) => s.player(seat).life
+        .Object { object, .. } => {
+            let loyalty = if is(t, s, object, .Planeswalker) { s.counters(object, cards.LOYALTY).to_i32() } else { 0 }
+            std.num.max(loyalty, if is(t, s, object, .Creature) { toughness(t, s, object) } else { 0 })
+        }
+        .Nothing => return,
+    }
+    do_effect(t, cards.always(.Damage { amount: much, to: .Target(0), from: .Itself }), mut r, mut s)?
+    let gained = std.num.min(r.before, most)
+    if gained > 0 { gain_life(t, r.eye.you, gained.to_u32(), mut s)? }
+    r.done = true
+}
+
+/// "Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player
+/// instead" (CR 614.1a). Two of them multiply each other, and what tramples over a blocker is multiplied only for the player (rulings).
+priv fn hit_opponents_harder(times: u32, mut r: Resolving, mut s: state.State) {
+    r.done = r.aimed[0].legal
+    if !r.done { return }
+    state.commit(mut s, .Guard { guard: state.Guard { on: .Nothing, from: r.aimed[0].at, left: state.ALL_OF_IT, combat: true, change: .Amount(.Times(times)), side: .Opponent, scope: .Player,
+        until: .YourTurn, issuer: r.eye.source, controller: r.eye.you, seat: r.eye.you } })
+}
+
+/// "You may put a commander you own from the command zone onto the battlefield." It isn't cast, so the tax stays (ruling on Hellkite Courser).
+priv fn borrow_commander(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    r.moved = []
+    r.done = false
+    let able = [s.thing(c.object) for c in s.commanders() if c.owner == r.eye.you && c.object != state.NOTHING && s.object(c.object).zone is .Command && printed(t, s, c.object).is_permanent()]
+    let chosen = choose_things(r.eye.you, r.eye.spell, able, 1, 1, [])?
+    if chosen.is_empty() { return }
+    let .Object { object, .. } = chosen[0] else { return }
+    enter(t, [object], state.NOTHING, false, mut s, .Some(r.eye.you))?
+    if s.object(object).zone is .Battlefield { r.moved = [s.thing(object)]; r.done = true }
+}
+
+/// "That card and the sacrificed card." What was given up is known by where it is now (CR 400.7j). A token is gone for good.
+priv fn hold_with_paid(mut r: Resolving, s: state.State) {
+    r.moved = []
+    for o in objects(.Target(0), r, s) { r.moved.push(s.thing(o)) }
+    let paid = r.chosen.paid
+    if paid.seen && paid.object != state.NOTHING && !s.object(paid.object).token && s.object(paid.object).incarnation == paid.incarnation { r.moved.push(s.thing(paid.object)) }
+}
+priv fn return_held(t: cards.Book, held: Vec<state.Obj>, you: state.Seat, mut s: state.State) needs { Ask } fails { Paused } {
+    let there = [o for o in held if s.object(o).zone is .Graveyard || s.object(o).zone is .Exile || s.object(o).zone is .Command]
+    if !there.is_empty() { enter(t, there, state.NOTHING, false, mut s, .Some(you))? }
+}
+
+/// Everybody rolls, also when the source is gone by then (CR 706.2).
+priv fn spare_the_highest(t: cards.Book, sides: u32, loan: cards.LoanId, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let results: Vec<(state.Seat, i64)> = []
+    for seat in players(.EachPlayer, r, s) {
+        let rolled = roll_dice(t, seat, 1, sides, 0, r.eye.spell, mut s)?
+        tell_rolls(t, seat, rolled, sides, mut s)
+        if !rolled.is_empty() { results.push((seat, rolled[0].result.to_i64())) }
+    }
+    let .Some(me) = itself(r, s) else { return }
+    for (seat, n) in results {
+        if seat == r.eye.you || s.teammates(seat, r.eye.you) || results.any({ x => x.1 > n }) { continue }
+        state.commit(mut s, .Boost { boost: state.Boost { on: me, loan, until: .EndOfCombat, seat } })
+    }
+}
+
+/// Everybody chooses in turn order and hears what the others chose before them (CR 101.4, 614.12).
+priv fn each_pledges(t: cards.Book, first: node_table.Text, second: node_table.Text, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let sides: u32 = 1u32 << 31
+    for seat in players(.EachPlayer, r, s) {
+        let answer = Ask.next() ?? fail Paused { question: .Choose { seat, spell: r.eye.source, of: .Label(2), names: [t.text(first).to_owned(), t.text(second).to_owned()] } }
+        if answer is .Number(0) { sides |= 1u32 << seat.n.to_u32() }
+    }
+    if itself(r, s) is .Some(me) { state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .Pledges, what: sides } }) }
+}

@@ -1985,3 +1985,28 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | --- | --- | --- |
 | Part L, lab of f6c73355 | 60 records | All right. Reyhan (a dying creature triggered it twice) and Tazri (its mana went over the stack) are since their repair. |
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
+
+## Part L: 60 records of its next round, read by part R
+
+Part R read the text, the rulings, the compiled forms and the new rules in the lab of f6c73355. 58 were right as they were, and two were changed.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Reyhan, Last of the Abzan | Changed as part R asked. My trigger heard the graveyard too, next to the one of phase's record, so a creature that died triggered it twice. Now it names only the command zone. | CR 603.2c |
+| Tazri, Stalwart Survivor | Changed as part R asked. The ability that is given is a mana ability, and without saying so it went over the stack. | CR 605.1a |
+| Aetherplasm, Doomsday Confluence, Idris, Profaner of the Dead, Spy Kit, Stangg | They were settled before in words that the importer doesn't know, or not all of them. These say the same and compile. | |
+| Stangg, Echo Warrior | Right, with a simplification: when he has left before the ability resolves, the Twin gets no copies of what he wore last. It is in the list of faults. | CR 608.2h |
+| Channel | Right, with a simplification: life for mana isn't offered in the middle of a payment. It is in the list of faults. | CR 605.3a |
+| Unstable Glyphbridge | Right, with a simplification: a planeswalker that was attacked and is gone by now counts for its owner. | CR 506.2 |
+| the other 50 | Right as written. | |
+
+## Part L: eleven records of the last evening, read by part R
+
+Read in the lab of 981a4c3c, with the rulings.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Leyline of Combustion | Changed as part R asked. The damage went to the player who was targeted, so it hit you when the spell aimed at you. Now it goes to the controller of the spell or ability. | CR 603.2 |
+| Phyrexian Devourer | The card file adds up every card that was ever exiled with it. The record counts the card that was paid this time. | CR 602.2b |
+| Journey to the Lost City | Right, with a simplification: the die is rolled before the four cards are exiled, so whoever can change the roll doesn't see them first. It is in the list of faults. | CR 706.2 |
+| Urabrask, Can't Stay Away, Eater of Virtue, Syrix, Ms. Marvel, Cairn Wanderer, Evercoat Ursine, Peace in Our Time | Right as written. | |
