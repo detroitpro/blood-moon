@@ -1,0 +1,216 @@
+/// Instructions of the last open cards. See `rules/card_deeds.blood`.
+namespace rules
+
+/// "Note the type of mana spent to pay this activation cost."
+priv fn note_spent_mana(r: Resolving, mut s: state.State) {
+    let .Some(me) = itself(r, s) else { return }
+    let spent = s.object(r.eye.spell).spent
+    for c in 0..cards.COLOURS {
+        if spent.of[c] == 0 { continue }
+        state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .Colour, what: c.to_u32() }, by: r.eye.you })
+        return
+    }
+}
+
+/// "Note the type and amount of mana spent to pay this activation cost", and which card was exiled for it: only that one can be cast with this mana.
+/// shortcut: no more than 31 mana of each kind.
+priv fn note_all_mana(r: Resolving, mut s: state.State) {
+    let .Some(me) = itself(r, s) else { return }
+    let spent = s.object(r.eye.spell).spent
+    let packed: u32 = 0
+    for c in 0..cards.COLOURS { packed |= std.num.min(spent.of[c].to_u32(), 31u32) << (5 * c.to_u32()) }
+    state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .Mana, what: packed }, by: r.eye.you })
+    // Without a card this time, the last one stays the one from before.
+    if r.moved.is_empty() { return }
+    let .Object { object, incarnation } = r.moved[0] else { return }
+    if s.thing(object) != r.moved[0] || !(s.object(object).zone is .Exile) { return }
+    state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .Object, what: object.n }, by: r.eye.you })
+    state.commit(mut s, .Remember { remembered: state.Remembered { on: me, memo: .ObjectLife, what: incarnation }, by: r.eye.you })
+}
+/// The mana that this permanent has noted.
+priv fn noted_mana(s: state.State, source: state.Obj) -> cards.Mana {
+    let out = cards.NO_MANA
+    let packed = s.remembered(source, .Mana)
+    if packed == cards.NOT_CHOSEN { return out }
+    for c in 0..cards.COLOURS { out.of[c] = ((packed >> (5 * c.to_u32())) & 31).to_u8() }
+    out
+}
+/// The last card that this permanent exiled, with its incarnation, in one number.
+priv fn last_exiled(s: state.State, source: state.Obj) -> u32 {
+    let n = s.remembered(source, .Object)
+    if n == cards.NOT_CHOSEN { n } else { (n & 65535) | ((s.remembered(source, .ObjectLife) & 32767) << 16) }
+}
+/// Whether it is that card, still in exile or cast from there.
+priv fn is_last_exiled(s: state.State, object: state.Obj, last: u32) -> bool {
+    if last == cards.NOT_CHOSEN || (object.n & 65535) != (last & 65535) { return false }
+    let since = ((s.object(object).incarnation & 32767) + 32768 - (last >> 16)) & 32767
+    (since == 0 && s.object(object).zone is .Exile) || (since == 1 && s.object(object).zone is .Stack)
+}
+
+/// "Each opponent exiles a creature with the greatest power among creatures that player controls. Spell mastery: if there are two or more instant and/or
+/// sorcery cards in your graveyard, this deals damage to each opponent equal to the power of the creature they exiled."
+priv fn searing_light(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let gone: Vec<state.Obj> = []
+    let hurt: Vec<(state.Seat, u32)> = []
+    for seat in players(.EachOpponent, r, s) {
+        let mine = [o for o in s.battlefield() if s.object(o).controller == seat && is(t, s, o, .Creature)]
+        if mine.is_empty() { continue }
+        let most = power(t, s, mine[0])
+        for o in mine { most = std.num.max(most, power(t, s, o)) }
+        let able = [o for o in mine if power(t, s, o) == most]
+        let .Some(one) = one_of(seat, able, s, r)? else { continue }
+        gone.push(one)
+        hurt.push((seat, std.num.max(most, 0).to_u32()))
+    }
+    // The choices are made one after the other, and then all of them leave together (ruling).
+    move_all(t, gone, .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+    let learned = [o for o in s.own(r.eye.you, .Graveyard) if printed(t, s, o).is(.Instant) || printed(t, s, o).is(.Sorcery)].len()
+    if learned < 2 { return }
+    let .Some(source) = dealing_object(t, s, r, .Itself) else { return }
+    let hits = [DamageEvent { source, on: .Player(seat), amount } for (seat, amount) in hurt if amount > 0]
+    if !hits.is_empty() { let _ = damage_together(t, hits, mut s)? }
+}
+
+/// "If damage would be dealt to you, exile that many cards from your graveyard instead. If you can't, you lose the game."
+priv fn exile_or_lose(t: cards.Book, count: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let n = count_of(t, s, count, r)
+    if n == 0 { return }
+    let mine = [s.thing(o) for o in s.own(r.eye.you, .Graveyard) if !s.object(o).token]
+    if mine.len() < n.to_u64() {
+        let one = cards.always(.GameResult { who: .You, wins: false })
+        do_effect(t, one, mut r, mut s)?
+        return
+    }
+    let chosen = [object for x in choose_things(r.eye.you, r.eye.spell, mine, n, n, [])? if x is .Object { object, .. }]
+    move_all(t, chosen, .Exile, mut s, false, 1, [], .Some(r.eye.you))?
+}
+
+/// "If it has the same name as one of the cards exiled with this artifact, you may copy the other." With only one of them left nothing happens (ruling).
+priv fn cast_the_other(t: cards.Book, cast: cards.SpellId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let .Object { object: spell, .. } = r.about else { return }
+    let all = exiled_by_this(s, r)
+    let at = for i in 0..all.len() { if same_name(t, s, all[i], spell) { break Option.Some(i) } } else { .None }
+    let .Some(like) = at else { return }
+    for i in 0..all.len() {
+        if i == like { continue }
+        r.picked = [s.thing(all[i])]
+        run_branch(t, cast, mut r, mut s)?
+        return
+    }
+}
+
+/// "They draw a card and reveal it. If it's a creature card, that player discards it unless they pay 3 life." The player is the one who would draw.
+priv fn open_draw(t: cards.Book, life: u32, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let seat = r.who
+    let card = next_draw(t, s, seat)
+    draw(t, seat, 1, mut s)?
+    // Something else can take the place of this draw too, and then this card isn't in the hand (CR 614.5).
+    if card == state.NOTHING || !(s.object(card).zone is .Hand) || s.object(card).owner != seat { return }
+    state.commit(mut s, .RevealCard { card: s.card_of(card) })
+    if !printed(t, s, card).is(.Creature) { return }
+    let able = !player_has_rule(s, seat, .CantLoseLife) && s.player(seat).life >= life.to_i32()
+    if able && may(seat, r)? { pay_life(t, seat, life, mut s)?; return }
+    discard(t, [card], false, mut s, true, true, 0, r.eye.you)?
+}
+
+/// "Exile any number of face-up creatures you control with disguise in a face-down pile, shuffle that pile, then cloak them."
+priv fn cloak_own(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let able = [o for o in s.battlefield() if s.object(o).controller == you && !s.is_face_down(o) && is(t, s, o, .Creature) && !look(t, s, o).silent && has_way(t, printed(t, s, o), .Disguise)]
+    let chosen = choose_up_to(s, you, r.eye.spell, able, able.len().to_u32())?
+    if chosen.is_empty() { return }
+    r.picked = [s.thing(o) for o in chosen]
+    do_effect(t, cards.always(.Exile { what: .Picked, face_down: true }), mut r, mut s)?
+    // A token is gone, and a commander can be somewhere else (CR 111.7, 903.9b).
+    let pile = [o for o in chosen if s.object(o).zone is .Exile && !s.object(o).token]
+    // They come back in an order of chance. Each has moved twice, so the others have a new name for it and can't tell which one it is.
+    let i = pile.len()
+    while i > 1 {
+        let j = state.random_below(mut s, i.to_u32()).to_u64()
+        i -= 1
+        let last = pile[i]
+        pile[i] = pile[j]
+        pile[j] = last
+    }
+    enter(t, pile, state.NOTHING, false, mut s, .Some(you), [], cards.NO_LOAN, false, .Cloaked)?
+    r.moved = [s.thing(o) for o in pile if s.object(o).zone is .Battlefield]
+}
+
+/// "That creature's controller chooses a creature that this card could enchant. If the player does, return this card to the battlefield under your control
+/// attached to that creature. If they don't, return it as a non-Aura enchantment": with its second text, and that player is the one it speaks of.
+priv fn return_to_another(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let them = players(.ItsController, r, s)
+    let mine = [o for o in objects_or_card(.Itself, r, s) if s.object(o).zone is .Graveyard]
+    if them.is_empty() || mine.is_empty() { return }
+    let card = mine[0]
+    let able = [o for o in s.battlefield() if is(t, s, o, .Creature) && could_enter_on(t, s, card, o, r.eye.you)]
+    // Who can choose a creature has to (official ruling).
+    if one_of(them[0], able, s, r)? is .Some(host) {
+        r.picked = [s.thing(host)]
+        do_effect(t, cards.always(.EnterAttached { what: .Itself, to: .Picked, yours: true }), mut r, mut s)?
+        return
+    }
+    do_effect(t, cards.always(.PutOntoField { what: .Itself, tapped: false, yours: true, transformed: true }), mut r, mut s)?
+    if s.object(card).zone is .Battlefield { state.commit(mut s, .Remember { remembered: state.Remembered { on: card, memo: .Opponent, what: them[0].n.to_u32() }, by: r.eye.you }) }
+}
+
+/// "This deals X damage to any target. You gain life equal to the damage dealt, but not more than the amount of {B} spent on X, the player's life total
+/// before the damage was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness."
+priv fn burn_for_life(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    if r.aimed.is_empty() || !r.aimed[0].legal { return }
+    let at = r.aimed[0].at
+    let most = r.chosen.noted
+    match at {
+        .Player(seat) => { most = std.num.min(most, std.num.max(s.player(seat).life, 0).to_u32()) }
+        .Object { object, .. } => {
+            if is(t, s, object, .Creature) { most = std.num.min(most, std.num.max(toughness(t, s, object), 0).to_u32()) }
+            if is(t, s, object, .Planeswalker) { most = std.num.min(most, s.counters(object, cards.LOYALTY)) }
+        }
+        _ => {}
+    }
+    let .Some(source) = dealing_object(t, s, r, .Itself) else { return }
+    if r.chosen.x == 0 { return }
+    let dealt: u32 = 0
+    for w in damage_together(t, [DamageEvent { source, on: at, amount: r.chosen.x }], mut s)? { dealt += w.amount }
+    let gained = std.num.min(dealt, most)
+    if gained > 0 { gain_life(t, r.eye.you, gained, mut s)? }
+}
+
+/// "Target spell's controller exiles it with X delay counters on it." The trigger for their upkeeps comes from the spell itself: it is made first, so the
+/// game remembers the spell's choices and targets as it leaves the stack, and for as long as the trigger waits.
+priv fn meddle(t: cards.Book, wait: cards.DelayId, kind: cards.Counter, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let all = [o for o in objects(.Target(0), r, s) if s.object(o).zone is .Stack && s.ability(o).is_none()]
+    if all.is_empty() { return }
+    let spell = all[0]
+    let seat = s.object(spell).controller
+    // A copy of a spell only ceases to exist (official ruling).
+    let is_card = !s.object(spell).token
+    if is_card {
+        let theirs = resolving_static(s, spell, s.object(spell))
+        theirs.eye.you = seat
+        set_delay(t, t.delay_plan(wait), theirs, mut s)
+    }
+    move_all(t, [spell], .Exile, mut s, false, 1, [], .Some(seat))?
+    if is_card && s.object(spell).zone is .Exile { add_counters(t, spell, kind, r.chosen.x, mut s, true, .Some(seat))? }
+}
+
+/// "If that card is exiled, remove a delay counter from it. If the card has no delay counters on it, the player puts it onto the stack as a copy of the
+/// original spell." It isn't cast, and has the choices and targets from before.
+priv fn meddle_ends(t: cards.Book, kind: cards.Counter, r: Resolving, mut s: state.State) {
+    let card = r.eye.source
+    if !waits_in_exile(s, card, r.incarnation) { return }
+    let _ = remove_counters(t, card, kind, 1, mut s)
+    if s.counters(card, kind) > 0 { return }
+    let .Some(was) = s.departed_spell(card, r.incarnation) else { return }
+    let aims = [(a.at, a.share, a.controller) for a in s.gone_aims_of(card, r.incarnation)]
+    if s.card_of(card) != was.card { state.commit(mut s, .Face { object: card, card: was.card }) }
+    move_to_stack(card, r.eye.you, mut s)
+    state.commit(mut s, .Choose { chosen: state.Chosen { on: card, noted: 0, ..was.chosen } })
+    aim_copy(t, card, aims, .None, mut s)
+    // It has nothing to wait for any more.
+    let waiting = s.delayed()
+    let at = for i in 0..waiting.len() { if waiting[i].keeps_spell && waiting[i].ability.source == card && waiting[i].ability.incarnation == r.incarnation { break Option.Some(i) } } else { .None }
+    if at is .Some(i) { state.commit(mut s, .Undelay { at: i.to_u32() }) }
+}
+/// Whether the card of this former spell is still the one that went to exile from the stack. Without it nothing triggers (CR 603.4).
+priv fn waits_in_exile(s: state.State, card: state.Obj, incarnation: u32) -> bool { card != state.NOTHING && s.object(card).zone is .Exile && s.object(card).incarnation == incarnation + 1 }
