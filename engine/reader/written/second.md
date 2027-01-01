@@ -2067,7 +2067,7 @@ What was wrong, and is repaired:
 - **Veiled Apparition** and **Opal Guardian** stayed enchantments when they became creatures, so they triggered again with every spell. Their rulings say that they are no enchantments any more (CR 205.1a). Veiled Apparition's record is changed in `accepted.json`, and Opal Guardian's is in `open-R.json` until somebody else has read it. The other 19 cards of this family that play are right.
 - **Spark of Creativity**: the damage went to the exiled card. **Rescue from the Underworld** returned the cards in anybody's next upkeep. **Undiscovered Paradise**'s mana went over the stack. **Firesong and Sunspeaker** heard abilities of white cards too, and its ruling says only spells. **Necromancy**'s delayed sacrifice kept nothing, because the Aura was attached first. Their records are repaired.
 - **Fyndhorn Druid** never gave its life. Its form was right, but the rule asked about the card in the graveyard as the ability resolved. One of part T's tests showed it, and I had settled the card before I ran that file.
-- **Risky Move** gave itself away, and **The Black Gate** forgot the player who was chosen. Both were the importer.
+- **Risky Move** gave itself away, and **The Black Gate** forgot the player who was chosen. Both were the importer, and both are settled now.
 - **Mirror-Shield Hoplite** (part X, second group) copied the creature and not the backup ability. Part X repairs the importer.
 
 Infinite Reflection copies the creature that it is attached to as the ability resolves, and its ruling says the one that it entered on. That only matters when it moves in between. It is in the list of faults.
