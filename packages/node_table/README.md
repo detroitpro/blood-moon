@@ -40,7 +40,8 @@ It reads and writes the shapes Rust's serde makes:
 | --- | --- |
 | `{"type": "Draw", "count": 2}` | an enum |
 | `"Flying"` or `{"Ward": 2}` | an enum with `@node_table.Node(keyed: true)` |
-| `[a, b]` | `Pair<A, B>` |
+| `[a, b]` | `Pair<A, B>` or `(A, B)` |
+| `[a, b, c]` | `List<T>`, or `Vec<T>` when the node holds the values itself |
 | An enum too big for one type | several enums, held by one with `@node_table.Node(group: true)` |
 
 A field the types don't know is an error with its name, unless it is null, false or an empty list. Nothing is dropped silently.
@@ -63,8 +64,13 @@ Measured with Blood 0.0.26 on 36,409 records, 102 MB of JSON, using 319 types wi
 
 **With more than about 50 types that refer to each other, use plain ids:** `struct AmountId { at: u32 }` instead of `Id<Amount>`. `Id<Amount>` makes the compiler show every derive the whole web of types, and that change took 5.1 s instead of 1.6 s.
 
+## Taking nodes out
+
+`Builder.words_from(place)` gives the numbers that were added since `place`, and `Builder.append` adds them to another table. A number in them that is a place has to grow by the difference between the two tables. Whoever takes them out has to know which ones those are.
+
 ## Limits
 
+- A fixed list `[T; N]` works for three values of any type and for six of `u8`. Blood has no types with a length as a parameter.
 - A table only grows. To change a node, build a new table.
 - Fields that hold either of two shapes aren't supported.
 - An enum has at most 1,024 variants. With more, it doesn't compile. Up to version 0.1.1 the limit was 256, and a larger enum was read back wrong without an error.

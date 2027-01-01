@@ -45,12 +45,20 @@ Two more that came over from part B:
 
 A second reader has read them too, and the record of Swirl the Mists is in `accepted.json`.
 
-A game with one of the ten cards that change words has every other card once for each text that it can come to have. Two kinds of cards are refused by
-their name in such a game:
+A game with one of the ten cards that change words has every other card once for each text that it can come to have. Next to such a card these are refused by
+their name:
 
 - **Too many texts**, more than 625, which is a text with five or more such words that can change. Next to a card that changes color words: Conflux, Scion
   of Draco, Sarpadian Empires, Vol. VII and Dominaria's Judgment. Next to one that changes land types: Spoils of Victory, Naked Singularity, Tek, Last
   Stand, Grizzlegom, Hurloon Hero and Dominaria's Judgment. With Swirl the Mists alone a card has at most five more texts, and none of these is refused.
-- **A word that the importer reads in only one color or type**: Celestial Dawn, Grell Philosopher, the five Defilers, Legions of Lim-Dûl and Rime Dryad.
+- The changing card itself, when the decks together have more than 10,000 texts.
 
-`lab words CARDS.json` lists the second kind.
+Every other card that plays can be read with every other color word and basic land type. `lab words CARDS.json` looks for one that can't. Nine needed something
+for that:
+
+| Card | Rules | Decided |
+| --- | --- | --- |
+| Celestial Dawn | CR 609.4b, 612.2 | The color of the cards, the mana that counts as every color and the land type are each a word of the text. |
+| Grell Philosopher | CR 609.4b, 611.2c | The permission is for mana of the color in the text as the ability resolves. Abilities that were gained like this are offered with it too, which they weren't before. |
+| The five Defilers | CR 601.2b, 601.2f, 612.2 | The symbol stays when the color word changes. "{U} less, and only the amount of black mana" makes nothing cheaper, and the 2 life can still be paid. |
+| Legions of Lim-Dûl, Rime Dryad | CR 702.14a | Snow landwalk exists for each of the five basic land types. |
