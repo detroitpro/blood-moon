@@ -41,6 +41,9 @@ priv fn next_turn(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
             }
             continue
         }
+        if t.notes_extra_turns() && !s.has_used_ever(state.NOTHING, HAD_EXTRA_TURN, .Player(next)) {
+            state.commit(mut s, .UseEver { used: state.Used { source: state.NOTHING, text: HAD_EXTRA_TURN, giver: .Player(next) } })
+        }
         start_turn(t, next, .Some(normal), mut s, extra.skip_untap, extra.no_schemes, extra.mark)
         return
     }
@@ -75,13 +78,19 @@ priv fn start_turn(t: cards.Book, next: state.Seat, normal_after: Option<state.S
         while take_skip(next, .CombatsNextTurn, mut s) {}
         state.commit(mut s, .Skip { skip: state.Skip { seat: next, what: .Combat, count: 1, this_turn: true } })
     }
-    if t.history() & (cards.Did.WasMonarch.bit() | cards.Did.StartedUntapped.bit() | cards.Did.HandAtStart.bit()) != 0 { note_turn_start(t, mut s) }
+    if t.history() & (cards.Did.WasMonarch.bit() | cards.Did.StartedUntapped.bit() | cards.Did.BeganUntapped.bit() | cards.Did.HandAtStart.bit()) != 0 { note_turn_start(t, mut s) }
 }
 
 /// What was true as the turn began, for cards that ask for it later in the turn. Nothing has untapped yet (CR 500.6, 502.3).
 priv fn note_turn_start(t: cards.Book, mut s: state.State) {
     if t.history() & cards.Did.WasMonarch.bit() != 0 {
         if s.monarch() is .Some(seat) { state.note_history(mut s, state.Happened { did: .WasMonarch, object: state.NOTHING, card: cards.NO_CARD, seat, kinds: cards.Kinds.of([]) }) }
+    }
+    if t.history() & cards.Did.BeganUntapped.bit() != 0 {
+        for object in [o for o in s.battlefield() if !s.object(o).tapped] {
+            let x = s.object(object)
+            state.note_history(mut s, state.Happened { did: .BeganUntapped, object, card: s.card_of(object), seat: x.controller, kinds: cards.Kinds.of([]), incarnation: x.incarnation })
+        }
     }
     note_hands(t, mut s)
     if t.history() & cards.Did.StartedUntapped.bit() == 0 { return }
@@ -143,7 +152,22 @@ priv fn step_skipped(t: cards.Book, step: state.Step, mut s: state.State) -> boo
     let seat = s.turn().active
     let plane = if step is .Untap { command_rule_source(t, s, .SkipUntap) } else { state.NOTHING }
     let source = if plane != state.NOTHING { plane } else if t.has_step_skips() { static_step_skip(t, s, number) } else { state.NOTHING }
-    segment_skipped(seat, what, mut s, source)?
+    segment_skipped(seat, what, mut s, source)? || (t.has_step_skips() && skips_for_life(t, number, mut s)?)
+}
+/// A step that its player may give up for some life.
+priv fn skips_for_life(t: cards.Book, step: u8, mut s: state.State) -> bool needs { Ask } fails { Paused } {
+    for object in s.battlefield().to_vec() {
+        let seat = s.object(object).controller
+        if !s.is_active(seat) || look(t, s, object).silent { continue }
+        let all = card_abilities(t, s, object, .Static)
+        while next_card_ability(mut all) is .Some(i) {
+            let a = t.static_of(i)
+            let .SkipStep { step: skipped, life, .. } = a.change else { continue }
+            if step != skipped || life == 0 || !(a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, object, s.object(object)))) { continue }
+            if (Ask.next() ?? fail Paused { question: .May { seat, spell: object } }) is .Yes { gain_life(t, seat, life, mut s)?; return true }
+        }
+    }
+    false
 }
 
 priv fn segment_skipped(seat: state.Seat, what: cards.TurnSkip, mut s: state.State, continuous: state.Obj = state.NOTHING) -> bool needs { Ask } fails { Paused } {
@@ -184,9 +208,9 @@ priv fn static_step_skip(t: cards.Book, s: state.State, step: u8) -> state.Obj {
         let all = card_abilities(t, s, object, .Static)
         while next_card_ability(mut all) is .Some(i) {
             let a = t.static_of(i)
-            let .SkipStep { step: skipped, own } = a.change else { continue }
+            let .SkipStep { step: skipped, own, life } = a.change else { continue }
             let source = s.object(object)
-            if step == skipped && (!own || s.is_active(source.controller)) && !look(t, s, object).silent &&
+            if step == skipped && life == 0 && (!own || s.is_active(source.controller)) && !look(t, s, object).silent &&
                 (a.only == cards.ALWAYS || holds(t, s, a.only, resolving_static(s, object, source))) { return object }
         }
     }
@@ -212,6 +236,7 @@ priv fn expire_skipped_turn(seat: state.Seat, mut s: state.State) {
     state.commit(mut s, .Expire { until: .YourTurn, seat })
     state.commit(mut s, .Expire { until: .NextTurnEnd, seat })
     state.commit(mut s, .Expire { until: .Untap, seat })
+    if s.permits().any({ p => p.until is .YourEndStep }) { state.commit(mut s, .Expire { until: .YourEndStep, seat }) }
 }
 
 /// At a phase boundary, resume the ordinary plan or take the most recently added phase (CR 500.8).
@@ -245,6 +270,7 @@ priv fn phase_after(ordinary: state.Step, mut s: state.State) -> state.Step {
         return .Untap
     }
     let next = phases[phases.len() - 1]
+    if s.standing().any({ x => x.only_attacks > 0 }) { state.commit(mut s, .OpenPhase { place: s.phases().len().to_u32() }) }
     state.commit(mut s, .TakePhase)
     let upkeep_only = next == state.Step.Upkeep
     let extra_beginning = next == state.Step.Untap
@@ -300,7 +326,7 @@ priv fn plan_phases(mut s: state.State) {
     state.commit(mut s, .Now { turn: state.Turn { planned: true, ..turn } })
 }
 
-priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main: bool, mut s: state.State) {
+priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main: bool, mut s: state.State, limits: [state.Standing] = []) {
     let turn = s.turn()
     let in_main = turn.step == state.Step.Main1 || turn.step == state.Step.Main2
     let in_combat = turn.step >= state.Step.BeginCombat && turn.step <= state.Step.EndCombat
@@ -309,7 +335,29 @@ priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main
     for _i in 0..count {
         if with_main { state.commit(mut s, .InsertPhase { step: .Main2 }) }
         state.commit(mut s, .InsertPhase { step: .BeginCombat })
+        for rule in limits { state.commit(mut s, .Stand { standing: state.Standing { only_attacks: s.phases().len().to_u32(), ..rule } }) }
     }
+}
+
+/// "Only the chosen creatures can attack during that combat phase": as many rules as there are chosen creatures.
+priv fn attack_limits(only: cards.FilterId, only_these: Option<cards.Ref>, r: Resolving) -> Vec<state.Standing> {
+    let rule = state.Standing { what: only, words: 0, until: .EndOfTurn, seat: r.eye.you, source: r.eye.source }
+    let out: Vec<state.Standing> = if only == cards.NO_FILTER { [] } else { [rule] }
+    if only_these is .Some(what) { for spares in aimed_things(what, r) { out.push(state.Standing { spares, ..rule }) } }
+    out
+}
+
+/// The targets, also those that have left.
+priv fn aimed_things(what: cards.Ref, r: Resolving) -> Vec<state.Thing> {
+    let (first, count) = match what { .Target(slot) => (slot.to_u64(), 1u64), .Targets { first, count } => (first.to_u64(), count.to_u64()), _ => (0u64, 0u64) }
+    let out: Vec<state.Thing> = []
+    for i in first..first + count { if i < r.aimed.len() { out.push(r.aimed[i].at) } }
+    out
+}
+
+/// Whether what was said about this combat phase lets it attack.
+priv fn attacks_in_this_phase(t: cards.Book, s: state.State, o: state.Obj, only: [state.Standing]) -> bool {
+    only.any({ x => x.spares == s.thing(o) || (x.what != cards.NO_FILTER && fits_filter(t, s, x.what, o, Eye { you: x.seat, source: x.source, spell: x.source })) })
 }
 
 /// An additional combat phase right after the first one of this turn (CR 500.8). The place of the new phase among those that wait,
@@ -330,6 +378,30 @@ priv fn extra_combat(count: u32, after_main: bool, after_combat: bool, with_main
     }
     let place: u32 = 0
     if found {
+        state.commit(mut s, .InsertPhase { step: .BeginCombat })
+        place = s.phases().len().to_u32()
+    }
+    for i in 0..before.len() { state.commit(mut s, .InsertPhase { step: before[before.len() - 1 - i] }) }
+    place
+}
+
+/// The same after the first postcombat main phase, with a main phase behind it. Several of them come one before the other, the newest first.
+@cold priv fn combat_after_main(mut s: state.State) -> u32 {
+    let turn = s.turn()
+    let in_main = turn.step is .Main2 && turn.later_mains == 1
+    if turn.later_mains > 0 && !in_main { return 0 }
+    plan_phases(mut s)
+    let before: Vec<state.Step> = []
+    let found = in_main
+    while !found && !s.phases().is_empty() {
+        let next = s.phases()[s.phases().len() - 1]
+        state.commit(mut s, .TakePhase)
+        before.push(next)
+        found = next == state.Step.Main2
+    }
+    let place: u32 = 0
+    if found {
+        state.commit(mut s, .InsertPhase { step: .Main2 })
         state.commit(mut s, .InsertPhase { step: .BeginCombat })
         place = s.phases().len().to_u32()
     }

@@ -13,6 +13,7 @@ pub fn go_on(t: cards.Book, mut s: state.State) -> bool needs { Ask } fails { Pa
 pub fn go_on_reusing_plays(t: cards.Book, mut s: state.State, mut spare: Vec<Play>) -> bool needs { Ask } fails { Paused } {
     match s.turn().stage {
         .Shuffling => {
+            if t.asks_before_game() { choose_before_game(t, mut s)? }
             for n in 0..s.seats() { state.commit(mut s, .Shuffle { seat: state.Seat { n } }) }
             if s.archenemy().is_some() { state.commit(mut s, .ShuffleSchemes) }
             if s.planar_controller().is_some() { state.commit(mut s, .ShufflePlanar) }
@@ -48,7 +49,10 @@ priv fn deal_hands(t: cards.Book, mut s: state.State) needs { Ask } fails { Paus
     for _i in 0..s.still_in() { deciding.push(seat); seat = s.after(seat) }
     while deciding.len() > 0 {
         let again: Vec<state.Seat> = []
-        for who in deciding { if (Ask.next() ?? fail Paused { question: .KeepHand(who) }) is .Mulligan { again.push(who) } }
+        for who in deciding {
+            if t.has_opening_actions() { redraw_hand(t, who, mut s)? }
+            if (Ask.next() ?? fail Paused { question: .KeepHand(who) }) is .Mulligan { again.push(who) }
+        }
         for who in again {
             state.commit(mut s, .Mulligan { seat: who })
             let hand: Vec<state.Obj> = [o for o in s.own(who, .Hand)]
@@ -99,7 +103,7 @@ priv fn draw_cards(t: cards.Book, seat: state.Seat, count: u32, mut s: state.Sta
     if object == state.NOTHING { state.commit(mut s, .DrewFromEmpty { seat }); return false }
     // Each draw is a separate event (CR 121.2). A revealed draw can be tested by its characteristics.
     let planar = s.planar_controller().is_some()
-    let reveal_draw = planar && command_rule(t, s, .RevealDraws)
+    let reveal_draw = (planar && command_rule(t, s, .RevealDraws)) || (t.opens_draws() && draws_openly(t, s, seat))
     if reveal_draw || (planar && active_play_rules(t, s, seat).any({ rule => rule.rule.access is .RevealTop })) {
         state.commit(mut s, .RevealCard { card: s.card_of(object) })
     }
@@ -122,6 +126,17 @@ priv fn first_draw_in_step(s: state.State, seat: state.Seat) -> bool {
 
 pub fn draw(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) needs { Ask } fails { Paused } {
     if s.player(seat).out { return }
+    if t.replaces() & cards.Proposed.DrawMany.bit() != 0 && count > 0 {
+        // "If you would draw two or more cards": the whole instruction, and before any single draw (CR 121.2a).
+        let result = rewrite_event(t, s, Proposal { on: .DrawMany, seat, amount: count }, [])?
+        if result.instead is .Some(x) { do_instead(t, [x], mut s, result.draw_used)?; return }
+        draw_each(t, seat, result.amount, mut s)?
+        return
+    }
+    draw_each(t, seat, count, mut s)?
+}
+
+@inline priv fn draw_each(t: cards.Book, seat: state.Seat, count: u32, mut s: state.State) needs { Ask } fails { Paused } {
     if t.replaces() & cards.Proposed.Draw.bit() == 0 {
         if s.commanders().is_empty() && !t.notices_draws() { draw_cards(t, seat, count, mut s); return }
         for _i in 0..count { if !draw_or_return(t, seat, mut s)? { return } }
@@ -203,8 +218,10 @@ priv fn act(t: cards.Book, mut s: state.State, mut spare: Vec<Play>) -> bool nee
                 pay_to_unlock(t, object, if way == UNLOCK_LEFT { 1 } else { 2 }, seat, mut s)?
             } else if way == SUSPEND {
                 suspend_from_hand(t, object, seat, mut s)?
-            } else if way == FORETELL || way == PLOT {
+            } else if way == FORETELL || way == PLOT || way == PLOT_AS_GIVEN {
                 prepare_spell(t, object, seat, way, mut s)?
+            } else if way == DROP {
+                discard(t, [object], false, mut s)?
             } else if way == COMPANION {
                 take_companion(t, object, seat, mut s)?
             } else if way == END_EFFECT {
@@ -270,14 +287,16 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
     // Asked once: the format doesn't change, and hardly any game is of this one (CR 904).
     let teams = s.archenemy().is_some()
     while true {
-        empty_pools(t, mut s)
+        if t.burns_mana() { empty_pools_burning(t, mut s)? } else { empty_pools(t, mut s) }
         let turn = s.turn()
         let active = turn.active
         let to = if again { state.Step.Cleanup }
             else if skip_combat { next_segment(.Main2, .EndCombat, mut s) }
             else { next_segment(following(t, s, turn.step), turn.step, mut s) }
         again = false
-        if turn.step == state.Step.EndCombat && !skip_combat { state.commit(mut s, .CombatOver); state.commit(mut s, .Expire { until: .EndOfCombat, seat: active }) }
+        if turn.step == state.Step.EndCombat && !skip_combat { state.commit(mut s, .CombatOver); state.commit(mut s, .Expire { until: .EndOfCombat, seat: active })
+            if s.has_something_until(.ItsCombat) { state.commit(mut s, .Expire { until: .ItsCombat, seat: active }); for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .ItsCombat, seat }) } }
+        }
         skip_combat = false
         if s.skips().len() > 0 || t.has_step_skips() {
             while to != state.Step.Untap {
@@ -304,10 +323,11 @@ priv fn next_step(t: cards.Book, mut s: state.State) needs { Ask } fails { Pause
         let end_steps = turn.end_steps + (if to == state.Step.End { 1 } else { 0 })
         let later_mains = turn.later_mains + (if to is .Main2 && turn.later_mains < 255 { 1 } else { 0 })
         state.commit(mut s, .Now { turn: state.Turn { step: to, drawn_in_step: 0, combats, end_steps, later_mains, ..s.turn() } })
-        if !s.permits().is_empty() && (to is .End || to is .Upkeep) {
+        if (!s.permits().is_empty() || !s.guards().is_empty()) && (to is .End || to is .Upkeep) {
             let over: cards.Until = if to is .End { .YourEndStep } else { .YourUpkeep }
-            if s.permits().any({ p => p.until == over }) { state.commit(mut s, .Expire { until: over, seat: active }) }
+            if s.permits().any({ p => p.until == over }) || s.guards().any({ g => g.until == over }) { state.commit(mut s, .Expire { until: over, seat: active }) }
         }
+        if to is .Upkeep && s.has_something_until(.YourUpkeep) { for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .YourUpkeep, seat }) }; state.commit(mut s, .Expire { until: .YourUpkeep, seat: active }) }
         after_event(t, mut s)
         let active_in = !s.player(active).out
         if to == state.Step.Main1 && teams && s.archenemy() == .Some(active) && active_in { set_top_scheme(t, active, mut s) }
@@ -360,6 +380,34 @@ priv fn cleanup_hand(t: cards.Book, seat: state.Seat, mut s: state.State) needs 
     if hand.len() <= maximum || (!s.guards().is_empty() && player_has_rule(s, seat, .NoHandLimit)) { return }
     let count = (hand.len() - maximum).to_u32()
     if (Ask.next() ?? fail Paused { question: .Discard { seat, hand: [o for o in hand], count } }) is .Cards(chosen) { discard(t, chosen, false, mut s)? }
+}
+
+/// What each player has in their pool, when a card asks how much of it gets lost.
+priv fn unspent_mana(t: cards.Book, s: state.State) -> Vec<u32> {
+    if !t.burns_mana() { return [] }
+    let out: Vec<u32> = [s.player(state.Seat { n }).mana.total() for n in 0..s.seats()]
+    for m in s.special_mana() { out[m.seat.n.to_u64()] += m.count.to_u32() }
+    out
+}
+/// "A player losing unspent mana causes that player to lose that much life", and two of these cost no more than one. Mana that turned
+/// into another kind isn't lost.
+priv fn burn_lost_mana(t: cards.Book, before: Vec<u32>, mut s: state.State) needs { Ask } fails { Paused } {
+    if before.is_empty() || !s.battlefield().any({ o => burns_mana(t, s, o) }) { return }
+    let now = unspent_mana(t, s)
+    for n in 0..s.seats() {
+        let i = n.to_u64()
+        if before[i] > now[i] { let _ = lose_life(t, state.Seat { n }, before[i] - now[i], mut s)? }
+    }
+}
+@cold priv fn empty_pools_burning(t: cards.Book, mut s: state.State) needs { Ask } fails { Paused } {
+    let before = unspent_mana(t, s)
+    empty_pools(t, mut s)
+    burn_lost_mana(t, before, mut s)?
+}
+priv fn burns_mana(t: cards.Book, s: state.State, source: state.Obj) -> bool {
+    let all = t.statics_of(s.card_of(source))
+    if !(for i in all.first..all.first + all.count { if t.static_of(i).change is .BurnsMana { break true } } else { false }) { return false }
+    !(traits(t, s).silences && look(t, s, source).silent)
 }
 
 /// Empties mana pools as a step ends, applying any `KeepMana` retention or transformation rules (CR 500.4).
@@ -416,12 +464,14 @@ priv fn within_untap_limits(t: cards.Book, s: state.State, move able: Vec<state.
         }
     }
     // A limit for one kind comes before a limit for all permanents, so that the choice for all is made among what is left.
-    limits.sort_by { a, b => std.Ord.cmp(if every_permanent(t, a.1) { 1u8 } else { 0u8 }, if every_permanent(t, b.1) { 1u8 } else { 0u8 }) }
+    // The choice of a type comes before both, because it says what the others are about.
+    limits.sort_by { a, b => std.Ord.cmp(limit_order(t, a), limit_order(t, b)) }
     for (source, what, side, most) in limits {
         let e = Eye { you: s.object(source).controller, source, spell: source }
         for seat in apnap(s) {
             if !s.is_active(seat) || !on_side(s, seat, side, e) { continue }
             let under = [o for o in able if s.object(o).controller == seat && fits_filter(t, s, what, o, e)]
+            if most == cards.UNTAP_ONE_TYPE.to_u64() { able = of_one_type(t, s, seat, source, able, under)?; continue }
             if under.len() <= most { continue }
             let kept: Vec<state.Thing> = []
             if most > 0 {
@@ -432,6 +482,14 @@ priv fn within_untap_limits(t: cards.Book, s: state.State, move able: Vec<state.
         }
     }
     able
+}
+priv fn limit_order(t: cards.Book, x: (state.Obj, cards.FilterId, cards.Side, u64)) -> u8 { if x.3 == cards.UNTAP_ONE_TYPE.to_u64() { 0 } else if every_permanent(t, x.1) { 2 } else { 1 } }
+/// "Each player chooses artifact, creature, or land during their untap step": what has several of these types untaps with each of them.
+@cold priv fn of_one_type(t: cards.Book, s: state.State, seat: state.Seat, source: state.Obj, able: Vec<state.Obj>, under: Vec<state.Obj>) -> Vec<state.Obj> needs { Ask } fails { Paused } {
+    let types = cards.Kinds.of([.Artifact, .Creature, .Land]).bits
+    if under.is_empty() { return able.clone() }
+    let .Number(n) = Ask.next() ?? fail Paused { question: .Choose { seat, spell: source, of: .CardType(types) } } else { return able.clone() }
+    [o for o in able if !under.contains(o) || look(t, s, o).kinds.bits & (1u32 << n) != 0]
 }
 priv fn every_permanent(t: cards.Book, what: cards.FilterId) -> bool {
     if t.filter(what) is .Is { all_of: 0, none_of: 0, tests, .. } { for i in 0..tests.count { if !(t.test(tests, i) is .Permanent) { return false } }; true } else { false }
@@ -451,14 +509,12 @@ priv fn untap(t: cards.Book, mut s: state.State, previous_active: Option<state.S
     let guests = other_untaps(t, s, active)
     // Untapping can itself end a control effect. The restriction expires in the step where it applied.
     let due = [b.on for b in s.boosts() if b.until is .Untap && s.object(b.on).controller == active]
-    // A resolving spell can prevent an untap even if the permanent loses all its abilities.
-    let stopped = [b.on for b in s.boosts() if b.loan != cards.NO_LOAN && (b.loan != cards.STAYS_TAPPED_LOAN || s.is_active(b.seat)) && cards.Keywords { bits: t.loan(b.loan).gains }.has(.StaysTapped)]
     let kept = keeps_some_tapped(s)
     for object in s.battlefield() {
         let o = s.object(object)
         if !o.tapped || (kept && kept_from_untapping(t, s, object)) { continue }
         if s.is_active(o.controller) {
-            if stopped.contains(object) || has(t, s, object, .StaysTapped) { continue }
+            if has(t, s, object, .StaysTapped) { continue }
             if marked(t, s, object, .MayStayTapped) &&
                 (Ask.next() ?? fail Paused { question: .May { seat: o.controller, spell: object, stay_tapped: true } }) is .Yes { continue }
             able.push(object)
@@ -468,11 +524,17 @@ priv fn untap(t: cards.Book, mut s: state.State, previous_active: Option<state.S
     if able.len() > 0 {
         let heard = anyone_hears(t, s, cards.When.Untaps.bit() | cards.When.LosesCounters.bit())
         let news: Vec<News> = []
+        if t.has_untap_prices() { pay_to_untap(t, active, mut able, mut news, mut s) }
         for object in able {
-            let n = untap_or_remove_stun(t, object, mut s)
+            let n = if t.has_untap_counters() && counters_for_untapping(t, s, object) is .Some(kind) { take_counter_event(t, object, kind, s.counters(object, kind), mut s) }
+                else { untap_or_remove_stun(t, object, mut s) }
             if heard && n is .Some(one) { news.push(one) }
         }
         if news.len() > 0 { tell_all(t, news, mut s) }
+    }
+    if t.returns_while_untapping() {
+        let back = [o for o in s.battlefield() if s.remembered(o, .ReturnsAsYouUntap) == active.n.to_u32() + 1]
+        if !back.is_empty() { move_all(t, back, .Hand, mut s)? }
     }
     state.expire_untap(mut s, active, due)
     if s.archenemy().is_some() { for seat in other_turn_players(s) { state.commit(mut s, .Expire { until: .Untap, seat }) } }

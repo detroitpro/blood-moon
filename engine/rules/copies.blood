@@ -32,7 +32,8 @@ priv fn copy_spell_count(t: cards.Book, what: cards.Ref, copier: cards.Ref, n: u
                 }
                 copy_ability_n(t, orig, a, seat, n, may_retarget, mut s, retarget)?
             } else {
-                let card = s.card_of(orig)
+                // A changed text isn't copied (CR 707.2).
+                let card = t.original(s.card_of(orig))
                 if t.card(card).marks.has(.CantBeCopied) { continue }
                 let front = s.spell_front(orig)
                 let base_loan = existing_copy_loan(s, orig)
@@ -100,14 +101,14 @@ priv fn copy_ability_choices(t: cards.Book, a: state.Ability, chosen: state.Chos
     for _i in 0..n {
         if forced.is_some() {
             let trial = s.twin()
-            let copy = stage_ability_copy(a, chosen, seat, mut trial)
+            let copy = stage_ability_copy(t, a, chosen, seat, mut trial)
             let .Some(target) = required_copy_target(t, trial, copy, seat, aims, forced)? else { continue }
             state.copy_into(trial, mut s)
             aim_copy(t, copy, aims, .Some(target), mut s)
             after_event(t, mut s)
             continue
         }
-        let copy = stage_ability_copy(a, chosen, seat, mut s)
+        let copy = stage_ability_copy(t, a, chosen, seat, mut s)
         aim_copy(t, copy, aims, .None, mut s, !may_retarget)
         if may_retarget { retarget_stack(t, copy, seat, .All, .None, true, mut s)? }
         after_event(t, mut s)
@@ -119,11 +120,11 @@ priv fn copy_ability_for_others(t: cards.Book, orig: state.Obj, a: state.Ability
     let chosen = s.chosen(orig)
     let aims = [(x.at, x.share, x.controller) for x in s.aims() if x.spell == orig]
     let trial = s.twin()
-    let probe = stage_ability_copy(a, chosen, plan.caster, mut trial)
+    let probe = stage_ability_copy(t, a, chosen, plan.caster, mut trial)
     let ordered = order_copy_targets(seat, plan.asking_from, picked_copy_targets(t, seat, aims, plan, other_copy_targets(t, trial, probe, aims, plan), mut s)?)?
     let made: Vec<state.Obj> = []
     for at in ordered {
-        let copy = stage_ability_copy(a, chosen, seat, mut s)
+        let copy = stage_ability_copy(t, a, chosen, seat, mut s)
         aim_copy(t, copy, aims, .Some(at), mut s, false)
         made.push(copy)
     }
@@ -131,8 +132,10 @@ priv fn copy_ability_for_others(t: cards.Book, orig: state.Obj, a: state.Ability
     after_event(t, mut s)
 }
 
-priv fn stage_ability_copy(a: state.Ability, chosen: state.Chosen, seat: state.Seat, mut s: state.State) -> state.Obj {
-    state.commit(mut s, .Activate { ability: state.Ability { object: state.NOTHING, controller: seat, copied: true, ..a } })
+priv fn stage_ability_copy(t: cards.Book, a: state.Ability, chosen: state.Chosen, seat: state.Seat, mut s: state.State) -> state.Obj {
+    // No mana was spent on a copy.
+    let amount = if !a.triggered && t.asks_colours(t.ability(a.text).does) { 0 } else { a.amount }
+    state.commit(mut s, .Activate { ability: state.Ability { object: state.NOTHING, controller: seat, copied: true, amount, ..a } })
     let copy = top_of_stack(s)
     let c = state.Chosen { on: copy, ..chosen }
     if c != (state.Chosen { on: copy }) { state.commit(mut s, .Choose { chosen: c }) }
@@ -187,6 +190,19 @@ priv fn copy_spell_n(t: cards.Book, card: u16, front: u16, chosen: state.Chosen,
     }
 }
 
+/// "If you control one or more other creatures that spell could target." When the spell has left the stack, the copy itself looks once more
+/// whether there is one (CR 603.4, 608.2h).
+@cold priv fn spell_could_target(t: cards.Book, s: state.State, what: cards.FilterId, r: Resolving) -> bool {
+    let .Object { object, .. } = r.about else { return false }
+    if s.thing(object) != r.about || !(s.object(object).zone is .Stack) { return true }
+    let caster = s.object(object).controller
+    let aims = [(a.at, a.share, a.controller) for a in s.aims() if a.spell == object]
+    let chosen = state.Chosen { flashback: false, on_grave: .Usual, noted: 0, ..s.chosen(object) }
+    let trial = s.twin()
+    let probe = stage_spell_copy(s.card_of(object), s.spell_front(object), chosen, s.spliced_text(r.about), existing_copy_loan(s, object), cards.NO_LOAN, caster, mut trial)
+    !other_copy_targets(t, trial, probe, aims, DifferentCopies { original: r.about, asking_from: r.eye.spell, only: what, eye: r.eye, caster, picks: .One }).is_empty()
+}
+
 /// A copy keeps the number of targets and any modes chosen for the original (CR 707.10, 707.10f).
 priv fn other_copy_targets(t: cards.Book, s: state.State, probe: state.Obj, aims: [(state.Thing, u32, Option<state.Seat>)], plan: DifferentCopies) -> Vec<state.Thing> {
     let chosen = [i for i in 0..aims.len if aims[i].0 != state.Thing.Nothing]
@@ -211,15 +227,28 @@ priv fn other_copy_targets(t: cards.Book, s: state.State, probe: state.Obj, aims
     able ?? []
 }
 
-/// shortcut: "if another opponent controls such a permanent" is asked when the ability resolves, and not as it triggers (CR 603.4).
-///
+/// What another opponent controls: neither you nor the player whose permanent the original is aimed at.
+priv fn of_another(s: state.State, you: state.Seat, aims: [(state.Thing, u32, Option<state.Seat>)], able: [state.Thing]) -> Vec<state.Thing> {
+    let hit = [s.object(object).controller for a in aims if a.0 is .Object { object, .. }]
+    [x for x in able if x is .Object { object, .. } && !hit.contains(s.object(object).controller) && !s.teammates(you, s.object(object).controller)]
+}
+/// "If another opponent controls such a permanent that the spell could target" is asked as the ability triggers and again as it
+/// resolves (CR 603.4). When the spell has left the stack by then, the instruction to copy it finds out by itself.
+@cold priv fn could_aim_elsewhere(t: cards.Book, s: state.State, only: cards.FilterId, r: Resolving) -> bool {
+    let .Object { object, .. } = r.about else { return false }
+    if s.thing(object) != r.about || !(s.object(object).zone is .Stack) { return true }
+    let aims = [(a.at, a.share, a.controller) for a in s.aims() if a.spell == object]
+    let plan = DifferentCopies { original: r.about, asking_from: state.NOTHING, only, eye: r.eye, caster: s.object(object).controller, picks: .OneOfAnother }
+    !of_another(s, r.eye.you, aims, other_copy_targets(t, s, object, aims, plan)).is_empty()
+}
+
 /// "Choose one of those permanents", or "choose any number of them and pay for each" (CR 707.10e).
 priv fn picked_copy_targets(t: cards.Book, seat: state.Seat, aims: [(state.Thing, u32, Option<state.Seat>)], plan: DifferentCopies, move able: Vec<state.Thing>, mut s: state.State) -> Vec<state.Thing> needs { Ask } fails { Paused } {
     match plan.picks {
         .Every => able,
+        .One => if able.is_empty() { [] } else { choose_things(plan.eye.you, plan.asking_from, able, 1, 1, [])? }
         .OneOfAnother => {
-            let hit = [s.object(object).controller for a in aims if a.0 is .Object { object, .. }]
-            let others = [x for x in able if x is .Object { object, .. } && !hit.contains(s.object(object).controller) && !s.teammates(plan.eye.you, s.object(object).controller)]
+            let others = of_another(s, plan.eye.you, aims, able)
             if others.is_empty() { [] } else { choose_things(plan.eye.you, plan.asking_from, others, 1, 1, [])? }
         }
         .OneForEachOpponent => {
@@ -324,7 +353,7 @@ priv fn change_targets(t: cards.Book, what: cards.Ref, scope: cards.RetargetScop
 }
 
 /// Retargets a spell or ability on the stack (CR 115.7, 707.10c).
-priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, forced: Option<state.Thing>, is_new_copy: bool, mut s: state.State, onto: Option<(cards.Target, Eye)> = .None, at_random: cards.Reselect = .No) needs { Ask } fails { Paused } {
+priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Seat, scope: cards.RetargetScope, forced: Option<state.Thing>, is_new_copy: bool, mut s: state.State, onto: Option<(cards.Target, Eye)> = .None, at_random: cards.Reselect = .No, quiet: bool = false) needs { Ask } fails { Paused } {
     let orig_aims = [a.at for a in s.aims() if a.spell == target_spell]
     // A legal target for a redirection effect can itself have no targets, including built-in triggers.
     if orig_aims.is_empty() { return }
@@ -387,6 +416,8 @@ priv fn retarget_stack(t: cards.Book, target_spell: state.Obj, chooser: state.Se
         }
         first += count
     }
+    // A choice that chance made isn't a player's.
+    if !quiet && at_random is .No && t.events() & cards.When.ChoosesTargets.bit() != 0 && anyone_hears(t, s, cards.When.ChoosesTargets.bit()) && aims_of(s, target_spell) != orig_aims { tell_target_choice(t, target_spell, chooser, mut s) }
     if is_new_copy { notify_targeted(t, target_spell, [], mut s) } else { notify_targeted(t, target_spell, orig_aims, mut s) }
 }
 
@@ -566,7 +597,7 @@ priv fn snapshot_copy(t: cards.Book, s: state.State, orig: state.Obj, on: state.
     let active = s.copy_effects(orig)
     if !active.is_empty() {
         for c in active {
-            out.push(state.Copied { on, until, seat, source: if c.source != state.NOTHING { c.source } else { source }, ..c })
+            out.push(state.Copied { on, until, seat, source: if c.source != state.NOTHING { c.source } else { source }, card: t.original(c.card), ..c })
         }
         if loan != cards.NO_LOAN {
             if out.len() > 0 && out[0].loan == cards.NO_LOAN {
@@ -620,21 +651,42 @@ priv fn copy_flip_faces(t: cards.Book, copied: state.Copied) -> state.Copied {
     able
 }
 
-priv struct EntryCopyPlan { copies: Vec<state.Copied>, counters: Vec<EnteringCount>, tapped: bool = false }
+priv struct EntryCopyPlan { copies: Vec<state.Copied>, counters: Vec<EnteringCount>, tapped: bool = false, exiled: Vec<state.Obj> = []
+    /// The rules for the next entry that made it a copy.
+    mirrors: Vec<state.Obj> = []
+    follows: u32 = 0
+    original: state.Thing = .Nothing
+}
+/// "If you do, it gains haste until end of turn", and "when you do, exile that card", which waits for the stack (CR 603.12).
+@cold priv fn after_entry_copy(t: cards.Book, object: state.Obj, rule: u32, original: state.Thing, mut s: state.State) {
+    let how = t.enter_copy(rule)
+    let me = s.object(object)
+    if !(me.zone is .Battlefield) { return }
+    if how.then_loan != cards.NO_LOAN { state.commit(mut s, .Boost { boost: state.Boost { on: object, loan: how.then_loan, seat: me.controller, source: object } }) }
+    if how.then_trigger != 0 {
+        let r = resolving_static(s, object, me)
+        r.about = original
+        when_done(t, how.then_trigger - 1, r.gone, r, mut s)
+    }
+    /// 1 + the trigger for having copied this, or 0.
+    then: u32 = 0, copied: state.Obj = state.NOTHING
+}
 
 /// A copy replacement can supply another copy replacement, but each applies only once (CR 614.5, 616.1f).
 priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat: state.Seat, initial: cards.Printed, face: u16, settings: EntrySettings, sources: [Instead]) -> EntryCopyPlan needs { Ask } fails { Paused } {
     let used: Vec<u32> = []
-    let external = [x for x in sources if x.change is .EnterAsSource]
+    let external = [x for x in sources if x.change is .EnterAsSource || (x.change is .EnterAsHost && s.object(x.source).host != state.NOTHING) || x.change is .EnterAsRemembered]
     let p = initial
     let copies: Vec<state.Copied> = []
     let last: u32 = 0
     let copied = state.NOTHING
+    let exiled: Vec<state.Obj> = []
     let tapped = false
+    let mirrors: Vec<state.Obj> = []
     while p.rare != 0 || !external.is_empty() {
         let id = t.rare(p.rare).copy_as.to_u32()
         let eye = Eye { you: seat, source: object, spell: object, view: .Unaimed }
-        let able = if id == 0 || used.contains(id) { [] } else { copy_choices(t, s, t.enter_copy(id), eye) }
+        let able = if id == 0 || used.contains(id) { [] } else if t.enter_copy(id).two_from_graves { two_or_none(t, s, object, t.enter_copy(id).what, exiled) } else { copy_choices(t, s, t.enter_copy(id), eye) }
         if !external.is_empty() {
             let proposed = s.twin()
             let candidate = Entrance { object, face, host: settings.host, tapped: settings.tapped || tapped, chosen: [], copies: copies.clone(), counters: [], start_day: false, life_loss: 0 }
@@ -647,7 +699,10 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
                 if !chosen.intrinsic {
                     external.retain { a => !same_replacement(a, chosen) }
                     if accepts_replacement(t, proposed, event, chosen)?.is_some() {
-                        copies = snapshot_copy(t, s, chosen.source, object, cards.NO_LOAN, .Always, seat, chosen.source)
+                        if chosen.change is .EnterAsRemembered {
+                            mirrors.push(chosen.source)
+                            copies = remembered_copy(t, s, chosen.source, object, seat)
+                        } else { copies = snapshot_copy(t, s, if chosen.change is .EnterAsHost { s.object(chosen.source).host } else { chosen.source }, object, cards.NO_LOAN, .Always, seat, chosen.source) }
                         p = t.card(copies[0].card)
                         last = 0
                     }
@@ -660,6 +715,12 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
         let answer = Ask.next() ?? fail Paused { question: .Target { seat, spell: object, slot: 0, able, optional: true } }
         used.push(id)
         let .Thing(.Object { object: original, .. }) = answer else { continue }
+        if ec.two_from_graves {
+            // The other one is chosen too, and both are exiled as it enters.
+            let others = [x for x in able_again(t, s, object, ec.what, exiled) if x != s.thing(original)]
+            for x in choose_things(seat, object, others, 1, 1, [])? { if x is .Object { object: other, .. } { exiled.push(other) } }
+            exiled.push(original)
+        }
         let before = copies
         // shortcut: a token without a mana cost that is a copy of an embalmed one counts as embalmed too.
         let embalmed = ec.embalmed_loan != cards.NO_LOAN && s.object(object).token && s.copy_effects(object).any({ c => c.loan != cards.NO_LOAN && t.loan(c.loan).no_cost })
@@ -689,6 +750,10 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
             if s.object(copied).plus > 0 { include_entry_count(mut counters, cards.PLUS, s.counters(copied, cards.PLUS), false) }
             for c in s.other_counters() { if c.on == copied && c.count > 0 { include_entry_count(mut counters, c.kind, c.count, false) } }
         }
+        if ec.two_from_graves && exiled.len() > 1 {
+            let more = about_object(t, s, exiled[exiled.len() - 2], true).power
+            if more > 0 { include_entry_count(mut counters, cards.PLUS, more.to_u32(), false) }
+        }
         if ec.extra_count != cards.NO_AMOUNT && (ec.extra_if_kind == 0 || (kinds & ec.extra_if_kind) != 0) &&
             (ec.extra_if == cards.NO_FILTER || (copied != state.NOTHING && fits_filter(t, s, ec.extra_if, copied, Eye { you: seat, source: object, spell: object }))) {
             include_entry_count(mut counters, ec.extra_kind, count_of(t, s, ec.extra_count, r), false)
@@ -699,8 +764,48 @@ priv fn choose_entry_copy(t: cards.Book, s: state.State, object: state.Obj, seat
         if ec.extra_loan != cards.NO_LOAN && (ec.extra_loan_if_kind == 0 || (kinds & ec.extra_loan_if_kind) != 0) {
             copies.push(state.Copied { on: object, card: cards.NO_CARD, loan: ec.extra_loan, until: ec.until, seat, source: object })
         }
+        if ec.vanishing > 0 && copied != state.NOTHING && !has_vanishing(t, s, copied) {
+            include_entry_count(mut counters, cards.TIME, ec.vanishing.to_u32(), false)
+            for loan in [ec.vanishes, cards.LoanId { at: ec.vanishes.at + 1 }] { copies.push(state.Copied { on: object, card: cards.NO_CARD, loan, until: ec.until, seat, source: object }) }
+        }
     }
-    EntryCopyPlan { copies, counters, tapped }
+    let then = if last == 0 || copied == state.NOTHING { false } else { let how = t.enter_copy(last); how.then_loan != cards.NO_LOAN || how.then_trigger != 0 }
+    EntryCopyPlan { copies, counters, tapped, exiled, mirrors, follows: if then { last } else { 0 }, original: if then { s.thing(copied) } else { .Nothing }, then: if last == 0 { 0 } else { t.enter_copy(last).then }, copied }
+}
+/// Cards in graveyards for a copy that takes two of them. With only one it doesn't happen at all.
+priv fn able_again(t: cards.Book, s: state.State, object: state.Obj, what: cards.FilterId, taken: [state.Obj]) -> Vec<state.Thing> {
+    let eye = Eye { you: s.object(object).controller, source: object, spell: object }
+    let out: Vec<state.Thing> = []
+    for n in 0..s.seats() {
+        for o in s.own(state.Seat { n }, .Graveyard) { if o != object && !s.object(o).token && !taken.any({ x => x == o }) && fits_filter(t, s, what, o, eye) { out.push(s.thing(o)) } }
+    }
+    out
+}
+priv fn two_or_none(t: cards.Book, s: state.State, object: state.Obj, what: cards.FilterId, taken: [state.Obj]) -> Vec<state.Thing> {
+    let all = able_again(t, s, object, what, taken)
+    if all.len() < 2 { [] } else { all }
+}
+
+/// A copy of the permanent that `rule` remembers, as it is now or as it last was on the battlefield (CR 608.2h, 707.2).
+@cold priv fn remembered_copy(t: cards.Book, s: state.State, rule: state.Obj, on: state.Obj, seat: state.Seat) -> Vec<state.Copied> {
+    let thing: state.Thing = .Object { object: state.Obj { n: s.remembered(rule, .Object) }, incarnation: s.remembered(rule, .ObjectLife) }
+    if still_there(s, thing) is .Some(o) { return snapshot_copy(t, s, o, on, cards.NO_LOAN, .Always, seat, rule) }
+    let gone = s.gone_copies_of(thing)
+    if !gone.is_empty() { return [state.Copied { on, until: .Always, seat, source: if c.source != state.NOTHING { c.source } else { rule }, ..c } for c in gone] }
+    let .Object { object, .. } = thing else { return [] }
+    [copy_flip_faces(t, state.Copied { on, card: s.card_of(object), seat, source: rule })]
+}
+
+/// Vanishing is known by its second ability: it is sacrificed as its last time counter goes (CR 702.63a).
+/// shortcut: a copy of a permanent that got vanishing this way has the abilities and enters without the counters.
+@cold priv fn has_vanishing(t: cards.Book, s: state.State, object: state.Obj) -> bool {
+    let all = card_abilities(t, s, object, .Triggered)
+    while next_card_ability(mut all) is .Some(k) { if ends_vanishing(t, k) { return true } }
+    s.copy_effects(object).any({ c => c.loan != cards.NO_LOAN && t.loan(c.loan).trigger != 0 && ends_vanishing(t, t.loan(c.loan).trigger - 1) })
+}
+priv fn ends_vanishing(t: cards.Book, trigger: u32) -> bool {
+    let g = t.trigger(trigger)
+    g.on is .LosesCounters && g.counter == cards.TIME && g.reach == 1
 }
 
 /// Applies `BecomeCopy`: each recipient becomes a copy of `what` in layer 1 (CR 707.2, 613.2).
@@ -738,10 +843,10 @@ priv fn become_copy(t: cards.Book, what: cards.Ref, onto: cards.Ref, each: cards
     let plan: Vec<Vec<state.Copied>> = []
     for rec in recipients {
         let entries: Vec<state.Copied> = if lki_paid is .Some(card) {
-            [keep_copy_text(t, s, copy_flip_faces(t, state.Copied { on: rec, card, loan, until, seat: r.eye.you, source: r.eye.source }), r.eye.spell)]
+            [keep_copy_text(t, s, copy_flip_faces(t, state.Copied { on: rec, card: t.original(card), loan, until, seat: r.eye.you, source: r.eye.source }), r.eye.spell)]
         } else if lki is .Some(was) {
             let (token_power, token_toughness) = was.token_size ?? (Option<i32>.None, Option<i32>.None)
-            [keep_copy_text(t, s, copy_flip_faces(t, state.Copied { on: rec, card: was.card, loan, until, seat: r.eye.you, source: r.eye.source, token_power, token_toughness }), r.eye.spell)]
+            [keep_copy_text(t, s, copy_flip_faces(t, state.Copied { on: rec, card: t.original(was.card), loan, until, seat: r.eye.you, source: r.eye.source, token_power, token_toughness }), r.eye.spell)]
         } else if orig_obj is .Some(orig) {
             snapshot_copy(t, s, orig, rec, loan, until, r.eye.you, r.eye.source, r.eye.spell)
         } else { [] }
@@ -888,7 +993,7 @@ priv fn copy_player_choices(t: cards.Book, what: cards.FilterId, left: bool, loa
     let measures: Vec<(state.Obj, state.Thing, i32)> = []
     for (seat, kept) in choices {
         let original = kept[0]
-        for (token, is_copy) in stage_copies_of(t, seat, original, s.card_of(original), true, loan, r, mut s)? {
+        for (token, is_copy) in stage_copies_of(t, seat, original, t.original(s.card_of(original)), true, loan, r, mut s)? {
             staged.push(token)
             if is_copy && kept.len() == 2 {
                 let other = kept[1]
@@ -929,7 +1034,7 @@ priv fn copy_other_attacks(t: cards.Book, loan: cards.LoanId, must: bool, mut r:
     }
     let live = still_there(s, r.about).is_some()
     if !live && !r.about_was.seen { return }
-    let card = if live { s.card_of(original) } else { r.about_was.card }
+    let card = t.original(if live { s.card_of(original) } else { r.about_was.card })
     let jobs: Vec<(state.Obj, state.Seat)> = []
     for opponent in chosen {
         for (token, _) in stage_copies_of(t, you, original, card, live, loan, r, mut s)? { jobs.push((token, opponent)) }

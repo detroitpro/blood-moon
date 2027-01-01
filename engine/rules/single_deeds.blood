@@ -17,6 +17,40 @@ priv fn lend_random_card(t: cards.Book, mut r: Resolving, mut s: state.State) ne
     r.done = true
 }
 
+/// "Look at the top cards of your library. Then you may sacrifice a creature. If you do, you may put a creature card with mana value X or less from
+/// among those cards onto the battlefield, where X is 1 plus the sacrificed creature's mana value. Put the rest on the bottom at random."
+priv fn look_then_sacrifice(t: cards.Book, count: cards.AmountId, given: cards.FilterId, what: cards.FilterId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    let seen = top_of(s, you, count_of(t, s, count, r))
+    if seen.is_empty() { return }
+    let .Piles { .. } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: seen.clone(), able: [], least: 0, most: 0, to: .TopOfLibrary, others: .None } } else { return }
+    let able = [s.thing(o) for o in every(t, s, given, r.eye) if s.object(o).controller == you && can_be_sacrificed(t, s, o)]
+    let rest = seen.clone()
+    for x in choose_things(you, r.eye.spell, able, 0, 1, [])? {
+        let .Object { object, .. } = x else { continue }
+        let limit = paid_of(t, s, object).value.to_i32() + 1
+        move_all(t, [object], .Graveyard, mut s, true)?
+        if s.thing(object) == x { continue }
+        let fits = [o for o in seen if printed(t, s, o).is_permanent() && fits_filter(t, s, what, o, r.eye) && mana_value(printed(t, s, o)) <= limit]
+        let .Piles { top, rest: left } = Ask.next() ?? fail Paused { question: .Take { seat: you, cards: seen.clone(), able: fits, least: 0, most: std.num.min(1, fits.len().to_u32()), to: .Field, others: .Some(.BottomAtRandom) } } else { return }
+        if !top.is_empty() { enter(t, top, state.NOTHING, false, mut s)? }
+        rest = left.clone()
+    }
+    if rest.len() > 1 { state.mix(mut s, mut rest) }
+    for o in rest { if s.object(o).zone is .Library { to_bottom(o, mut s)? } }
+    r.done = true
+}
+
+/// "Exile all other spells and counter all abilities." A spell that can't be countered is exiled all the same (CR 701.6a, 701.13a).
+priv fn dismiss_all(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let there = [o for o in s.stack() if o != r.eye.spell]
+    let spells = [o for o in there if s.ability(o).is_none()]
+    move_all(t, spells, .Exile, mut s)?
+    let abilities = [o for o in there if !spells.contains(o) && s.object(o).zone is .Stack && !cant_be_countered(t, s, o, r.eye.spell)]
+    if !abilities.is_empty() { counter_objects(t, abilities, r.eye.spell, r.eye.you, mut s)? }
+    r.done = !there.is_empty()
+}
+
 /// "Put this creature and each creature blocking or blocked by it on top of their owners' libraries, then those players shuffle."
 priv fn whirl_away(t: cards.Book, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
     let all: Vec<state.Obj> = []
@@ -37,6 +71,22 @@ priv fn whirl_away(t: cards.Book, mut r: Resolving, mut s: state.State) needs { 
     for o in all { owners.push(s.object(o).owner) }
     move_all(t, all, .Library, mut s)?
     for seat in apnap(s) { if owners.contains(seat) { shuffled_library(t, seat, mut r, mut s) } }
+}
+
+/// The card itself can't be a part of the evidence, and without enough of it nothing can be exiled at all (CR 701.59b, 608.2d).
+priv fn rise_from_evidence(t: cards.Book, evidence: u32, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = r.eye.you
+    r.done = false
+    let mine = [o for o in objects_or_card(.Itself, r, s) if s.object(o).zone is .Graveyard]
+    if mine.is_empty() { return }
+    let others = [o for o in s.own(you, .Graveyard) if o != mine[0]]
+    let sum: i32 = 0
+    for o in others { sum += std.num.max(0, value_of(t, s, o)) }
+    if sum < evidence.to_i32() || !((Ask.next() ?? fail Paused { question: .May { seat: you, spell: r.eye.spell } }) is .Yes) { return }
+    move_all(t, mine, .Exile, mut s, false, 1, [], .Some(you))?
+    pay_evidence(t, you, choose_evidence(t, s, you, others, evidence.to_u8())?, mut s)?
+    r.done = true
+    if s.object(mine[0]).zone is .Exile && !s.object(mine[0]).token { enter(t, mine, state.NOTHING, true, mut s, .Some(you))? }
 }
 
 /// "Choose a creature at random this Aura can enchant. Return this card to the battlefield attached to that creature" (CR 303.4f).
@@ -118,4 +168,68 @@ priv fn show_for_damage(t: cards.Book, what: cards.FilterId, then: u32, mut r: R
     for o in shown { state.commit(mut s, .RevealCard { card: s.card_of(o) }) }
     amount_done(mut r, shown.len().to_i32())
     do_effect(t, cards.always(.Trigger(then)), mut r, mut s)?
+}
+
+/// The permanents are dealt out among the opponents, one for each of them at most, and they keep what they get. The controller says who gets which.
+priv fn deal_out(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let foes = [seat for seat in apnap(s) if !s.teammates(seat, r.eye.you)]
+    let given: Vec<(state.Obj, state.Seat)> = []
+    for x in r.moved {
+        let .Object { object, .. } = x else { continue }
+        if s.thing(object) != x || !(s.object(object).zone is .Battlefield) || foes.is_empty() { continue }
+        let chosen = choose_things(r.eye.you, object, [state.Thing.Player(seat) for seat in foes], 1, 1, [object])?
+        if chosen.is_empty() { continue }
+        let .Player(seat) = chosen[0] else { continue }
+        given.push((object, seat))
+        foes.retain { other => other != seat }
+    }
+    for (object, seat) in given { if can_go_to(t, s, object, seat) { state.commit(mut s, .GiveTo { object, seat, until: .Always }) } }
+}
+
+/// The draw of this player becomes a card of an opponent. Who can't see it doesn't learn which card it is (CR 406.3, 614.6).
+priv fn take_from_another(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let who = r.who
+    let .Some(from) = choose_opponent(s, who, r.eye.source)? else { return }
+    let all = top_of(s, state.Seat { n: from.what.to_u8() }, 1)
+    if all.is_empty() { return }
+    let object = all[0]
+    move_all(t, [object], .Exile, mut s, false, 1, [], .Some(who))?
+    if s.object(object).zone != state.Zone.Exile { return }
+    state.commit(mut s, .ConcealExile { object })
+    if itself(r, s) is .Some(source) && s.object(source).zone is .Battlefield {
+        state.commit(mut s, .Permit { permit: state.Permit { card: s.thing(object), seat: who, until: .Always, look: true, source: s.thing(source), while_source: true } })
+    }
+}
+
+/// A card with mana value 0 gets no time counter, so nobody can cast it from there (CR 702.62b).
+priv fn draw_and_suspend(t: cards.Book, who: cards.Ref, draws: cards.AmountId, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let n = count_of(t, s, draws, r)
+    for seat in players(who, r, s) {
+        draw(t, seat, n, mut s)?
+        let able = [o for o in s.own(seat, .Hand) if !s.object(o).token && !printed(t, s, o).is(.Land)]
+        for o in choose_up_to(s, seat, r.eye.spell, able, 1)? {
+            let turns = std.num.max(mana_value(printed(t, s, o)), 0).to_u32()
+            move_all(t, [o], .Exile, mut s, false, 1, [], .Some(seat))?
+            if s.object(o).zone != state.Zone.Exile { continue }
+            add_counters(t, o, cards.TIME, turns, mut s, true, .Some(seat))?
+            grant_suspend(t, [o], mut s, true)
+        }
+    }
+}
+
+/// "Return this card to the battlefield", after it was exiled as the cost of its own ability. It is the card that this cost exiled, and not one
+/// that has moved again since (CR 400.7j).
+priv fn return_from_exile(t: cards.Book, yours: bool, mut r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let me = r.eye.source
+    r.done = false
+    if s.object(me).zone != state.Zone.Exile || s.object(me).incarnation != r.incarnation + 1 || s.object(me).token { return }
+    enter(t, [me], state.NOTHING, false, mut s, if yours { .Some(r.eye.you) } else { .None })?
+    r.done = s.object(me).zone is .Battlefield
+}
+/// The pile was shuffled face down and nobody may look at it, so each of its cards can be the top one (CR 406.3, 701.24a).
+priv fn take_from_pile(t: cards.Book, r: Resolving, mut s: state.State) needs { Ask } fails { Paused } {
+    let pile = [o for o in s.exile() if s.exile_face_down(o) && exiled_with(s, o, r)]
+    if pile.is_empty() { return }
+    let top = pile[state.random_below(mut s, pile.len().to_u32()).to_u64()]
+    move_all(t, [top], .Hand, mut s)?
 }

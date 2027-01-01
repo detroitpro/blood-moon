@@ -23,15 +23,66 @@ priv fn return_aura_host(t: cards.Book, tapped: bool, delay: cards.DelayId, mut 
         if s.object(host).zone == state.Zone.Battlefield { r.moved = [s.thing(host)]; r.done = true }
     }
     set_delay(t, t.delay_plan(delay), r, mut s)
-    if r.done && can_attach(t, s, aura, host) { attach_to(t, aura, host, mut s) }
+    if r.done && can_attach(t, s, aura, host) { attach_to(t, aura, host, mut s)? }
 }
 
 /// It becomes attached to something it wasn't attached to before (CR 701.3a, 701.3c).
-priv fn attach_to(t: cards.Book, object: state.Obj, host: state.Obj, mut s: state.State) {
+priv fn attach_to(t: cards.Book, object: state.Obj, host: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let before = [(object, s.object(object).host)]
     state.commit(mut s, .Attach { object, to: host })
-    became_attached(t, [object], mut s)
+    became_unattached(t, before, mut s)
+    became_attached(t, [object], mut s)?
 }
-priv fn became_attached(t: cards.Book, all: [state.Obj], mut s: state.State) {
+/// What these are attached to now, for `became_unattached` after they have moved.
+priv fn hosts_now(s: state.State, all: [state.Obj]) -> Vec<(state.Obj, state.Obj)> { [(o, s.object(o).host) for o in all if s.object(o).host != state.NOTHING] }
+/// "Whenever this Equipment becomes unattached from a permanent": also when it moves on to another one (CR 701.3d).
+priv fn became_unattached(t: cards.Book, before: [(state.Obj, state.Obj)], mut s: state.State) {
+    if before.is_empty() || !anyone_hears(t, s, cards.When.Unattached.bit()) { return }
+    let news = [News { on: .Unattached, object: o, who: s.object(o).controller, other: s.thing(host), others_seat: s.object(host).controller } for (o, host) in before if host != state.NOTHING && s.object(o).host != host && s.object(o).zone is .Battlefield]
+    if !news.is_empty() { tell_all(t, news, mut s) }
+}
+/// A card name and a creature type are chosen each time it becomes attached. The last choices count.
+@cold priv fn name_host(t: cards.Book, object: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let p = printed(t, s, object)
+    if p.rare == 0 || s.object(object).zone != state.Zone.Battlefield || s.object(object).host == state.NOTHING || look(t, s, object).silent { return }
+    let extras = t.entry_extras(t.entry_and_turn_up(p.rare).extras)
+    if extras.copies_used { return copy_used(t, object, mut s) }
+    if !extras.names_host { return }
+    let .Some(of) = extras.asks_too else { return }
+    let you = s.object(object).controller
+    let .Number(name) = Ask.next() ?? fail Paused { question: .Choose { seat: you, spell: object, of, names: t.allowed_names(of) } } else { return }
+    let .Number(tribe) = Ask.next() ?? fail Paused { question: .Choose { seat: you, spell: object, of: .Tribe, names: [] } } else { return }
+    for (memo, what) in [(cards.Memo.CardName, name), (cards.Memo.NameText, t.name_text(name)), (cards.Memo.Tribe, tribe)] {
+        state.commit(mut s, .Remember { remembered: state.Remembered { on: object, memo, what }, by: you })
+    }
+}
+/// Its host becomes a copy of a creature card that was used to craft it (CR 702.167c). Without any left in exile the last choice counts.
+/// The copy ends as this is attached to something else (CR 611.2b).
+@cold priv fn copy_used(t: cards.Book, object: state.Obj, mut s: state.State) needs { Ask } fails { Paused } {
+    let you = s.object(object).controller
+    let me = s.thing(object)
+    let able: Vec<state.Thing> = []
+    for link in s.linked_exile() {
+        if link.source != me { continue }
+        let .Object { object: used, .. } = link.card else { continue }
+        if s.thing(used) == link.card && s.object(used).zone is .Exile && is(t, s, used, .Creature) { able.push(link.card) }
+    }
+    if !able.is_empty() {
+        let one = able[0]
+        if able.len() > 1 {
+            let answer = Ask.next() ?? fail Paused { question: .Pick { seat: you, spell: object, able, least: 1, most: 1 } }
+            if answer is .Things(things) && things.len() == 1 { one = things[0] }
+        }
+        let .Object { object: used, .. } = one else { return }
+        state.commit(mut s, .Remember { remembered: state.Remembered { on: object, memo: .UsedCard, what: s.card_of(used).to_u32() }, by: you })
+    }
+    let card = s.remembered(object, .UsedCard)
+    if card == cards.NOT_CHOSEN { return }
+    let copied = state.Copied { on: s.object(object).host, card: t.original(card.to_u16()), until: .WhileAttached, seat: you, source: object }
+    state.commit(mut s, .CopyEffect { copied: copy_flip_faces(t, copied) })
+}
+priv fn became_attached(t: cards.Book, all: [state.Obj], mut s: state.State) needs { Ask } fails { Paused } {
+    if t.names_hosts() { for o in all { name_host(t, o, mut s)? } }
     if !anyone_hears(t, s, cards.When.Attached.bit()) { return }
     tell_all(t, [attached_news(s, o, s.object(o).host) for o in all if s.object(o).zone == state.Zone.Battlefield && s.object(o).host != state.NOTHING], mut s)
 }
@@ -45,11 +96,13 @@ priv fn attached_news(s: state.State, object: state.Obj, to: state.Obj) -> News 
 }
 
 /// After an attachment is removed, ordinary state-based actions handle Auras (CR 701.3d, 704.5m).
-fn detach_all(all: [state.Obj], mut s: state.State) {
+fn detach_all(t: cards.Book, all: [state.Obj], mut s: state.State) {
+    let before = hosts_now(s, all)
     for object in all {
         let x = s.object(object)
         if x.zone == state.Zone.Battlefield && x.host != state.NOTHING { state.commit(mut s, .Attach { object, to: state.NOTHING }) }
     }
+    became_unattached(t, before, mut s)
 }
 
 /// An Aura that can't enchant that object stays where it is, and an Equipment that can't be attached to it enters

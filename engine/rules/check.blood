@@ -44,14 +44,15 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         for x in instead { any = true; if s.player(x.event.seat).drew_from_empty { state.commit(mut s, .DrewFromEmpty { seat: x.event.seat, drew: false }) } }
     }
     if check_ascend(t, mut s) { any = true }
+    if s.has_host_controls() && end_compared_controls(t, mut s) { any = true }
     if t.has_printed_mark(.Storied) && check_stories(t, mut s) { any = true }
     if !s.dungeon_runs().is_empty() && check_dungeons(t, mut s) { any = true }
     if s.archenemy().is_some() && check_schemes(t, mut s) { any = true }
-    if s.planar_controller().is_some() && check_phenomena(t, mut s) { any = true }
+    if s.planar_controller().is_some() && check_phenomena(t, mut s)? { any = true }
     if (t.has_printed_mark(.SpaceSculptor) || !s.sectors().is_empty()) && check_sectors(t, mut s)? { any = true }
     if check_speed(t, mut s) { any = true }
-    if sync_day_night(t, mut s) { any = true }
-    if !s.commanders().is_empty() && commanders_return(mut s)? { any = true }
+    if sync_day_night(t, mut s) { any = true; attach_new_curses(t, mut s)? }
+    if !s.commanders().is_empty() && commanders_return(t, mut s)? { any = true }
     // An attacked permanent must still be a battle or an appropriate planeswalker (CR 506.4, 506.4e).
     for o in [a.at for a in s.attackers() if a.at != state.NOTHING && !a.target_gone && !is(t, s, a.at, .Battle) &&
         (!is(t, s, a.at, .Planeswalker) || (protector(s, a.at).is_some() && a.defender != s.object(a.at).controller))] {
@@ -65,12 +66,19 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         } else { state.commit(mut s, .GiveBack { object: x.on }) }
         any = true
     }
+    // What enchants a player and isn't an Aura any more comes loose (CR 704.5p).
+    if !s.player_hosts().is_empty() {
+        for object in [h.aura for h in s.player_hosts() if s.object(h.aura).zone is .Battlefield && printed(t, s, h.aura).spell is .None] {
+            state.commit(mut s, .Attach { object, to: state.NOTHING })
+            any = true
+        }
+    }
     if traits(t, s).has_attachments {
         for o in [o for o in s.battlefield() if s.object(o).host != state.NOTHING && printed(t, s, o).controls] {
             let host = s.object(o).host
             // Of several such Auras the newest decides (CR 613.7).
             if master_of(t, s, host) != .Some(o) { continue }
-            let (seat, aura) = (s.object(o).controller, s.thing(o))
+            let (seat, aura) = (gives_control_to(t, s, o), s.thing(o))
             let stamp = s.object(o).stamp
             let known = s.taken().any({ x => x.on == host && x.aura == aura && x.seat == seat && x.stamp == stamp })
             if !known { state.commit(mut s, .TakeFor { object: host, seat, aura }); any = true }
@@ -89,6 +97,7 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
     let loose: Vec<state.Obj> = []
     let told: Vec<state.Obj> = []
     let protectors: Vec<state.Remembered> = []
+    let onto_players: Vec<(state.Obj, state.Seat)> = []
     // Collect the actions against one board before applying any of them.
     let board = traits(t, s)
     for o in s.battlefield() {
@@ -107,8 +116,15 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         // Only an Aura has a text of its own, and only an Aura or Equipment is attached.
         if !l.kinds.has(.Battle) && (x.host == state.NOTHING || s.object(x.host).zone != state.Zone.Phased) && (x.host != state.NOTHING || l.kinds.has(.Enchantment)) {
             let p = printed(t, s, o)
+            // It has just been turned into an Aura, and its card says that it goes onto a player then (CR 701.27).
+            // Without a player it can only be one that has just turned over: when its player leaves the game, it still names that player and
+            // goes to the graveyard below. shortcut: it is asked for with the next state-based actions, and not in the middle of the turning.
+            if p.spell is .Some(_) && p.rare != 0 && x.host == state.NOTHING && s.enchanted_player(o) is .None && t.entry_extras(t.entry_and_turn_up(p.rare).extras).attaches_as_turned {
+                let able = [state.Thing.Player(seat) for seat in apnap(s) if can_enchant_player(t, s, o, seat)]
+                if choose_player(x.controller, o, able)? is .Some(seat) { onto_players.push((o, seat)); any = true; continue }
+            }
             if p.spell is .Some(id) { if !may_enchant(t, s, o, t.spell(id)) { if s.chosen(o).bestowed && !s.chosen(o).licid { loose.push(o) } else { fallen.push(o) }; continue } } else if x.host != state.NOTHING {
-                if !attaches(t, s, o, p) || !is(t, s, x.host, .Creature) || l.kinds.has(.Creature) || is_protected(t, s, x.host, o, true) || (t.bars() && is_barred(t, s, x.host, .Equipped, o)) { loose.push(o) }
+                if !attaches(t, s, o, p) || !can_carry(t, s, x.host, o, p) || l.kinds.has(.Creature) || is_protected(t, s, x.host, o, true) || (t.bars() && is_barred(t, s, x.host, .Equipped, o)) { loose.push(o) }
             }
         }
         // A Saga that has told its last chapter (CR 715.4). Face-down permanents are not Sagas (CR 708.2a).
@@ -120,7 +136,7 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         if !l.kinds.has(.Creature) { continue }
         let tough = l.toughness
         // Toughness 0 isn't destruction: indestructible doesn't help (CR 704.5f, g and h).
-        if tough <= 0 { dying.push(o) } else if (x.damage > 0 || x.deathtouched) && (x.deathtouched || x.damage.to_i32() >= (if t.has_printed_mark(.LethalByPower) { endurance(t, s, o) } else { tough })) && !l.keywords.has(.Indestructible) { destroyed.push(o) }
+        if tough <= 0 { dying.push(o) } else if (x.damage > 0 || x.deathtouched) && (x.deathtouched || x.damage.to_i32() >= (if t.has_printed_mark(.LethalByPower) { endurance(t, s, o) } else { tough })) && !l.keywords.has(.Indestructible) && (!t.one_source_kills() || x.deathtouched || one_source_is_lethal(t, s, o, tough)) { destroyed.push(o) }
     }
     // They go together, and their owners may put them in any order. This is the order phase has.
     let destruction = plan_destruction(t, s, destroyed, false, false)?
@@ -135,7 +151,10 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
     if board.legends > 1 || (board.legends > 0 && s.has_bearers()) { extra_legends(t, s, mut dying)? }
     if !instead.is_empty() { exiled_instead_of_buried(t, s, instead, mut dying)? }
     for picked in protectors { state.commit(mut s, .Remember { remembered: picked }) }
+    for (object, seat) in onto_players { state.commit(mut s, .AttachToPlayer { object, seat }) }
+    let before = hosts_now(s, loose)
     for object in loose { state.commit(mut s, .Attach { object, to: state.NOTHING }) }
+    became_unattached(t, before, mut s)
     apply_destruction(t, destruction, mut s)
     move_all(t, dying, .Graveyard, mut s)?
     if told.len() > 0 { move_all(t, told, .Graveyard, mut s, true)? }
@@ -148,9 +167,13 @@ priv fn check_once(t: cards.Book, mut s: state.State) -> bool needs { Ask } fail
         if take_counter_event(t, c.on, cards.MINUS, amount, mut s) is .Some(minus) { removed.push(minus) }
         any = true
     }
+    if t.limits_counters() {
+        for (object, kind, many) in counters_over_limit(t, s) { if take_counter_event(t, object, kind, many, mut s) is .Some(n) { removed.push(n); any = true } }
+    }
     if !removed.is_empty() && anyone_hears(t, s, cards.When.LosesCounters.bit()) { tell_all(t, removed, mut s) }
     if finish_losses(t, losers, mut s) { return false }
     if !instead.is_empty() { do_instead(t, instead, mut s)? }
+    if !destruction.instead.is_empty() { do_instead(t, destruction.instead, mut s)?; any = true }
     dying.len() > 0 || losers.len() > 0 || destruction.saved.len() > 0 || loose.len() > 0 || told.len() > 0 || any
 }
 
@@ -204,6 +227,12 @@ priv fn may_enchant(t: cards.Book, s: state.State, aura: state.Obj, what: cards.
         fits_filter(t, s, filter, x.host, Eye { you: x.controller, source: aura, spell: aura })
 }
 
+/// Who controls what this Aura is attached to: its controller, or the monarch. Nobody while there is no monarch (rulings on Fealty to the Realm).
+priv fn gives_control_to(t: cards.Book, s: state.State, aura: state.Obj) -> state.Seat {
+    let p = printed(t, s, aura)
+    if p.rare != 0 && t.entry_extras(t.entry_and_turn_up(p.rare).extras).for_monarch { s.monarch() ?? NOBODY } else { s.object(aura).controller }
+}
+
 /// Adds every legendary permanent that has to go because its controller has another with the same name.
 priv fn extra_legends(t: cards.Book, s: state.State, mut dying: Vec<state.Obj>) needs { Ask } fails { Paused } {
     let legends = [o for o in s.battlefield() if is_legendary(t, s, o) && !dying.contains(o) && !has(t, s, o, .NoLegendRule)]
@@ -219,7 +248,7 @@ priv fn extra_legends(t: cards.Book, s: state.State, mut dying: Vec<state.Obj>) 
     for i in 0..legends.len() {
         let name = name_of(t, s, legends[i])
         let seat = s.object(legends[i]).controller
-        let among = [o for o in legends if name_of(t, s, o) == name && s.object(o).controller == seat]
+        let among = [o for o in legends if (name_of(t, s, o) == name || t.lends_names() && share_lent_name(t, s, legends[i], o)) && s.object(o).controller == seat]
         // Each group once, when we meet its first card.
         if among.len() < 2 || among[0] != legends[i] { continue }
         if (Ask.next() ?? fail Paused { question: .KeepOne { seat, among } }) is .Cards(keep) {
@@ -231,9 +260,16 @@ priv fn extra_legends(t: cards.Book, s: state.State, mut dying: Vec<state.Obj>) 
 priv fn master_of(t: cards.Book, s: state.State, host: state.Obj) -> Option<state.Obj> {
     let found: Option<state.Obj> = .None
     for o in s.battlefield() {
-        if s.object(o).host != host || !printed(t, s, o).controls || s.player(s.object(o).controller).out { continue }
+        if s.object(o).host != host || !printed(t, s, o).controls || s.player(s.object(o).controller).out || gives_control_to(t, s, o) == NOBODY { continue }
         if found is .Some(old) && s.object(old).stamp > s.object(o).stamp { continue }
         found = .Some(o)
     }
     found
+}
+
+/// "For as long as that creature's power remains less than or equal to this creature's power" (CR 611.2b).
+@cold priv fn end_compared_controls(t: cards.Book, mut s: state.State) -> bool {
+    let over = [x for x in s.compared_controls() if power(t, s, x.0) > power(t, s, x.1)]
+    for (on, host) in over { state.commit(mut s, .EndComparedControl { on, host }) }
+    !over.is_empty()
 }

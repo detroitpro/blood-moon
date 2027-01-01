@@ -1826,6 +1826,20 @@ The settled record corrected the second ability only. For the first one phase's 
 | Shadow of Mortality | It also cost less with more life than at the start. `ClampMin` around a distance does nothing. | `PositiveDifference` of starting life and life. | text, CR 601.2f |
 | Roiling Horror | It was big when an opponent had more life. | `Add` with `Negate`: its power and toughness can be 0 or less. | ruling, CR 107.1b, 704.5f |
 
+## Part T: 31 records of open-T.json
+
+Part X read all 33 that compile. 32 are right, 31 are in accepted.json, and Monument to Perfection was there already in the same meaning. Their words are in `import/pay_for_each.blood`, `import/paired_deeds.blood`, `import/at_once.blood` and `import/players.blood`.
+
+| Cards | How part X read them |
+| --- | --- |
+| Toolcraft Exemplar, Skull Rend, Insatiable Appetite, Pippin's Bravery, Peregrination, Adarkar Valkyrie, Thunderblade Charge, First Responder | It wrote its own version first, and the compiled form is the same. |
+| Porphyry Nodes, Drop of Honey, Purging Scythe, Quarantine Field | Its own version came first with the same idea, in words that no lab knew. |
+| the other 19 | Not independent: it read the record, the rule and the compiled form against the text and the rulings. |
+
+Triton Tactics was wrong: at the end of combat the two targets stayed tapped, and not the creatures that they had blocked. In a delayed text `TrackedSet` is what the trigger remembers. After `SetTapState` with `All` it now means the creatures that were just tapped (CR 608.2c). The record is the same as before, and it stays in [open-T.json](open-T.json) until part X has read the new form.
+
+Known and harmless: with Noble Heritage the counters go down player by player, and only something that counts events would notice. In Ezuri's Predation nobody is asked which token fights which creature, because the tokens are alike.
+
 ## Part X: 32 open cards, read by part R
 
 Part X wrote these records together with the words that the importer lacked. Part R wrote 29 of the 33 before looking and read the forms, the rulings and the changes in the engine. For Arcane Bombardment and Ruthless Technomancer part R only read the form, and for Discover the Impossible and Aspiring Champion part X's record replaces an older one of part R.
@@ -1852,6 +1866,20 @@ Part R wrote down what each card has to do before it opened my records (102a7e9d
 Two more cards are settled with the lab of e63d6c9b: Sanity Grinding from open-m3.json, and Beseech the Mirror with part R's record. Phase makes "if it wasn't cast this way" the opposite of "bargained", so a card that was bargained for and not cast stayed in exile. Part M read the record and its compiled form, and the importer refuses that shape now.
 
 The last five of open-m3.json are settled with the lab of 17133ee2: Suffocation, Bomb Squad, Glyph of Reincarnation, Ramses, Assassin Lord and Emblazoned Golem. All 16 are in `accepted.json` now. After part R's reading, Glyph of Reincarnation destroys only what is still a creature.
+
+## Part L: 74 records of open-l.json
+
+Part R wrote its own versions of all of them first ([second-r-l2.json](second-r-l2.json)) and then compared the compiled forms. All 74 are settled. 70 stay as they were written, and four were changed (below). Break Out, Knight-Errant of Eos, Whiskervale Forerunner and Stream of Thought were read last, in a newer lab. Part R read Stream of Thought against the text and the rulings only, because its own version doesn't compile.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Currency Converter | Changed as part R asked. Each token has a condition of its own. In my first version the Rogue also came when no card was exiled and nothing moved. | CR 608.2c |
+| Magnanimous Magistrate | Changed as part R asked. The ability triggers with too few counters too, because more can be added in response. Removing them is only offered when there are enough. | CR 603.4, 608.2d |
+| Shifty Doppelganger | Settled, and changed for the control of the card. The text names nobody, so it comes back under the control of the player whose ability it is. For Tatsumasa the text names the owner. | CR 110.2a |
+| Lurker | Settled, and changed. What attacked or blocked this turn can be a target, also when it is no creature any more. | CR 608.2i |
+| Myr Superion, Tolaria | Two older records of mine that compile now. Part R agrees with both. | CR 106.6, 702.22 |
+| Goblin Assassin | Stays refused. The flips of several players don't say whose coin it is, all flip before anybody sacrifices, and nobody wins or loses this flip. | CR 101.4, 705.2 |
+
 ## Part R: the last six records of part T's table so far, read by part X
 
 | Card | Decision | Rule |
@@ -1894,6 +1922,9 @@ Read in part L's lab of 7c5f38c6, with their rulings. 98 were right, and the las
 | Lorthos, the Tidemaker | Both the same. Without paying {8} nothing happens to the targets. | text |
 | Obzedat, Ghost Council | Both the same. The haste belongs to the return. It needs the importer's `kept_or_moved`, because a card that comes back is another object. | ruling, CR 400.7 |
 
+## Part M: 27 cards that play from phase's own record
+
+They began to play with the rules of part M's third round, without a record of ours, so nobody had read them. Part R read all 27 with the lab of 4d7c0b72 and found 26 right. Twilight Diviner copied the first creature that fitted, although you choose one of them. It was repaired in the importer in 4d7c0b72, and part R read it again. One gap stays: a creature of the group that has died since can't be chosen (row 152 of the fault list).
 ## Part R: 27 cards of part M's round that play from phase's record
 
 Read in part M's lab of 7f182dd3, with their rulings. 26 were right, and Twilight Diviner is since part M's repair.
@@ -1938,6 +1969,13 @@ Of the 33 cards that play from phase's record 30 are right. Part R found three w
 | Turtles in Time | The same. | ruling, CR 101.4 | repaired in the importer |
 | Zenos yae Galvus | Its back face chooses an opponent as it transforms. Ours was a trigger that players could respond to. | CR 603.6d | refused until the engine can do something as a permanent transforms |
 
+## Part Q's 173 records, the ones that were held back
+
+Part Q repaired them in 7e84a50a, and part X read them again with the lab of that commit: text, rulings, the compiled form and the engine code behind it. Part S read six of them at the same time and settled them with the same records. Ten are settled: Firemane Commando, Kinzu of the Bleak Coven, Winter, Chandra, Heart of Fire, Come Back Wrong, The Great Aurora, Thought Prison, Shiko and Narset, Viewpoint Synchronization, Pitchstone Wall. For all ten part X had written a record of its own from the printed text before it opened part Q's.
+
+Part S then found one gap in Kinzu: the life could be paid when the card had left the graveyard already. Paying and exiling is one choice, and nobody can choose what is impossible (CR 608.2d, and the ruling on Timothar, which has the same words). Its record asks for the card first now.
+
+Rakdos Roustabout and Bold Plagiarist play from phase's record, and both forms are right. Wernog, Rider's Chaplain is the only one still open.
 ## Part R: seven of part Q's cards again, after their repair
 
 Read in part Q's lab of 7e84a50a, with their rulings. Colossal Grave-Reaver, Deadly Cover-Up, Myrkul's Edict, Gluntch, Bold Plagiarist, Hordewing Skaab and Fiery Annihilation are right now. Fork in the Road and Jarad's Orders show what they find. Orvar isn't in that lab.
@@ -1952,3 +1990,41 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
 | Part M, lab of f20b8ed3 | 8 records, and Sanity Grinding again | All right. |
 | Part L, l-lab-e1 | 11 records | All right. Leyline of Combustion (it hurt its own controller when that player was the target) is since its repair. |
+
+## Part L: 60 records of its next round, read by part R
+
+Part R read the text, the rulings, the compiled forms and the new rules in the lab of f6c73355. 58 were right as they were, and two were changed.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Reyhan, Last of the Abzan | Changed as part R asked. My trigger heard the graveyard too, next to the one of phase's record, so a creature that died triggered it twice. Now it names only the command zone. | CR 603.2c |
+| Tazri, Stalwart Survivor | Changed as part R asked. The ability that is given is a mana ability, and without saying so it went over the stack. | CR 605.1a |
+| Aetherplasm, Doomsday Confluence, Idris, Profaner of the Dead, Spy Kit, Stangg | They were settled before in words that the importer doesn't know, or not all of them. These say the same and compile. | |
+| Stangg, Echo Warrior | Right, with a simplification: when he has left before the ability resolves, the Twin gets no copies of what he wore last. It is in the list of faults. | CR 608.2h |
+| Channel | Right, with a simplification: life for mana isn't offered in the middle of a payment. It is in the list of faults. | CR 605.3a |
+| Unstable Glyphbridge | Right, with a simplification: a planeswalker that was attacked and is gone by now counts for its owner. | CR 506.2 |
+| the other 50 | Right as written. | |
+
+## Part L: eleven records of the last evening, read by part R
+
+Read in the lab of 981a4c3c, with the rulings.
+
+| Cards | Decision | Rule |
+| --- | --- | --- |
+| Leyline of Combustion | Changed as part R asked. The damage went to the player who was targeted, so it hit you when the spell aimed at you. Now it goes to the controller of the spell or ability. | CR 603.2 |
+| Phyrexian Devourer | The card file adds up every card that was ever exiled with it. The record counts the card that was paid this time. | CR 602.2b |
+| Journey to the Lost City | Right, with a simplification: the die is rolled before the four cards are exiled, so whoever can change the roll doesn't see them first. It is in the list of faults. | CR 706.2 |
+| Urabrask, Can't Stay Away, Eater of Virtue, Syrix, Ms. Marvel, Cairn Wanderer, Evercoat Ursine, Peace in Our Time | Right as written. | |
+
+## Part M: eight of the last ten cards of its list
+
+Part R wrote its own versions first (521388e6, second-r-m3.json), and then read the compiled forms with the lab of f20b8ed3. All eight stayed as part M wrote them.
+
+| Card | Decision | Rule |
+| --- | --- | --- |
+| Invasion of New Phyrexia | Both the same. The last ability of the back also triggers when no creature was tapped, and X is 0 then. | ruling, CR 603.12 |
+| The Book of Vile Darkness | Both the same. Vecna has four triggered abilities, one of them the Book's own, because the Book is exiled too. They stand in the token's own text, so they are copied with it. When the Eye or the Hand that was exiled is really another card or a token, Vecna still has the printed abilities. | text, rulings |
+| Fblthp, Lost on the Range | Mine. A card with a plot cost of its own can use either cost. | ruling, CR 702.170a |
+| Crown of Convergence, Disrupting Shoal, Glorfindel, Pinnacle Starcage, Tetzin | Both the same. | |
+
+Sanity Grinding was read again: its record says a plain mill now, and the importer goes back to the revealed cards.
