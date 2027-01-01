@@ -19,7 +19,7 @@ The second group. The second reader agreed with all of it too, and its records a
 | Card | Rules | Decided |
 | --- | --- | --- |
 | Goblin Assassin | CR 101.4, 608.2c, 705.2 | All players flip, then those with tails choose, then all of them sacrifice at once. Nobody wins or loses such a flip. |
-| Long List of the Ents | CR 607.2d, 611.2a | Any creature type but those noted for this Saga. The counter comes as with Kumano Faces Kakkazan. Once the Saga is gone, what it had noted isn't known any more (`shortcut:` in `pile_deeds.blood`). |
+| Long List of the Ents | CR 607.2d, 611.2a | Any creature type but those noted for this Saga. The counter comes as with Kumano Faces Kakkazan. When the Saga has left, what was noted for it still counts for its last ability (CR 608.2h). |
 | Genesis of the Daleks | CR 608.2h, 700.4, 701.55 | The power of each Dalek is what it was right before it died, for tokens too, and also for those that died earlier in the turn. |
 | Professor Hojo | CR 109.2, 601.2f, 602.2b | No record. An ability counts as the first also when it cost no generic mana, when it is one of a card in a hand or graveyard, or when Hojo came later. |
 | Martyrdom | CR 602.2, 611.2c, 614.9 | The ability belongs to the creature, and only the one who cast the spell can activate it, whoever controls the creature. Each use moves 1 damage, as long as it is a creature. |
@@ -32,8 +32,9 @@ The third group waits in `open-last-b.json` for the second reader:
 | Card | Rules | Decided |
 | --- | --- | --- |
 | The Brothers' War | CR 508.1d, 611.2c | Two rules about the players, so creatures that come later attack too. They attack the player, and a planeswalker of that player won't do. It ends as the next turn of the Saga's controller begins. |
-| Piracy | CR 106.6, 109.5, 605.1a | "You" in the ability of such a land is the one who taps it. The mana pays for spells only. `shortcut:` lands that are creatures, mana abilities that cost more than the tap, and lands that limit their own mana aren't offered. |
-| Sword of the Ages | CR 400.7j, 602.2b, 608.2h | The damage counts tokens too. What has left the graveyard since isn't exiled. `shortcut:` a copy of the ability exiles nothing, and the original one does it after it. |
-| Duplicant | CR 205.1b, 607.2a, 613.4b | A card that is no creature changes nothing. When the last creature card has left exile, the one before it counts. |
+| Piracy | CR 106.6, 109.5, 605.1a, 701.21a | A land has the abilities that it really has: "lands you control have" is about its controller. "You" inside an ability is the one who taps it. The mana pays for spells only, and if the land limits it itself, both limits count. A land can also be tapped for nothing. One that has to be sacrificed for its mana can't be used. |
+| Sword of the Ages | CR 400.7j, 602.2b, 608.2h | The damage counts tokens too. What has left the graveyard since isn't exiled. A copy of the ability resolves first and exiles the cards. Every card of a melded or merged creature goes too. |
+| Duplicant | CR 205.1b, 607.2a, 613.4b | A card that is no creature changes nothing. When the last creature card has left exile, the one before it counts. Whoever exiles a melded or merged creature orders its cards (CR 713.8b). |
 | Sokrates, Athenian Teacher | CR 615.1, 615.12 | The creature has the text, so "this creature's controller" is who controls it as it deals the damage. Both draw also when the damage can't be prevented. |
 | Nihiloor | CR 603.12, 608.2h, 611.2b | All creatures are chosen before any is tapped. Each new ability is about its own creature and its own opponent. No creature is tapped for two opponents. The life goes from the owner of each creature that attacks. |
+| Miss Highwater | CR 122.1, 603.7, 608.2h, 707.2, 800.4a | An empty hand can be discarded too (the ruling on Amber Gristle O'Maul). Whether the player has such a counter is asked as the damage is dealt, and not again. The promise ends with the last such counter, and another one later doesn't bring it back. The counter is one like every other: proliferate finds it, and everybody sees it. What the player controlled is written down right before they leave the game, with what it was a copy of, and also what they had taken from others. The tokens go to whoever controlled the ability. |
