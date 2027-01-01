@@ -22,8 +22,8 @@ blood lint
 blood run house_rules.main       # the rules below that a program can check, against ratchet.txt
 blood run work.main              # lists the other jobs. Some of them:
 blood run work.main -- doctor    # is this machine set up for Blood? On a new machine, and whenever Blood is slow
-blood run work.main -- turn COMMAND   # a heavy command waits for a free place and for memory: all tests, a release build, `ready`
-blood run work.main -- ready     # everything before a landing: check, lint, every test, count, builds, then `main` and its last run on GitHub
+blood run work.main -- turn COMMAND   # a heavy command waits for a free place and for memory: all tests, a release build
+blood run work.main -- ready     # everything before a landing: check, lint, count, every test, builds, then `main` and its last run on GitHub. It takes its place in the queue itself
 blood run work.main -- tests     # every test, twice. It fails when one was left out, and counts how many Blood takes from its store
 blood run work.main -- count     # how many cards the engine plays, which one got lost, and the rules. Commit ratchet.txt and refused.txt when they changed
 blood run work.main -- replay    # 40 of phase's games on our engine. The first time takes 10 to 30 minutes for phase's engine
@@ -37,7 +37,7 @@ blood run bench.main             # the workbench for the rules: missing cards, r
 
 ## Rules
 
-- **Blood only.** No JavaScript, Python or shell. Three exceptions: the Rust recorder in `oracle/`; small host files in `packages/browser` (one per browser feature, under 10 kB together) and `packages/card_stage`; and the host files of code we vendor, in `vendor/`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first. This goes for tools outside the repository too: a queue, a check, a page or a one-off analysis is Blood in `apps/`, started with `blood run`. Until 2027-01-01 ours were 940 scripts in a folder that no clone had.
+- **Blood only.** No JavaScript, Python or shell. Three exceptions: the Rust recorder in `oracle/`; small host files in `packages/browser` (one per browser feature, under 10 kB together) and `packages/card_stage`; and the host files of code we vendor, in `vendor/`. If another job seems to need one, that is a gap: add it to [What's missing](docs/PLAN.md#whats-missing) in the plan first. This goes for tools outside the repository too: a queue, a check, a page or a one-off analysis is Blood in `apps/`, started with `blood run`. Until 2027-01-01 ours were about 900 scripts in folders that no clone had.
 - **No long functions in the engine.** A new case is a function of its own and one line in the `match`. Giants made every build wait for minutes ([why](docs/adr/0010-fast-builds.md)), and `house_rules` refuses a longer one.
 - **No `Vec<Self>` directly in an enum variant.** Wrap it in a small struct, or `@derive(Eq)` makes checks take seconds to minutes ([why](docs/upstream/derive-eq-vec-self.md)). Split large enums that derive JSON.
 - **The engine is pure.** Its packages declare `caps: []`. Time and randomness come in as arguments or services.
