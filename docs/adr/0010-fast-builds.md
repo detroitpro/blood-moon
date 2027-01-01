@@ -12,6 +12,7 @@
 | A small function (how coins are flipped) | 19 s |
 | A new kind of `Effect`, next to five other builds | 504 s |
 | The same, with less going on besides | 219 to 251 s |
+| A new kind of `Effect` on 2027-01-01, with points 2, 3 and 6 below and Blood 0.0.30 | 22 s to check everything, then 54 s for two test files |
 
 Of those 219 seconds 187 are analysis, before any code is made. For most of it one of twelve threads is busy.
 
