@@ -130,6 +130,7 @@ blood run bench.main -- same                    # random games that go another w
 blood run bench.main -- clock [storm|play]      # is it faster on the clock? This decides
 blood run bench.main -- large                   # thousands of tokens, attackers and abilities, before and now
 blood run bench.main -- pair BUILD BUILD...     # which of several builds made it slower
+blood run bench.main -- old [REASON]            # recorded games: none may get worse, unless its line fits REASON
 blood run bench.main -- done                    # everything, before you report
 ```
 
@@ -148,6 +149,8 @@ On Linux x86-64, a nightly run on GitHub ([`speed.yml`](../.github/workflows/spe
 `bench same [GAMES [FROM]]` plays the same random games on your base and on your build, 2,000 without a number, with cards that both play and whose written record is the same. Each game has a fingerprint. Where it differs, a rule works differently now, and the command says at which step, what both builds did there, and which card it is about. Look at each card. When the new way is right, write a line `CARD | why` into `same-ok.txt` in your folder of the workbench. The command ends with 1 as long as a card has no reason, and when a build crashed.
 
 The base reads the written records of the commit it was built from, which `bench setup` and `bench base` write down. So do `bench base` right after you merged `main`, and not in the middle of your work.
+
+`bench old` replays all recorded games and names those that got worse. With a regular expression behind it, for example `bench old "Made Bear|a limited choice"`, it ends with 1 when the line of such a game doesn't fit. A replay that crashed needs a reason too. `bench old ""` allows nothing.
 
 ### When the instruction count rises
 
