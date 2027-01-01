@@ -26,3 +26,14 @@ The second group. The second reader agreed with all of it too, and its records a
 | Lucy MacLean, Positively Armed | CR 115.1, 603.2h, 707.2 | The controller of the token is asked again on resolution. She counts as used for the turn when her player has done it, and not when the target was chosen. |
 | Unexpected Request | CR 603.7c, 701.3b | An Equipment that is on that creature already isn't attached again, so it stays there at the end step. |
 | C.A.M.P. | CR 105.2, 106.12a | The colors are those of the mana ability of that land, and not of what other permanents add. Colorless is no color. |
+
+The third group waits in `open-last-b.json` for the second reader:
+
+| Card | Rules | Decided |
+| --- | --- | --- |
+| The Brothers' War | CR 508.1d, 611.2c | Two rules about the players, so creatures that come later attack too. They attack the player, and a planeswalker of that player won't do. It ends as the next turn of the Saga's controller begins. |
+| Piracy | CR 106.6, 109.5, 605.1a | "You" in the ability of such a land is the one who taps it. The mana pays for spells only. `shortcut:` lands that are creatures, mana abilities that cost more than the tap, and lands that limit their own mana aren't offered. |
+| Sword of the Ages | CR 400.7j, 602.2b, 608.2h | The damage counts tokens too. What has left the graveyard since isn't exiled. `shortcut:` a copy of the ability exiles nothing, and the original one does it after it. |
+| Duplicant | CR 205.1b, 607.2a, 613.4b | A card that is no creature changes nothing. When the last creature card has left exile, the one before it counts. |
+| Sokrates, Athenian Teacher | CR 615.1, 615.12 | The creature has the text, so "this creature's controller" is who controls it as it deals the damage. Both draw also when the damage can't be prevented. |
+| Nihiloor | CR 603.12, 608.2h, 611.2b | All creatures are chosen before any is tapped. Each new ability is about its own creature and its own opponent. No creature is tapped for two opponents. The life goes from the owner of each creature that attacks. |

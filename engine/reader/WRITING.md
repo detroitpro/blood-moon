@@ -915,3 +915,9 @@ Words of part W's evening:
 - `ExileTop` with `exiler_may_play`: whoever exiled the cards looks at them and plays them. `actor` is another player who exiles your cards.
 - `Deed` with the name `CastEnchantedCopy` (`filter`) is for an Aura on a card in a graveyard: a copy of that card is cast, the card is exiled, and the Aura moves to another card like this.
 - The static mode `WearsTopOfGraveyard` of `SelfRef`: the full text of the creature card on top of its controller's graveyard, and its own first activated ability besides.
+- `ForceAttack` with `required_defender` `OtherTarget` comes after two target players. Its `target` is every creature that the `TargetedPlayers` control, and each of them attacks the other player. It needs the `scope` `All`.
+- `TapOthersLands` with the `restrictions` `["SpellOnly"]` lasts until end of turn: lands that you don't control can be tapped for your spells.
+- `LikeLastExiled` with the `source` `ExiledBySource` is a modification of the permanent itself: the size and the creature types of the last creature card exiled with it. `keeps` lists the types that it has besides. It needs the condition that there is such a card, `CardsExiledBySource` with `card_types`.
+- Deeds: `TapForOpponents` with `execute`, in which `EventObject` is the creature that was tapped and `TriggeringPlayer` the opponent it was tapped for. `ExileGivenUp` exiles what was sacrificed for the activated ability, its source too.
+- "Any number of" creatures to sacrifice for an activated ability is the `count` 4294967295. With the source among the costs the filter needs `Another`.
+- `ParentTargetOwner` in a trigger for an attack is the owner of the creature that attacks.
