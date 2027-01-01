@@ -1,6 +1,8 @@
 ---
 name: heka-vault-secrets
 description: Get an API key (RunPod, ElevenLabs, OpenRouter) or the test site's password from the maintainer's vault, or store a new one there. Use when a tool needs a key or asks you to log in. Building, testing and playing need no secrets.
+metadata:
+  internal: true
 ---
 
 # Secrets
