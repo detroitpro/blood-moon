@@ -1990,6 +1990,20 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | Part T, w9.lab of 27fb366b2 | 41 records | All right. Snowblind with more than two players only since the commit after it. |
 | Part M, lab of f20b8ed3 | 8 records, and Sanity Grinding again | All right. |
 | Part L, l-lab-e1 | 11 records | All right. Leyline of Combustion (it hurt its own controller when that player was the target) is since its repair. |
+| Part X, up-lab-3f661b7e | its first group: five records in other words, and 16 cards that play from phase's record | All right. |
+| Parts L, P, T and X, up-lab-3f661b7e | the 50 of their open records that this lab can read | 47 right as written. Triumph of Saint Katherine, Kuroki and Basalt Golem were wrong, see below. |
+| Part K, k-lab-joined-97586f42 | Chandra, North Star, Symbiote Spider-Man, Wakanda Forever!, Xira | Right, Xira since her repair. The Black Gate once more in the joined lab. |
+| Part R, up-lab-3f661b7e | Garth One-Eye | The form says what I wrote. |
+
+What was wrong, and is repaired:
+
+- **Triumph of Saint Katherine** exiled the top cards also when it had left the graveyard, or when there were fewer than six. Its ruling says that nothing is exiled then.
+- **Homura** came back under its owner's control. Whoever returns it gets it (CR 110.2a).
+- **Kuroki** asked its own controller about the four cards, and a cast that was declined gave the counters too. Now the opponent is chosen first, and "if they don't" is the other branch.
+- **Basalt Golem**: nobody sacrificed the blocker, because the record didn't say that its controller does it.
+- **Xira**: her delayed trigger ended with the turn. It has no such limit.
+
+Infinite Reflection copies the creature that it is attached to as the ability resolves, and its ruling says the one that it entered on. That only matters when it moves in between. It is in the list of faults.
 
 ## Part L: 60 records of its next round, read by part R
 
