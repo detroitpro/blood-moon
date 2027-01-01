@@ -61,6 +61,7 @@ Performance is a feature, so it is measured from the first engine code, not tune
 
 - **Every hot path has a benchmark** (`bench_*`) and a budget. The budgets are set from the Phase 0 numbers. `blood bench --compare` runs in CI, and a slower result needs a written reason.
 - **The numbers we track:** one answer on a 400-card board, the player's view of it, copying the board, recalculating all cards, loading every card in Magic, memory for that card table, WASM size, and compile time after a one-line edit.
+- **Random games are the measure for everything together:** 20,000 of them, with reading their cards, take 30 seconds with 8 at once on the workstation (2026-12-31).
 - **What we missed:** "compile time after a one-line edit" was in this list from the first day, and nobody measured it for three days. In that time a new kind of effect went to nine minutes. Since then a number in this list has a check that refuses a worse one, or it isn't in the list ([ADR 0010](adr/0010-fast-builds.md)).
 - **All cards live in one file, mapped into memory.** It opens in 22 µs, and the server's worker processes share one 24 MB copy. A browser gets only the cards in the game's decks.
 - **The board holds numbers, not text** ([ADR 0001](adr/0001-rules-engine-shape.md), rule 8).
@@ -425,10 +426,13 @@ Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://githu
 3. Working test programs from audit 07 are in `~/projects/reference/blood-moon-spikes/`: the `browser` services and their tests, the linker program, the card scene, and the ThreeBlood patches. `rules-architecture/` there is the test engine of ADR 0001. Start from these instead of rewriting them.
 4. phase pins its own Rust nightly (`2026-11-19`), which is not installed. `rustup` should download it on the first build in that clone.
 
-**Then**
+**Then**, in this order (2026-12-31):
 
-1. **Part A of [the map](#the-map-what-every-other-card-needs):** one reader for each kind of word. Then B to G. After each group: the storm, recorded games with the new cards, and a look at every difference. Of the 90 cards here that are in the top 100 of Scryfall's list we play 80, and 664 of the 1,007 in its top 1,000.
-2. **What the table misses:** touch, phones and Safari, spectators, more than two players.
+1. **The last cards.** 51 that Commander or another paper format allows. Conspiracies, cards for ante, cards that are thrown and the subgame stay out.
+2. **Builds that stay short, for good** ([ADR 0010](adr/0010-fast-builds.md)): the importer holds plain numbers instead of borrowed pieces, the book stops naming the types of rules, and the functions above 300 lines are split. Each one is tried on one file or one list first, and stays only with a measurement.
+3. **Cards in a format of our own** ([ADR 0009](adr/0009-what-we-check-against.md)). Half of a whole random game was reading its cards from JSON. Read once and kept, they cost next to nothing.
+4. **Tests for rules, not for cards**, so that the test run grows with the rules.
+5. **What the table misses:** touch, phones and Safari, spectators, more than two players.
 
 ## Decisions by Eric
 
