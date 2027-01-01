@@ -9,7 +9,7 @@ Second version, updated 2026-12-29, against phase `2111541` and Blood 0.0.30. A 
 | 2 Play in the browser | **Done.** One person plays both seats |
 | 3 Two players | **Done**, except spectators. Clocks, rematches, recovery codes ([audit 10](audit/10-server.md)) |
 | 4 Tooling and release | **Done.** This repository is public, and the packages install from it ([RELEASE.md](RELEASE.md)) |
-| 5 Wider | **Under way.** 34,181 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
+| 5 Wider | **Under way.** 34,180 of 36,409 card faces, and the table in 3D ([audit 11](audit/11-table-3d.md)) |
 
 **New here?** Read this page, then [AGENTS.md](../AGENTS.md) for the working rules. If you are about to work, go to [Next steps](#next-steps).
 
@@ -429,8 +429,8 @@ Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://githu
 **Then**, in this order (2026-12-31):
 
 1. **The last cards.** Done on 2027-01-01: 33,480 of the 33,517 cards that a paper format allows. The other 37 stay out: Conspiracies, cards for ante, cards that are thrown, and the subgame.
-2. **Builds that stay short, for good** ([ADR 0010](adr/0010-fast-builds.md)): the book stops naming the types of rules, and the functions above 300 lines are split. The importer is done. Each one is tried on one file or one list first, and stays only with a measurement.
-3. **Cards in a format of our own** ([ADR 0009](adr/0009-what-we-check-against.md)). The random games read each card once since 2027-01-01, and 20,000 of them take 10.0 seconds instead of 21.7 ([ADR 0011](adr/0011-cards-read-once.md)). What is left is card data of our own, read from the printed text.
+2. **Builds that stay short, for good** ([ADR 0010](adr/0010-fast-builds.md)): the book stops naming the types of rules, and the functions above 300 lines are split. The importer is done, and its longest function was split on 2027-01-01: a small edit in it takes 0.1 to 1.6 seconds to check instead of 6.1, and a quick build of the lab after it 12 seconds. Each one is tried on one file or one list first, and stays only with a measurement.
+3. **Cards in a format of our own** ([ADR 0009](adr/0009-what-we-check-against.md)). The random games read each card once since 2027-01-01, and 20,000 of them take 10.0 seconds instead of 21.7 ([ADR 0011](adr/0011-cards-read-once.md)). On the same day every card was compared with its printed text in ten ways, and 258 were read in full: about 40 cards were wrong and are right now ([how](ENGINE.md#the-importer-drops-nothing-without-a-word)). What is left is card data of our own, read from the printed text.
 4. **Tests for rules, not for cards**, so that the test run grows with the rules.
 5. **What the table misses:** touch, phones and Safari, spectators, more than two players.
 
