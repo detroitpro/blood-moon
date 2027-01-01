@@ -348,6 +348,7 @@ apps/
   lab/                 command line: replay recorded games, compare, benchmark
   work/                the jobs around the code: card file, recorder, replay, pages
   house_rules/         the rules of AGENTS.md that a program can check
+  pages/               the page about speed, and the count of cards in the documents
 engine/                caps: [] in every package; no I/O, clock or randomness of its own
   state/               the game as data, and the only way to change it
   cards/               our effects as data

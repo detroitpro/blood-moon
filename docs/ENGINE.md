@@ -92,6 +92,20 @@ The last six lines count the places, one for each kind of change. They can only 
 
 What is left was read once. Most of it is a second copy of something we do read (an ability next to its keyword, the size of a token that has a name), or an id that phase fills in during a game. After a new kind of record, run it for the cards you added and read what is new.
 
+## The pages that a landing updates
+
+[The page about speed](performance.html) is made from two tables, [`performance.tsv`](performance.tsv) and [`builds.tsv`](builds.tsv), and three documents say how many cards we play. A landing adds its measurements and then writes them all. Run them in this order. A row is refused when a field is missing or isn't a number.
+
+```sh
+blood run pages.main -- speed < ROW       # one more row in performance.tsv. ROW is what `speed point NAME` of the workbench prints
+blood run work.main -- builds             # measures the builds
+blood run pages.main -- builds            # one more row in builds.tsv, from the log of that measurement
+blood run pages.main -- map < MAP         # how many cards still need each part of the plan. MAP is what `map` of the workbench prints
+blood run work.main -- pages              # the page, and the count of cards in PLAN.md, plan.html and audit/09-engine.md
+```
+
+The page's text and look are in [`performance.template.html`](../apps/pages/performance.template.html), and the labels of its charts in [`performance.marks.json`](../apps/pages/performance.marks.json). The count needs no workbench: it is the cards that Vintage or Commander know in phase's file, without the names in [`refused.txt`](../refused.txt).
+
 ## The workbench
 
 On the workstation, outside this repository because it is Python and shell and holds card texts: `~/projects/reference/blood-moon-bench/bench`. Run it from your own checkout. Without arguments it lists everything.
