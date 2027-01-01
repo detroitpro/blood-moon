@@ -1993,6 +1993,7 @@ Read from text, rulings, compiled form and the rules behind it. For most of thes
 | Part X, up-lab-3f661b7e | its first group: five records in other words, and 16 cards that play from phase's record | All right. |
 | Parts L, P, T and X, up-lab-3f661b7e | the 50 of their open records that this lab can read | 47 right as written. Triumph of Saint Katherine, Kuroki and Basalt Golem were wrong, see below. |
 | Part K, k-lab-joined-97586f42 | Chandra, North Star, Symbiote Spider-Man, Wakanda Forever!, Xira | Right, Xira since her repair. The Black Gate once more in the joined lab. |
+| Part X, lab._j3 of 4d855600 | its second group of ten | Nine right, and Mirror-Shield Hoplite wrong, see below. |
 | Part R, up-lab-3f661b7e | Garth One-Eye | The form says what I wrote. |
 
 What was wrong, and is repaired:
@@ -2002,6 +2003,8 @@ What was wrong, and is repaired:
 - **Kuroki** asked its own controller about the four cards, and a cast that was declined gave the counters too. Now the opponent is chosen first, and "if they don't" is the other branch.
 - **Basalt Golem**: nobody sacrificed the blocker, because the record didn't say that its controller does it.
 - **Xira**: her delayed trigger ended with the turn. It has no such limit.
+- **Veiled Apparition** and **Opal Guardian** stayed enchantments when they became creatures, so they triggered again with every spell. Their rulings say that they are no enchantments any more (CR 205.1a). Veiled Apparition's record is changed in `accepted.json`, and Opal Guardian's is in `open-R.json` until somebody else has read it. The other 19 cards of this family that play are right.
+- **Mirror-Shield Hoplite** (part X, second group) copied the creature and not the backup ability. Part X repairs the importer.
 
 Infinite Reflection copies the creature that it is attached to as the ability resolves, and its ruling says the one that it entered on. That only matters when it moves in between. It is in the list of faults.
 
