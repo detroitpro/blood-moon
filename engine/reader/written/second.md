@@ -2012,7 +2012,9 @@ Expectations were written first, at 18:08 and 19:08.
 
 - **Spellweaver Helix** would have heard the copy that it casts itself, without end: "casts a card" needs `RepresentedByCard` (CR 112.1a and 112.1b: a copy is a spell without a card). Repaired by part Q.
 - **Ertai's Meddling**: the waiting trigger doesn't ask whether the card is still exiled (CR 603.4), so an empty trigger can stay for the rest of the game. No result changes.
-- The other records are right as records and rules. Their forms are still to be read.
+- **Niko, Light of Hope**: the Shards copied the card in exile and not the creature as it last was, which differs for a creature that was a copy or had its back face up (official ruling, CR 608.2h). Told to part Q; the copy has to come before the exile.
+- The other 22 of that lab (`round-tonight`) are right, form against text: Dutiful Knowledge Seeker, Wan Shi Tong, Olórin's Searing Light, Nefarious Lich, Atalya, Bargaining Table, Phyrexian Splicer, Tetzin, Summoner's Egg, Breathstealer's Crypt, Corpseberry Cultivator, Expose the Culprit, Golgari Brownscale, Sheltering Ancient, Niv-Mizzet, Nahiri, Lost Hours, Case of the Pilfered Proof, Jeweled Amulet, Captain America, Battletide Alchemist, Emissary of Soulfire.
+- Ten more come with a third lab.
 
 ## Part R: seven of part Q's cards again, after their repair
 
