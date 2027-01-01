@@ -809,7 +809,7 @@ Part V's words of the last evening:
 - `from_permanent: true` on a `StackAbility` of the `kind` `Activated`: "from an artifact" without the word source means a permanent, so an ability of a card in a hand doesn't count (CR 109.2).
 - `ExileWithAttached` with `note_counters`, and later `ReturnWithAttached` with `enter_tapped` and `noted_counters`: what was exiled with its Auras comes back tapped, with the counters it had. In a delayed trigger its target is `OriginalParentTarget`.
 - `play_origin_qualifier: "ExiledWithSource"` on a `PlayCard` or `SpellCast` trigger: only a card that this object exiled.
-- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
+- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback`, `Escape` or `Harmonize`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
 - `Deed` of `RiseFromEvidence` with a `count`: exile this card and collect evidence, and it returns tapped. `Deed` of `EachSortsTop` with a `count` and a `filter`, and `Deed` of `DealAgain`, are one card each.
@@ -831,6 +831,10 @@ Part V's words of the last evening:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `Deed` `ExileNamesakes` after a `TargetOnly` of a player: their graveyard but basic lands is exiled, and any cards with those names from their library too.
+- `Deed` `BecomeOneThatLeft` with `from: "EventObjects"`, `kinds` and `until: "EndOfTurn"`: this creature may become a copy of one of the cards that the trigger is about.
+- `ShieldForPay` with `cost` and `amount` after an effect with one target: "until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage to it".
+- `Sacrifice` with `player: EventTargetController` in a delayed trigger: the controller of that creature sacrifices it, and not the controller of the ability.
 - `CantBeBlockedBy` with a `filter` of creatures whose `controller` is `{"ChosenPlayer":{"index":0}}` is "can't be blocked by creatures that player controls", after a `Choose` of a player.
 - `BecomeCopy` with the duration `WhileTargetTapped` ends when the creature that was copied untaps or leaves.
 - `GainControl` with the duration `WhileTargetEnchanted` is "for as long as that creature is enchanted".
