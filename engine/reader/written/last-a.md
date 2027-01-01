@@ -4,7 +4,7 @@ New records wait in `open-last-a.json` until a second reader has read them. Some
 
 | Card | Rules | Decided |
 | --- | --- | --- |
-| Leori, Sparktouched Hunter | CR 603.7c, 707.10 | Each trigger keeps the planeswalker type that was chosen for it. A second choice in the same turn adds a trigger and changes nothing about the first. `shortcut:` the abilities that are mana abilities aren't heard. The text doesn't leave them out, and it only matters for a planeswalker that was given one. |
+| Leori, Sparktouched Hunter | CR 603.7c, 605.3b, 707.10 | Each trigger keeps the planeswalker type that was chosen for it. A second choice in the same turn adds a trigger and changes nothing about the first. A mana ability that such a planeswalker was given is copied too: the copy makes the mana once more, and chooses its own color. |
 | Uba Mask | CR 614.6, 607.2a | The card that a player exiles is always from their own library, so "cards they exiled" are those they own among the cards exiled with it this turn. |
 | Falco Spara, Pactweaver | CR 118.8 | One counter of any kind from one creature. Settled before. |
 | Rocco, Street Chef | CR 611.2a | The permission of every player ends at the next end step of whoever controlled the ability. Settled before. |
@@ -18,8 +18,8 @@ A second reader has read all of them, and their records are in `accepted.json`. 
 | Card | Rules | Decided |
 | --- | --- | --- |
 | Vazi, Keen Negotiator | CR 106.3, 602.2b, 605.3b | Two triggers, one for spells and one for abilities. Mana abilities count too: the text doesn't leave them out. |
-| Draugr Necromancer | CR 107.4h, 609.4b | Mana from a snow source pays for colored symbols, and not for {C}. When both are possible, the player says for how many symbols. `shortcut:` which symbols those are is the first choice that can be paid. |
-| Falkenrath Gorger | CR 118.6, 616.1, 702.35a | It has no madness itself as it is discarded. A card with madness of its own asks its owner which of the two exiles it. |
+| Draugr Necromancer | CR 107.4h, 601.2h, 609.4b | Mana from a snow source pays for colored symbols, and not for {C}. The player says for how many symbols, and then for which ones, because other lands are tapped for the rest. |
+| Falkenrath Gorger | CR 118.6, 616.1, 702.35a | It has no madness itself as it is discarded. A card with madness of its own asks its owner which of the two exiles it. When something else than madness exiles the card, nothing is cast for that, also with madness of its own. |
 | Wheel of Sun and Moon | CR 614.1a | Cards only, and no tokens. The player orders several cards, and the others don't learn the order. |
 | Guile | CR 614.1a, 614.6, 701.6a | Every exiled spell was never countered, and so it doesn't come onto the battlefield with Desertion either. A copy of a spell ceases to exist. |
 | Unpredictable Cyclone | CR 614.6, 702.29a | The cycled card is asked for its types where it is now, or as it last was. Nobody draws when the whole library has gone by. |
@@ -34,11 +34,23 @@ A second reader has read all of them, and their records are in `accepted.json`. 
 | Rain of Riches | CR 106.3, 603.2 | A spell with Treasure mana counts as the first one also when it was cast before the enchantment was there. |
 | Vulcan Mind-Meld | CR 406.3, 609.4b | Each player sees only what they exiled themselves. |
 | Spellweaver Volute | CR 303.4, 608.2h, 707.12 | The copy is made in a graveyard, and is gone when it isn't cast. When the Aura has left, the card is copied wherever it is by then. When the card left first, nothing was enchanted. The next card is chosen, and not targeted. |
-| Volrath's Shapeshifter | CR 612.5, 613.1c, 614.12 | The text comes after every copy effect, also a later one, and before what changes types, colors or power. It changes at once with the card on top, also while something resolves. Words that were changed in it stay changed in the next text. It enters with that card's counters and "when this enters", and later changes trigger nothing. What copies it gets its own text. |
+| Volrath's Shapeshifter | CR 612.6, 613.1c, 614.12 | The text comes after every copy effect, also a later one, and before what changes types, colors or power. It changes at once with the card on top, also while something resolves. Words that were changed in it stay changed in the next text. It enters with that card's counters and "when this enters", and later changes trigger nothing. What copies it gets its own text. |
 
 Two more that came over from part B:
 
 | Card | Rules | Decided |
 | --- | --- | --- |
-| Spectral Shift | CR 612.1, 613.7, 702.42a | It needs no record. Each mode asks for its two words as it is carried out, and both can change the same object. Changes of words add up: a second one works on the text that the first one left. `shortcut:` in a text with more than four color and land words only one of them can be changed at a time. |
-| Swirl the Mists | CR 611.3a, 612.1 | Refused. It changes the color words of every spell and permanent, also of tokens and of what comes later, and the engine has a version of a text only for the changes that one spell makes. |
+| Spectral Shift | CR 612.1, 613.7, 613.8, 702.42a | It needs no record. Each mode asks for its two words as it is carried out, and both can change the same object. Changes of words add up in the order of their timestamps, except that one waits for another that gives it more or fewer words to change. |
+| Swirl the Mists | CR 601.2a, 612.1, 613.1c, 613.8, 707.2 | A spell has the changed words as soon as it is on the stack, so it is offered and aimed with them. A card in a hand or a graveyard, and an ability that is on the stack already, keep theirs. A copy gets the printed text, which then changes too. An older change from the chosen color to another one applies after it. It changes texts also when it has lost its abilities, because that comes in a later layer. |
+
+The record of Swirl the Mists waits in `open-last-a.json` for the second reader.
+
+A game with one of the ten cards that change words has every other card once for each text that it can come to have. Two kinds of cards are refused by
+their name in such a game:
+
+- **Too many texts**, more than 625, which is a text with five or more such words that can change. Next to a card that changes color words: Conflux, Scion
+  of Draco, Sarpadian Empires, Vol. VII and Dominaria's Judgment. Next to one that changes land types: Spoils of Victory, Naked Singularity, Tek, Last
+  Stand, Grizzlegom, Hurloon Hero and Dominaria's Judgment. With Swirl the Mists alone a card has at most five more texts, and none of these is refused.
+- **A word that the importer reads in only one color or type**: Celestial Dawn, Grell Philosopher, the five Defilers, Legions of Lim-Dûl and Rime Dryad.
+
+`lab words CARDS.json` lists the second kind.
