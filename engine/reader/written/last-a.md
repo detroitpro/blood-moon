@@ -1,6 +1,6 @@
 # The last cards, part A: what was decided
 
-The records wait in `open-last-a.json` until a second reader has read them. Three cards had a settled record before and only needed a word in the importer.
+New records wait in `open-last-a.json` until a second reader has read them. Some cards had a settled record before and only needed a word in the importer.
 
 | Card | Rules | Decided |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The records wait in `open-last-a.json` until a second reader has read them. Thre
 | Grave Betrayal | CR 611.2e, 603.7c | It enters as a black Zombie with the counter. Settled before. |
 | Next of Kin | CR 303.4f, 608.2h | "Lesser" is measured by what the creature was as it died. When the new creature is gone at the end step, the Aura stays in the graveyard. |
 
-The records of the first eight are in `accepted.json` now. These wait in `open-last-a.json`:
+A second reader has read all of them, and their records are in `accepted.json`. The next eighteen:
 
 | Card | Rules | Decided |
 | --- | --- | --- |
@@ -21,11 +21,11 @@ The records of the first eight are in `accepted.json` now. These wait in `open-l
 | Draugr Necromancer | CR 107.4h, 609.4b | Mana from a snow source pays for colored symbols, and not for {C}. When both are possible, the player says for how many symbols. `shortcut:` which symbols those are is the first choice that can be paid. |
 | Falkenrath Gorger | CR 118.6, 616.1, 702.35a | It has no madness itself as it is discarded. A card with madness of its own asks its owner which of the two exiles it. |
 | Wheel of Sun and Moon | CR 614.1a | Cards only, and no tokens. The player orders several cards, and the others don't learn the order. |
-| Guile | CR 614.1a, 701.6a | Every exiled spell was never countered. A copy of a spell ceases to exist. |
+| Guile | CR 614.1a, 614.6, 701.6a | Every exiled spell was never countered, and so it doesn't come onto the battlefield with Desertion either. A copy of a spell ceases to exist. |
 | Unpredictable Cyclone | CR 614.6, 702.29a | The cycled card is asked for its types where it is now, or as it last was. Nobody draws when the whole library has gone by. |
-| Kotose, the Silent Spider | CR 607.2a, 611.2b | One of the cards, whichever. Another player's control ends it for good. |
+| Kotose, the Silent Spider | CR 608.2c, 611.2b | One of the cards that this one resolution exiled, whichever. When the ability resolves twice there are two piles, and one card of each can be played. Another player's control ends it for good. |
 | Sunforger | CR 608.2g, 701.23 | "Cast that card" isn't an offer: it is cast when it can be. A card that can't be cast stays in the library, and nobody else sees it. |
-| Scion of Halaster | CR 614.5 | The commander has the text, so "you" is who controls the commander. |
+| Scion of Halaster | CR 614.5, 616.1 | The commander has the text, so "you" is who controls the commander. With two commanders the draw that one text leaves is replaced by the other, each of them once. |
 | Sunken Palace | CR 106.6, 707.10 | The copy comes also when the spell or ability was countered. A mana ability isn't copied, because it is never on the stack. |
 | Grip of Chaos | CR 115.7, 603.4 | It hears triggered abilities and copies too. Its own trigger has no target. |
 | Eye of the Storm | CR 607.2a, 707.12 | Only cards that are instants or sorceries in exile are copied, so a creature card that was cast as its sorcery side isn't. |
@@ -33,5 +33,12 @@ The records of the first eight are in `accepted.json` now. These wait in `open-l
 | Mavinda, Students' Advocate | CR 601.2c, 601.2f | The {8} is settled once the spell has its targets. It is offered for less when it could target a creature of its player. The card's own flashback costs what it says. |
 | Rain of Riches | CR 106.3, 603.2 | A spell with Treasure mana counts as the first one also when it was cast before the enchantment was there. |
 | Vulcan Mind-Meld | CR 406.3, 609.4b | Each player sees only what they exiled themselves. |
-| Spellweaver Volute | CR 303.4, 608.2h, 707.12 | The next card is chosen, and not targeted. `shortcut:` a card that has gone to a hand or a library isn't copied when the Aura has left as well. |
-| Volrath's Shapeshifter | CR 612, 613.1c, 614.12 | The text changes at once with the card on top, also while something resolves. It enters with that card's counters and "when this enters", and later changes trigger nothing. What copies it gets its own text. |
+| Spellweaver Volute | CR 303.4, 608.2h, 707.12 | The copy is made in a graveyard, and is gone when it isn't cast. When the Aura has left, the card is copied wherever it is by then. When the card left first, nothing was enchanted. The next card is chosen, and not targeted. |
+| Volrath's Shapeshifter | CR 612.5, 613.1c, 614.12 | The text comes after every copy effect, also a later one, and before what changes types, colors or power. It changes at once with the card on top, also while something resolves. Words that were changed in it stay changed in the next text. It enters with that card's counters and "when this enters", and later changes trigger nothing. What copies it gets its own text. |
+
+Two more that came over from part B:
+
+| Card | Rules | Decided |
+| --- | --- | --- |
+| Spectral Shift | CR 612.1, 613.7, 702.42a | It needs no record. Each mode asks for its two words as it is carried out, and both can change the same object. Changes of words add up: a second one works on the text that the first one left. `shortcut:` in a text with more than four color and land words only one of them can be changed at a time. |
+| Swirl the Mists | CR 611.3a, 612.1 | Refused. It changes the color words of every spell and permanent, also of tokens and of what comes later, and the engine has a version of a text only for the changes that one spell makes. |
