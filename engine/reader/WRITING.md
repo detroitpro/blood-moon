@@ -730,7 +730,7 @@ Words for a few cards each:
 - `RememberCard` keeps its `target` for the other abilities of the permanent, which name it `ChosenCard` or `SourceChosenObject`. It keeps one. With the `retention` `Accumulate` it keeps every permanent, and the `Deed` `ReturnTaken` exiles all of them and returns them to their owners, also when the permanent that took them is gone.
 - `Harness` and `SourceIsHarnessed`. `Behold` with the action `ExileChosen` exiles what is beheld. `PayLifeAsColoredMana` with a `color`. `enter_tapped: "Tapped"` on `GraveyardCastPermission`.
 - `AddTargetReplacement` of `None` with a `ChangeZone` replacement keeps creatures out that weren't cast, or that come from exile, until end of turn.
-- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback` or `Escape`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
+- Cards in your graveyard gain something for a while in a lasting effect: `AddKeyword` of `Flashback`, `Escape` or `Harmonize`, or `GrantStaticAbility` with a `GraveyardCastPermission` whose `affected` is `SelfRef`, to cast or play them.
 - `Morph` takes an `X`. The trigger as it is turned up names it as `Variable`.
 - `Deed` of `FaceDownPile`: with a `filter` and a `player`, those cards of a graveyard, and otherwise the card itself. `top` adds cards from your library. They're shuffled and manifested, or with `back` put on top of the library.
 - `Deed` of `RiseFromEvidence` with a `count`: exile this card and collect evidence, and it returns tapped. `Deed` of `EachSortsTop` with a `count` and a `filter`, and `Deed` of `DealAgain`, are one card each.
@@ -747,3 +747,8 @@ Words for a few cards each:
 - `GrantAllActivatedAbilitiesOf` and `GrantAllTriggeredAbilitiesOf` in one rule, with the same `source`: all activated and triggered abilities of those cards.
 - `ProhibitActivity` of `Attack` for `SourceController`, with `defended: "Player"` and the `protected_scope` `ParentTargetedPlayer`: you can't attack that player. Their planeswalkers can be attacked.
 - With the condition `WhenYouDo`, `Fight` and `Destroy` about `ParentTarget` are an ability of their own about the target from before, which it doesn't target.
+- `Deed` `TheirsAttackThis` with a `player`, `ParentTarget` after a `TargetOnly` of an opponent: during that player's next turn all creatures they control attack this permanent if able. `ForceAttack` with the duration `UntilEndOfYourNextTurn` lasts from now until the end of your next turn.
+- `Deed` `ExileNamesakes` after a `TargetOnly` of a player: their graveyard but basic lands is exiled, and any cards with those names from their library too.
+- `Deed` `BecomeOneThatLeft` with `from: "EventObjects"`, `kinds` and `until: "EndOfTurn"`: this creature may become a copy of one of the cards that the trigger is about.
+- `ShieldForPay` with `cost` and `amount` after an effect with one target: "until end of turn, you may pay {1} any time you could cast an instant. If you do, prevent the next 1 damage to it".
+- `Sacrifice` with `player: EventTargetController` in a delayed trigger: the controller of that creature sacrifices it, and not the controller of the ability.
