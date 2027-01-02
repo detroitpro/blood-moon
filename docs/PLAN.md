@@ -417,6 +417,7 @@ In [the list of known bugs](BUGS.md#other-projects), with what was sent and what
 3. **Cards in a format of our own** ([ADR 0009](adr/0009-what-we-check-against.md)). The random games read each card once since 2027-01-01, and 20,000 of them take 10.0 seconds instead of 21.7 ([ADR 0011](adr/0011-cards-read-once.md)). On the same day every card was compared with its printed text in ten ways, and 258 were read in full: about 40 cards were wrong and are right now ([how](ENGINE.md#the-importer-drops-nothing-without-a-word)). What is left is card data of our own, read from the printed text.
 4. **Tests for rules, not for cards**, so that the test run grows with the rules.
 5. **What the table misses:** touch, phones and Safari, spectators, more than two players.
+6. **A faster server.** Later: the engine comes first (Eric, 2027-01-02). What a worker does for one answer takes 212,400 instructions, and the engine has only 13 % of them. Most of the rest writes the whole save (4.7 kB) and the whole view of both players (2.5 kB) again after every answer, so begin by writing only what changed. `lab serve-work` measures this part, and `ratchet.txt` keeps it from getting worse. `blood run work.main -- load` measures the whole server ([the numbers](metrics/performance.md#one-small-server)).
 
 ## Decisions by Eric
 
