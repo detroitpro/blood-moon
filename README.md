@@ -26,7 +26,7 @@ blood run --release server.main -- dist/data.db dist/cards.json dist/table lette
 - [docs/metrics/](docs/metrics/README.md): the numbers, such as [how much work it took](docs/metrics/effort.md)
 - [docs/adr/](docs/adr/): decisions. [docs/RELEASE.md](docs/RELEASE.md): how the packages get published
 - [AGENTS.md](AGENTS.md): commands and rules, for people and agents
-- Two skills for anybody who writes Blood, from [what it taught us](docs/lessons.html): [sign-in-blood](.agents/skills/sign-in-blood/SKILL.md) has the rules, and [stitch-in-time](.agents/skills/stitch-in-time/SKILL.md) finds why Blood is slow. Add them with `npx skills add detroitpro/blood-moon --skill sign-in-blood --skill stitch-in-time`
+- Two skills for anybody who writes Blood, from [what it taught us](docs/lessons.html): [sign-in-blood](.agents/skills/sign-in-blood/SKILL.md) has the rules, and [stitch-in-time](.agents/skills/stitch-in-time/SKILL.md) finds why Blood is slow. Add them with `npx skills add detroitpro/skills --skill sign-in-blood --skill stitch-in-time`
 - [NOTICE.md](NOTICE.md): credit and rights
 
 ## Limits
