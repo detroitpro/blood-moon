@@ -8,12 +8,12 @@ A **decision** is one answer of a player: play this, block with that, pass. A **
 | --- | ---: |
 | One whole random game | **2.3 ms** |
 | 20,000 random games, 13.3 million decisions | **10 s** |
-| A usual decision (the median) | **1.7 µs** |
+| A usual decision (the median) | **1.6 µs** |
 | 9,999 of 10,000 decisions take less than | **0.2 ms** |
 | Different card faces cast in those games | **30,021** |
 | A Commander game: four players, real decks | **22 ms** |
 | A copy of a whole game | **79 ns** |
-| 1,000 games at once on the server, 2,000 players | **half a core** |
+| 1,000 games at once on the server, 2,000 players | **0.4 cores** |
 | A million random games, 663 million decisions | **7.5 minutes** |
 | Crashes in them | **0** |
 | Decisions in them that took more than 2 s | **4**, on boards of more than a million permanents |
@@ -47,9 +47,9 @@ An average hides the bad moments, and [a million games](#a-million-games) have w
 
 | | Decisions | Half take less than | 99 % | 99.99 % | Longer than 1 ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2 players, 20,000 games | 13,341,886 | 1.7 µs | 26 µs | 0.20 ms | 39 |
-| 4 players, 4,000 games | 10,334,746 | 1.8 µs | 45 µs | 0.46 ms | 655 |
-| 6 players, 1,600 games | 8,271,738 | 2.2 µs | 68 µs | 0.60 ms | 341 |
+| 2 players, 20,000 games | 13,341,886 | 1.6 µs | 23 µs | 0.20 ms | 33 |
+| 4 players, 4,000 games | 10,334,746 | 1.7 µs | 38 µs | 0.27 ms | 23 |
+| 6 players, 1,600 games | 8,271,738 | 2.0 µs | 57 µs | 0.51 ms | 297 |
 
 ### Every card at work, not only loaded
 
@@ -91,13 +91,15 @@ At 20 minutes a game, 20,000 games are 278 days at a table.
 
 One server process with 4 workers, and robots as players with decks from all cards. The server and the robots ran on the same computer.
 
-| | Answers a second | Round trip, median | CPU of the server | Peak memory |
-| --- | ---: | ---: | ---: | ---: |
-| 1,000 games, half a second to think | 3,100 | 2.9 ms | 0.5 cores | 950 MB |
-| 400 games, no time to think | 18,700 | 15 ms | 1.4 cores | 530 MB |
-| 400 games, 40 connections broken a second | 15,200 | 17 ms | 1.2 cores | 460 MB |
+| | Answers a second | Round trip, half | 99 % | CPU of the server | Peak memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,000 games, half a second to think | 3,400 | 1.9 ms | 23 ms | 0.4 cores | 1.0 GB |
+| 400 games, no time to think | 19,000 | 19 ms | 34 ms | 1.9 cores | 540 MB |
+| 400 games, 40 connections broken a second | 15,000 | 20 ms | 56 to 110 ms | 1.5 cores | 540 MB |
 
-361 connections broke, and no answer was lost. Each run took 10 seconds, so that most games were still going on at its end.
+361 connections broke, and no answer was lost. The first run took 40 seconds and the others 10, so most games were still going on at the end. In the first 10 seconds of 1,000 games, when 2,000 players sit down at once, 1 % of the answers wait for more than 0.4 seconds.
+
+**The engine is the small part of that.** What a worker does for one answer takes 212,400 instructions, and the engine has 13 % of them. Most of the rest writes the save (4.7 kB) and what both players may see (2.5 kB), new after every answer.
 
 ### In the browser
 
@@ -130,7 +132,7 @@ Nine of these games had decisions of more than 2 seconds. Two of them just have 
 | Tokens that can be sacrificed for mana, when something forbids to sacrifice some | not measured | **3.8 ms** |
 | Creatures that make mana and have an ability that costs some | not measured | **11 ms** |
 
-`lab growth` plays them at two sizes and fails when the time grows much faster than the board. It is part of CI.
+`lab growth` plays them at two sizes and fails when four times the board takes more than 7 times as long. It is part of CI. `ratchet.txt` also has a limit for the instructions that they need.
 
 The worst game, 1647852 with 202,196 permanents, had one decision of 410 seconds, and behind it one of 578. Now the slowest decision of that game takes **0.55 seconds**.
 
@@ -157,9 +159,10 @@ This comparison found a mistake that all 5,143 tests had let through: in 2 of 24
 
 ## Slower than before
 
-- **Boards of 32,768 squirrels and more.** 262,144 take 126 to 149 ms, and took 85 to 117 with the film's build. 32,768 take 11 ms, and took 9.5 to 10, five times each in turns on 2027-01-02. `lab growth` watches the growth up to 12,000, and nothing watches boards this large.
-- **Perhaps the server at full speed:** 18,700 answers a second. [Its README](../../apps/server/README.md) says 26,000, measured on an older engine with other decks, so the two can't be compared directly.
+- **Boards of 32,768 squirrels and more.** 262,144 take 126 to 149 ms, and took 85 to 117 with the film's build. 32,768 take 11 ms, and took 9.5 to 10, five times each in turns on 2027-01-02. Since then `lab growth` also watches tokens that double to 262,144.
+- **Perhaps the server at full speed:** 19,000 answers a second. [Its README](../../apps/server/README.md) says 26,000, measured on an older engine with other decks, so the two can't be compared directly.
 - **Thousands of creatures that each look for a target** still look at the whole board one by one: 1.5 s with 8,000 permanents in one game of four players, on a busy computer. What a creature can aim at can depend on that creature.
+- **Creatures whose size depends on a count** are looked at one by one too: 54 ms with 1,245 permanents, in game 903633 of four players. `lab storm ... times` found it on 2027-01-02.
 - **Four games have no known end.** They are the four with decisions of more than 2 seconds. Without that limit their boards kept growing, and together they had taken 23 GB of memory when they were stopped.
 
 ## How it was counted
@@ -167,9 +170,9 @@ This comparison found a mistake that all 5,143 tests had let through: in 2 of 24
 - **Quiet:** a run began when other programs used less than one core, and was repeated when they used more in the meantime. The table of the film and the games come from runs with 0.3 to 1.0 cores of other work.
 - **One game** is the time of its decisions, without reading cards and shuffling. **20,000 games** is the clock on the wall, with everything.
 - Boards: `lab stress`. Random games: `lab storm CARDS.json FROM TO known` with the numbers 900,000 to 919,999. The film's games: the same without `known`, numbers 0 to 19,999. Commander: `lab commander-storm`. Simple decks: `lab play`. Copies, saves and views: `blood bench`. All with `--release --lto thin`.
-- The times of single decisions come from a build that also counts them, which costs about as much as the clock can tell. That build is not in the repository.
+- The times of single decisions: `lab storm CARDS.json 900000 920000 known times`, and the same to 904,000 with `4` and to 901,600 with `6` behind it. All three at once, on 2027-01-02. The few slowest ones of a run can be pauses by the system.
 - Large crowds: `lab growth`. The same games on two engines: `lab storm ... known digest` with both builds, numbers 1,000,000 to 1,999,999, and 7,100,000 to 7,111,999 with four players. The strict checker: `lab storm ... known check`, numbers 7,000,000 to 7,014,999.
-- The server: [`apps/robots`](../../apps/robots) plays. The script that starts the server and makes the rooms is JavaScript, so it is not in the repository.
+- The server: `blood run work.main -- load`, then `dist/bin/load 1000 pause=500 seconds=40` and `dist/bin/load 400 drops=40`, on 2027-01-02. See [`apps/load`](../../apps/load). What a worker does for one answer: `lab serve-work`.
 - A random game is cut off after 6,000 decisions: 33 of 20,000 with two players, 70 of 4,000 with four, 469 of 1,600 with six.
 
 ## What is missing

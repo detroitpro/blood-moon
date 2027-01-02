@@ -26,6 +26,7 @@ blood run work.main -- turn COMMAND   # a heavy command waits for a free place a
 blood run work.main -- ready     # everything before a landing: check, lint, count, every test, builds, then `main` and its last run on GitHub. It takes its place in the queue itself
 blood run work.main -- tests     # every test, twice. It fails when one was left out, and counts how many Blood takes from its store
 blood run work.main -- count     # how many cards the engine plays, which one got lost, and the rules. Commit ratchet.txt and refused.txt when they changed
+blood run work.main -- load      # the game server with 400 games at once. After a change to the server, the rooms or what players are told
 blood run work.main -- replay    # 40 of phase's games on our engine. The first time takes 10 to 30 minutes for phase's engine
 blood run work.main -- table     # the page to play on, in dist/table. `blood run table_dev.main` serves it and builds again
 blood run bench.main             # the workbench for the rules: missing cards, recorded games, random games, speed (docs/ENGINE.md)

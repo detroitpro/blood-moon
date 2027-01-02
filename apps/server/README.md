@@ -109,7 +109,9 @@ Release build, workstation, one machine for everything, 4 workers, random player
 | Memory of a game at rest | its save: 2.5 kB at the start and up to 3.1 kB in 20 games. The worker uses the 208 kB for other games |
 | Server killed and running again | 0.8 s |
 
-The scripts are in `~/projects/reference/blood-moon-spikes/`, outside the repository because they are JavaScript. Those of `server/` that sign up at the page, `browsers.mjs` and `first.mjs`, are older than the recovery codes and don't know that screen. The ones of `clocks/` take their place.
+[`load`](../load) measures the server again, and every night on GitHub. Its numbers of today are in [the report on speed](../../docs/metrics/performance.md#one-small-server).
+
+The other scripts are in `~/projects/reference/blood-moon-spikes/`, outside the repository because they are JavaScript. Those of `server/` that sign up at the page, `browsers.mjs` and `first.mjs`, are older than the recovery codes and don't know that screen. The ones of `clocks/` take their place.
 
 | Script in `clocks/` | What it shows |
 | --- | --- |
@@ -124,7 +126,6 @@ The scripts are in `~/projects/reference/blood-moon-spikes/`, outside the reposi
 | `bun browsers.mjs 4 SEED` | Chrome against Firefox at the real page, all by clicking. Connections are killed, the network goes off, pages are loaded again, the server is killed, workers are frozen and killed, and a player gives up. About a minute; run two with different seeds side by side |
 | `bun first.mjs` | Two new accounts, a link, and one game, with pictures |
 | `bun kill.mjs 60 15` | SIGKILL at 15 random moments. No answer that a player was told about is lost |
-| `bun load.mjs 400 drops=40` | Load |
 | `bun idle.mjs 1000` | Memory and quiet connections |
 | `bun api.mjs` | The API from outside |
 | `bun readme.mjs REPO` | The example in the README of `rooms`, built from its text |

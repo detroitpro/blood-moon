@@ -1,0 +1,62 @@
+/// The server as a process of its own: starting it, and what it uses.
+namespace load
+
+struct Running { child: std.sys.IoChild, pid: u64, log: str }
+
+fn child_of(words: [str], out: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(words[0])
+    for i in 1..words.len() { c.args.push(words[i].clone()) }
+    std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: "$out.out" }, stderr: .File { path: "$out.err" }, own_group: false, reset_sigpipe: false })?
+}
+
+/// Starts it with an empty database, and waits until it answers.
+fn start_server(o: Options) -> Running needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Stuck } {
+    std.sys.Fs.make_dir_all("$FOLDER/pages")?
+    for end in ["", "-wal", "-shm"] { if std.sys.Fs.exists("$FOLDER/data.db$end")? { std.sys.Fs.remove("$FOLDER/data.db$end")? } }
+    let child = child_of(["prlimit", "--core=0:0", "--", o.server.clone(), "$FOLDER/data.db", o.cards.clone(), "$FOLDER/pages", "port=${o.port}", "letters=keep", "games=100000", "moves=100000", "workers=${o.workers}"], "$FOLDER/server")?
+    errdefer std.sys.IoChild.abort(move child)
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 60_000_000_000 {
+        // When the port is taken this one ends, and another server would answer.
+        if child.wait_within(100_000_000)? is .Some(_) { fail Stuck { why: "the server ended: ${std.sys.Fs.read_text("$FOLDER/server.err") ?? ""}" } }
+        if (try http.Client.get("http://127.0.0.1:${o.port}/api/cards")) is .Ok(r) && r.is_ok() && child.try_wait()? is .None { let pid = std.sys.IoChild.pid(child).to_u64(); return Running { child: move child, pid, log: "$FOLDER/server.err" } }
+    }
+    fail Stuck { why: "the server didn't answer within a minute" }
+}
+
+/// The server's own process and its workers.
+fn processes(pid: u64) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<u64> = [pid]
+    for thread in std.sys.Fs.list("/proc/$pid/task")? {
+        for n in text_of("/proc/$pid/task/${thread.name}/children").trim().split(" ") { let child = std.num.parse_u64(n) ?? continue; if !all.contains(child) { all.push(child) } }
+    }
+    all
+}
+/// Empty when the process or the thread has just ended.
+fn text_of(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+/// Processor time that the server and its workers had so far, in milliseconds.
+fn cpu_ms(pid: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for p in processes(pid)? { sum += ticks_in(text_of("/proc/$p/stat")) }
+    sum * 10
+}
+/// User and system time in `/proc/PID/stat`. The name of the program is in brackets and can have spaces.
+fn ticks_in(stat: str) -> u64 {
+    // The last bracket: a name can have some of its own.
+    let parts = stat.split(") ")
+    let fields = parts[parts.len() - 1].split(" ")
+    if fields.len() < 13 { return 0 }
+    (std.num.parse_u64(fields[11]) ?? 0) + (std.num.parse_u64(fields[12]) ?? 0)
+}
+
+/// Memory of the server and its workers in kB. What they share is counted once.
+fn memory_kb(pid: u64) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sum: u64 = 0
+    for p in processes(pid)? { sum += pss_in(text_of("/proc/$p/smaps_rollup")) }
+    sum
+}
+fn pss_in(rollup: str) -> u64 {
+    for l in rollup.lines() { if l.starts_with("Pss:") { return std.num.parse_u64(l[4..l.len()].clone().replace("kB", "").trim()) ?? 0 } }
+    0
+}

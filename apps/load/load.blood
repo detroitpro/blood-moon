@@ -1,0 +1,130 @@
+/// `load [GAMES] [name=value ...]`: how much the game server can take. Ends with 1 when an answer was refused or lost.
+///
+/// It starts a server of its own with an empty database, makes two accounts, opens GAMES rooms with random decks, and lets
+/// `robots` play at every seat. The decks and the players' luck come from `seed`. What they are dealt is the server's own luck.
+namespace load
+
+const FOLDER: str = ".chores/load"
+const HELP: str = """
+usage: load [GAMES] [name=value ...]        from the root of the repository. `blood run work.main -- load` builds all it needs
+
+  seconds=10   how long they play
+  pause=0      milliseconds that a player thinks before each answer
+  drops=0      connections broken in every second
+  workers=4    processes of the server that play the games
+  seed=1       other decks and other players
+  port=18790   of the server that this starts
+  server=dist/bin/server  robots=dist/bin/robots  cards=dist/cards.json  names=dist/names.txt
+"""
+
+struct Options { games: u64 = 400, seconds: u64 = 10, pause: u64 = 0, drops: u64 = 0, workers: u64 = 4, seed: u64 = 1, port: u64 = 18_790, server: str = "dist/bin/server", robots: str = "dist/bin/robots", cards: str = "dist/cards.json", names: str = "dist/names.txt" }
+
+fn read_options(args: [str]) -> Option<Options> {
+    let o = Options {}
+    for i in 0..args.len() {
+        let .Some(at) = at_of(args[i], "=") else {
+            if i > 0 { return .None }
+            o.games = std.num.parse_u64(args[0]) ?? return .None
+            continue
+        }
+        let value = args[i][at + 1..args[i].len()].clone()
+        match args[i][0..at] {
+            "server" => { o.server = value }
+            "robots" => { o.robots = value }
+            "cards" => { o.cards = value }
+            "names" => { o.names = value }
+            name => {
+                let n = std.num.parse_u64(value) ?? return .None
+                match name {
+                    "seconds" if n > 0 => { o.seconds = n }
+                    "pause" => { o.pause = n }
+                    "drops" => { o.drops = n }
+                    "workers" if n > 0 => { o.workers = n }
+                    "seed" => { o.seed = n }
+                    "port" if n > 0 && n < 65_536 => { o.port = n }
+                    _ => return .None,
+                }
+            }
+        }
+    }
+    if o.games == 0 { .None } else { .Some(o) }
+}
+
+/// Where the first one is.
+fn at_of(text: str, what: str) -> Option<u64> { .Some(text.find(what) ?? return .None) }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup } {
+        let .Some(o) = read_options(std.os.args()) else { std.sys.Stdio.eprintln(HELP); return 2 }
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try { if run(o)? { 0 } else { 1 } } catch {
+                Stuck { why } => { std.sys.Stdio.eprintln("load: $why"); 2 }
+                std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("load: $kind $path"); 2 }
+                _ => { std.sys.Stdio.eprintln("load: ${o.cards} is not a card file, or ${o.names} not text"); 2 }
+            }
+        }
+    }
+}
+
+/// What the robots say at their end.
+@derive(Copy, Eq, Show, std.Json) struct Trip { median: u64, p99: u64 }
+@derive(Eq, Show, std.Json) struct Said { seats: u64, online: u64, ms: u64, answers: u64, answers_per_s: u64, games_over: u64, round_trip_us: Trip, refused: u64, broken: u64, lost: u64 }
+
+/// How many pairs of decks there are. The rooms take turns with them.
+const PAIRS: u64 = 12
+
+fn run(o: Options) -> bool needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad, std.Malformed, Stuck } {
+    let all = choices(std.sys.Fs.read(o.cards)?, std.sys.Fs.read_text(o.names)?)?
+    let server = start_server(o)?
+    defer std.sys.IoChild.abort(move server.child)
+    let tickets = open_rooms(o, all)?
+    std.sys.Fs.write_atomic("$FOLDER/tickets", std.bytes.of_str(std.text.join(tickets, "\n")))?
+    let empty = memory_kb(server.pid)?
+    let before = cpu_ms(server.pid)?
+    let robots = child_of([o.robots.clone(), "${o.port}", "$FOLDER/tickets", "seconds=${o.seconds}", "pause=${o.pause}", "drops=${o.drops}", "seed=${o.seed}"], "$FOLDER/robots")?
+    defer std.sys.IoChild.abort(move robots)
+    let peak = empty
+    let end: Option<std.sys.Exit> = .None
+    while end is .None { end = robots.wait_within(500_000_000)?; peak = std.num.max(peak, memory_kb(server.pid)?) }
+    let used = cpu_ms(server.pid)? - before
+    if end != .Some(.Code(0)) { fail Stuck { why: "the robots stopped: ${text_of("$FOLDER/robots.err")}" } }
+    let said = read<Said>(text_of("$FOLDER/robots.out").trim())?
+    let errors = [l.clone() for l in text_of(server.log).lines() if std.text.ascii_lower_str(l).contains("error")]
+    std.sys.Stdio.write_out(report(o, said, used, peak, errors))?
+    is_good(said, errors)
+}
+
+/// The rooms, and the tickets of both seats of each.
+fn open_rooms(o: Options, all: [Choice]) -> Vec<str> needs { http.Client } fails { Stuck } {
+    let luck = std.rand.seeded(o.seed)
+    let a = sign_up(o.port, "a@example.com")?
+    let b = sign_up(o.port, "b@example.com")?
+    let decks: Vec<(str, str)> = []
+    for _ in 0..std.num.min(PAIRS, o.games) { decks.push((a.save_deck(random_deck(all, mut luck))?, b.save_deck(random_deck(all, mut luck))?)) }
+    let tickets: Vec<str> = []
+    for i in 0..o.games {
+        let (x, y) = decks[i % decks.len()].clone()
+        for t in open_game(mut a, mut b, x, y)? { tickets.push(t.clone()) }
+    }
+    tickets
+}
+
+/// No answer that fits may be refused, none may be lost, and everybody has to be there at the end. Whose connection was just broken may still be
+/// on the way back.
+fn is_good(s: Said, errors: [str]) -> bool { s.refused == 0 && s.lost == 0 && (s.online == s.seats || s.broken > 0) && s.answers > 0 && errors.is_empty() }
+
+fn report(o: Options, s: Said, cpu_ms_: u64, peak_kb: u64, errors: [str]) -> str {
+    let cores = cpu_ms_ * 100 / std.num.max(s.ms, 1)
+    let each = cpu_ms_ * 1_000 / std.num.max(s.answers, 1)
+    let out = """
+${o.games} games, ${s.seats} players, ${s.ms / 1000} s, ${o.pause} ms to think, ${s.broken} connections broken
+  ${s.answers} answers, ${s.answers_per_s} a second. ${s.games_over} games ended
+  round trip: half in less than ${s.round_trip_us.median} µs, 99 % in less than ${s.round_trip_us.p99} µs
+  the server and its workers: ${cores / 100}.${cores / 10 % 10}${cores % 10} cores, $each µs for an answer, ${peak_kb / 1024} MB at most
+  ${s.refused} answers refused, ${s.lost} players lost, ${s.online} of ${s.seats} still there
+
+"""
+    for i in 0..std.num.min(errors.len(), 8) { out.push("  the server said: ${errors[i]}\n") }
+    if !is_good(s, errors) { out.push("  WRONG: nothing may be refused or lost, and the log may have no errors\n") }
+    out
+}

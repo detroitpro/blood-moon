@@ -168,6 +168,20 @@ The count is only the early alarm, and the clock decides. `bench clock` plays th
 
 `bench cost known` compares the known-card workload used by the second ratchet. It plays the same seeded 16 games with two players and 16 with four. The catalogue key list fixes the pool sampled from known cards so teaching the importer a new card cannot reshuffle these decks. Callgrind counts the lab's instructions while answering questions. The ratchet divides by the number of answers and rounds down to 100 instructions per answer, with the same half-percent tolerance. [Catalogue key list](../apps/house_rules/storm-card-keys.txt)
 
+### Large crowds and the server
+
+Three more kinds of limits are in `ratchet.txt`, and `blood run work.main -- count` measures them. They come out the same in every run.
+
+| | What is counted | Command |
+| --- | --- | --- |
+| `engine.crowd_instructions` | Eight crowds of 1,000. Permanents that all look at each other need many times more | `lab crowd-work` |
+| `server.instructions_per_answer` | What a worker of the server does for one answer: the engine, the save, and what each player may see | `lab serve-work` |
+| `server.allocations_per_100_answers`, `server.bytes_saved_per_answer`, `server.bytes_told_per_answer` | Memory, the database and the network for the same answers | `lab serve-work` |
+
+The two with instructions need `MOON_CALLGRIND`. `lab growth` compares times and not counts: four times the board may take 7 times as long. With that it covers what instructions don't show, such as boards that are too large for the caches.
+
+The whole server over real connections is measured by `blood run work.main -- load` ([`apps/load`](../apps/load)). Do it after a change to `apps/server`, `apps/duel` or `packages/rooms*`. GitHub does it every night. It has no limit for the speed, because that depends on the machine, and it fails when a good answer is refused.
+
 The official rules are in `rules.txt` in the folder of the workbench, and phase's source is in `~/projects/reference/phase`.
 
 The recorder also takes `--commander` after the names file. It deals four 100-card decks with one commander each and writes each designation, command zone, cast count and commander damage. Use a broad list from `lab cards` so the recorder can find enough legal cards in a commander's colour identity. `--turn-limit N` caps the recorded prefix at N individual turns. `lab replay CARDS.json GAMES all` reads these games and older recordings.
