@@ -9,7 +9,7 @@ A research project: rewrite [phase-rs/phase](https://github.com/phase-rs/phase) 
 ## Before writing Blood
 
 - Read `~/.blood/default/share/skill/SKILL.md`. It ships with the installed toolchain. `blood guide list` shows the topics, and `blood guide traps` the current gaps.
-- Read the skill [sign-in-blood](.agents/skills/sign-in-blood/SKILL.md): the rules from our first four days, each with what it cost us. When Blood makes you wait for more than a minute, follow [stitch-in-time](.agents/skills/stitch-in-time/SKILL.md) before you blame the machine.
+- Read the skill [sign-in-blood](.agents/skills/sign-in-blood/SKILL.md): the rules from our first four days, each with what it cost us. When a Blood command makes you wait, or the engine is slow or gets slower with more data, follow [stitch-in-time](.agents/skills/stitch-in-time/SKILL.md) before you blame the machine.
 - The version is pinned in `workspace.blood`. Upgrade it in its own commit: `blood rewrite --to X.Y.Z`, `blood pkg update`, then check and test.
 - Before writing a helper, run `blood pkg search`, then look in [docs/audit/04-blood-ecosystem.md](docs/audit/04-blood-ecosystem.md).
 
