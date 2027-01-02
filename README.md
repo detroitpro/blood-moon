@@ -4,7 +4,7 @@ A Magic: The Gathering game written in [Blood](https://github.com/anomalyco/bloo
 
 This is an unofficial fan project, not affiliated with Wizards of the Coast. It has no card text and no card images ([NOTICE.md](NOTICE.md)).
 
-Status: the engine plays more than 29,000 of 36,409 cards ([`ratchet.txt`](ratchet.txt) has the number, and how many of them phase marks as misread and we still have to check), you can play it at [a table in the browser](apps/table/README.md), alone or online, flat or in 3D, and [12 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
+Status: the engine plays 33,480 of the 33,517 cards that paper formats allow, and the other 37 stay out on purpose, you can play it at [a table in the browser](apps/table/README.md), alone or online, flat or in 3D, and [12 packages](packages) are ready for others. [docs/PLAN.md](docs/PLAN.md) says what is next.
 
 ## Start
 
@@ -22,6 +22,7 @@ blood run --release server.main -- dist/data.db dist/cards.json dist/table lette
 ## Read
 
 - [docs/PLAN.md](docs/PLAN.md): goal, stack, what's missing in Blood, phases, next steps and decisions
+- [docs/BUGS.md](docs/BUGS.md): every bug we know of, in the engine, the table and the projects we use
 - [docs/audit/](docs/audit/): the evidence. phase's [rules core](docs/audit/01-rules-core.md), [client](docs/audit/02-client.md) and [server](docs/audit/03-server-platform.md); the [Blood ecosystem](docs/audit/04-blood-ecosystem.md); [how we build Rhystic](docs/audit/05-rhystic.md); [Blood tested by hand](docs/audit/06-blood-hands-on.md)
 - [docs/metrics/](docs/metrics/README.md): the numbers, such as [how much work it took](docs/metrics/effort.md)
 - [docs/adr/](docs/adr/): decisions. [docs/RELEASE.md](docs/RELEASE.md): how the packages get published

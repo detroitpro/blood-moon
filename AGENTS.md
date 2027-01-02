@@ -33,6 +33,8 @@ blood run bench.main             # the workbench for the rules: missing cards, r
 
 **`main` stays up to date.** When `blood run work.main -- ready` passes, and for a change to the engine also the old recorded games (`old` of the workbench), commit and push to `main`. `ready` runs its checks one after the other, because a second Blood command in a folder cancels a test run, and then looks at the last run on GitHub: a red one gets fixed first. [CI](.github/workflows/check.yml) runs the same on GitHub in a few minutes ([how](docs/adr/0012-fast-ci.md)), and nobody waits for it. A number in `ratchet.txt` can only get better. To let a file break a rule, add a waiver with a reason in [`apps/house_rules`](apps/house_rules/house_rules.blood).
 
+**Found a bug that you don't fix now?** Add a line to [docs/BUGS.md](docs/BUGS.md), the only list. The commit that fixes it removes the line.
+
 **Working on the rules?** [docs/ENGINE.md](docs/ENGINE.md) says how the engine fits together, how a group of cards gets in, and which tools help.
 
 ## Rules

@@ -399,25 +399,7 @@ The compiler enforces the arrows: `apps` may use `engine` and `packages`, `engin
 
 ## What to report upstream
 
-Sent on 2026-12-29, each with a test that proves it: [Blood 12018](https://github.com/anomalyco/blood/issues/12018), [blood-web 42](https://github.com/anomalyco/blood-web/pull/42) and [ThreeBlood 36](https://github.com/ThreeNativeHQ/threeblood/issues/36). When blood-web takes ours, `vendor/blood-web` can go.
-
-| What | Verdict |
-| --- | --- |
-| Blood: `@derive(Eq)` is slow on enums with `Vec<Self>` in a variant | **A real defect, and no report exists** (all 11,951 issues searched on 2026-12-29). [Draft issue](upstream/derive-eq-vec-self.md) |
-| Blood: a derive on a type that mentions `Id<Other>` is handed the whole web of types | Slow at 319 types: 5.1 s for one change instead of 1.6 s ([audit 08](audit/08-phase-0.md)). Needs a small reproduction before we know if it is a defect |
-| Blood: JSON derive refuses `Box<T>` | Already reported: [#5627](https://github.com/anomalyco/blood/issues/5627) |
-| Blood: JSON derive has no `content` option | A missing feature. `node_table` covers what we need |
-| Blood: `@budget` can't raise the JSON derive's limit | Works as documented. [#5979](https://github.com/anomalyco/blood/issues/5979) reports the misleading hint |
-| Blood: `blood build` refuses a slice of a `str` as an argument of a service call, `blood check` accepts it | Already reported: [#7543](https://github.com/anomalyco/blood/issues/7543). It needs a layer that holds a `u64`, as ours does |
-| Blood: `blood build` refuses a function that `blood check` accepts: "UseUninit: reading from an uninitialized or already-moved slot" | Found in Phase 2, in a generic painter whose closure had `let all = t.list`. Smaller functions got around it. We have no small reproduction, and a dozen reports of `UseUninit` are open, so we don't file it |
-| Chrome 158: after an element's class changes, a rule about its child (`.tapped .face`) sometimes keeps applying. `getComputedStyle` shows the old value too | Found in Phase 2, about once in a thousand cards, headless. We put each state on the element it styles. Not Blood's fault; needs a small reproduction |
-| `blood-web`: hand commands it doesn't know to the page | A few lines, in [`vendor/blood-web`](../vendor/blood-web/VENDORED.md). The page takes one command number at a time |
-| `blood-web`: an example fails on 0.0.26 | Not a bug: it targets 0.0.23, and `allow_ffi: true` fixes it |
-| ThreeBlood: the source rewriter mistypes `std.f64.from_bits` | A real bug, still there at `ebdc4bd`, with a one-line fix |
-| ThreeBlood: large images are scrambled when an output pass runs | They have replaced that code since `23c7011`. Nothing to report |
-| Blood: storing a value of a generic type in a loop is refused as "cannot mutate … through an immutable borrow" | Fixed in 0.0.26: the hint now names `std.Storable` ([#967](https://github.com/anomalyco/blood/issues/967)) |
-| Blood: a `for` over a local inside `defer` is refused as "cannot mutate `p` while iterating over it" when a `?` follows. Nothing changes `p`: `let p = make(); defer { for c in p.list { say(c) } }; risky()?` | Already reported: [#7032](https://github.com/anomalyco/blood/issues/7032). The same loop in a function that `defer` calls is accepted |
-| Blood: `fork` can't take ownership of a value, not even of a list made for it in a loop | Works as documented: send it through a channel. An example in the guide would help |
+In [the list of known bugs](BUGS.md#other-projects), with what was sent and what came of it.
 
 ## Next steps
 

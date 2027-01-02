@@ -1,6 +1,6 @@
 # A program that Blood starts gets the default version of Blood, not the pinned one
 
-**Draft, not sent.** Found on 2026-12-30 with Blood 0.0.27, while 0.0.26 was still the default on the computer.
+**Not sent, and no longer needed:** somebody else reported it on 2027-01-02 as [#15471](https://github.com/anomalyco/blood/issues/15471). Found on 2026-12-30 with Blood 0.0.27, while 0.0.26 was still the default on the computer.
 
 ## What happens
 
