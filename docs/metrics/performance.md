@@ -1,6 +1,6 @@
 # How fast Blood Moon is
 
-Measured on 2027-01-01 with the engine of [`83ebcd851`](https://github.com/detroitpro/blood-moon/commit/83ebcd851), and the million games and everything about large crowds with [`c169739b3`](https://github.com/detroitpro/blood-moon/commit/c169739b3), on one desktop computer (Intel i5-11600K, 6 cores, 61 GB). How the speed changed over time stands elsewhere: [performance.html](../performance.html).
+Measured on 2027-01-01 and 2027-01-02, with the engine of [`83ebcd851`](https://github.com/detroitpro/blood-moon/commit/83ebcd851), and the million games and everything about large crowds with [`c169739b3`](https://github.com/detroitpro/blood-moon/commit/c169739b3), on one desktop computer (Intel i5-11600K, 6 cores, 61 GB). How the speed changed over time stands elsewhere: [performance.html](../performance.html).
 
 A **decision** is one answer of a player: play this, block with that, pass. A **random game** is two players with decks drawn from 31,247 cards, who pick among the legal plays at random.
 
@@ -17,6 +17,7 @@ A **decision** is one answer of a player: play this, block with that, pass. A **
 | A million random games, 663 million decisions | **7.5 minutes** |
 | Crashes in them | **0** |
 | Decisions in them that took more than 2 s | **4**, on boards of more than a million permanents |
+| The slowest decision in them | **3.7 s**, with 3.9 million permanents |
 
 ## The numbers in the film
 
@@ -35,7 +36,7 @@ They were measured while other programs kept the computer busy. So the film's bu
 - **The last two rows of today are other games.** They come from today's pool of cards, which each process reads once. Played the way of the film, with 4 processes, today's engine takes 27 s for 20,000 games.
 - **Most of the gain is the quiet computer.** Faster engine: the stack (1.7 times). Faster program: cards that are read once, and 8 processes instead of 4 (2.4 times).
 - **One decision costs what it did then** (3.3 and 3.4 µs), while the engine plays 9,400 more card faces: 24,779 then, 34,180 today.
-- **With the engine of `c169739b3`** the 8,192 squirrels take 1.9 to 2.0 ms, and one random game is 5 % faster: 2.07 ms against 2.17 in turns. The other rows stay as they are.
+- **With the engine of `c169739b3`** one random game is 5 % faster: 2.11 ms against 2.23, the fastest of three runs each in turns. The 8,192 squirrels take 2.6 to 2.8 ms, and 2.3 to 2.8 with the film's build in the same minute. The other rows stay as they are. Measured on 2027-01-02.
 - "Every card" is 33,480 of 33,517, or 99.9 %. The rest stays out [on purpose](effort.md).
 
 ## What the film doesn't say
@@ -121,37 +122,59 @@ Nine of these games had decisions of more than 2 seconds. Two of them just have 
 
 | With 12,000 permanents | Before | Now |
 | --- | ---: | ---: |
-| Tokens enter while a rule changes how they enter | 801 ms | **4.9 ms** |
-| Attackers that have to be paid for | 2,279 ms | **2.8 ms** |
+| Tokens enter while a rule changes how they enter | 801 ms | **5.1 ms** |
+| Attackers that have to be paid for | 2,279 ms | **3.1 ms** |
 | Creatures that can help to pay for a spell | 74 ms | **0.7 ms** |
-| Tokens enter while something was given a trigger | 2,969 ms | **7.2 ms** |
-| Permanents that count how many have their name | more than 25 s, with only 3,000 | **5.6 ms** |
-| Tokens that can be sacrificed for mana, when something forbids to sacrifice some | not measured | **3.7 ms** |
-| Creatures that make mana and have an ability that costs some | not measured | **10 ms** |
+| Tokens enter while something was given a trigger | 2,969 ms | **8.3 ms** |
+| Permanents that count how many have their name | more than 25 s, with only 3,000 | **6.0 ms** |
+| Tokens that can be sacrificed for mana, when something forbids to sacrifice some | not measured | **3.8 ms** |
+| Creatures that make mana and have an ability that costs some | not measured | **11 ms** |
 
 `lab growth` plays them at two sizes and fails when the time grows much faster than the board. It is part of CI.
 
 The worst game, 1647852 with 202,196 permanents, had one decision of 410 seconds, and behind it one of 578. Now the slowest decision of that game takes **0.55 seconds**.
 
-The engine before and the one after played the same million games, and every step was the same. Only 7 games differ: one of the two stopped each of those because a decision took too long.
+| The same million games | Before | Now |
+| --- | ---: | ---: |
+| The slowest decision | 487 s | **3.7 s** |
+| Decisions of more than 2 s | 8 | **4** |
+
+The slowest decision before is the one of 410 seconds, on a busier computer. Ordinary games gained too: 60 simple ones ask for memory 44,196 times, and did 47,254 times before.
+
+### The rules stayed the same
+
+The engine before and the one after played the same games. For the random ones a fingerprint of the game was compared after every step, and for the recorded ones the results:
+
+| | Decisions | Games that differ |
+| --- | ---: | ---: |
+| 1,000,000 games, two players | 662,666,715 | 7. One of the two engines stopped each of them because a decision took too long |
+| 12,000 games, four players | 30,676,378 | **0** |
+| 705 recorded games | not counted | **0** |
+
+The strict checker then looked at the board 1,022,230 times in 15,000 other games, and found nothing wrong.
+
+This comparison found a mistake that all 5,143 tests had let through: in 2 of 24,000 games a player could cast a spell that a card forbade. It was fixed before the change came to `main`, and has a test now.
 
 ## Slower than before
 
-- **262,144 squirrels** take 126 to 144 ms, and took 87 to 117 with the film's build. `lab growth` watches the growth up to 12,000, and nothing watches boards this large.
+- **Boards of 32,768 squirrels and more.** 262,144 take 126 to 149 ms, and took 85 to 117 with the film's build. 32,768 take 11 ms, and took 9.5 to 10, five times each in turns on 2027-01-02. `lab growth` watches the growth up to 12,000, and nothing watches boards this large.
 - **Perhaps the server at full speed:** 18,700 answers a second. [Its README](../../apps/server/README.md) says 26,000, measured on an older engine with other decks, so the two can't be compared directly.
 - **Thousands of creatures that each look for a target** still look at the whole board one by one: 1.5 s with 8,000 permanents in one game of four players, on a busy computer. What a creature can aim at can depend on that creature.
+- **Four games have no known end.** They are the four with decisions of more than 2 seconds. Without that limit their boards kept growing, and together they had taken 23 GB of memory when they were stopped.
 
 ## How it was counted
 
 - **Quiet:** a run began when other programs used less than one core, and was repeated when they used more in the meantime. The table of the film and the games come from runs with 0.3 to 1.0 cores of other work.
 - **One game** is the time of its decisions, without reading cards and shuffling. **20,000 games** is the clock on the wall, with everything.
 - Boards: `lab stress`. Random games: `lab storm CARDS.json FROM TO known` with the numbers 900,000 to 919,999. The film's games: the same without `known`, numbers 0 to 19,999. Commander: `lab commander-storm`. Simple decks: `lab play`. Copies, saves and views: `blood bench`. All with `--release --lto thin`.
-- The times of single decisions come from a build that also counts them, which costs about as much as the clock can tell.
+- The times of single decisions come from a build that also counts them, which costs about as much as the clock can tell. That build is not in the repository.
+- Large crowds: `lab growth`. The same games on two engines: `lab storm ... known digest` with both builds, numbers 1,000,000 to 1,999,999, and 7,100,000 to 7,111,999 with four players. The strict checker: `lab storm ... known check`, numbers 7,000,000 to 7,014,999.
+- The server: [`apps/robots`](../../apps/robots) plays. The script that starts the server and makes the rooms is JavaScript, so it is not in the repository.
 - A random game is cut off after 6,000 decisions: 33 of 20,000 with two players, 70 of 4,000 with four, 469 of 1,600 with six.
 
 ## What is missing
 
-- **A comparison with another engine.** Phase's recorder also writes files while it plays, so its speed of today is not a fair number.
+- **A comparison with another engine,** on purpose. Whoever wants one can play the same games: the commands and the numbers of the games are above.
 - **Other computers.** All of this is one desktop.
 - **Time in the browser.** Only the size was measured.
 - **Players who think.** Random players make long games and strange boards. Good ones would play shorter games.
